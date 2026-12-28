@@ -75,6 +75,40 @@ module ApplicationHelper
             "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true")
   end
 
+  # In the foot of each dialog that opens a change, and of no other: a button without it acts at once (the owner,
+  # 2026-12-27). joining: the open change that it is added to, whose approval covers it.
+  def needs_approval(joining = nil) = tag.span("Needs approval#{", with change ##{joining.id}" if joining}", class: "l")
+
+  # What each integration is called in "Set up the ESXi host first".
+  INTEGRATION_NAMES = { vsphere: [ "the ", "ESXi host" ], vm_access: [ nil, "Instance access" ], backup_bucket: [ "the ", "Backup bucket" ], github_app: [ nil, "GitHub" ], opnsense: [ nil, "OPNsense" ] }.freeze
+
+  # Why an action that uses these integrations can't be done, for its button's place, each linked to where it is set up; nil
+  # when they all are.
+  def needs_integrations(*keys)
+    missing = keys.reject { Integration.for(_1.to_s).set_up? }
+    return if missing.empty?
+
+    links = missing.map { |key| INTEGRATION_NAMES.fetch(key).then { |article, name| safe_join([ article, link_to(name, edit_integration_path(key)) ].compact) } }
+    safe_join([ "Set up ", to_sentence(links), " first" ])
+  end
+
+  # A sentence with "Settings, Integrations" in it, which then leads there.
+  def with_settings_link(text)
+    before, after = text.to_s.split("Settings, Integrations", 2)
+    after ? safe_join([ before, link_to("Settings, Integrations", integrations_path, class: "underline"), after ]) : text
+  end
+
+  # What a list of differences is, on the instance's page and on its tenant's alike.
+  def differences_words(differences)
+    "#{differences.any? { _1["kind"] == "outside" } ? "Changed outside the console" : "Not as it should be"}: #{pluralize(differences.size, "difference")}"
+  end
+
+  # What the console's own dialog asks before a form is sent (shared/_ask): a question, then what follows from it. button:
+  # its yes, if the form's own button doesn't say it; keep: its no.
+  def ask(question, says = nil, button: nil, keep: nil, danger: false, approval: false)
+    { turbo_confirm: [ question, says ].compact.join(" "), ask_question: question, ask_says: says, ask_button: button, ask_keep: keep, ask_danger: danger || nil, ask_approval: approval || nil }.compact
+  end
+
   STATUS_COLORS = { ok: "var(--color-ok)", warn: "var(--color-warn)", fail: "var(--color-fail)", off: "#80868b" }.freeze
 
   # Status as an icon plus words, never colour alone (FR-S.6). kind is :ok, :warn, :fail or :off (an empty ring).

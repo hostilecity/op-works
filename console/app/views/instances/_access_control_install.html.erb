@@ -20,7 +20,7 @@
         <div class="notice-alert" role="alert"><div>Nothing was opened. <%= form.errors.full_messages.to_sentence %></div></div>
       <% end %>
       <% if check && check.missing.empty? && check.unlisted %>
-        <p id="access_not_listed">Cloudflare Access couldn’t be listed at the last test. Test Cloudflare again in Settings, Integrations.</p>
+        <p id="access_not_listed">Cloudflare Access couldn’t be listed at the last test. Test <%= link_to "Cloudflare", edit_integration_path("cloudflare"), class: "text-primary" %> again.</p>
       <% elsif check.nil? || check.missing.any? %>
         <div class="svc-dep" id="access_token_check">
           <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
@@ -30,7 +30,7 @@
               <span class="text-[12.5px] text-muted">Checked <%= local_time(check.checked_at) %>. Add <%= check.missing.one? ? "that permission" : "them" %> to the token in Cloudflare, then check again.</span>
             <% else %>
               <b>Cloudflare</b> integration's token isn't checked for Cloudflare Access yet.<br>
-              <span class="text-[12.5px] text-muted">Test it in Settings, Integrations.</span>
+              <span class="text-[12.5px] text-muted">Test it in <%= link_to "Settings", edit_integration_path("cloudflare"), class: "text-primary" %>.</span>
             <% end %>
           </div>
           <span class="svc-pill bad">Missing</span>
@@ -42,7 +42,7 @@
         <div class="svc-dep" id="access_token_check">
           <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
           <div class="t"><b>Cloudflare</b> integration's token has <span class="font-mono"><%= Integrations::CloudflareAccess::APPS_PERMISSION %></span> and <span class="font-mono"><%= Integrations::CloudflareAccess::IDP_PERMISSION %></span>.<br>
-            <span class="text-[12.5px] text-muted">Checked <%= local_time(check.checked_at) %> by the worker. Terraform gets it from the worker; the web app never sees it.</span></div>
+            <span class="text-[12.5px] text-muted">Checked <%= time_ago(check.checked_at) %>.</span></div>
           <span class="svc-pill">Checked</span>
         </div>
         <% if refusal %>
@@ -52,10 +52,10 @@
           <div class="svc-grid2">
             <div class="svc-f"><label for="access_control_list_name">Name</label>
               <%= text_field_tag "access_control[list_name]", form.list_name || "owner-only", id: "access_control_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, data: { ask: "Enter a name" } %>
-              <span>Git names the list, never its addresses.</span></div>
+            </div>
             <div class="svc-f"><label for="access_control_email">Email address</label>
               <%= email_field_tag "access_control[email]", form.email, id: "access_control_email", class: "fld font-mono", autocomplete: "off", required: true, data: { ask: "Enter an email address" }, placeholder: "name@example.com" %>
-              <span>Kept in the console, not in git. Add more on the tab.</span></div>
+              <span>Add more on the tab.</span></div>
           </div>
         <% else %>
           <p class="text-[13px]">Allow lists are shared by every instance with Cloudflare Access: <%= AccessAllowList.order(:name).pluck(:name).to_sentence %>. Pick one when you protect a hostname, or make another on the tab.</p>
@@ -63,10 +63,10 @@
       <% end %>
     </div>
     <div class="svc-df">
-      <span class="mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"><%= icon(:activity, size: 14) %> Opens a change for you to approve</span>
+      <%= needs_approval %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <% if check.nil? || check.missing.any? || check.unlisted %><%= link_to "Check again", edit_integration_path("cloudflare"), class: "btn-outline" %><% end %>
-      <button type="submit" class="btn"<%= " disabled" if refusal %>>Open change</button>
+      <button type="submit" class="btn"<%= " disabled" if refusal %>>Install</button>
     </div>
   <% end %>
 </dialog>

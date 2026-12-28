@@ -1780,6 +1780,19 @@
   - "Each row of the spec's table is fixed or crossed out with a reason."
   - "Pictures at 1400 and 390 px before and after, for the owner."
 
+- key: UX-UNDER-WAY
+  title: "FR-S.6, FR-1.4: work under way, and its end, say the same thing everywhere"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-1.4, FR-S.2, FR-S.6]
+  spec: specs/ux-under-way.md
+  goal: "What is under way shows on the page of what it is about, with how long it takes, and a failure stays until it is dealt with."
+  done:
+  - "Each row of the spec's table holds, with pictures at 1400 and 390 px for the owner."
+  - "A change that fails its checks is in the bell and Didn't finish until it is made again or dismissed, and every page agrees."
+  - "Refresh, Check, Sync, Test, Build now and Back up now answer a press the same way."
+
 - key: INSTANCE-POWER
   title: "FR-2.5: start and stop an instance"
   milestone: 7
@@ -1841,3 +1854,15 @@
   done:
   - "The Overview of a new console lists the steps left, each linking to where it is done, and goes back to normal once an instance exists."
   - "Nothing else points to a page that can't be used yet: each says what is missing and links to the step."
+
+- key: UX-CONSISTENCY
+  title: "FR-S.6: the same thing looks and is said the same everywhere"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/ux-consistency.md
+  goal: "A button says what it does, a dialog says whether it needs approval, and what can't be done now says why, on every page."
+  done:
+  - "Each row of the spec's table is done."
+  - "Pictures at 1400 and 390 px before and after, for the owner."

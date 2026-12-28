@@ -8,7 +8,7 @@
 <% names = (secrets.keys + @named.keys).uniq.sort %>
 <div class="tl">
   <%= render "integrations/top" %>
-  <p class="lead">Passwords and tokens that services need. Nobody can read one back here, and none goes into git or a log.</p>
+  <p class="lead">Passwords and tokens that services need. Nobody can read one back.</p>
   <% if names.empty? %><div class="blank" id="no_secrets"><strong>No service secrets yet</strong></div>
   <% else %>
     <%= list_columns "c-sc", "Name", "Used by", "Status", "" %>
@@ -36,7 +36,7 @@
         <%= f.text_field :name, value: @typed_name, required: true, maxlength: 63, spellcheck: false, autocomplete: "off", class: "field-input font-mono", data: { ask: "Enter a name" },
               **field_error_attributes(name_error, "service_secret_name", hint: "service_secret_name_hint") %>
         <%= field_error(name_error, "service_secret_name") %>
-        <small class="field-hint" id="service_secret_name_hint">As the services file names it, such as APP_DB_PASSWORD</small>
+        <small class="field-hint" id="service_secret_name_hint">Such as APP_DB_PASSWORD</small>
       </div>
       <div class="wide">
         <%= f.label :value, "Value" %>

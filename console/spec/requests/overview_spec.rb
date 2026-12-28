@@ -456,8 +456,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
       overview_vm!("db-1", "shop", num_cpus: 56, memory_mb: 116 * 1024, disk_gb: 1740)
       get root_path
       meters = page.css("section[aria-labelledby=capacity_heading] li")
-      expect(meters.map { _1.text.squish }).to eq([ "vCPU 58% 56 of 96 vCPU", "Memory 45% 116 of 256 GB", "Disk 42% 1.7 of 4 TB" ])
-      expect(meters.last.at_css("svg")["aria-valuetext"]).to eq("1740 of 4096 GB, 42%")
+      expect(meters.map { _1.text.squish }).to eq([ "vCPU 58% 56 of 96 vCPU", "Memory 45% 116 of 256 GB", "Disk 42% 1,740 of 4,096 GB" ])
+      expect(meters.last.at_css("svg")["aria-valuetext"]).to eq("1,740 of 4,096 GB, 42%")
     end
 
     it "shows the five newest changes as their pages say them, and refreshes when runs, steps or instances change" do

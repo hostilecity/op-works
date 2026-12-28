@@ -30,15 +30,15 @@ module DisksHelper
     "#{name}#{', retired' unless there}"
   end
 
-  # What there is: "1.1 TB on 31 disks, 540 GB of it used". The use is of those measured lately, said when some weren't.
+  # What there is: "1,120 GB on 31 disks, 540 GB of it used". The use is of those measured lately, said when some weren't.
   def disks_facts(rows)
     sizes = rows.filter_map { _1.system? ? _1.instance.disk_gb : _1.size_gb }
     return "No disks yet" if sizes.empty?
 
     attached = rows.select(&:instance)
     read = attached.select(&:current?)
-    used = number_to_human_size(read.sum { _1.filesystem.latest.bytes })
-    [ "#{number_to_human_size(sizes.sum.gigabytes)} on #{pluralize(sizes.size, 'disk')}",
+    used = "#{number_with_delimiter((read.sum { _1.filesystem.latest.bytes } / 1.gigabyte.to_f).round)} GB"
+    [ "#{number_with_delimiter(sizes.sum)} GB on #{pluralize(sizes.size, 'disk')}",
       ((read.size == attached.size ? "#{used} of it used" : "#{used} used on the #{read.size} measured") if read.any?) ].compact.join(", ")
   end
 

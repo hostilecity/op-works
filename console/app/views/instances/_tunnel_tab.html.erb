@@ -15,13 +15,10 @@
 <% vm = read&.vm || {} %>
 <% current_names = Instance.current.pluck(:name).to_set %>
 <div class="tl in tab" id="tunnel_tab">
-  <%= render layout: "instances/asof", locals: { id: "tunnel_asof", url: refresh_tunnel_instance_path(instance), button_id: "refresh_tunnel", reading: reading.present? } do %>
+  <%= render layout: "instances/asof", locals: { id: "tunnel_asof", url: refresh_tunnel_instance_path(instance), button_id: "refresh_tunnel", reading: reading.present?, blocked: needs_integrations(:vm_access, :github_app) } do %>
     <% if read&.read? %>
-      As of <%= local_time(read.read_at) %>: connections and version from the instance<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" %><% end %><% if read.dns_run_id %>, DNS from <%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "lk" %><% end %>.<% if read.stale? %> <b class="late">Older than <%= TunnelRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
-    <% else %>
-      Not read yet<% if read&.dns_run_id %>; DNS from <%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "lk" %><% end %>.
-    <% end %>
-    <% if reading %>Reading now: <%= link_to "#{reading.job_type.humanize} ##{reading.id}", run_path(reading), class: "lk" %>.<% else %>Refreshed every <%= TunnelRead::EVERY.in_minutes.to_i %> min.<% end %>
+      <%= read_line(read.read_at, run: read.run_id, late: read.stale?) %>
+    <% else %>Not read yet<% end %>
   <% end %>
   <% connections, dot, detail = tunnel_connections(read) %>
   <% in_place = routes.count { read&.dns&.dig(_1["hostname"]) == "in_place" } %>
@@ -30,7 +27,7 @@
     <div><dt>Connections</dt><dd><%= service_dot(connections, dot) %> <small><%= detail %></small></dd></div>
     <div><dt>Routes</dt><dd><%= routes.size + added.size %> <small><%= [ "#{in_place} in place", ("#{routes.size - in_place} not in place" if routes.size > in_place), ("#{added.size} pending" if added.any?) ].compact.join(", ") %></small></dd></div>
     <div><dt>Requests, last hour</dt><dd><%= requests %> <small><%= errors %></small></dd></div>
-    <div><dt>cloudflared</dt><dd><%= vm["version"] || "—" %> <small><%= [ "Version pinned on main", tunnel_uptime(vm) ].compact.join(" · ") %></small></dd></div>
+    <div><dt>cloudflared</dt><dd><%= vm["version"] || "—" %> <small><%= tunnel_uptime(vm) %></small></dd></div>
   </dl>
   <div class="duo">
     <div class="col">
@@ -78,7 +75,7 @@
           <%= render layout: "shared/details", locals: { title: "Show the log", id: "tunnel_log_lines" } do %>
             <pre class="tn-logs" tabindex="0" aria-label="Log lines"><% lines.each do |line| %><span class="t"><%= line["time"] %></span> <span class="<%= 'e' if %w[ERR FTL].include?(line['level']) %>"><%= line["level"] %></span> <%= safe_join(line["text"].to_s.split(/(\[redacted\])/).map { _1 == "[redacted]" ? tag.span(_1, class: "rd") : _1 }) %>
 <% end %></pre>
-            <p class="note">The last <%= Runs::TunnelReadJob::JOURNAL %> lines of the service's journal, redacted on the worker.</p>
+            <p class="note">The last <%= Runs::TunnelReadJob::JOURNAL %> lines of the service's journal. Secrets are taken out.</p>
           <% end %>
         <% else %>
           <p class="note"><%= read&.read? ? "The journal had no lines." : "Not read yet." %></p>
@@ -93,14 +90,15 @@
         <dl class="kvs">
           <dt>Name</dt><dd><%= tunnel_file&.fetch("tunnel_name", nil) || marketplace.current.dig(entry.name, "tunnel_name") %></dd>
           <dt>DNS zone</dt><dd><%= tunnel_file&.fetch("dns_zone", nil) || "—" %></dd>
-          <dt>Created by</dt><dd><% if created %>Terraform, <%= local_time(created.merged_at, :date) %> · <%= link_to "change ##{created.id}", change_request_path(created), class: "lk" %><% else %>Terraform<% end %></dd>
+          <% if created %><dt>Created</dt><dd><%= local_time(created.merged_at, :date) %> · <%= link_to "change ##{created.id}", change_request_path(created), class: "lk" %></dd><% end %>
         </dl>
-        <%= render layout: "shared/setting", locals: { title: "Remove", id: "about_heading", state: "Stops cloudflared, and Terraform destroys the tunnel, in one change" } do %>
+        <%= render layout: "shared/setting", locals: { title: "Remove", id: "about_heading", state: "Stops it and deletes the tunnel in Cloudflare" } do %>
           <% if routes.any? %><span class="act-why" id="tunnel_kept">Remove its routes first</span>
           <% else %><%= link_to "Remove", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "bs bad", "aria-label": "Remove #{entry.title}" %><% end %>
         <% end %>
         <%= render layout: "shared/details", locals: { id: "tunnel_details" } do %>
           <dl class="kvs">
+            <% if read&.dns_run_id %><dt>DNS read by</dt><dd><%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "lk" %></dd><% end %>
             <dt>Tunnel ID</dt><dd class="mono"><%= vm["tunnel_id"] || "Not read yet" %></dd>
             <dt>Defined in</dt><dd class="mono"><%= Generated::TunnelFile.path_for(instance.tenant, instance.name).delete_prefix("tf-config/") %></dd>
             <dt>Routes from</dt><dd>The services file on main, rendered by Ansible</dd>

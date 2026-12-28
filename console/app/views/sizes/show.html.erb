@@ -58,7 +58,7 @@
               <div class="ce n"><%= type.disk_gb %> GB<span class="lab"> disk</span></div>
               <div class="act">
                 <%= link_to "Edit", sizes_path(edit: type.id, anchor: dom_id(type)), class: "bs", "aria-label": "Edit #{type.name}" %>
-                <%= button_to "Remove", instance_type_path(type), method: :delete, class: "bs bad", "aria-label": "Remove #{type.name}", form: { data: { turbo_confirm: "Remove #{type.name}? No instance changes." } } %>
+                <%= button_to "Remove", instance_type_path(type), method: :delete, class: "bs bad", "aria-label": "Remove #{type.name}", form: { data: ask("Remove #{type.name}?", "No instance changes.", danger: true) } %>
               </div>
             <% end %>
           </li>

@@ -29,6 +29,24 @@ RSpec.describe Alerts do
     expect(raised.()).to include("from 2026-12-02 02:00:05 UTC: overdue")
   end
 
+  it "links to where it is dealt with, and says its days in that zone too" do
+    instance = Instance.create!(tenant: "legacy/shadetree", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
+    disks, backups = Rails.application.routes.url_helpers.then { [ _1.instance_path(instance, tab: "disks"), _1.instance_path(instance, tab: "postgres", anchor: "backups") ] }
+    image = Image.create!(family: "debian13", version: "debian13-2026-w50", state: "failed", gates: { "boot" => "failed" }, build_run: Run.create!(job_type: "image_build", state: "failed", failure_reason: "error", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM)), commit_sha: "a" * 40)
+    { "integration.cloudflare.failed" => "/settings/integrations/cloudflare/edit", "images.debian13.overdue" => "/images", "images.debian13.gate_failed" => "/images/#{image.id}", "images.ubuntu2604.gate_failed" => "/images",
+      "sizes.db-1.0123456789abcdef" => disks, "backups.db-1" => backups, "restore_test.db-1" => backups, "backups.gone-1" => "/", "other" => "/" }.each do |key, path|
+      expect(described_class.path(key)).to eq(path)
+      described_class.raise!(key:, subject: "x", body: "y")
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to eq("y\n\nHomelab Cloud: http://example.com#{path}\n\n")
+      described_class.resolve!(key:, body: "z")
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("http://example.com#{path}\n")
+    end
+    day = Time.utc(2026, 12, 29, 2)
+    expect(described_class.day(day)).to eq("29 Dec 2026")
+    create(:operator, email: "ops@example.com", time_zone: "America/New_York")
+    expect(described_class.day(day)).to eq("28 Dec 2026")
+  end
+
   it "mails when raised, again only after a day while it holds, and once when it clears" do
     freeze_time do
       expect { expect(described_class.raise!(key: "k", subject: "Something broke", body: "Details")).to be(true) }.to change { ActionMailer::Base.deliveries.size }.by(1)
@@ -92,13 +110,13 @@ RSpec.describe Alerts do
       integration.record_check!(run:, results: [ { "ok" => false, "text" => "Can also write to x/y" } ])
       described_class.perform_now
       expect(subjects).to eq([ "[Homelab Cloud] Cloudflare: its connection test failed" ])
-      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("- Can also write to x/y", "Settings, Integrations, Cloudflare")
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("- Can also write to x/y", "http://example.com/settings/integrations/cloudflare/edit")
 
       integration.record_check!(run:, results: [ { "ok" => true, "text" => "fine" } ])
       integration.update!(credential_expires_at: 5.days.from_now, credential_set_at: 200.days.ago)
       described_class.perform_now
       expect(subjects.drop(1)).to contain_exactly("[Homelab Cloud] Resolved: Cloudflare: its connection test failed",
-                                                  "[Homelab Cloud] Cloudflare: its credential expires #{5.days.from_now.utc.to_date.iso8601}",
+                                                  "[Homelab Cloud] Cloudflare: its credential expires #{5.days.from_now.utc.strftime("%-d %b %Y")}",
                                                   "[Homelab Cloud] Cloudflare: its credential is due for rotation")
     end
 
@@ -108,8 +126,8 @@ RSpec.describe Alerts do
       sample.(60_000, 60)
       sample.(90_000, 0)
       described_class.perform_now
-      expect(subjects).to eq([ "[Homelab Cloud] shadetree: / fills by about #{20.days.from_now.utc.to_date.iso8601}" ])
-      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("Grow the disk or clear space. See the Disks tab on shadetree's page.")
+      expect(subjects).to eq([ "[Homelab Cloud] shadetree: / fills by about #{20.days.from_now.utc.strftime("%-d %b %Y")}" ])
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("Grow the disk or clear space.", "tab=disks")
       sample.(50_000, 0)
       SizeSample.where(bytes: 90_000).delete_all
       described_class.perform_now
@@ -165,7 +183,7 @@ RSpec.describe Alerts do
       run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
       run.update_columns(created_at: 9.days.ago)
       described_class.perform_now
-      expect(subjects.last).to eq("[Homelab Cloud] Images: no Debian 13 image built since #{9.days.ago.utc.to_date.iso8601}")
+      expect(subjects.last).to eq("[Homelab Cloud] Images: no Debian 13 image built since #{9.days.ago.utc.strftime("%-d %b %Y")}")
       expect(ActionMailer::Base.deliveries.last.body.to_s).to include("No build has run yet.")
 
       Image.create!(family: "debian13", version: "debian13-2026-w48", build_run: run, state: "failed", failure: "packer build exited with status 1")
@@ -188,7 +206,7 @@ RSpec.describe Alerts do
       ubuntu = ImageFamilies.fetch("ubuntu2604")
       allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
       described_class.perform_now
-      expect(subjects.grep(/Images/)).to eq([ "[Homelab Cloud] Images: no Ubuntu 26.04 LTS image built since #{9.days.ago.utc.to_date.iso8601}" ])
+      expect(subjects.grep(/Images/)).to eq([ "[Homelab Cloud] Images: no Ubuntu 26.04 LTS image built since #{9.days.ago.utc.strftime("%-d %b %Y")}" ])
       expect(Alert.open.pluck(:key)).to eq([ "images.ubuntu2604.overdue" ])
       allow(ImageFamilies).to receive(:all).and_call_original
       described_class.perform_now

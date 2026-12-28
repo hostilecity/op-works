@@ -62,25 +62,25 @@ module Integrations
       Provider.new(
         key: "vsphere", label: "ESXi host", purpose: "Creates and changes instances", checker_name: "Integrations::Checks::Vsphere",
         fields: [
-          Field.new(name: "server", label: "Server", kind: :host, hint: "The host's name, as Terraform's vsphere_server", destination: true),
+          Field.new(name: "server", label: "Server", kind: :host, hint: "The host's name or address", destination: true),
           Field.new(name: "user", label: "User", kind: :username, hint: "A dedicated account, not root"),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
                     hint: "For a self-signed host certificate: only this certificate is accepted. A test of an untrusted host shows its fingerprint.")
         ],
         secret: Secret.new(name: "password", label: "Password"),
-        checks: [ "Signs in to the host's vSphere API", "Not root; holds what Terraform needs and nothing that changes the host's configuration or permissions",
+        checks: [ "Signs in to the host's vSphere API", "Not root; holds what the console needs and nothing that changes the host's configuration or permissions",
                   "Whether it may take a volume off an instance, which only Detach needs" ]
       ),
       Provider.new(
         key: "vsphere_network", label: "ESXi host networking", purpose: "Makes tenants' networks on the host", checker_name: "Integrations::Checks::VsphereNetwork",
         fields: [
           Field.new(name: "server", label: "Server", kind: :host, hint: "The same host as the ESXi host integration", destination: true),
-          Field.new(name: "user", label: "User", kind: :username, hint: "op-works-net: a role with Host.Config.Network alone (ADR 0021)"),
+          Field.new(name: "user", label: "User", kind: :username, hint: "op-works-net: a role with Host.Config.Network alone"),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
                     hint: "For a self-signed host certificate: only this certificate is accepted.")
         ],
         secret: Secret.new(name: "password", label: "Password"),
-        checks: [ "Signs in to the host's vSphere API", "Holds Host.Config.Network for tenants' port groups, and can't manage VMs, change other host configuration or change permissions" ]
+        checks: [ "Signs in to the host's vSphere API", "Holds Host.Config.Network for tenants' port groups, and can't manage instances, change other host configuration or change permissions" ]
       ),
       # The GitHub App (RUNNER-REGISTRATION-SCOPE, GITHUB-APP-REPLACES-TOKEN, ADR 0003 as amended): it registers runners
       # and fills their dropdowns, and does the infrastructure repository's clone, push, pull requests and CI reads.
@@ -102,12 +102,12 @@ module Integrations
         fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones instances' records may go in, separated by commas: Request instance offers each one the test reaches") ],
         secret: Secret.new(name: "api_token", label: "API token",
                            hint: "Zone Read and DNS Edit on these zones only, and on their account Cloudflare Tunnel Edit, for Cloudflare Tunnel, and Access: Apps and Policies Edit " \
-                                 "and Access: Identity Providers Read, for Cloudflare Access (NFR-1, ADR 0025)"),
+                                 "and Access: Identity Providers Read, for Cloudflare Access"),
         checks: [ "The token is active, looks each zone up by name and reads DNS in it", "Sees no zone outside these", "Lists Cloudflare Tunnels in the zones' account",
                   "Lists the account's Access applications and identity providers, writing nothing (Cloudflare Access)" ]
       ),
       Provider.new(
-        key: "state_bucket", label: "State bucket", purpose: "Terraform's record of what exists", checker_name: "Integrations::Checks::StateBucket",
+        key: "state_bucket", label: "State bucket", purpose: "The record of what exists", checker_name: "Integrations::Checks::StateBucket",
         fields: [
           Field.new(name: "bucket", label: "Bucket", kind: :bucket),
           Field.new(name: "prefixes", label: "Prefixes", kind: :prefixes, former: "prefix", # one prefix before TENANT-CREATE
@@ -115,7 +115,7 @@ module Integrations
                           "tenants/ for new tenants' (tenants/<name>). Create tenant needs tenants/")
         ],
         secret: Secret.new(name: "service_account_key", label: "Service account key", kind: :json,
-                           hint: "The key file's JSON, for an account limited to projects/ and tenants/: it must reach both (NFR-1)"),
+                           hint: "The key file's JSON, for an account limited to projects/ and tenants/: it must reach both"),
         checks: [ "Lists state under each prefix, and writes and deletes a probe object there", "Refused a listing outside them all" ]
       ),
       Provider.new(
@@ -135,27 +135,27 @@ module Integrations
                           "the certificate on the server. A new certificate needs a new pin, and the credential typed again.")
         ],
         secret: Secret.new(name: "api_token", label: "Service credential",
-                           hint: "From fleet-cmdb's Settings, Service credentials (its ADR 0033), with the scopes hosts:read, hosts:preregister, hosts:retire and hosts:reenroll. " \
-                                 "When it is replaced or expires, save the new one here (ADR 0015)"),
-        checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister, hosts:retire and hosts:reenroll (ADR 0015)" ]
+                           hint: "From fleet-cmdb's Settings, Service credentials, with the scopes hosts:read, hosts:preregister, hosts:retire and hosts:reenroll. " \
+                                 "When it is replaced or expires, save the new one here"),
+        checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister, hosts:retire and hosts:reenroll" ]
       ),
       Provider.new(
         key: "opnsense", label: "OPNsense", purpose: "Networks and firewall rules", checker_name: "Integrations::Checks::Opnsense",
         fields: [
-          Field.new(name: "url", label: "Address", kind: :url, destination: true, hint: "The firewall's web address, https://, as the worker reaches it on the LAN"),
+          Field.new(name: "url", label: "Address", kind: :url, destination: true, hint: "The firewall's web address, https://, on the LAN"),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
                     hint: "For OPNsense's own self-signed certificate: only this certificate is accepted. A test of an untrusted address shows its fingerprint.")
         ],
         secret: Secret.new(name: "api_key", label: "API key and secret", kind: :key_secret,
                            hint: "From System, Access, Users, API keys, for a user that holds only the privileges " \
-                                 "#{Integrations::Checks::Opnsense::PRIVILEGES} (ADR 0016, NFR-1)"),
-        checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
+                                 "#{Integrations::Checks::Opnsense::PRIVILEGES}"),
+        checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs" ]
       ),
       Provider.new(
         key: "vm_access", label: "Instance access (SSH)", purpose: "Signs in to your instances", checker_name: "Integrations::Checks::VmAccess",
-        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every instance (admin_user in tf-config/shared.tfvars). New images give it passwordless sudo; after changing it, build a new image") ],
+        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every instance. New images give it passwordless sudo; after changing it, build a new image") ],
         secret: Secret.new(name: "private_key", label: "Private key", kind: :ssh_private_key,
-                           hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
+                           hint: "An unencrypted OpenSSH private key used only by the console, such as one from ssh-keygen -t ed25519 -N ''. " \
                                  "Every new or rebuilt instance gets its public key. One made before the key needs it added to its authorized_keys."),
         checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the instances" ]
       ),

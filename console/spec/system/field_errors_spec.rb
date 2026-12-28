@@ -20,7 +20,7 @@ RSpec.describe "A form's errors", type: :system do
 
   it "Create tenant: asks for a name, says its rule in red in the hint's place, and shows no wrong name in what it creates" do
     visit new_tenant_path
-    click_on "Open change"
+    click_on "Create tenant"
     expect(errors).to eq([ [ "tenant_request_name_error", "Enter a name" ] ])
     expect(focused).to eq("tenant_request_name")
     expect_marked("tenant_request_name", true)
@@ -29,17 +29,19 @@ RSpec.describe "A form's errors", type: :system do
     fill_in "Tenant name", with: "Shop!"
     expect(errors).to be_empty
     expect_marked("tenant_request_name", false)
-    expect(page).to have_css("#tenant_request_name_hint", text: "t_<name>")
+    expect(page).to have_css("#tenant_request_name_hint")
+    find("#how_heading summary").click # the names of its parts are in Details
     expect(find("section.what")).to have_text("t_<name>").and have_no_text("Shop!")
-    click_on "Open change" # the browser's own check: the pattern is one that Chromium reads
+    click_on "Create tenant" # the browser's own check: the pattern is one that Chromium reads
     expect(errors).to eq([ [ "tenant_request_name_error", TenantRequest::NAME_RULE ] ])
     expect(page).to have_no_css("#tenant_request_name_hint")
     expect(page.evaluate_script("getComputedStyle(document.querySelector('.field-error')).color")).to eq("rgb(165, 14, 14)")
 
     fill_in "Tenant name", with: "network" # which only the server refuses
-    click_on "Open change"
+    click_on "Create tenant"
     expect(page).to have_css("#tenant_request_name_error", text: "network is reserved")
     expect(focused).to eq("tenant_request_name")
+    find("#how_heading summary").click
     expect(find("section.what")).to have_text("t_<name>").and have_no_text("t_network")
     fill_in "Tenant name", with: "shop"
     expect(errors).to be_empty
@@ -82,7 +84,7 @@ RSpec.describe "A form's errors", type: :system do
         <label for="odd">Odd</label><input pattern="a" value="b" id="odd"><label for="free">Free</label><input required id="free"><label for="own">Own</label><input id="own">`)
       document.getElementById("own").setCustomValidity("Not this one")
     JS
-    click_on "Open change"
+    click_on "Create tenant"
     expect(errors.to_h).to eq([ [ "way_a_error", "Choose one" ], [ "sure_error", "Tick this to go on" ], [ "when_error", "Choose one" ], [ "mail_error", "Enter an email address, such as name@example.com" ],
                            [ "step_error", "Use a whole number" ], [ "most_error", "Use 3 or less" ], [ "odd_error", "This doesn't fit" ], [ "free_error", "Fill this in" ], [ "own_error", "Not this one" ],
                            [ "tenant_request_name_error", "Enter a name" ] ].to_h)
@@ -203,7 +205,7 @@ RSpec.describe "A form's errors", type: :system do
     sample_network!
     exposed!(Instance.find_by!(name: "web-1"), "https", "443")
     visit tenant_path("shop", tab: "access", drawer: "inbound")
-    click_on "Open change"
+    click_on "Add rule"
     error = find(".field-error", text: "Choose one")
     expect(page.evaluate_script("arguments[0].compareDocumentPosition(document.getElementById('inbound_sources')) & Node.DOCUMENT_POSITION_FOLLOWING", error)).to be_positive
     expect(page.evaluate_script("(({ top, bottom }) => top >= 0 && bottom <= document.querySelector('.drawer-foot').getBoundingClientRect().top)(arguments[0].getBoundingClientRect())", error)).to be(true)

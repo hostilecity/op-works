@@ -113,7 +113,7 @@ class InstancesController < ApplicationController
     marketplace = ServiceMarketplace.new(@instance)
     unless marketplace.retry_install?
       return redirect_to(back, alert: "There is no failed first install of #{@instance.name}'s services to retry: " \
-                                      "#{marketplace.check_and_approve? ? 'Check and approve checks main as it is now and applies it once approved.' : 'change its services with a services change instead.'}")
+                                      "#{marketplace.check_and_approve? ? 'press Check and approve.' : 'change its settings instead.'}")
     end
 
     run = Runs.install_services!(change: marketplace.request_change, actor: Current.operator)
@@ -146,9 +146,9 @@ class InstancesController < ApplicationController
   end
 
   # Check backups now and Test a restore now (P5-RUNS, FR-5.4): read-only, and a scratch restore on the VM.
-  def check_backups = start_backup_run(:check_backups!, "Checking #{@instance.name}'s backups.", "A check of #{@instance.name}'s backups is already on its way.")
+  def check_backups = start_backup_run(:check_backups!)
 
-  def test_restore = start_backup_run(:test_restore!, "Testing a restore of #{@instance.name}'s newest backup.", "A restore test of #{@instance.name} is already on its way.")
+  def test_restore = start_backup_run(:test_restore!)
 
   # Restore (P5-RUNS, FR-5.4; SERVICE-TABS-POSTGRES, mockup services-v3-postgres-restore.html): a database into a new
   # one beside it, never over one that exists, in one step. Replace is two: step 1 posts here and gets step 2, which asks
@@ -162,7 +162,7 @@ class InstancesController < ApplicationController
 
     row = InstanceService.for(@instance)
     policy = row&.services&.dig("backup_agent") if row&.backup_policy?
-    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backups set up.") unless policy.is_a?(Hash)
     # VOLUME-REBUILD: not while a rebuild holds the instance, which would back it up, shut it down or replace it.
     if (busy = RebuildRequest.busy_refusal(@instance) || DataMoveHold.refusal(@instance.tenant, @instance.name, stopped: true))
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{busy}")
@@ -207,17 +207,17 @@ class InstancesController < ApplicationController
     back = (tenant && helpers.tenant_page_path(tenant, tab: "access")) || instances_path
     return redirect_to(back, alert: "Set up OPNsense in Settings, Integrations first.") unless Integration.for("opnsense").set_up?
 
-    run = Runs.sync_aliases!(actor: Current.operator)
-    redirect_to back, notice: run ? "Reading OPNsense's aliases." : "A read of OPNsense's aliases is already on its way."
+    Runs.sync_aliases!(actor: Current.operator)
+    redirect_to back
   end
 
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
   def check_services
     return redirect_to(instance_path(@instance, tab: "services"), alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
-    return redirect_to(instance_path(@instance, tab: "services"), alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
+    return redirect_to(instance_path(@instance, tab: "services"), alert: "#{@instance.name} has no services to check.") unless InstanceService.for(@instance)&.any?
 
-    run = Runs.check_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    redirect_to instance_path(@instance, tab: "services"), notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
+    Runs.check_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to instance_path(@instance, tab: "services")
   end
 
   # Restart (MOVE-RESTARTS-SERVICES, FR-6.7; SERVICE-TABS-DOCKER), confirmed on the Docker tab, and as Retry on a failed
@@ -240,8 +240,8 @@ class InstancesController < ApplicationController
     request = DockerRequest.new(instance: @instance)
     return redirect_to(docker_tab, alert: request.stop) if request.stop && !(request.console? && request.docker?)
 
-    run = Runs.read_docker!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    redirect_to docker_tab, notice: (run ? nil : "#{@instance.name}'s Docker is already being read.")
+    Runs.read_docker!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to docker_tab
   end
 
   # A container's last lines, in the answer to this post alone (ContainerLogs): never cached, here or by the browser.
@@ -256,7 +256,7 @@ class InstancesController < ApplicationController
 
   # The GitHub runner tab's Refresh and Restart runner (SERVICE-TABS-RUNNER, FR-4.2): a read of the runner, which changes
   # nothing, and a restart that waits for the current job to end, confirmed in its dialog. Each is a worker run.
-  def refresh_runner = start_runner_run(:read_runner!, "Reading #{@instance.name}'s runner.", "A read of #{@instance.name}'s runner is already on its way.")
+  def refresh_runner = start_runner_run(:read_runner!)
 
   def restart_runner
     start_runner_run(:restart_runner!, "Restarting #{@instance.name}'s runners, each once its job ends.", "A restart of #{@instance.name}'s runners is already on its way.")
@@ -267,10 +267,10 @@ class InstancesController < ApplicationController
   def refresh_tunnel
     back = instance_path(@instance, tab: ServiceCatalog::TUNNEL)
     return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?
-    return redirect_to(back, alert: "#{@instance.name} has no Cloudflare Tunnel on main.") unless InstanceService.for(@instance)&.services.to_h.key?(ServiceCatalog::TUNNEL)
+    return redirect_to(back, alert: "#{@instance.name} has no Cloudflare Tunnel.") unless InstanceService.for(@instance)&.services.to_h.key?(ServiceCatalog::TUNNEL)
 
-    run = Runs.read_tunnel!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    redirect_to back, notice: run ? "Reading #{@instance.name}'s tunnel." : "A read of #{@instance.name}'s tunnel is already on its way."
+    Runs.read_tunnel!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to back
   end
 
   # A route's add, edit or remove on the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE; mockup services-v3-tunnel-route.html):
@@ -370,7 +370,7 @@ class InstancesController < ApplicationController
     change = RebuildRequest.retry_change(@instance, params[:change_request])
     return redirect_to(back, alert: "There is no rebuild of #{@instance.name} whose volumes run is to be started again.") unless change
     if (open = ChangeRequest.open_volume_change(@instance.tenant, @instance.name))
-      return redirect_to(back, alert: "Change ##{open.id} (#{open.title}) is open on #{@instance.name}: run the volumes step once it is done.")
+      return redirect_to(back, alert: "Change ##{open.id} (#{open.title}) is open on #{@instance.name}: try again once it is done.")
     end
 
     run = Runs.mount_volumes!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator, change:)
@@ -429,13 +429,12 @@ class InstancesController < ApplicationController
   end
 
   def refresh
-    started = Runs.refresh_plans!(roots:, actor: Current.operator)
+    Runs.refresh_plans!(roots:, actor: Current.operator)
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
     # Back where Refresh was pressed: an instance's page, Overview, or Instances, with the list's own Tenant filter.
     tenant = helpers.tenant_filter
     back = instances_path(tenant:)
-    redirect_to (instance && instance_path(instance, tab: params[:tab].presence_in(helpers.instance_tabs))) || back,
-                notice: started.any? ? "Planning #{started.map { Tenants::Roots.label(_1.root) }.to_sentence}. This page reloads when each plan ends." : "Each root is already planning."
+    redirect_to (instance && instance_path(instance, tab: params[:tab].presence_in(helpers.instance_tabs))) || back
   end
 
   private
@@ -564,19 +563,20 @@ class InstancesController < ApplicationController
     refuse_unconfirmed_name(database.presence || "the database's name", action: :show)
   end
 
-  def start_backup_run(starter, started, busy)
+  # Its button says that it runs, one that was on its way already too (UnderWayHelper#work_button).
+  def start_backup_run(starter)
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.")
     end
-    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backups set up.") unless InstanceService.for(@instance)&.backup_policy?
 
     # The check only reads.
     if starter != :check_backups! && (held = DataMoveHold.refusal(@instance.tenant, @instance.name, stopped: true))
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was started: #{held}")
     end
 
-    run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), notice: run ? started : busy
+    Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups")
   end
 
   # The dialog's fields: the service, its inputs and each dependency's ({ role => { input => text } }), and backups.
@@ -597,10 +597,11 @@ class InstancesController < ApplicationController
     redirect_to docker_tab, notice: (yield(request) ? nil : busy)
   end
 
-  def start_runner_run(starter, started, busy)
+  # started, busy: what to say of it, where no button does.
+  def start_runner_run(starter, started = nil, busy = nil)
     back = instance_path(@instance, tab: "github_runner")
     return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?
-    return redirect_to(back, alert: "#{@instance.name} has no GitHub runner on main.") unless InstanceService.for(@instance)&.services.to_h.key?("github_runner")
+    return redirect_to(back, alert: "#{@instance.name} has no GitHub runner.") unless InstanceService.for(@instance)&.services.to_h.key?("github_runner")
 
     run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     redirect_to back, notice: run ? started : busy

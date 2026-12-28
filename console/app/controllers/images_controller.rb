@@ -46,10 +46,7 @@ class ImagesController < ApplicationController
     why = FirstRun.missing(:image)&.then { "#{_1.first}." } || (Image.unready(family) unless family.enabled?)
     return redirect_to(images_path, alert: why) if why
 
-    if Image.build!(family: family.key, actor: Current.operator)
-      redirect_to images_path, notice: "Queued a #{family.label} build. Builds run one at a time; its log is on Activity, under Checks and backups, and this page shows it when it ends."
-    else
-      redirect_to images_path, alert: "A #{family.label} build is already queued or running."
-    end
+    Image.build!(family: family.key, actor: Current.operator)
+    redirect_to images_path
   end
 end

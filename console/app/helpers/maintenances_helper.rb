@@ -38,9 +38,11 @@ module MaintenancesHelper
 
   def maintenance_progress(status)
     tunnel, what = status.waits_for
-    return tunnel ? "What visitors get changes after #{tunnel}'s running #{what}" : "Changing what visitors get…" if status.state == :changing
+    changing = status.state == :changing
+    return "#{changing ? 'What visitors get changes' : "Maintenance turns #{status.turn}"} after #{tunnel}'s running #{what}" if tunnel
 
-    tunnel ? "Maintenance turns #{status.turn} after #{tunnel}'s running #{what}" : "Turning #{status.turn} maintenance…"
+    doing = changing ? "change what visitors get" : "turn #{status.turn} maintenance"
+    status.run.queued? ? "Waiting to #{doing}" : Wording.doing(doing.upcase_first)
   end
 
   # The turn that Retry asks for, or nil.

@@ -75,7 +75,7 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     expect(dialog.at_css("#runner_runners")).to have_attributes(attributes: include("value" => have_attributes(value: "1"), "max" => have_attributes(value: "20")))
     expect([ dialog.at_css("#runner_labels_hint").text, dialog.at_css("#runner_user")["value"], dialog.at_css("#runner_user_hint").text ])
       .to eq([ "Added to self-hosted, Linux, X64", "runner", "Fixed after install" ])
-    expect(dialog.at_css(".svc-df .l").text).to eq("Opens a change for you to approve")
+    expect(dialog.at_css(".svc-df .l").text).to eq("Needs approval")
     expect(dialog.text).not_to include("token", "VM", "Permission")
 
     install
@@ -170,7 +170,7 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     expect(dialog.at_css("#service_dialog_title").text).to eq("Remove GitHub Actions runner from runner?")
     expect(dialog.at_css(".svc-db").text.squish).to eq("Each of the 3 runners is deregistered from GitHub after its running job, then removed.")
     expect(dialog.at_css("#confirm_remove")).to be_nil
-    expect(dialog.at_css(".svc-df").text.squish).to eq("Opens a change for you to approve Cancel Open change")
+    expect(dialog.at_css(".svc-df").text.squish).to eq("Needs approval Cancel Remove")
     post remove_service_instance_path(vm), params: { services_request: { service: "github_runner" } }
     change = ChangeRequest.last
     expect(change.files.sole["services"]).to include("services" => { "docker" => {} }, "uninstall" => [ "github_runner" ], "runner_before" => installed, "runner_change" => true)

@@ -3,11 +3,7 @@
 <%# locals: (instance:, power:) %>
 <% details = link_to("Details", run_path(power.run)) %>
 <% if power.under_way? %>
-  <div class="act-line" role="status" id="power_line">
-    <span class="setting-spin" aria-hidden="true"></span>
-    <span class="msg"><%= power_progress(power) %></span>
-    <span class="end"><%= details %></span>
-  </div>
+  <%= render "shared/under_way_line", id: "power_line", words: power_progress(power), since: power.run.started_at || power.run.created_at, run: power.run, path: run_path(power.run) %>
 <% else %>
   <% retrying = power.retry? && power_request(power.turn).stop.nil? %>
   <% button = retrying || power.check_again? %>

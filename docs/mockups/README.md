@@ -19,6 +19,16 @@ For every new or changed screen, so the console feels like a product, not a proc
 
 First used in [`settings-tab.html`](console/settings-tab.html).
 
+### Settled once for every page (2026-12-27)
+
+From the analysis of every page that the owner asked for. He approved the fixes that follow these; the wording is ours ([UX-CONSISTENCY](../backlog/specs/ux-consistency.md)).
+
+- **Work under way:** one line under the header of what it is about: what, for how long, why it waits, and Details. The same for changes, reboots, backups and moves.
+- **A button that reads or checks** says that it is working, and is off until it ends.
+- **A dialog that does something:** its button is the outcome's verb. Its foot says "Needs approval", or nothing when it acts at once, and holds both buttons. Red only when something is lost.
+- **What can't be done now:** a short reason in the button's place, linked to where it is put right. Never a refusal after the press, a dialog that can't be sent or a faded button.
+- **Once it ends:** what is done links to the thing. What failed stays in the bell until it is dealt with, whichever step it failed at.
+
 ## The shared look (owner, 2026-12-24)
 
 Every list has the look of [`tenants-v2.html`](console/tenants-v2.html), on a white page. The css is `tenants-v2.css`, with `new-look.css` for what the other lists add.

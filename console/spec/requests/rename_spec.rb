@@ -341,7 +341,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
     it "shows that it is being rejected, with nothing to press, until GitHub has answered" do
       change.update_columns(state: "waiting_for_approval", pr_number: 42, plan_hash: "x", head_sha: "b" * 40, base_sha: "a" * 40)
       post reject_change_request_path(change)
-      expect(flash[:notice]).to eq("Rejecting: a worker run closes its pull request on GitHub first.")
+      expect(flash[:notice]).to eq("Rejecting it.")
       show(change)
       expect(page.text).to include("Rejecting…")
       expect(page.css("#approve_change, #reject_change")).to be_empty

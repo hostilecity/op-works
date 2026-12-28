@@ -26,7 +26,7 @@
           <% if aliases.empty? %>
             <p class="tip"><%= icon(:info, size: 14) %><span>OPNsense listed no aliases of yours at the last sync.</span></p>
           <% else %><%= render "access/alias_picker", choices: aliases, picked: Array(access_value("aliases")) %><% end %>
-          <div class="tip"><%= icon(:info, size: 14) %><span>Missing one? Make it in OPNsense under Firewall › Aliases, then Sync now. <%= (synced = OpnsenseAlias.last_synced_at) ? "Synced #{time_ago_in_words(synced)} ago." : "Not read yet." %></span></div>
+          <div class="tip"><%= icon(:info, size: 14) %><span>Missing one? Make it in OPNsense under Firewall › Aliases, then Sync now. <%= (synced = OpnsenseAlias.last_synced_at) ? read_line(synced) : "Not read yet" %>.</span></div>
         </div>
         <div data-controller="pick-filter" data-tenant-rule-target="group" data-kind="port" <%= "hidden" unless kind == "port" %>>
           <label class="fld-label mt-2.5"><span class="sr-only">Search instances</span>
@@ -50,7 +50,7 @@
                 <% end %>
               </ul>
             <% end %>
-            <p class="mt-1.5 text-xs text-muted">The rule goes in that tenant's access file, as its rule from <%= tenant.name %>.</p>
+            <p class="mt-1.5 text-xs text-muted">It becomes that tenant's inbound rule from <%= tenant.name %>.</p>
           </div>
         </div>
       </fieldset>
@@ -71,6 +71,6 @@
       <div class="fld-label text-ink" data-tenant-rule-target="group" data-kind="port" <%= "hidden" unless kind == "port" %>><label for="tenant_access_request_reason" class="lbl"><span class="stepn">2</span>Note <span class="opt-t">(optional)</span></label>
         <%= f.text_field :reason, value: access_value("reason"), maxlength: 200, class: "fld w-full" %></div>
     </div>
-    <%= render "access/foot", form:, close_url: %>
+    <%= render "access/foot", form:, close_url:, label: "Add rule" %>
   <% end %>
 <% end %>

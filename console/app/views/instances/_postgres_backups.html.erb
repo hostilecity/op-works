@@ -7,8 +7,10 @@
 <% refusal = policy.refusal unless data_moving %>
 <% edit = ->(words) { refusal ? tag.button(words, type: "button", class: "bs", disabled: true, id: "pg_backup_settings", "aria-describedby": "pg_backups_refused") : link_to(words, instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups"), id: "pg_backup_settings", class: "bs") unless data_moving } %>
 <% known = inputs && inputs["method"].in?(%w[pg_dump pgbackrest]) %>
+<%# What its runs need, said once, at the head: its lines then have no button. %>
+<% unready = needs_integrations(:vm_access, :backup_bucket) %>
 <section class="card scroll-mt-4" id="backups" aria-labelledby="backups_heading">
-  <div class="ch"><h2 id="backups_heading">Backups</h2><% if known && !data_moving %><span><%= button_to "Back up now", back_up_now_instance_path(instance), class: "bs" %></span><% end %></div>
+  <div class="ch"><h2 id="backups_heading">Backups</h2><% if known && !data_moving %><span><% if unready %><%= data_move_stopped || tag.span(unready, class: "act-why", id: "pg_backups_unready") %><% else %><%= work_button "Back up now", "Backing up", back_up_now_instance_path(instance), running: instance_work("backup_now"), class: "bs" %><% end %></span><% end %></div>
   <% if known %>
     <% check = BackupCheck.latest(instance.tenant, instance.name, "status") %>
     <% test = BackupCheck.latest(instance.tenant, instance.name, "restore_test") %>
@@ -51,26 +53,24 @@
       <div><dt>Next</dt><dd><%= local_time(next_at, :near, capital: true) %> <small><%= schedule.kind_at(next_at) %></small></dd></div>
     </dl>
     <% tested = capture do %><% if test %><%= test.state == "ok" ? "Passed" : tag.b("Failed", class: "bad") %> <%= local_time(test.checked_at, :weekday) %><%= ", #{Array(inputs["restore_tables"]).join(', ')} counted" if test.state == "ok" && Array(inputs["restore_tables"]).any? %> · <%= link_to "result", instance_path(instance, tab: "postgres", dialog: "restore_test", anchor: "backups"), class: "lk" %><% else %>None yet: one runs weekly<% end %><% end %>
-    <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= data_move_stopped || button_to("Test restore", test_restore_instance_path(instance), class: "bs") unless data_moving %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= data_move_stopped || work_button("Test restore", "Testing", test_restore_instance_path(instance), running: instance_work("restore_test"), class: "bs") unless data_moving || (unready && !data_move_stopped) %><% end %>
     <% checked = capture do %><% if check&.run %><%= link_to "#{time_ago_in_words(check.checked_at)} ago", run_path(check.run), class: "lk" %><% else %>Not yet<% end %><% end %>
-    <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= button_to "Check backups now", check_backups_instance_path(instance), class: "bs" unless data_moving %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= work_button "Check backups now", "Checking", check_backups_instance_path(instance), running: instance_work("backup_check"), class: "bs" unless data_moving || unready %><% end %>
     <% kept = (inputs["keep_full"].presence || 4).to_i %>
     <%= render layout: "shared/setting", locals: { title: "Schedule",
           state: pgbackrest ? with_times("Daily at %s, full on Sundays, kept about %s", schedule_time(schedule.words), pluralize(kept, "week")) : with_times("%s at %s", (inputs["interval"] || "daily").capitalize, schedule_time(schedule.words)) } do %>
       <%= edit.("Edit schedule") %>
     <% end %>
     <%= render layout: "shared/setting", locals: { title: "Restore", state: "To a new database, or over one that is there" } do %>
-      <%= data_move_stopped || link_to("Restore…", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "bs bad") unless data_moving %>
+      <%= data_move_stopped || link_to("Restore", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "bs") unless data_moving || (unready && !data_move_stopped) %>
     <% end %>
   <% else %>
-    <div class="it"><%= list_tile(:warning, :amb) %><strong><%= inputs ? "backup_agent's method #{inputs['method'].inspect} isn't one the console knows" : "No backup policy on main" %></strong>
+    <div class="it"><%= list_tile(:warning, :amb) %><strong><%= inputs ? "backup_agent's method #{inputs['method'].inspect} isn't one the console knows" : "No backups set up" %></strong>
       <%= edit.("Edit settings") %></div>
   <% end %>
-  <% unless policy.bucket.set_up? %>
-    <p class="note">Backups need the Backup bucket: <%= link_to "set it up in Settings, Integrations", integrations_path, class: "lk" %> before applying a policy.</p>
-  <% end %>
+  <% if !known && (needed = needs_integrations(:backup_bucket)) %><p class="note"><%= needed %></p><% end %>
   <% if refusal %>
-    <p class="note" id="pg_backups_refused"><%= refusal %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "lk" %><% end %></p>
+    <p class="note" id="pg_backups_refused"><%= refusal %><% if policy.pending_change %> <%= link_to "Review change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "lk" %><% end %></p>
   <% end %>
   <% if known %>
     <%= render layout: "shared/details", locals: { id: "backup_details" } do %>

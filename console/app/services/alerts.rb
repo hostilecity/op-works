@@ -17,7 +17,7 @@ module Alerts
     alert.first_raised_at = now if reopened
     alert.last_sent_at = nil if reopened
     due = alert.last_sent_at.nil? || alert.last_sent_at <= now - REPEAT_AFTER
-    sent = due && deliver(subject:, body:)
+    sent = due && deliver(subject:, body:, path: path(key))
     alert.last_sent_at = now if sent
     alert.save!
     sent
@@ -39,16 +39,33 @@ module Alerts
     alert = Alert.open.find_by(key:) or return false
 
     alert.update!(resolved_at: now)
-    deliver(subject: "Resolved: #{alert.subject}", body:)
+    deliver(subject: "Resolved: #{alert.subject}", body:, path: path(key))
     true
   end
 
+  # Where in the console an alert is dealt with, by its key (Alerts::CheckJob), or the Overview once that is gone.
+  def path(key)
+    kind, name = key.split(".", 3)
+    routes = Rails.application.routes.url_helpers
+    case kind
+    when "integration" then routes.edit_integration_path(name)
+    when "images" then (gated = Image.gated(name) if key.end_with?(".gate_failed")) ? routes.image_path(gated) : routes.images_path
+    when "sizes", "backups", "restore_test"
+      instance = Instance.current.find_by(name:) or return routes.root_path
+      kind == "sizes" ? routes.instance_path(instance, tab: "disks") : routes.instance_path(instance, tab: "postgres", anchor: "backups")
+    else routes.root_path
+    end
+  end
+
+  # A day as its reader has it, in the mail's subject and its text.
+  def day(time) = time&.in_time_zone(AlertMailer.zone(ENV["ALERT_EMAIL"].to_s) || "UTC")&.strftime("%-d %b %Y")
+
   # True once the alert has reached its channel: the mail, or the log when no ALERT_EMAIL is set.
-  def deliver(subject:, body:)
+  def deliver(subject:, body:, path: "/")
     Rails.logger.warn("[alert] #{subject}")
     to = ENV["ALERT_EMAIL"].presence or return true
 
-    AlertMailer.alert(to:, subject:, body:).deliver_now
+    AlertMailer.alert(to:, subject:, body:, path:).deliver_now
     true
   rescue StandardError => e
     Rails.logger.error("[alert] couldn't send #{subject.inspect}: #{e.class}")

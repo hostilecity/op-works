@@ -156,10 +156,10 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     tab
     expect(page.at_css("#add_outbound")).to have_attributes(name: "a")
     expect(page.at_css("#add_outbound_refused")).to be_nil
-    expect(page.at_css(".ask[role=status]").text.squish).to start_with("Change ##{change.id} is being planned")
+    expect(page.at_css(".ask[role=status]").text.squish).to start_with("Change ##{change.id} is being checked")
     expect(page.css("#rule-r000001 .mr")).to be_present
     tab(drawer: "outbound")
-    expect(page.at_css("#add_outbound_drawer button[type=submit]").text.squish).to eq("Add to change ##{change.id}")
+    expect(page.at_css("#add_outbound_drawer button[type=submit]").text.squish).to eq("Add rule")
     post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "note", id: "r000001", reason: "Tunnel" } }
     expect(response).to redirect_to(change_request_path(change))
 
@@ -170,7 +170,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     get change_request_path(change)
     expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Reject" ])
     post plan_again_change_request_path(change)
-    expect(flash[:notice]).to eq("Planning the change again. The new plan will wait for your approval.")
+    expect(flash[:notice]).to eq("Checking it again. It needs your approval once it is ready.")
   end
 
   it "says why there's no rule yet: nothing exposed, or no rules" do
@@ -196,7 +196,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(drawer.css("label.pick-opt").map { _1.text.squish }).to include("fleet protected · 10.27.192.16/28", "shadetree same tenant", "lb has a rule: edit it", "Internet not for a protected tenant")
     expect(drawer.css("label.pick-opt a").sole["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "edit", rule: "r000001"))
     expect(drawer.css("input[name='tenant_access_request[targets][]']").map { _1["value"] }).to eq(%w[prod-shadetree/https stg-shadetree/https stg-shadetree/postgres])
-    expect(drawer.at_css(".plan-box .ph").text.squish).to eq("New change · access_tenant_shadetree.tf")
+    expect(drawer.at_css(".plan-box .ph")).to be_nil # it joins no open change
 
     post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "add_rule", source: "tenant:fleet", targets: [ "stg-shadetree/postgres" ], reason: "db" } }
     change = ChangeRequest.order(:id).last
@@ -216,7 +216,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     drawer = page.at_css("#edit_rule_drawer")
     expect(drawer.at_css("h2").text).to eq("Edit lb's rule")
     expect(drawer.css("input[type=checkbox][checked]").map { _1["value"] }).to eq([ "stg-shadetree/https" ])
-    expect(drawer.css(".drawer-foot a, .drawer-foot button").map { _1.text.squish }).to eq([ "Remove rule", "Cancel", "Save and open change" ])
+    expect(drawer.css(".drawer-foot a, .drawer-foot button").map { _1.text.squish }).to eq([ "Remove rule", "Cancel", "Save" ])
     post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "edit_rule", id: "r000001", targets: [ "stg-shadetree/https", "prod-shadetree/https" ] } }
     expect(ChangeRequest.order(:id).last.files.first.dig("tenant_access", "state", "rules").sole["targets"].size).to eq(2)
     ChangeRequest.order(:id).last.update!(state: "rejected")
@@ -225,7 +225,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     dialog = page.at_css("#remove_rule_dialog")
     expect(dialog.at_css("h2").text).to eq("Remove lb's rule?")
     expect(dialog.at_css(".plan-box li").text.squish).to eq("− Remove rule lb → stg-shadetree · https")
-    expect(dialog.at_css("button[type=submit]").text).to eq("Remove and open change")
+    expect(dialog.at_css("button[type=submit]").text).to eq("Remove")
 
     tab(drawer: "note", rule: "e000001")
     expect(page.at_css("#edit_note_drawer input[name='tenant_access_request[reason]']")["value"]).to eq("Error reporting")
@@ -395,8 +395,13 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
     post sync_aliases_path
     expect(response).to redirect_to(instances_path)
-    expect(flash[:notice]).to eq("Reading OPNsense's aliases.")
-    post sync_aliases_path
-    expect(flash[:notice]).to eq("A read of OPNsense's aliases is already on its way.")
+    expect(Run.where(job_type: "alias_sync").sole).to have_attributes(state: "queued", started_by_id: operator.id)
+    get tenant_path("shadetree", tab: "access")
+    sync = page.at_css("form[action^='#{sync_aliases_path}'] button")
+    expect([ sync.text, sync.key?("disabled"), sync["aria-busy"] ]).to eq([ "Syncing…", true, "true" ])
+    expect { post sync_aliases_path }.not_to change(Run, :count)
+    Run.last.update!(state: "succeeded", finished_at: Time.current)
+    get tenant_path("shadetree", tab: "access")
+    expect(page.at_css("form[action^='#{sync_aliases_path}'] button").text).to eq("Sync now")
   end
 end

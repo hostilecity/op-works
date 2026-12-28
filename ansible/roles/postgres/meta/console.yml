@@ -50,5 +50,5 @@ inputs:
 ports: []
 check: The container, its compose file, the user, its password and every database are present, checked with --check --diff.
 uninstall: >-
-  The container and its data stay on the VM. The databases are the app's data; back them up and retire
-  the VM instead of deleting them.
+  The container and its data stay on the instance. The databases are the app's data; back them up and retire
+  the instance instead of deleting them.

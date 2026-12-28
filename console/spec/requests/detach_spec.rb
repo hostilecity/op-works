@@ -208,7 +208,7 @@ RSpec.describe "Detach a volume", :signed_in, type: :request do
       steps!(change, final_checks: [ "done", *CHECKS ], unmount_volume: [ "running", "opw-volume-unmount: /srv/logs was unmounted, but it is still mounted for the container app-web", "Mounted logs on db-1 again. Nothing was merged or taken off." ])
       show(change, "stopped")
       expect([ text("h1"), card, ways ]).to eq([ "Couldn't unmount logs", [ "logs is still attached to db-1.", "The container app-web still uses it." ], [ "Try again", "Reject", "Stop app-web first." ] ])
-      expect(page.at_css("#change_notice form[data-turbo-confirm]")["data-turbo-confirm"]).to eq("Reject this change? logs stays attached to db-1. Its pull request is closed.")
+      expect(page.at_css("#change_notice form[data-turbo-confirm]")["data-turbo-confirm"]).to eq("Reject this change? logs stays attached to db-1.")
       tab
       dump("tab-stopped")
       expect(text("#volume_#{db_logs.id}_state")).to eq("The detach stopped. logs is still attached to db-1. Details")
@@ -260,7 +260,7 @@ RSpec.describe "Detach a volume", :signed_in, type: :request do
       expect(page.at_css("main").text.squish).to include("Rejected by jane@example.com. logs is still attached to db-1.")
       waiting = change!("waiting_for_approval")
       post reject_change_request_path(waiting)
-      expect(flash[:notice]).to eq("Rejecting: a worker run closes its pull request on GitHub first.")
+      expect(flash[:notice]).to eq("Rejecting it.")
       show(waiting, "rejecting")
       expect([ text("#change_status"), page.at_css("form#approve_change") ]).to eq([ "Rejecting", nil ])
     end

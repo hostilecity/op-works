@@ -32,9 +32,7 @@ class ChangeRequestsController < ApplicationController
 
   def approve
     if @change.approve!(actor: Current.operator, plan_hash: params[:plan_hash], power_off: params[:power_off] == "1")
-      return redirect_to(change_request_path(@change), notice: "Approved. #{ChangeTitle.new(@change).doing}.") if @change.puts_back?
-
-      redirect_to change_request_path(@change), notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
+      redirect_to change_request_path(@change), notice: "Approved. #{ChangeTitle.new(@change).doing}."
     else
       redirect_to change_request_path(@change), alert: OTHER_PLAN
     end
@@ -42,12 +40,18 @@ class ChangeRequestsController < ApplicationController
 
   def reject
     notice = if @change.reject!(actor: Current.operator)
-      next_words = "Rejecting: a worker run closes its pull request on GitHub first." if @change.rejecting?
-      next_words || (@change.pr_number && !@change.merged? ? "Rejected. A worker run closes its pull request on GitHub." : "Rejected.")
+      next_words = "Rejecting it." if @change.rejecting?
+      next_words || "Rejected."
     else
-      "Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected. If its apply was looking at CI just now, try again."
+      "It can't be rejected now: it was carried out or stopped already. If it was being checked just now, try again."
     end
     redirect_to change_request_path(@change), notice:
+  end
+
+  # A failed change with nothing left to try again, read: it no longer needs anyone.
+  def dismiss
+    @change.dismiss!(actor: Current.operator)
+    redirect_to change_request_path(@change)
   end
 
   # Retires an applied retire's host in fleet-cmdb again, after that failed or fleet-cmdb wasn't set up, while no instance
@@ -71,14 +75,14 @@ class ChangeRequestsController < ApplicationController
   def resume
     return redirect_to(change_request_path(@change), notice: "Only a merged move that stopped can be resumed.") unless @change.resume!(actor: Current.operator)
 
-    redirect_to change_request_path(@change), notice: "Resuming from step #{@change.move_step_number}. The worker re-plans what's left and applies it."
+    redirect_to change_request_path(@change), notice: "Resuming from step #{@change.move_step_number}. What's left is checked and carried out."
   end
 
   def revert
     revert = @change.revert!(actor: Current.operator)
     return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the instance.") unless revert
 
-    redirect_to change_request_path(revert), notice: "Reverting move ##{@change.id}. The worker opens the pull request and plans its three roots, which must show no changes."
+    redirect_to change_request_path(revert), notice: "Reverting move ##{@change.id}. It needs your approval once it is ready."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
   end
@@ -87,7 +91,7 @@ class ChangeRequestsController < ApplicationController
     run = @change.abandon!(actor: Current.operator)
     return redirect_to(change_request_path(@change), alert: "Abandon is offered only after a failed step 1, before a revert.") unless run
 
-    redirect_to run_path(run), notice: "Abandoning move ##{@change.id}'s import: the worker removes exactly its addresses from #{@change.target_label}'s state."
+    redirect_to run_path(run), notice: "Abandoning move ##{@change.id}'s import: #{@change.target_label} forgets what it took in."
   end
 
   # The tidy change again, after proposing it failed when the move finished.
@@ -95,7 +99,7 @@ class ChangeRequestsController < ApplicationController
     return redirect_to(change_request_path(@change), alert: "Only a move that's done and has no tidy change takes one.") unless @change.tidy_due?
 
     tidy = @change.propose_tidy!(actor: Current.operator)
-    redirect_to change_request_path(tidy), notice: "Tidying move ##{@change.id}. Approve it once both plans show no changes."
+    redirect_to change_request_path(tidy), notice: "Tidying move ##{@change.id}. It needs your approval once it is ready."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
   end
@@ -110,14 +114,12 @@ class ChangeRequestsController < ApplicationController
   end
 
   def plan_again
-    replan = @change.replan? || (@change.recheck? && !@change.merged? && !@change.checks_main?)
     if @change.replan? && (taken = HostnameUse.refusal(@change))
-      return redirect_to(change_request_path(@change), alert: "Nothing was planned: #{taken}. Reject this change, then ask for it with another name.")
+      return redirect_to(change_request_path(@change), alert: "Nothing was done: #{taken}. Reject this change, then ask for it with another name.")
     end
-    return redirect_to(change_request_path(@change), notice: "Only a failed change that offers Plan again can be planned again, once no later change of its file is open.") unless @change.plan_again!(actor: Current.operator)
+    return redirect_to(change_request_path(@change), notice: "It can't be tried again now: a later change is open, or it isn't stopped any more.") unless @change.plan_again!(actor: Current.operator)
 
-    what = replan ? [ "pull request ##{@change.pr_number}", ("the change" unless @change.pr_number) ].compact.last : "main"
-    redirect_to change_request_path(@change), notice: "Planning #{what} again. The new plan will wait for your approval."
+    redirect_to change_request_path(@change), notice: "Checking it again. It needs your approval once it is ready."
   end
 
   private

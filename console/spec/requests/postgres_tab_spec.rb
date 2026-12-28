@@ -106,10 +106,12 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     backup_checks!
     run!("postgres_maintenance", "succeeded", { "action" => "vacuum", "database" => "shadetree_production", "table" => "jobs" }, by: operator, at: Time.utc(2026, 12, 1, 9))
     bucket!
+    vm_access!
     get instance_path(vm, tab: "postgres")
     dump("postgres-tab")
     expect(response).to have_http_status(:ok)
-    expect(page.at_css("#pg_asof").text.squish).to include("As of 14:02 UTC, read by run ##{PostgresRead.sole.run_id}. Refreshed hourly; sizes daily.")
+    expect(page.at_css("#pg_asof").text.squish).to eq("Read less than a minute ago Refresh")
+    expect(page.at_css("#pg_asof a")["href"]).to eq(run_path(PostgresRead.sole.run_id))
     expect(page.at_css("#pg_asof form")["action"]).to eq(refresh_postgres_instance_path(vm))
     expect(page.css(".tab > .figs > div").map { words(_1) }).to eq([ "Version 17.6 17.7 is out · Upgrade", "Up for 9 days Since 7 Dec 10:02 UTC", "Connections 23 of 100 At the last read",
                                                          "Size 19.9 GB 4 databases · +1.93 GB in 90 days", "Data checksums Off Set when the cluster was made" ])
@@ -122,7 +124,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     expect(page.css("section#backups .nt i").map { _1["class"] }).to eq(([ nil ] * 13) + [ "ok" ])
     expect(page.at_css("section#backups .nt")["aria-label"]).to eq("Last 14 nights: 1 with a backup, 13 with nothing recorded")
     # Each action once, in its section; no Actions card and no Run or Confirm tags.
-    expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit schedule", "Restore…" ])
+    expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit schedule", "Restore" ])
     expect(page.css("section#hygiene .it > a").map(&:text)).to eq([ "VACUUM ANALYZE", "Reindex concurrently", "End session" ])
     expect(page.text).not_to include("Actions")
     expect(page.css("section#hygiene li strong").map { _1.text.squish }).to eq([
@@ -151,13 +153,21 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
 
   it "says when it hasn't been read, is reading, or is stale, and shows a pg_dump policy, no policy, and sizes without a read" do
     services!("method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "weekly", "at" => "03:00")
-    reading = run!("postgres_read", "running")
+    run!("postgres_read", "running")
     get instance_path(vm, tab: "postgres")
-    expect(page.at_css("#pg_asof").text.squish).to include("Not read yet", "Reading now: run ##{reading.id}.")
+    expect(page.at_css("#pg_asof").text.squish).to eq("Not read yet Reading…")
+    Run.where(job_type: "postgres_read").update_all(state: "succeeded")
+    get instance_path(vm, tab: "postgres")
+    expect(page.at_css("#pg_asof").text.squish).to eq("Not read yet Set up Instance access first")
+    run!("postgres_read", "running")
+    vm_access!
+    bucket!
+    get instance_path(vm, tab: "postgres")
+    expect(page.at_css("#pg_asof").text.squish).to eq("Not read yet Reading…")
     expect(page.at_css(".tab > .figs")).to be_nil
     expect(page.at_css("section[aria-labelledby=pg_databases_heading]").text.squish).to include("No databases read yet.", "Sizes aren't measured yet")
     expect(words(page.at_css("section#backups"))).to include("Not checked yet.", "Last backup None yet", "Next Sun 20 Dec 03:00 UTC pg_dump", "Restore test None yet",
-                                                                  "Kept By the bucket's lifecycle rules", "gs://BUCKET/pgdump/weekly/shadetree/", "Encrypted (age)")
+                                                                  "Kept By the bucket's lifecycle rules", "gs://hostilecity-backups/pgdump/weekly/shadetree/", "Encrypted (age)")
 
     BackupCheck.create!(tenant: "shadetree", name: "shadetree", kind: "status", state: "problem", backup_method: "pg_dump", checked_at: now, summary: "1 problem (pg_dump). op-works-backup.timer isn't running.",
                         problems: [ "op-works-backup.timer isn't running." ], details: { "shadetree_production" => { "name" => "x", "bytes" => 612_000_000, "at" => "2026-12-13T03:00:05Z" } })
@@ -201,16 +211,16 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       vm_access!
       expect { post refresh_postgres_instance_path(vm) }.to change(Run, :count).by(1)
       expect(response).to redirect_to(instance_path(vm, tab: "postgres"))
-      expect(flash[:notice]).to eq("Reading shadetree's PostgreSQL: run ##{Run.last.id}.")
       expect(Run.last).to have_attributes(job_type: "postgres_read", parameters: { "tenant" => "shadetree", "instance" => "shadetree" }, started_by_id: operator.id)
-      post refresh_postgres_instance_path(vm)
-      expect(flash[:notice]).to eq("A read of shadetree's PostgreSQL is already on its way.")
+      expect { post refresh_postgres_instance_path(vm) }.not_to change(Run, :count)
+      get instance_path(vm, tab: "postgres")
+      expect(page.at_css("#refresh_postgres")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Reading…", true ] }
       InstanceService.sole.update!(services: { "docker" => {} })
       post refresh_postgres_instance_path(vm)
-      expect(flash[:alert]).to eq("shadetree has no PostgreSQL on main to read.")
+      expect(flash[:alert]).to eq("shadetree has no PostgreSQL to read.")
     end
 
-    it "starts the backup run with no confirmation, says which run, and says when one is already on its way" do
+    it "starts the backup run with no confirmation, once, and the button says so until it ends" do
       post back_up_now_instance_path(vm)
       expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")
       vm_access!
@@ -218,19 +228,19 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect { post back_up_now_instance_path(vm) }.to change(Run, :count).by(1)
       run = Run.last
       expect(run).to have_attributes(job_type: "backup_now", parameters: { "tenant" => "shadetree", "instance" => "shadetree" })
-      expect(response).to redirect_to(instance_path(vm, tab: "postgres", dialog: "backup_started", run: run.id, anchor: "backups"))
-      get instance_path(vm, tab: "postgres", dialog: "backup_started", run: run.id)
-      dump("postgres-backup-started")
-      expect(dialog.text.squish).to include("Backup started", "Started op-works-backup-diff.service on shadetree: see run ##{run.id}. The schedule is unchanged.")
-      expect(dialog.text).not_to include("%") # no progress bar
-
-      post back_up_now_instance_path(vm)
-      expect(response).to redirect_to(instance_path(vm, tab: "postgres", dialog: "backup_busy", anchor: "backups"))
-      get instance_path(vm, tab: "postgres", dialog: "backup_busy")
-      expect(dialog.text.squish).to include("A backup is already running", "run ##{run.id}")
+      expect(response).to redirect_to(instance_path(vm, tab: "postgres", anchor: "backups"))
+      said = lambda do
+        get instance_path(vm, tab: "postgres")
+        page.at_css("form[action='#{back_up_now_instance_path(vm)}'] button").then { [ _1.text, _1.key?("disabled") ] }
+      end
+      expect(said.()).to eq([ "Backing up…", true ])
+      expect(page.css("turbo-cable-stream-source").size).to eq(2) # followed until it ends
+      expect { post back_up_now_instance_path(vm) }.not_to change(Run, :count)
+      run.update!(state: "succeeded", finished_at: Time.current)
+      expect(said.()).to eq([ "Back up now", false ])
       InstanceService.sole.update!(services: InstanceService.sole.services.except("backup_agent"))
       post back_up_now_instance_path(vm)
-      expect(flash[:alert]).to eq("shadetree has no backup policy on main.")
+      expect(flash[:alert]).to eq("shadetree has no backups set up.")
     end
   end
 
@@ -245,7 +255,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       dump("postgres-vacuum")
       expect(dialog.at_css("h2").text).to eq("VACUUM ANALYZE solid_queue_jobs?")
       expect(dialog.css("#maintenance_scope option").map(&:text)).to eq([ "Table: solid_queue_jobs (shadetree_production_queue)", "Whole database: shadetree_production_queue" ])
-      expect(dialog.text.squish).to include("Reclaims dead rows (31%, about 473 MB of the table)", "VACUUM (ANALYZE, VERBOSE) with a 2 h timeout", "Worker run, recorded in Activity")
+      expect(dialog.text.squish).to include("Reclaims dead rows (31%, about 473 MB of the table)", "VACUUM (ANALYZE, VERBOSE) with a 2 h timeout")
       form = dialog.at_css("form")
       expect(form["action"]).to eq(maintain_postgres_instance_path(vm))
 
@@ -258,7 +268,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                                      parameters: { "tenant" => "shadetree", "instance" => "shadetree", "action" => "vacuum", "database" => "shadetree_production_queue", "schema" => "public", "table" => "solid_queue_jobs" })
       expect(response).to redirect_to(instance_path(vm, tab: "postgres", run: run.id, anchor: "hygiene"))
       get instance_path(vm, tab: "postgres", run: run.id)
-      expect(dialog.text.squish).to include("VACUUM ANALYZE solid_queue_jobs started", "Run ##{run.id} is queued on the worker. This dialog updates when it ends.")
+      expect(dialog.text.squish).to include("VACUUM ANALYZE solid_queue_jobs started", "It hasn't started yet.")
       run.update!(state: "succeeded", summary: "VACUUM ANALYZE solid_queue_jobs: dead rows 31% → 0.2%.", started_at: now - 220.seconds, finished_at: now)
       get instance_path(vm, tab: "postgres", run: run.id)
       dump("postgres-vacuum-result")
@@ -331,8 +341,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       get instance_path(vm, tab: "postgres", dialog: "upgrade")
       dump("postgres-upgrade")
       expect(dialog.at_css("h2").text).to eq("Upgrade PostgreSQL to 17.7?")
-      expect(dialog.text.squish).to include("Pulls postgres:17, rebuilds op-works/postgres-pgbackrest:17, and recreates the container.", "about 30 s",
-                                            "An Ansible apply outside a change")
+      expect(dialog.text.squish).to include("Pulls postgres:17, rebuilds op-works/postgres-pgbackrest:17, and recreates the container.", "about 30 s")
       expect_second_factor_form(dialog.at_css("form"), "upgrade PostgreSQL on shadetree")
 
       post upgrade_postgres_instance_path(vm), params: { second_factor_code: "000000" }
@@ -513,7 +522,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
 
       InstanceService.sole.update!(services: InstanceService.sole.services.except("backup_agent"))
       get instance_path(vm, tab: "postgres", dialog: "restore")
-      expect(dialog.text).to include("There's no backup policy on main to restore from.")
+      expect(dialog.text).to include("There's no backup to restore from: backups aren't set up.")
       BackupCheck.delete_all
       get instance_path(vm, tab: "postgres", dialog: "restore_test")
       expect(dialog.text).to include("No restore test has run yet.")
@@ -533,7 +542,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(page.at_css("#pg_upgrade_blocked").text).to eq("Runs this console: can't be upgraded")
       expect([ page.at_css("#postgres_kept")&.text, page.at_css("#edit_postgres"), page.at_css("#remove_postgres") ]).to eq([ "Runs this console: change it by hand", nil, nil ])
       expect(page.at_css("section#hygiene").text).not_to include("Upgrade from")
-      expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit schedule", "Restore…" ])
+      expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit schedule", "Restore" ])
 
       get instance_path(vm, tab: "postgres", dialog: "restore", restore_mode: "replace")
       dump("console-restore")

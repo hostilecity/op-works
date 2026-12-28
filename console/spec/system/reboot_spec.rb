@@ -29,7 +29,7 @@ RSpec.describe "Reboot", type: :system do
     within("#reboot_dialog") { click_on "Reboot" }
     expect(page).to have_text("Enter your code to reboot web-1")
     page.driver.browser.keyboard.type(code)
-    expect(page).to have_css("#reboot_line", text: "Rebooting…")
+    expect(page).to have_css("#reboot_line", text: "Waiting to reboot")
     expect(page).to have_no_css("#reboot_open")
     expect(Run.where(job_type: "reboot").count).to eq(1)
   end

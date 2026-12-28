@@ -483,7 +483,7 @@ RSpec.describe Integrations::Check do
     it "passes a dedicated account with what Terraform needs and nothing more, escaping what it sends, and signs out" do
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED, *described_class::VOLUMES.keys, "System.Read"))
       expect(results).to eq([ [ true, "Reached esxi.lan (VMware ESXi 8.0.3)" ], [ true, "Signed in as svc-console" ],
-                              [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
+                              [ true, "Holds the privileges the console needs to manage instances" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                               [ true, "Can't change the host's configuration or its permissions" ] ])
       expect(a_request(:post, sdk).with(body: %r{<vim25:password>esxi-pass-&lt;&amp;&gt;-1234</vim25:password>})).to have_been_made
       expect(a_request(:post, sdk).with(body: /FetchUserPrivilegeOnEntities/, headers: { "Cookie" => 'vmware_soap_session="52a1"' })).to have_been_made
@@ -555,7 +555,7 @@ RSpec.describe Integrations::Check do
       it "asks this session about what Terraform needs, the forbidden privileges every host has, and those this one lists" do
         has = soap("HasPrivilegeOnEntity", body: answers(*asked.map { (described_class::NEEDED + described_class::VOLUMES.keys).include?(_1) }))
         expect(results.last(4)).to eq([ [ true, "Read this session's privileges on the host's root folder (it doesn't support FetchUserPrivilegeOnEntities)" ],
-                                        [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
+                                        [ true, "Holds the privileges the console needs to manage instances" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                         [ true, "Can't change the host's configuration or its permissions" ] ])
         expect(has).to have_been_requested
         expect(a_request(:post, sdk).with(body: %r{<vim25:sessionId>52a1-session-key</vim25:sessionId>#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
@@ -584,7 +584,7 @@ RSpec.describe Integrations::Check do
           permissions([ "SVC-CONSOLE", 10 ], [ "root", -1 ], [ "EXAMPLE\\svc-console", 11 ], [ "svc-console@example", 11 ], [ "svc-consoles", -1 ])
           roles(10 => described_class::NEEDED.first(4), 11 => described_class::NEEDED.drop(4) + described_class::VOLUMES.keys + [ "System.Read" ], -1 => [ "Host.Config.Network", "Authorization.ModifyPermissions" ])
           expect(results.last(4)).to eq([ [ true, "Read the roles granted to svc-console directly on the host's root folder (it can't answer for a session)" ],
-                                          [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
+                                          [ true, "Holds the privileges the console needs to manage instances" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                           [ true, "Can't change the host's configuration or its permissions" ] ])
           settings["user"] = "OTHER\\svc-console" # another domain's account of the same name isn't this one
           expect(results.last(2).map(&:first)).to eq([ false, true ])
@@ -756,7 +756,7 @@ RSpec.describe Integrations::Check do
 
     it "passes op-works-net with Host.Config.Network alone, the other way round from the VM account (ADR 0021)" do
       soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Network", "System.Read"))
-      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage VMs, change other host configuration or change permissions" ] ])
+      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage instances, change other host configuration or change permissions" ] ])
     end
 
     it "fails anything beyond it, named in no list: an allowlist" do
@@ -774,7 +774,7 @@ RSpec.describe Integrations::Check do
         body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>privilegeList</name><val>#{listed.map { "<AuthorizationPrivilege><privId>#{_1}</privId></AuthorizationPrivilege>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
       asked = [ *described_class::NEEDED, *described_class::KNOWN_FORBIDDEN, "Host.Config.Firmware" ]
       has = soap("HasPrivilegeOnEntity", body: envelope(%(<HasPrivilegeOnEntityResponse xmlns="urn:vim25">#{asked.map { "<returnval>#{_1 == 'Host.Config.Network'}</returnval>" }.join}</HasPrivilegeOnEntityResponse>)))
-      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage VMs, change other host configuration or change permissions" ] ])
+      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage instances, change other host configuration or change permissions" ] ])
       expect(a_request(:post, sdk).with(body: %r{#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
       expect(has).to have_been_requested
     end

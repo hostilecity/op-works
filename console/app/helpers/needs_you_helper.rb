@@ -124,9 +124,9 @@ module NeedsYouHelper
   # resume, and an applied one whose follow-up failed or never started, or whose host isn't retired in fleet-cmdb. It
   # goes when its page says it is settled. A tenant that waits for its interface has its own item, above.
   def needs_you_changes
-    ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && _1.stopped }.map do |page|
+    ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && (_1.stopped || _1.unanswered?) }.map do |page|
       change = page.change
-      detail, action = if change.failed? then [ cut_sentence(change.failure, 160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Look into it" ] end
+      detail, action = if change.failed? then [ cut_sentence(change.failure, 160), change.resume? ? "Resume" : page.unanswered? ? "Look into it" : "Try again" ] else [ page.trouble, "Look into it" ] end
       needs_you_change_item(change, page:, level: :fail, detail: with_times("%s: %s", local_time(page.troubled_at), with_local_times(detail)), action:, brief: [ page.trouble, change_place(page), "Look into it" ])
     end
   end

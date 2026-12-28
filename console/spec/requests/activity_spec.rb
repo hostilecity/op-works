@@ -83,7 +83,7 @@ RSpec.describe "Activity", :signed_in, type: :request do
       expect(rows.first.at_css(".by span")["title"]).to eq("operator@example.com")
       expect(rows.map { _1.at_css(".stt")["class"] }).to eq([ "stt wait", "stt bad", "stt run", "stt off", "stt ok" ])
       expect(rows.map { _1.at_css(".ico")["class"] }).to eq([ "ico blu", "ico red", "ico blu", "ico gry", "ico grn" ])
-      expect(page.at_css("h1 + p").text).to eq("1 change needs you")
+      expect(page.at_css("h1 + p").text).to eq("2 changes need you") # one to approve, one that didn't finish
       expect(page.css("nav[aria-label=Activity] a").map { [ _1.text, _1["href"], _1["aria-current"] ] })
         .to eq([ [ "Changes", "/activity", "page" ], [ "Checks and backups", "/activity/other", nil ], [ "Audit log", "/activity/audit", nil ] ])
       expect(page.css("turbo-cable-stream-source").size).to eq(2)
@@ -146,7 +146,7 @@ RSpec.describe "Activity", :signed_in, type: :request do
       kept = "instance=legacy%2Ffleet%2Fweb"
       expect(segments).to eq([ [ "All", "/activity?#{kept}&type=instances", nil ], [ "Needs you1", "/activity?#{kept}&status=needs_you&type=instances", "true" ],
                                [ "Under way0", "/activity?#{kept}&status=in_progress&type=instances", nil ], [ "Didn't finish1", "/activity?#{kept}&status=needs_attention&type=instances", nil ] ])
-      expect(page.at_css("h1 + p").text).to eq("2 changes need you") # all of them
+      expect(page.at_css("h1 + p").text).to eq("3 changes need you") # all of them
       expect(page.at_css("noscript input[type=submit]")["value"]).to eq("Filter")
     end
 
@@ -286,8 +286,8 @@ RSpec.describe "Activity", :signed_in, type: :request do
       get other_activity_path
       expect(links).to eq([ drift, failed, asked ].map { run_path(_1) })
       expect(rows.map { said(_1) }).to eq([
-        [ "Checked for drift in fleet (Legacy)", "No changes", "Done 41s", "Automatic", "16:40 UTC" ],
-        [ "Couldn't restore a test copy of db-1's backup", "Not enough free disk on db-1", "Didn't finish 1m 0s", "Schedule", "16:39 UTC" ],
+        [ "Checked for drift in fleet (Legacy)", "No changes", "Done 41 s", "Automatic", "16:40 UTC" ],
+        [ "Couldn't restore a test copy of db-1's backup", "Not enough free disk on db-1", "Didn't finish 1 min", "Schedule", "16:39 UTC" ],
         [ "Back up db-1", nil, "Queued", "operator", "16:40 UTC" ]
       ])
       expect(days).to eq("Today" => 2, "Yesterday" => 1)

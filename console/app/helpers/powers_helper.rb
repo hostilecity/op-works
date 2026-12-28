@@ -32,9 +32,11 @@ module PowersHelper
 
   # The status line's words while it goes on.
   def power_progress(power)
-    return "Checking whether #{power.name} is #{power.on? ? 'running' : 'off'}…" if power.look_only?
+    return "Checking whether #{power.name} is #{power.on? ? 'running' : 'off'}" if power.look_only?
     return "#{power.on? ? 'Start' : 'Stop'} waits for what is running on it" if power.waits_for_work? || (power.run.queued? && reboot_board.read_before(power.run))
 
-    power.on? ? "Starting…" : "Stopping…"
+    return "Waiting to #{power.on? ? 'start' : 'stop'}" if power.run.queued?
+
+    power.on? ? "Starting" : "Stopping"
   end
 end

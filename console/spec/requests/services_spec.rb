@@ -43,13 +43,13 @@ RSpec.describe "Services", :signed_in, type: :request do
 
     it "says when nothing is recorded, when the file isn't the console's, and when there are no checks" do
       get instance_path(fleet, tab: "services")
-      expect(page.text).to include("Services can be added once a plan has recorded the catalog from main")
+      expect(page.text).to include("Press Refresh on Instances to read what can be installed")
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       get instance_path(fleet, tab: "services")
-      expect(page.text).to include("Not recorded yet", "The next plan of fleet (Legacy) records what main says.")
+      expect(page.text).to include("Not read yet", "Its services are read with the next refresh.")
       record("fleet", state: "edited", problem: "not a file the console generated, or edited since")
       get instance_path(fleet, tab: "services")
-      expect(page.text).to include("Its services file isn't the console's", "instance_fleet.services.yml: not a file the console generated")
+      expect(page.text).to include("Its services were edited by hand", "instance_fleet.services.yml: not a file the console generated")
       record("sandbox", state: "generated", services: { "docker" => {} })
       vm_access!
       get instance_path(sandbox, tab: "services")
@@ -62,13 +62,13 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(flash[:alert]).to eq("Set up Instance access in Settings, Integrations first.")
       vm_access!
       post check_services_instance_path(fleet)
-      expect(flash[:alert]).to eq("fleet has no services on main to check.")
+      expect(flash[:alert]).to eq("fleet has no services to check.")
       record("fleet", services: { "docker" => {} })
       expect { post check_services_instance_path(fleet) }.to change(Run, :count).by(1)
-      expect(flash[:notice]).to eq("Checking fleet's services.")
       expect(Run.last.parameters).to eq("tenant" => "legacy/fleet", "instance" => "fleet")
       expect { post check_services_instance_path(fleet) }.not_to change(Run, :count)
-      expect(flash[:notice]).to eq("A check of fleet's services is already on its way.")
+      get instance_path(fleet, tab: "services")
+      expect(page.at_css("form[action='#{check_services_instance_path(fleet)}'] button")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Checking…", true ] }
     end
   end
 
@@ -144,7 +144,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(about.call.at_css("#about_check_run")["href"]).to eq(run_path(run))
       ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: Time.current)
       run.update!(state: "succeeded", finished_at: Time.current)
-      expect(about.call.text).to include("In sync")
+      expect(about.call.text).to include("As they should be")
       expect(about.call.at_css("#about_check_run")["href"]).to eq(run_path(run))
     end
 
@@ -174,7 +174,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       record("fleet", services: { "docker" => {}, "postgres" => postgres })
       get instance_path(fleet, tab: "postgres")
       card = page.at_css("section[aria-labelledby=backups_heading]")
-      expect(card.text).to include("No backup policy on main", "Backups need the Backup bucket")
+      expect(card.text).to include("No backups set up", "Set up the Backup bucket first")
       # Edit settings opens its dialog on the PostgreSQL tab (SERVICE-TABS-POSTGRES).
       get card.at_css("#pg_backup_settings")["href"]
       dialog = page.at_css("dialog#pg_dialog form[action$='/change_backups']")
@@ -204,13 +204,12 @@ RSpec.describe "Services", :signed_in, type: :request do
       vm_access!
       bucket!
       expect { post check_backups_instance_path(fleet) }.to change(Run, :count).by(1)
-      expect(flash[:notice]).to eq("Checking fleet's backups.")
-      post check_backups_instance_path(fleet)
-      expect(flash[:notice]).to eq("A check of fleet's backups is already on its way.")
+      expect { post check_backups_instance_path(fleet) }.not_to change(Run, :count)
       expect { post test_restore_instance_path(fleet) }.to change(Run, :count).by(1)
-      expect(flash[:notice]).to eq("Testing a restore of fleet's newest backup.")
+      get instance_path(fleet, tab: "postgres")
+      expect(page.css("#backups button[disabled]").map(&:text)).to include("Checking…", "Testing…")
       post test_restore_instance_path(sandbox)
-      expect(flash[:alert]).to eq("sandbox has no backup policy on main.")
+      expect(flash[:alert]).to eq("sandbox has no backups set up.")
 
       status_run, restore_run = Run.order(:id).last(2)
       BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "problem", summary: "1 problem (pg_dump).", problems: [ "op-works-backup.timer isn't running." ],
@@ -226,7 +225,9 @@ RSpec.describe "Services", :signed_in, type: :request do
     it "offers a restore into a new database, with a time for pgBackRest, and starts it or says why not (P5-RUNS)" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "02:00" } })
       get instance_path(fleet, tab: "postgres")
-      get page.at_css("section[aria-labelledby=backups_heading] #pg_restore")["href"]
+      expect(page.at_css("#pg_backups_unready").text).to eq("Set up Instance access and the Backup bucket first")
+      expect(page.css("section[aria-labelledby=backups_heading] form, #pg_restore")).to be_empty # nothing that would be refused
+      get instance_path(fleet, tab: "postgres", dialog: "restore")
       form = page.at_css("dialog#pg_dialog form[action$='/restore']")
       expect(form.css("#restore_database option").map(&:text)).to eq(%w[cmdb_production])
       expect([ form.at_css("#restore_into")["placeholder"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "cmdb_production_restored", "YYYY-MM-DD HH:MM:SS" ])
@@ -249,7 +250,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production" } }
       expect(Run.last.parameters).not_to have_key("into")
       post restore_instance_path(sandbox), params: { restore: { database: "cmdb_production" } }
-      expect(flash[:alert]).to eq("sandbox has no backup policy on main.")
+      expect(flash[:alert]).to eq("sandbox has no backups set up.")
     end
 
     it "shows a policy that is applied, and why nothing was opened" do
@@ -315,7 +316,7 @@ RSpec.describe "Services", :signed_in, type: :request do
 
       save("CMDB_DB", "the database password")
       expect(response).to redirect_to(service_secrets_path)
-      expect(flash[:notice]).to eq("Saved CMDB_DB. It reaches Ansible on the worker only.")
+      expect(flash[:notice]).to eq("Saved CMDB_DB.")
       expect(ServiceSecret.sole.value).to eq("the database password")
 
       save("lower", "a long enough value")

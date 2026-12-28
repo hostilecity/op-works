@@ -26,9 +26,8 @@ class LegacyTenantsController < ApplicationController
   end
 
   def check
-    run = LegacyTenantDeletion.new(tenant: @tenant).check!(actor: Current.operator)
-    notice = run ? "Checking #{@tenant.label}: plan ##{run.id} reads its root and its state." : "A plan of #{@tenant.label} is already queued or running: its card updates when it ends."
-    redirect_to legacy_tenant_path(@tenant.name, tab: "settings", anchor: "delete"), notice:
+    LegacyTenantDeletion.new(tenant: @tenant).check!(actor: Current.operator)
+    redirect_to legacy_tenant_path(@tenant.name, tab: "settings", anchor: "delete")
   end
 
   private

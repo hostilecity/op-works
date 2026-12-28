@@ -16,7 +16,7 @@ class ServiceSecretsController < ApplicationController
 
   def create
     secret = ServiceSecret.put!(name: form[:name], value: form[:value], actor: Current.operator)
-    redirect_to service_secrets_path, notice: "Saved #{secret.name}. It reaches Ansible on the worker only."
+    redirect_to service_secrets_path, notice: "Saved #{secret.name}."
   rescue ActiveRecord::RecordInvalid => e
     @errors = e.record.errors
     @typed_name = form[:name].to_s.first(63)

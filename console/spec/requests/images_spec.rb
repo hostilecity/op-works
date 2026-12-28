@@ -26,7 +26,7 @@ RSpec.describe "Images", :signed_in, type: :request do
 
   it "says how builds start before the first one" do
     get images_path
-    expect(page.at_css("h1 + p").text).to eq("A new build every Sunday")
+    expect(page.at_css("h1 + p").text).to eq("A new build every week")
     expect(page.at_css("#no_images").text).to include("No images yet", "Build now")
     expect(facts_of("debian13")).to include("New instances use" => "None yet", "Last built" => "Never", "Instances" => "0")
   end
@@ -103,22 +103,19 @@ RSpec.describe "Images", :signed_in, type: :request do
     allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
     allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
     post images_path(family: "ubuntu2604")
-    expect(flash[:notice]).to include("Queued a Ubuntu 26.04 LTS build")
     get images_path
     debian, ubuntu_card = family("debian13"), family("ubuntu2604")
     expect(ubuntu_card.at_css("a.stt")).to have_attributes(text: "Queued").and(satisfy { _1["href"] == run_path(Run.last) })
-    expect(ubuntu_card.at_css("button")["disabled"]).to be_present
+    expect(ubuntu_card.at_css("button")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Waiting…", true ] }
     expect(debian.text).not_to include("Queued")
     expect(debian.at_css("button")["disabled"]).to be_nil
     expect(debian.at_css("button")["class"].split).to include("bo") # a styled button, not bare text
   end
 
-  it "builds a family now, once: a second press while its build is queued is refused, and a family that doesn't build is (ADR 0020)" do
+  it "builds a family now, once: a second press while its build is queued starts nothing, and a family that doesn't build is (ADR 0020)" do
     expect { post images_path(family: "debian13") }.to change { Run.where(job_type: "image_build").count }.by(1)
     expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "debian13" })
-    expect(flash[:notice]).to include("Queued a Debian 13 build")
-    post images_path(family: "debian13")
-    expect(flash[:alert]).to eq("A Debian 13 build is already queued or running.")
+    expect { post images_path(family: "debian13") }.not_to(change { Run.count })
     expect { post images_path }.not_to(change { Run.count })
     expect(flash[:alert]).to eq("Choose an image family that builds.")
     stub_const("ImageFamilies::BUILDS", %w[debian])
@@ -128,7 +125,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.at_css("form[action='#{images_path(family: 'debian13')}'] button")["disabled"]).to be_present
     Run.last.update_columns(state: "running", started_at: Time.current)
     get images_path
-    expect(family("debian13").at_css("a.stt").text).to eq("Building now")
+    expect([ family("debian13").at_css("a.stt").text, family("debian13").at_css("button").text ]).to eq([ "Building now", "Building…" ])
   end
 
   describe "a family that is off" do
@@ -143,7 +140,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect { post images_path(family: "ubuntu2604") }.to change { Run.where(job_type: "image_build").count }.by(1)
       expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "ubuntu2604" })
       get images_path
-      expect(card).to eq("Not offered for new instances Queued Build now")
+      expect(card).to eq("Not offered for new instances Queued Waiting…")
       expect(family("debian13").at_css("button")["disabled"]).to be_nil
       expect { post images_path(family: "debian13") }.to change { Run.where(job_type: "image_build").count }.by(1) # Debian's isn't held up
     end

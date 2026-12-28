@@ -45,6 +45,9 @@ class Image < ApplicationRecord
     taken.include?(base) ? "#{base}-#{(2..).find { !taken.include?("#{base}-#{_1}") }}" : base
   end
 
+  # A family's last build that reached its test boot (R108-8), or nil.
+  def self.gated(family) = of_family(family).newest_first.where.not(state: "building").where.not(gates: {}).first
+
   # Queues a family's build unless that family's is already queued or running (the weekly schedule and Build now).
   # Returns the run, or nil. Another family's build may be queued meanwhile: Runs::ImageBuildJob runs one at a time.
   # One caller at a time, so the schedule and a click can't both queue one; the lock guards only the queueing.

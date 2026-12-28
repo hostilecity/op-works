@@ -104,7 +104,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     failed = change("broken", state: "failed", merge_sha: "c" * 40, merged_at: now - 2.hours, approved_at: now - 3.hours, failure: "Terraform exited 1")
     apply = run(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => failed.id }, finished_at: Time.utc(2026, 12, 12, 12, 5))
     failed.update!(apply_run: apply)
-    ended = change("dropped", state: "failed", failure: "fleet-cmdb: refused") # never merged: ended, nothing to act on
+    ended = change("dropped", state: "failed", failure: "fleet-cmdb: refused", dismissed_at: now) # never merged, and dismissed: nothing to act on
     run(job_type: "fleet_preregister", parameters: { "tenant" => "legacy/fleet", "change_request" => ended.id })
     # Approved with a pull request, then stopped around the merge: not pending, but Try again asks GitHub and goes on.
     stopped = change("stopped", state: "failed", approved_at: now - 3.hours, failure: "The worker stopped while it was running", updated_at: Time.utc(2026, 12, 12, 13, 0))

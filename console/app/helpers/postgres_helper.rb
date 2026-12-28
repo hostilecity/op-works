@@ -2,7 +2,7 @@
 module PostgresHelper
   # The runs the tab lists under Recent runs: its own and its backups'.
   RECENT_JOB_TYPES = %w[backup_now restore_test restore postgres_maintenance postgres_upgrade].freeze
-  DIALOGS = %w[backup_started backup_busy restore restore_confirm restore_test backup_settings vacuum reindex terminate upgrade].freeze
+  DIALOGS = %w[restore restore_confirm restore_test backup_settings vacuum reindex terminate upgrade].freeze
 
   # "1.24 M", "642 k", "48": a row estimate.
   def pg_rows(count)
@@ -32,16 +32,7 @@ module PostgresHelper
     time_ago(time)
   end
 
-  def pg_duration(seconds)
-    seconds = seconds.to_i
-    return "#{seconds} s" if seconds < 60
-
-    minutes, rest = seconds.divmod(60)
-    return "#{minutes} min#{" #{rest} s" if rest.positive? && minutes < 10}" if minutes < 60
-
-    hours, minutes = minutes.divmod(60)
-    "#{hours} h#{" #{minutes} min" if minutes.positive?}"
-  end
+  def pg_duration(seconds) = duration_words(seconds)
 
   # The restore dialog's time: as typed, or the moment that the confirmation carries back, in the zone the field is in.
   def restore_time_field(text)

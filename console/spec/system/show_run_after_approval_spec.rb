@@ -26,7 +26,7 @@ RSpec.describe "The run after approving a change", type: :system do
     click_on "Approve"
     fill_in "Authenticator code", with: totp_code(@secret)
 
-    expect(page).to have_text("Approved. The worker merges the pull request and applies the merged commit.")
+    expect(page).to have_text("Approved. Creating stg-fleet.")
     apply = change.reload.apply_run
     expect(page).to have_current_path(change_request_path(change))
     expect(page).to have_css("#change_steps li", text: "Final checks")
@@ -47,9 +47,15 @@ RSpec.describe "The run after approving a change", type: :system do
     expect(page).to have_button("Approve")
 
     # Reject sits in Approve's row but is a form of its own, so it needs no code; it asks first.
-    dismiss_confirm("Reject this change? Nothing will be done.") { click_on "Reject" }
+    click_on "Reject"
+    within("#ask_dialog") do
+      expect(page).to have_css("h2", text: "Reject this change?").and have_text("Nothing will be done.")
+      click_on "Cancel"
+    end
+    expect(page).to have_no_css("#ask_dialog[open]")
     expect(change.reload.state).to eq("waiting_for_approval")
-    accept_confirm { click_on "Reject" }
+    click_on "Reject"
+    within("#ask_dialog") { click_on "Reject" }
     expect(page).to have_css("#change_status", text: "Rejected")
 
     # Opened while the page is live, Technical details stays open through a refresh.

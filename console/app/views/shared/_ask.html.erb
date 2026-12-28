@@ -1,0 +1,14 @@
+<%# The one dialog that asks before a form is sent, in place of the browser's own box (UX-CONSISTENCY): closed until
+    a form with ask() is pressed. It is outside every form, and data-turbo-permanent keeps it through a page's refresh. %>
+<dialog id="ask_dialog" class="svc-dialog" aria-labelledby="ask_dialog_title" data-turbo-permanent data-controller="ask" data-action="close->ask#closed click->ask#backdrop turbo:visit@document->ask#left">
+  <div class="svc-dh">
+    <h2 id="ask_dialog_title" data-ask-target="question"></h2>
+    <button type="button" class="x cursor-pointer" aria-label="Close" data-action="ask#no"><%= icon(:close, size: 20) %></button>
+  </div>
+  <div class="svc-db" data-ask-target="body"><p data-ask-target="says"></p></div>
+  <div class="svc-df">
+    <span data-ask-target="approval"><%= needs_approval %></span>
+    <button type="button" class="btn-outline" data-ask-target="keep" data-action="ask#no"></button>
+    <button type="button" class="btn" data-ask-target="button" data-action="ask#yes"></button>
+  </div>
+</dialog>

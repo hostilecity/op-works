@@ -122,9 +122,9 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:)
     dump("tunnel-tab")
     expect(page.css("nav.tabs a").map { _1.text.squish }).to eq(%w[Overview Services Tunnel Disks Settings])
-    expect(page.at_css("#tunnel_asof").text.squish).to eq("As of 17 Dec 14:03 UTC: connections and version from the instance, read by run ##{read.run_id}, DNS from plan ##{read.dns_run_id}. Refreshed every 5 min. Refresh")
+    expect(page.at_css("#tunnel_asof").text.squish).to eq("Read 2 minutes ago Set up Instance access and GitHub first")
     expect(tiles).to eq([ [ "Connections", "4 of 4", "QUIC, to ewr08 and iad03" ], [ "Routes", "4", "3 in place, 1 pending" ], [ "Requests, last hour", "18.2 k", "0.3% errors at the origin" ],
-                          [ "cloudflared", "2026.11.1", "Version pinned on main · up 6 days" ] ])
+                          [ "cloudflared", "2026.11.1", "up 6 days" ] ])
     expect(rows).to eq([
       [ "fleet.hostilecity.net to fleet-api · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
       [ "shadetree.hostilecity.net to prod-shadetree · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
@@ -135,12 +135,12 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(page.at_css("#tunnel_log pre").text.lines.size).to eq(6)
     expect(page.at_css("#tunnel_log .ch").text.squish).to eq("Log1 error in the last 6 lines")
     expect(page.at_css("#tunnel_log details")["open"]).to be_nil
-    expect(facts("#tunnel_card")).to eq("Name" => "apps", "Tunnel ID" => "6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10", "Created by" => "Terraform, 9 Dec · change ##{ChangeRequest.first.id}",
+    expect(facts("#tunnel_card")).to eq("Name" => "apps", "Tunnel ID" => "6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10", "DNS read by" => "plan ##{read.dns_run_id}", "Created" => "9 Dec · change ##{ChangeRequest.first.id}",
                                         "Defined in" => "tenants/apps/instance_cloudflared.tunnel.tf", "Routes from" => "The services file on main, rendered by Ansible",
                                         "DNS zone" => "hostilecity.net", "Runs as" => "cloudflared, systemd unit cloudflared.service",
                                         "Credential" => "On the instance only0600 root, given to the service by systemd; not in git, logs or Activity",
                                         "Service" => "cloudflare_tunnel, version 1", "Package" => "cloudflared 2026.11.1, from Cloudflare's apt repository, key pinned",
-                                        "Ansible check" => "In sync 17 Dec 13:40 UTC")
+                                        "Ansible check" => "As they should be 17 Dec 13:40 UTC")
     expect(page.css("#tunnel_runs li").map { _1.text.squish }.first).to start_with("Route console.hostilecity.net to console:443 on cloudflared's tunnel Approve it · by")
     expect([ page.at_css("#tunnel_kept").text, page.at_css("#remove_cloudflare_tunnel") ]).to eq([ "Remove its routes first", nil ])
     expect(page.text).not_to include("VM")
@@ -149,19 +149,18 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
   it "says what it doesn't know yet: no read, a read on its way, an old one, a failed one, and records not planned, drifted or being removed" do
     installed!(routes: routes.first(2))
     get instance_path(vm, tab:)
-    expect(page.at_css("#tunnel_asof").text.squish).to eq("Not read yet. Refreshed every 5 min. Refresh")
+    expect(page.at_css("#tunnel_asof").text.squish).to eq("Not read yet Set up Instance access and GitHub first")
     expect(tiles.first(3)).to eq([ [ "Connections", "Not read yet", "Read every 5 minutes" ], [ "Routes", "2", "0 in place, 2 not in place" ], [ "Requests, last hour", "—", "Not read yet" ] ])
-    expect(rows.map(&:second)).to eq([ "Not planned yet Refresh plans its root" ] * 2)
+    expect(rows.map(&:second)).to eq([ "Not read yet" ] * 2)
     expect(page.at_css("#tunnel_log").text).to include("Not read yet.")
     expect(facts("#tunnel_card")["Tunnel ID"]).to eq("Not read yet")
 
     TunnelRead.create!(tenant: "apps", name: "cloudflared", dns: { "shadetree.hostilecity.net" => "drifted", "stg-shadetree.hostilecity.net" => "pending" }, dns_run: run!("plan", "succeeded", parameters: { "root" => "apps" }))
     reading = run!("tunnel_read", "running")
     get instance_path(vm, tab:)
-    expect(page.at_css("#tunnel_asof").text.squish).to start_with("Not read yet; DNS from plan #")
-    expect(page.at_css("#tunnel_asof").text.squish).to include("Reading now: Tunnel read ##{reading.id}.")
+    expect(page.at_css("#tunnel_asof").text.squish).to eq("Not read yet Reading…")
     expect(page.at_css("#refresh_tunnel")["disabled"]).to eq("disabled")
-    expect(rows.map(&:second)).to eq([ "Drifted Changed in Cloudflare; the next apply puts it back", "Pending Not applied yet" ])
+    expect(rows.map(&:second)).to eq([ "Changed outside the console The next change puts it back", "Pending Not in place yet" ])
     reading.update!(state: "succeeded")
 
     TunnelRead.delete_all
@@ -171,7 +170,8 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
                                              { "tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => %w[shadetree.hostilecity.net] } } ],
                                     **ChangeRequest.requested_by(operator))
     get instance_path(vm, tab:)
-    expect(page.at_css("#tunnel_asof").text).to include("Older than 15 minutes.")
+    expect(page.at_css("#tunnel_asof").text).to include("Read 20 minutes ago")
+    expect(page.at_css("#tunnel_asof .late")).to be_present
     expect(tiles.first).to eq([ "Connections", "Unknown", "The instance couldn't be reached" ])
     expect(rows.second.second).to eq("Pending Change ##{removal.id} removes it")
     expect(page.at_css("#tunnel_log").text).to include("The journal had no lines.")
@@ -185,7 +185,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(tiles.first).to eq([ "Connections", "0 of 4", "cloudflared is failed" ])
     TunnelRead.update_all(state: "degraded", vm: vm_read.merge("connections" => 2, "protocol" => nil, "locations" => [], "active_since" => nil, "version" => nil), samples: [ [ (now - 2.minutes).iso8601, 0, 0 ] ])
     get instance_path(vm, tab:)
-    expect(tiles.values_at(0, 2, 3)).to eq([ [ "Connections", "2 of 4", "" ], [ "Requests, last hour", "0", "No requests · since cloudflared started" ], [ "cloudflared", "—", "Version pinned on main" ] ])
+    expect(tiles.values_at(0, 2, 3)).to eq([ [ "Connections", "2 of 4", "" ], [ "Requests, last hour", "0", "No requests · since cloudflared started" ], [ "cloudflared", "—", "" ] ])
     expect(page.at_css("#tunnel_card").text).to include("Terraform, 9 Dec")
   end
 
@@ -194,14 +194,14 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     ChangeRequest.update_all(merged_at: nil, merge_sha: nil, state: "rejected")
     get instance_path(vm, tab:)
     expect(page.at_css("#tunnel_routes").text).to include("No routes yet.")
-    expect(facts("#tunnel_card")).to include("Created by" => "Terraform", "DNS zone" => "—")
+    expect(facts("#tunnel_card")).to include("DNS zone" => "—")
     expect(page.at_css("#tunnel_runs").text).to include("Rejected · by")
     expect(page.at_css("#remove_cloudflare_tunnel")["href"]).to eq(instance_path(vm, tab:, remove: tab))
 
     get instance_path(vm, tab:, remove: tab)
     dump("tunnel-remove")
-    expect(page.at_css("#service_dialog").text.squish).to include("This stops cloudflared and destroys the tunnel in Cloudflare.", "Ansible stops and disables cloudflared and removes its credential, then Terraform destroys the tunnel")
-    expect(page.at_css("#service_dialog button[type=submit]").text).to eq("Open change")
+    expect(page.at_css("#service_dialog").text.squish).to include("This stops cloudflared and destroys the tunnel in Cloudflare.")
+    expect(page.at_css("#service_dialog button[type=submit]").text).to eq("Remove")
     post remove_service_instance_path(vm), params: { services_request: { service: tab }, ConfirmsName::PARAM => "cloudflared" }
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
@@ -219,14 +219,14 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(flash[:alert]).to eq("Set up Instance access and GitHub in Settings, Integrations first.")
     integrations!
     post refresh_tunnel_instance_path(vm)
-    expect(flash[:alert]).to eq("cloudflared has no Cloudflare Tunnel on main.")
+    expect(flash[:alert]).to eq("cloudflared has no Cloudflare Tunnel.")
     installed!
     post refresh_tunnel_instance_path(vm)
     expect(response).to redirect_to(instance_path(vm, tab:))
-    expect(flash[:notice]).to eq("Reading cloudflared's tunnel.")
     expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(parameters: { "tenant" => "apps", "instance" => "cloudflared" }, started_by_type: "operator")
-    post refresh_tunnel_instance_path(vm)
-    expect(flash[:notice]).to eq("A read of cloudflared's tunnel is already on its way.")
+    expect { post refresh_tunnel_instance_path(vm) }.not_to change(Run, :count)
+    get instance_path(vm, tab:)
+    expect(page.at_css("#refresh_tunnel")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Reading…", true ] }
   end
 
   # TUNNEL-ROUTE-TAKEOVER.
@@ -266,7 +266,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:)
     expect(page.at_css("#route_app-hostilecity-net .sta").text.squish).to include("Not finished", "Change ##{change.id} stopped")
     get instance_path(vm, tab:, route: "edit", hostname: host)
-    expect(page.at_css("#service_dialog").text.squish).to include("Change ##{change.id} for cloudflared's services is still open. Open change ##{change.id}")
+    expect(page.at_css("#service_dialog").text.squish).to include("Change ##{change.id} for cloudflared's services is still open. Review change ##{change.id}")
     get remove
     expect(page.at_css("#route_stopped").text.squish).to eq("Takes the place of change ##{change.id}, which stopped. If its DNS record still points to another tunnel, it is left as it is.")
     expect(page.at_css("#service_dialog button[type=submit]")).not_to be_key("disabled")
@@ -312,7 +312,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
     dump("tunnel-route-remove")
     expect(page.at_css("#service_dialog_title").text).to eq("Remove fleet.hostilecity.net?")
-    expect(page.at_css("#service_dialog").text).to include("Terraform deletes its DNS record, so the hostname stops resolving, and cloudflared stops serving it.")
+    expect(page.at_css("#service_dialog").text).to include("Its DNS record is deleted, so the hostname stops working.")
     post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "remove", route: "fleet.hostilecity.net" } }
     removal = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(removal))
@@ -338,7 +338,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
 
     get instance_path(vm, tab:, route: "edit", hostname: "gone.hostilecity.net")
-    expect(page.at_css("#service_dialog .svc-callout").text).to eq("gone.hostilecity.net isn't one of cloudflared's routes on main.")
+    expect(page.at_css("#service_dialog .svc-callout").text).to eq("gone.hostilecity.net isn't one of cloudflared's routes any more.")
     expect(page.at_css("#service_dialog button[type=submit]")["disabled"]).to eq("disabled")
   end
 

@@ -15,7 +15,7 @@ module Integrations
                            VirtualMachine.Inventory.Delete Datastore.AllocateSpace Resource.AssignVMToPool Global.Settings Global.Licenses
                            Sessions.TerminateSession].freeze
       HOLDS = "Holds Host.Config.Network, which tenants' port groups need".freeze
-      LIMITED = "Can't manage VMs, change other host configuration or change permissions".freeze
+      LIMITED = "Can't manage instances, change other host configuration or change permissions".freeze
     end
   end
 end

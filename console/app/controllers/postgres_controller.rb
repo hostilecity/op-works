@@ -11,24 +11,22 @@ class PostgresController < ApplicationController
 
   def refresh
     return back(alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
-    return back(alert: "#{@instance.name} has no PostgreSQL on main to read.") unless postgres?
+    return back(alert: "#{@instance.name} has no PostgreSQL to read.") unless postgres?
 
-    run = Runs.read_postgres!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    back(notice: run ? "Reading #{@instance.name}'s PostgreSQL: run ##{run.id}." : "A read of #{@instance.name}'s PostgreSQL is already on its way.")
+    Runs.read_postgres!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    back
   end
 
   def back_up_now
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
       return back(alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.", anchor: "backups")
     end
-    return back(alert: "#{@instance.name} has no backup policy on main.", anchor: "backups") unless InstanceService.for(@instance)&.backup_policy?
+    return back(alert: "#{@instance.name} has no backups set up.", anchor: "backups") unless InstanceService.for(@instance)&.backup_policy?
 
     held = DataMoveHold.refusal(@instance.tenant, @instance.name) and return back(alert: "Nothing was backed up: #{held}", anchor: "backups")
 
-    run = Runs.back_up_now!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    return back(dialog: "backup_busy", anchor: "backups") unless run
-
-    back(dialog: "backup_started", run: run.id, anchor: "backups")
+    Runs.back_up_now!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    back(anchor: "backups")
   rescue Runs::Rebooting => e
     back(alert: e.message, anchor: "backups")
   end

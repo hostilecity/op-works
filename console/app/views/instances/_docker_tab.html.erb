@@ -5,7 +5,7 @@
 <% restarting = docker_working?("services_restart") %>
 <div class="tl in tab" id="docker_tab">
   <%= turbo_stream_from :runs if request.get? && docker_under_way? && params[:dialog] != "logs" %>
-  <%= render layout: "instances/asof", locals: { id: "docker_asof", url: refresh_docker_instance_path(instance), button_id: "refresh_docker", reading: docker_reading.present? } do %><%= read&.found_at ? with_times("Read %s", docker_when(read.found_at)) : "Not read yet" %><% end %>
+  <%= render layout: "instances/asof", locals: { id: "docker_asof", url: refresh_docker_instance_path(instance), button_id: "refresh_docker", reading: docker_reading.present?, blocked: needs_integrations(:vm_access, :github_app) } do %><%= read&.found_at ? read_line(read.found_at) : "Not read yet" %><% end %>
   <% [ [ "restart", docker_restart_line ], [ "read", docker_read_line ] ].each do |name, line| %>
     <% if line %><%= render "docker_line", instance:, line:, id: "docker_#{name}_line", blocked: blocked || restarting %><% end %>
   <% end %>
@@ -15,8 +15,8 @@
         <h2 id="containers_heading">Containers</h2>
         <% if read&.containers.present? %><small><%= docker_counts(read.containers) %></small><% end %>
         <% if docker_request.console? %><span class="act-why" id="docker_blocked">Runs this console: can't restart</span>
-        <% elsif blocked %><span class="act-why" id="docker_blocked"><%= docker_blocked_words(blocked) %></span>
-        <% elsif !restarting && read.restarted.any? %><%= link_to "Restart all", instance_path(instance, tab: "docker", dialog: "restart"), id: "docker_restart_all", class: "bs" %><% end %>
+        <% elsif blocked && needs_integrations(:vm_access, :github_app).nil? %><span class="act-why" id="docker_blocked"><%= docker_blocked_words(blocked) %></span>
+        <% elsif blocked.nil? && !restarting && read.restarted.any? %><%= link_to "Restart all", instance_path(instance, tab: "docker", dialog: "restart"), id: "docker_restart_all", class: "bs" %><% end %>
       </div>
       <% if read&.found_at && read.containers.empty? %><div class="blank"><strong>None yet.</strong></div><% end %>
       <% if read&.containers.present? %>

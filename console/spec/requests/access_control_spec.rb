@@ -64,7 +64,8 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
         checked!(out:)
         get instance_path(vm, tab: "services", install: "cloudflare_access")
         dump("access-install-not-listed")
-        expect(dialog.at_css("#access_not_listed").text).to eq("Cloudflare Access couldn’t be listed at the last test. Test Cloudflare again in Settings, Integrations.")
+        expect(dialog.at_css("#access_not_listed").text).to eq("Cloudflare Access couldn’t be listed at the last test. Test Cloudflare again.")
+        expect(page.css("li.c-sv").map(&:text).join).to include("again: its access apps couldn't be listed")
         expect(dialog.text).not_to match(/lacks|Missing|no One-time PIN|isn't checked/)
         expect(dialog.css("a").map { _1.text.strip }).to include("Check again")
         expect(dialog.at_css("button[type=submit]")["disabled"]).not_to be_nil
@@ -82,9 +83,10 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
     it "offers Install on a new tenant's instance, refusing it until the token is checked, has both permissions and the account has One-time PIN" do
       get instance_path(vm, tab: "services")
       card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }
-      expect(card.at_css(".stt").text).to eq("Available")
+      expect(card.at_css(".stt").text.squish).to eq("Not offered Test Cloudflare first") # and nothing to press that would be refused
       expect(card.text).to include("Security", "a one-time PIN to allowed email addresses")
-      expect(card.at_css("a#install_cloudflare_access")["href"]).to eq(instance_path(vm, tab: "services", install: "cloudflare_access"))
+      expect(card.at_css(".stt a")["href"]).to eq(edit_integration_path("cloudflare"))
+      expect(card.at_css("a#install_cloudflare_access")).to be_nil
 
       get instance_path(vm, tab: "services", install: "cloudflare_access")
       expect(dialog.at_css("#access_token_check").text.squish).to include("isn't checked for Cloudflare Access yet")
@@ -95,6 +97,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       dump("access-install-missing")
       expect(dialog.at_css("#access_token_check").text.squish).to include("token lacks Access: Apps and Policies › Edit", "then check again")
       expect(dialog.at_css(".svc-pill").text).to eq("Missing")
+      expect(page.css("li.c-sv").map { _1.text.squish }.join).to include("Cloudflare's token needs Access: Apps and Policies › Edit")
       expect(Integrations::Cloudflare.checked?(Integration.for("cloudflare"))).to be(true) # apart: the zones stay offered
       get edit_integration_path("cloudflare")
       expect(Nokogiri::HTML(response.body).at_css("#check_heading").parent.parent.text).to include("give the token Access: Apps and Policies › Edit")
@@ -114,6 +117,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(dialog.at_css("#access_control_list_name")["value"]).to eq("owner-only")
       expect(dialog.at_css("button[type=submit]")["disabled"]).to be_nil
       expect(dialog.text).not_to include("onetimepin")
+      expect(page.at_css("a#install_cloudflare_access")["href"]).to eq(instance_path(vm, tab: "services", install: "cloudflare_access"))
 
       post install_access_control_instance_path(vm), params: { access_control: { list_name: "Owner Only", email: "nope" } }
       expect(alert).to include("Name the first allow list", "Give the first allow list an email address")
@@ -157,7 +161,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       get instance_path(old, tab: "services")
       card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }
       expect(card.at_css(".stt").text).to start_with("Not offered")
-      expect(card.text).to include("generated in a new tenant's root: move fleet into a tenant first")
+      expect(card.text).to include("It needs a new tenant: move fleet into one first")
 
       checked!
       Integration.for("state_bucket").update_columns(settings: {})
@@ -189,16 +193,16 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       dump("access-tab")
       rows = page.css("#access_hosts li.tn").map { |row| [ row.at_css(".who").text.squish, row.at_css(".stt").text.squish, row.at_css("a.hit")["href"] ] }
       expect(rows).to eq([ [ "shadetree.example.com owner-only · 24 hours · 2 bypass paths", "Protected", tab_path(hostname: "shadetree.example.com") ],
-                           [ "app.shadetree.example.com owner-only · 30 minutes · 0 bypass paths", "Drifted Plan ##{plan.id} found 2 differences · Configuration", tab_path(hostname: "app.shadetree.example.com") ],
-                           [ "admin.shadetree.example.com", "Pending Change ##{pending.id}, being opened", change_request_path(pending) ] ])
-      expect(page.css("#access_tiles > div").map { |tile| [ tile.at_css("dt").text, tile.at_css("dd").xpath("node()[not(self::small)]").text, tile.at_css("dd > small").text ].map(&:squish) }).to eq([
-        [ "Protected", "2", "1 pending" ], [ "Configuration", "Drifted", "Hourly plan ##{plan.id}, #{Time.current.utc.strftime('%H:%M UTC')}" ],
+                           [ "app.shadetree.example.com owner-only · 30 minutes · 0 bypass paths", "Changed outside the console 2 differences · Configuration", tab_path(hostname: "app.shadetree.example.com") ],
+                           [ "admin.shadetree.example.com", "Pending Change ##{pending.id}, being checked", change_request_path(pending) ] ])
+      expect(page.css("#access_tiles > div").map { |tile| [ tile.at_css("dt").text, tile.at_css("dd").xpath("node()[not(self::small)]").text, tile.at_css("dd > small")&.text.to_s ].map(&:squish) }).to eq([
+        [ "Protected", "2", "1 pending" ], [ "Configuration", "Changed outside the console", "" ],
         [ "Allow lists", "1", "owner-only, 1 address" ], [ "Login method", "One-time PIN", "A code by email" ]
       ])
-      expect(page.at_css("#access_lists").text.squish).to include("owner-only 1 address · used by 2 hostnames", "Addresses are kept in the console, not in git")
-      expect(page.at_css("#access_runs").text.squish).to include("Plan ##{plan.id}: 2 Access differences", "Propose ##{Run.where(job_type: 'propose').last.id}: Protect admin.shadetree.example.com")
+      expect(page.at_css("#access_lists").text.squish).to include("owner-only 1 address · used by 2 hostnames")
+      expect(page.at_css("#access_runs").text.squish).to include("Changed outside the console: 2 differences", "Propose ##{Run.where(job_type: 'propose').last.id}: Protect admin.shadetree.example.com")
       expect(page.text).to include("hostilecity", "access_control_shadetree.tf in tenant shadetree's root")
-      expect(page.at_css("#access_about").text).to include("Change ##{pending.id}, being opened: wait for it first.")
+      expect(page.at_css("#access_about").text).to include("Change ##{pending.id}, being checked: wait for it first.")
       expect(response.body).not_to include("owner@example.com")
 
       get tab_path(hostname: "shadetree.example.com")
@@ -467,7 +471,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
     it "edits a list in the dialog, then opens a change with no pull request whose plans pass the new addresses; an unused list saves at once" do
       get tab_path(dialog: "list", list: "owner-only")
       expect(dialog.at_css("#service_dialog_title").text).to eq("Allow list owner-only")
-      expect(dialog.text).to include("Used by 2 hostnames", "Saving opens a change with no pull request")
+      expect(dialog.text).to include("Used by 2 hostnames", "Needs approval")
       post access_list_instance_path(vm), params: { op: "add", access_list: { name: "owner-only", emails: [ "owner@example.com" ], new_email: "nope" } }
       expect(page.text).to include("nope isn't an email address.")
       post access_list_instance_path(vm), params: { op: "add", access_list: { name: "owner-only", emails: [ "owner@example.com" ], new_email: "Helper@Example.com" } }
