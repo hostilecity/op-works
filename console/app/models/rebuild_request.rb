@@ -153,11 +153,18 @@ class RebuildRequest
   def image
     return @image if defined?(@image)
 
-    @image = (VmRequest.image(family)&.except(:built_at) if family)
+    @image = current&.except(:built_at)
+  end
+
+  # The same with when it was built.
+  def current
+    return @current if defined?(@current)
+
+    @current = (VmRequest.image(family) if family)
   end
 
   # Its OS family: its image's, else the one family its guest ID names. Never the one said by hand (blocked_by_image).
-  def family = instance.image&.family || ImageFamilies.by_guest_id[instance.guest_id]
+  def family = instance.image_family
 
   # Why it can't be rebuilt here, or nil: its message (refusal) for the backup run's log and anything else that tries,
   # its short reason for the Image card, in place of the button.

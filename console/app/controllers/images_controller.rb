@@ -12,8 +12,7 @@ class ImagesController < ApplicationController
     @defaults = @families.to_h { [ _1.key, Image.default(_1.key) ] }
     @used = Instance.current.where.not(ovf_path: nil).group(:ovf_path).count
     @instances = Instance.current.where.not(family: nil).group(:family).count
-    current = Image.current_paths
-    @on_older = Instance.current.where(family: @families.map(&:key)).where.not(ovf_path: nil).select { _1.older_image?(current) }.map(&:family).tally
+    @on_older = Instance.current.where(family: @families.map(&:key)).where.not(ovf_path: nil).select { helpers.older_image?(_1) }.map(&:family).tally
     @last_built_at = Image.built.group(:family).maximum(:built_at)
     @failed = @families.filter_map { Image.of_family(_1.key).newest_first.where.not(state: "building").first }.select(&:failed?).index_by(&:family)
     @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).to_a.index_by { _1.parameters["image"] }

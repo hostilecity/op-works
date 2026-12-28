@@ -90,8 +90,13 @@ module InstancesHelper
     [ [ instance.num_cpus, "vCPU" ], [ "#{instance.memory_gb} GB", "Memory" ], [ instance.disk_gb ? "#{instance.disk_gb} GB" : "—", "Disk" ] ]
   end
 
-  # Whether it runs an older image than new instances of its system use.
-  def older_image?(instance) = instance.older_image?(@current_image_paths ||= Image.current_paths)
+  # Whether it runs an older image than new instances of its system use, as its Settings tab says (rebuild_up_to_date?).
+  def older_image?(instance)
+    @current_images ||= ImageFamilies.all.keys.index_with { VmRequest.image(_1) }
+    @built_images ||= Image.where.not(ova_path: nil).select(:id, :ova_path, :family, :built_at).index_by(&:ova_path)
+    image = @built_images[instance.ovf_path]
+    instance.image_current?(@current_images[instance.image_family(image)], image:) == false
+  end
 
   # What it runs, and under it how old its image is, or that its support ends soon or has ended. newer: whether its family's current
   # image is a newer one, where the page knows, as its Settings tab says.

@@ -89,9 +89,6 @@ class Image < ApplicationRecord
   # The image Request a VM creates a family's VMs from: its last promoted (FR-3.3), or nil before any is.
   def self.default(family) = built.current.of_family(family).where.not(promoted_at: nil).order(promoted_at: :desc, id: :desc).first
 
-  # The path of what new instances of each family use: { family => path or nil }.
-  def self.current_paths = ImageFamilies.all.keys.index_with { VmRequest.image(_1)&.fetch(:ovf_path) }
-
   # The same for what may be made from it: nil while the family is off.
   def self.offered(family) = (default(family) if ImageFamilies[family]&.enabled?)
 

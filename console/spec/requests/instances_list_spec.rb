@@ -87,6 +87,24 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(page.css("a[href*='image=older']")).to be_empty
   end
 
+  # As its Settings tab: by its own image or guest ID, and by when each was built.
+  it "calls no image older that isn't known to be: one's own, or a newer build than the one promoted since" do
+    older, newer = image!("debian13-2026-w50", 9.days.ago), image!("debian13-2026-w51", 2.days.ago)
+    instance("web-1", ovf_path: newer)
+    instance("by-hand", ovf_path: "/images/mine.ova", guest_id: nil)
+    Image.find_by!(ova_path: newer).update!(promoted_at: 1.day.ago)
+    Image.find_by!(ova_path: older).update!(promoted_at: Time.current)
+    get instances_path
+    expect(page.at_css("#older_image")).to be_nil
+    expect(item("web-1").text + item("by-hand").text).not_to include("Update available")
+    get images_path
+    expect(page.css("a[href*='image=older']")).to be_empty
+    get instance_path(Instance.find_by!(name: "web-1"), tab: "settings")
+    expect(text("#rebuild_image_state")).to eq("Up to date")
+    get instance_path(Instance.find_by!(name: "by-hand"), tab: "settings")
+    expect(page.at_css("#rebuild_image_state")).to be_nil
+  end
+
   it "is as drawn: what each instance is, its size, its address, its system and one status, the most pressing first" do
     Tenant.where(legacy: true).delete_all
     %w[shop analytics media identity payments].each_with_index { |name, i| new_tenant!(name, posture: "public", vlan_id: 2801 + i, subnet: "10.28.192.#{i * 16}/28", root_written: true, interface_identifier: "opt#{i + 1}") }
