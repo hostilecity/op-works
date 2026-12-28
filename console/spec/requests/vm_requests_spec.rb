@@ -429,9 +429,9 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       show_services!
       # Not the GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen on the instance's Services tab.
-      expect(page.css(".pk b").map(&:text)).to eq([ "Docker", "PostgreSQL", "Plausible", "Fleet agent" ])
+      expect(page.css(".pk-t b").map(&:text)).to eq([ "Docker", "PostgreSQL", "Plausible", "Fleet agent" ])
       expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 4", "Runtime 1", "Databases 1", "Monitoring 1", "Agents 1" ])
-      expect(page.at_css("label[for=vm_request_inputs_postgres_app_password]").text).to eq("Password (name of a saved secret)")
+      expect(page.css("#card_postgres .pw-choice label").map { _1.at_css("b").text }).to eq([ "Make one" ]) # no secret is saved (MADE-PASSWORD)
       expect(page.css("#vm_request_backups_choice option").map(&:text)).to eq([ "Weekly", "Daily", "Monthly", "Continuous (pgBackRest)", "None" ])
       expect(page.at_css("#vm_request_backups_choice option[selected]")["value"]).to eq("pg_dump:weekly")
       expect(page.at_css("#vm_request_backups_at")["value"]).to eq("03:00")
