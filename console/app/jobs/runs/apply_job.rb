@@ -657,7 +657,7 @@ module Runs
       end
       case first
       when nil then ci_waited(run)
-      when ChangeRequest then ci_wait!(run, log, { "state" => "runs", "said" => "Waiting for change ##{first.id} on #{change.instance_name} to end first." })
+      when ChangeRequest then ci_wait!(run, log, { "state" => "runs", "said" => "Waiting for change ##{first.id} on #{(change.puts_back? ? first : change).instance_name} to end first." })
       when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
       when ->(run) { DockerRequest::JOBS.include?(run.job_type) }
         ci_wait!(run, log, { "state" => "docker", "said" => "Waiting for the #{first.job_type == 'docker_prune' ? 'image clean-up' : 'container restart'} on #{first.parameters['instance']} to end first." })

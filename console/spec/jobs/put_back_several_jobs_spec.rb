@@ -108,6 +108,26 @@ RSpec.describe "Putting several tenants back" do
     expect(applied).to eq(%w[ci lab])
   end
 
+  it "waits for PostgreSQL's data to move on an instance of another of its tenants, which it would power off, and is waited for" do
+    plans!("lab", longer("lab"), bigger("lab"))
+    propose!
+    move = ChangeRequest.new(root: "lab", kind: "services", title: "Move lab-1's data", state: "applying", approved_plan_hash: "c" * 64, target_path: Generated::ServicesFile.path_for("lab", "lab-1"),
+                             files: [ { "services" => { "name" => "lab-1", "content" => "", "move" => { "service" => "postgres", "from" => "data", "to" => "logs" } } } ], **ChangeRequest.requested_by(operator))
+    move.save!(validate: false)
+    run = Run.create!(job_type: "service_apply", root: "lab", state: "running", parameters: { "tenant" => "lab", "change_request" => move.id }, heartbeat_at: Time.current, **Run.starter_columns(operator))
+    move.update_columns(apply_run_id: run.id)
+    move.note_data_move!(turn: run.id)
+    expect(apply!.state).to eq("applying")
+    expect(change.apply_run.ci_wait).to include("state" => "runs", "said" => "Waiting for change ##{move.id} on lab-1 to end first.")
+    expect(applied).to be_empty
+    run.update_columns(state: "succeeded")
+    change.apply_run.update_columns(turn_roots: names)
+    expect(DataMoveHold.at_work(move)).to eq(change)
+    move.update_columns(state: "applied")
+    travel_to(change.apply_run.parked_until) { Runs::ApplyJob.perform_now(change.apply_run_id) }
+    expect(change.reload.state).to eq("applied")
+  end
+
   it "is waited for by a later apply in any of its tenants, which merges nothing meanwhile" do
     propose!
     change.approve!(actor: operator, plan_hash: change.plan_hash)
