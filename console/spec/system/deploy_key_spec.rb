@@ -106,4 +106,35 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
     expect(page).to have_text("Saved shop's deploy key")
     expect(page).to have_button("Request instance", disabled: false)
   end
+
+  it "leaves nothing of a key behind on the page it was made or typed on" do
+    visit tenant_path("shop", tab: "settings")
+    find("summary", text: "Paste a public key").click
+    fill_in "Public key", with: "typed"
+    click_on "Make and download"
+    expect(page).to have_text("Downloaded as shop-deploy-key")
+    click_on "Instances", match: :first
+    expect(page).to have_css("h1", text: "Instances")
+    page.go_back
+    expect(page).to have_button("Replace and download")
+    expect(page).to have_no_text("Downloaded as")
+    find("summary", text: "Paste a public key").click
+    expect(find_field("Public key").value).to eq("")
+    fill_in "Public key", with: "typed"
+    page.execute_script("window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))")
+    expect(find_field("Public key").value).to eq("")
+    page.execute_script("window.stays = true; window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+    expect(page).to have_button("Replace and download")
+    Timeout.timeout(5) { sleep 0.05 while page.evaluate_script("window.stays") }
+  end
+
+  it "asks for a public key when making one stops working" do
+    visit vm_request_step_path(@draft, "review")
+    expect(page).to have_button("Make and download")
+    page.execute_script("crypto.subtle.exportKey = async () => { throw new Error() }")
+    click_on "Make and download"
+    expect(page).to have_css("[role=alert]", text: "This browser can't make a key. Paste a public key")
+    expect(page).to have_field("Public key")
+    expect(page).to have_no_button("Make and download")
+  end
 end

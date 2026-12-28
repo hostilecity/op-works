@@ -35,7 +35,7 @@ RSpec.describe "A deploy key's change" do
     change.reload
   end
 
-  def rows = change.plan_summary["rows"].select { [ "SSH keys", "New deploy key", "Not on", "Console's SSH key" ].include?(_1["label"]) }
+  def rows = change.plan_summary["rows"].select { [ "SSH keys", "Deploy key", "New deploy key", "Not added to", "Console's SSH key" ].include?(_1["label"]) }
 
   it "is written beside the instance's file, given to Terraform, and shown new with who made it and where it isn't" do
     Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true)
@@ -45,7 +45,7 @@ RSpec.describe "A deploy key's change" do
     expect(change.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[laptop personal], %w[Console console], %w[fleet deploy] ])
     expect(rows).to eq([ { "label" => "SSH keys", "value" => "laptop, Console, and fleet" },
                          { "label" => "New deploy key", "value" => "fleet", "note" => "Made by #{operator.email}, 28 Dec 15:30 UTC, never used", "lines" => [ console_key(:second) ] },
-                         { "label" => "Not on", "value" => "old-1", "note" => "Made before this key. A rebuild puts it there" } ])
+                         { "label" => "Not added to", "value" => "old-1", "note" => "A rebuild adds it there" } ])
   end
 
   it "is just one of the keys once it was on an instance" do
@@ -65,10 +65,25 @@ RSpec.describe "A deploy key's change" do
     expect(again.reload.failure).to include("fleet.tfvars isn't as the console wrote it, so fleet's deploy key can't be read").and include("Nothing was planned")
   end
 
-  it "says the console's key alone when the plan doesn't say which keys the instance gets" do
+  it "still says whose the deploy key is when the plan doesn't say which keys the instance gets" do
     plan_json(fleet_plan_with("web-1", "create"))
-    expect(proposed && rows).to eq([ { "label" => "Console's SSH key", "value" => console_key } ])
+    made = "Made by #{operator.email}, 28 Dec 15:30 UTC"
+    console = { "label" => "Console's SSH key", "value" => console_key }
+    unread = [ "It couldn't be read from the plan", console_key(:second) ]
+    keys = fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath)
+    keys.join("fleet.tfvars").write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+    expect(proposed && rows).to eq([ console, { "label" => "New deploy key", "value" => "fleet", "note" => "#{made}, never used", "lines" => unread } ])
     expect(change.ssh_keys).to be_nil
+    SshKey.deploy_of("fleet").update!(used_at: Time.current)
+    change.update_columns(state: "rejected")
+    again = ChangeRequest.propose!(root: "fleet", title: "Request web-1", files: [ write ], actor: operator)
+    Runs::ProposeJob.perform_now(again.latest_run.id)
+    expect(again.reload.plan_summary["rows"]).to include(console, { "label" => "Deploy key", "value" => "fleet", "note" => made, "lines" => unread })
+  end
+
+  it "tells two keys of one name apart, so none passes for the owner's" do
+    plans([ *given, "#{public_key(:third)} laptop" ])
+    expect(proposed && rows.first["value"]).to match(%r{\Alaptop \(SHA256:\S{8}…\), laptop \(SHA256:\S{8}…\), Console, and fleet\z})
   end
 
   it "is on the instance's record, and used, once it is made" do

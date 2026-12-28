@@ -9,30 +9,52 @@ export default class extends Controller {
   static values = { url: String, replaces: String, file: String }
 
   async connect() {
+    this.left = () => this.forget()
+    this.back = (event) => { if (event.persisted) location.reload() }
+    window.addEventListener("pagehide", this.left)
+    window.addEventListener("pageshow", this.back)
     if (!this.hasMakeTarget) return
-    if (!(await this.able())) return (this.pasteTarget.open = true)
+    if (!(await this.able())) return this.pasteInstead()
     this.makeTarget.hidden = false
     if (this.pasteTarget.hasAttribute("data-only-without")) this.pasteTarget.hidden = true
   }
 
   disconnect() {
+    window.removeEventListener("pagehide", this.left)
+    window.removeEventListener("pageshow", this.back)
+    this.forget()
+  }
+
+  // Leaving the page: the pair is gone, and so is what was typed.
+  forget() {
     this.pair = null
+    if (this.hasTypedTarget) this.typedTarget.value = ""
   }
 
   async able() {
     try {
-      await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"])
+      await makePair("")
       return true
     } catch {
       return false
     }
   }
 
+  pasteInstead() {
+    this.makeTarget.hidden = true
+    this.pasteTarget.hidden = false
+    this.pasteTarget.open = true
+  }
+
   async make() {
     this.say("")
     this.makeTarget.disabled = true
+    const pair = await makePair(this.fileValue).catch(() => null)
+    if (!pair) {
+      this.pasteInstead()
+      return this.say("This browser can't make a key. Paste a public key")
+    }
     try {
-      const pair = await makePair(this.fileValue)
       const response = await fetch(this.urlValue, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": document.querySelector("meta[name=csrf-token]")?.content || "" },

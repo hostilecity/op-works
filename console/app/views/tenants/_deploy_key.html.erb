@@ -5,7 +5,7 @@
   <p><b class="font-semibold"><%= key.name %></b> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
   <% if instances %>
     <% on, without = key.spread(instances) %>
-    <p class="hint"><% if on.any? %>On <%= on.map(&:name).to_sentence %>.<% end %><% if without.any? %> Not on <%= without.map(&:name).to_sentence %>: a rebuild adds it.<% end %></p>
+    <p class="hint"><% if on.any? %>On <%= on.map(&:name).to_sentence %>.<% end %><% if without.any? %> Not known to be on <%= without.map(&:name).to_sentence %>; a rebuild adds it.<% end %></p>
     <p class="hint">Whoever has it can do anything on this tenant's instances.</p>
   <% end %>
 <% else %>

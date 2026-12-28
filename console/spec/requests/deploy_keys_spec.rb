@@ -91,13 +91,14 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
     Instance.create!(tenant: "shop", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
     get tenant_path("shop", tab: "settings")
     expect(keys).to include("never used", "Paste a public key")
+    expect(page.at_css("meta[name=turbo-cache-control]")["content"]).to eq("no-cache")
     post tenant_deploy_key_path("shop"), params: { public_key: public_key, draft: "nobody's" }
     expect(response).to redirect_to(tenant_path("shop", tab: "settings", anchor: "deploy_key"))
 
     key.update!(used_at: Time.current)
     Instance.create!(tenant: "shop", name: "web-2", address: "module.web-2", in_git: true, in_state: true, ssh_keys: [ { "name" => "shop", "fingerprint" => console_key, "kind" => "deploy" } ])
     get tenant_path("shop", tab: "settings")
-    expect(keys).to eq("Deploy key shop #{console_key.first(15)}… On web-2. Not on web-1: a rebuild adds it. Whoever has it can do anything on this tenant's instances.")
+    expect(keys).to eq("Deploy key shop #{console_key.first(15)}… On web-2. Not known to be on web-1; a rebuild adds it. Whoever has it can do anything on this tenant's instances.")
     key.update!(used_at: nil, made_at: nil, made_by_label: nil)
     get tenant_path("shop", tab: "settings")
     expect(keys).to include("Nobody made it in this console")

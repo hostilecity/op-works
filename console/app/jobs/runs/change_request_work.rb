@@ -71,8 +71,8 @@ module Runs
     # Every key its first boot is given, as the plan has them (SSH-KEYS).
     def given_keys(change, plan)
       made = plan.resource_changes.find { _1["address"] == "module.#{change.instance_name}.vsphere_virtual_machine.this" } or return
-      workspace = @root_workspaces.fetch(change.root)
-      InstanceKeys.of(made, console: @console_key.fingerprint, deploy: deploy_key(workspace, change.root), tenant: Tenants::Roots.name_of(change.root))
+      change.planned_deploy_key = deploy_key(@root_workspaces.fetch(change.root), change.root)
+      InstanceKeys.of(made, console: @console_key.fingerprint, deploy: change.planned_deploy_key, tenant: Tenants::Roots.name_of(change.root))
     end
 
     # Why the merged commit's plan needs a new approval, or nil: main moved and the approval doesn't stand as it is now

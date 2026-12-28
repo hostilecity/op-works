@@ -51,6 +51,12 @@ RSpec.describe "tf-config/bin/tf" do
     expect(given.call).to eq(%(-var=admin_ssh_public_keys=["ssh-ed25519 AAAA+/a= jane, home","ssh-ed25519 BBBB console","#{key}"]))
     expect(tf("tenants/web", "plan", "-var=x=1").first).to end_with("] -var=x=1\n").and include("-var-file=./shared.tfvars")
     expect([ given.("fleet"), tf("tenants/web", "init").first ]).to eq([ nil, "-chdir=./tenants/web init\n" ])
+    whole = @dir.join("generated/ssh_keys/web.tfvars").read
+    [ whole.sub("web-deploy", "wed-deploy"), whole.lines.drop(1).join, "deploy_ssh_public_keys = [\"#{key}\"]\n" ].each do |edited|
+      @dir.join("generated/ssh_keys/web.tfvars").write(edited)
+      expect(tf("tenants/web", "plan")).to eq([ "", "./generated/ssh_keys/web.tfvars isn't as the console wrote it: put it back as it was first\n", 2 ])
+    end
+    @dir.join("generated/ssh_keys/web.tfvars").write(whole)
     @dir.join("terraform.tfvars").write("admin_ssh_public_keys = []\n")
     expect(given.call).to eq(%(-var=admin_ssh_public_keys=["#{key}"]))
     [ "shared.tfvars", "terraform.tfvars" ].each { @dir.join(_1).delete }

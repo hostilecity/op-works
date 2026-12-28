@@ -140,6 +140,9 @@ class ChangeRequest < ApplicationRecord
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
+  # The deploy key in the tenant's file of the commit that was planned ("type body"), for the plan's summary; nil without one.
+  attr_accessor :planned_deploy_key
+
   def merged? = merge_sha.present?
 
   # Records the merge: main's file is this change's from now on (review R91-3).
