@@ -106,6 +106,7 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
       form(scope: "repo", repository: "example-org/secret") => "The GitHub App can't see example-org/secret: give it access on GitHub, then refresh the list.",
       form(scope: "repo", repository: "") => "Choose a repository.",
       form(account: "jane-doe", scope: "repo", repository: "example-org/api") => "example-org/api isn't one of jane-doe's repositories: choose one of its own.",
+      form(scope: "repo", repository: "///") => "/// isn't one of example-org's repositories: choose one of its own.",
       form(account: "", scope: "repo", repository: "example-org/api") => "example-org/api isn't one of that account's repositories: choose one of its own.",
       form(runners: "21") => "Github_runner.runners isn't a valid count",
       form(runners: "") => "Github_runner.runners is required",
@@ -118,6 +119,10 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
       expect(response).to have_http_status(:unprocessable_content)
       expect(refusal).to include(message), typed.inspect
     end
+    # An account that is gone meanwhile stays chosen, never another in its place.
+    install(account: "zeta-org")
+    expect(refusal).to include("isn't installed on zeta-org")
+    expect([ dialog.at_css("#runner_account option[selected]").text, dialog.at_css("#runner_scope_org")["checked"] ]).to eq([ "zeta-org · not found", "checked" ])
     # Refused, the dialog shows what was typed.
     post install_service_instance_path(vm), params: { services_request: { service: "github_runner", inputs: { github_runner: form(account: "jane-doe", scope: "org", runners: "2") } } }
     dump("runner-install-user-account")

@@ -10,6 +10,10 @@ export default class extends Controller {
   static targets = ["account", "org", "orgWords", "repositoryField", "repository", "found", "access", "count", "labels", "words"]
   static values = { instance: String, target: String, count: Number, labels: String }
 
+  initialize() {
+    this.known = new Map()
+  }
+
   connect() {
     this.note()
   }
@@ -17,13 +21,18 @@ export default class extends Controller {
   foundTargetConnected() {
     const chosen = this.accountTarget.value
     this.accountTarget.replaceChildren(...this.accounts().map(({ login, label }) => new Option(label, login)))
-    if (this.accounts().some(({ login }) => login === chosen)) this.accountTarget.value = chosen
+    this.accountTarget.value = chosen
     this.account()
   }
 
-  // Read each time: a live refresh of the page changes them in place.
+  // Read each time: a live refresh of the page changes them in place. A chosen account that is gone from them stays chosen, and says so:
+  // another in its place would be another target.
   accounts() {
-    return JSON.parse(this.foundTarget.dataset.accounts)
+    const found = JSON.parse(this.foundTarget.dataset.accounts)
+    found.forEach((account) => this.known.set(account.login, account))
+    const chosen = this.accountTarget.value
+    if (found.some(({ login }) => login === chosen)) return found
+    return [...found, { ...this.known.get(chosen), login: chosen, label: `${chosen} · not found`, access: null, repositories: [] }]
   }
 
   chosenAccount() {

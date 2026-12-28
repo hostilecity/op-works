@@ -4,14 +4,20 @@
 class RunnerChoice
   NOT_FOUND = " · not found".freeze
 
-  # current: the RunnerTarget main has, or nil for an install.
-  def initialize(accounts:, current: nil)
+  # current: the RunnerTarget main has, or nil for an install. typed: the target as a refused form had it, or nil: its account stays
+  # chosen too, as another in its place would be another target.
+  def initialize(accounts:, current: nil, typed: nil)
     @found = accounts
     @current = current
+    @kept = { current&.account => current&.org?, typed&.dig(:account).to_s => typed&.dig(:scope) == "org" }.select { |login, _| login.present? }
   end
 
   def accounts
-    @accounts ||= known? ? @found : [ *@found, Integrations::GithubApp::Account.new(login: @current.account, type: @current.org? ? "Organization" : "User", repositories: [], id: nil) ]
+    @accounts ||= @kept.reduce(@found) do |all, (login, org)|
+      next all if all.any? { _1.login.casecmp?(login) }
+
+      [ *all, Integrations::GithubApp::Account.new(login:, type: org ? "Organization" : "User", repositories: [], id: nil) ]
+    end
   end
 
   def account(login) = accounts.find { _1.login.casecmp?(login.to_s) }
@@ -28,8 +34,4 @@ class RunnerChoice
 
   # For runner_target_controller.js.
   def as_json(*) = accounts.map { { login: _1.login, label: account_label(_1), org: _1.org?, access: _1.access_url, repositories: repositories(_1) } }
-
-  private
-
-  def known? = @current.nil? || @found.any? { _1.login.casecmp?(@current.account) }
 end

@@ -81,6 +81,27 @@ RSpec.describe "The GitHub runner's dialog", type: :system do
     expect(accessibility_problems).to eq([])
   end
 
+  it "keeps an organization that a refresh no longer finds chosen, saying so, and opens nothing for another" do
+    github_app!(actor: operator, accounts: { "alpha-org" => [ "Organization", %w[alpha-org/app] ], "zeta-org" => [ "Organization", %w[zeta-org/app] ] })
+    install!
+    fill_in "Labels", with: "deploy"
+    click_on "Refresh" # beside the account, so there for a whole organization too
+    expect(page).to have_css("#repositories_frame turbo-cable-stream-source[connected]", visible: :all)
+    select "zeta-org · Organization", from: "Account"
+    choose "The whole organization", allow_label_click: true
+    Integrations::GithubApp.record_installations!(GithubAppSupport.results("alpha-org" => [ "Organization", %w[alpha-org/app] ]).first["installations"])
+    Run.find_by!(job_type: "repository_read").finish!("succeeded", from: "queued")
+    expect(page).to have_no_button("Refreshing…", disabled: :all)
+    expect(page).to have_select("Account", selected: "zeta-org · not found", options: [ "alpha-org · Organization", "zeta-org · not found" ])
+    expect(page).to have_checked_field("The whole organization").and have_text("Any of zeta-org's repositories can use it.")
+    find("#service_dialog").click_button("Install")
+    expect(page).to have_css("#service_dialog [role=alert]", text: "isn't installed on zeta-org")
+    expect(page).to have_select("Account", selected: "zeta-org · not found")
+    expect(ChangeRequest.count).to eq(0)
+    select "alpha-org · Organization", from: "Account"
+    expect(page).to have_text("Any of alpha-org's repositories can use it.")
+  end
+
   it "keeps a renamed repository chosen on Change registration until another is" do
     services!(github_runner: { "target" => "repo:jane-doe/old-name", "runners" => 1, "labels" => %w[deploy], "user" => "runner" })
     visit instance_path(vm, tab: "github_runner", edit: "github_runner")

@@ -40,6 +40,7 @@ RSpec.describe Runs::RepositoryReadJob do
     run = read
     expect(run).to have_attributes(state: "succeeded", summary: "Read 120 repositories on example-org and jane-doe.")
     expect(run.log_lines.map(&:text)).to include("Left out small-org: the app has no Administration there.")
+    expect(Integrations::GithubApp.target_refusal(RunnerTarget.parse("org:small-org"))).to eq("The GitHub App has no Administration on small-org: grant it on GitHub, then refresh the list.")
     expect(run.log_lines.map(&:text).join).not_to include("ghs_")
     expect(accounts).to eq([ [ "example-org", 0, "11" ], [ "jane-doe", 120, "12" ] ])
     expect(Integration.for("github_app")).to have_attributes(last_checked_at: tested, last_check_state: "passed", check_results: [ include("text" => "Installed on example-org and jane-doe", "app" => { "slug" => "example-op-works" }) ])
@@ -58,6 +59,9 @@ RSpec.describe Runs::RepositoryReadJob do
     expect(accounts).to eq(before)
     listed("/app/installations", [ installed(12, "jane-doe", "User") ])
     token!(12, "ghs_#{'b' * 36}")
+    stub_request(:get, "#{api}/installation/repositories?per_page=100&page=1").to_return(status: 500, body: "{}")
+    expect(read.log_lines.last.text).to eq("Failed: GitHub wouldn't list the installation's repositories (HTTP 500)")
+    expect(a_request(:delete, "#{api}/installation/token")).to have_been_made.once # revoked all the same
     repositories!("ghs_#{'b' * 36}", "jane-doe/new")
     Integration.for("github_app").update_columns(last_check_state: "failed")
     expect(read.log_lines.last.text).to eq("Failed: GitHub has to be tested in Settings, Integrations first")

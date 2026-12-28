@@ -64,11 +64,12 @@ module Integrations
 
     # Keeps a read's installations in place of the last passing test's, which goes on saying whether the app works. Whether
     # it did: not when there is no such test any more, as for a key saved meanwhile.
-    def self.record_installations!(found, now: Time.current)
+    # left_out: { login => the permission the app lacks there }, for target_refusal.
+    def self.record_installations!(found, left_out: {}, now: Time.current)
       integration.with_lock do
         next false unless ready?(integration)
 
-        integration.update!(check_results: integration.check_results.map { _1.key?("installations") ? _1.merge("installations" => found, "read_at" => now.utc.iso8601) : _1 })
+        integration.update!(check_results: integration.check_results.map { _1.key?("installations") ? _1.merge("installations" => found, "left_out" => left_out, "read_at" => now.utc.iso8601) : _1 })
       end
     end
 
@@ -83,6 +84,8 @@ module Integrations
       return "Set up the GitHub integration in Settings, Integrations first." unless ready?(integration)
 
       account = account(target.account, integration)
+      lacks = integration.check_results.filter_map { _1["left_out"] }.first.to_h.find { |login, _| login.casecmp?(target.account) }&.last
+      return "The GitHub App has no #{lacks} on #{target.account}: grant it on GitHub, then refresh the list." if lacks
       return "The GitHub App isn't installed on #{target.account}: install it there on GitHub, then refresh the list." unless account
       return "#{account.login} is a user account: register its runners to one repository." if target.org? && !account.org?
       return nil if target.org? || account.repositories.any? { _1.casecmp?(target.name) }
@@ -123,8 +126,11 @@ module Integrations
       pages("/app/installations", "list the app's installations", jwt: true) { _1.json }.reject { _1["suspended_at"] }.to_h do |installation|
         id = Integer(installation.fetch("id"))
         token = mint(id, { permissions: { "metadata" => "read" } }, installation.dig("account", "login"))
-        repositories = installation_repositories(token)
-        revoke(token)
+        repositories = begin
+          installation_repositories(token)
+        ensure
+          revoke(token)
+        end
         granted = installation["permissions"].to_h.select { |_, level| level.is_a?(String) }
         [ installation.dig("account", "login").to_s, { "type" => installation.dig("account", "type").to_s, "id" => id.to_s, "repositories" => repositories.sort.join(","), "permissions" => granted.sort.map { _1.join(":") }.join(",") } ]
       end

@@ -1,7 +1,7 @@
-<%# Under the runner's list of repositories: when they were read, Refresh, and where to give the app one more. runner_target_controller.js
+<%# Under the runner's accounts: when they and their repositories were read, and Refresh. runner_target_controller.js
     fills the lists from data-accounts, again after a Refresh, whose form is outside this one (as shared/_reach_sync's is). path: this
     dialog, which the part is fetched from again. %>
-<%# locals: (choice:, account:, path:) %>
+<%# locals: (choice:, path:) %>
 <% latest = Run.where(job_type: "repository_read").order(:id).last %>
 <% running = latest if latest && !latest.finished? %>
 <%= live_part "repositories_frame", path do %>
@@ -10,6 +10,5 @@
     <span class="h" id="repositories_read">As of <%= local_time(Integrations::GithubApp.read_at, :near) %>.
       <button type="submit" class="lk text-primary disabled:text-muted" form="repositories_refresh" data-turbo="true"<%= " disabled" if running %>><%= running ? "Refreshing…" : "Refresh" %></button></span>
     <% if latest&.failed? && latest.created_at > Integrations::GithubApp.read_at %><span class="h" id="repositories_unread" role="alert">The last refresh failed: <%= latest.failed_because.delete_suffix(".") %>.</span><% end %>
-    <span class="h"<%= " hidden" unless account.access_url %>>Don't see it? <a href="<%= account.access_url %>" target="_blank" rel="noopener" class="text-primary" data-runner-target-target="access">Give the app access</a></span>
   </div>
 <% end %>

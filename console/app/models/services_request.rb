@@ -539,7 +539,7 @@ class ServicesRequest
     repository, account = form.values_at("repository", "account").map { _1.to_s.strip }
     return errors.add(:base, "Choose a repository.") if repository.empty?
 
-    errors.add(:base, "#{repository} isn't one of #{account.presence || 'that account'}'s repositories: choose one of its own.") unless repository.split("/").first.casecmp?(account)
+    errors.add(:base, "#{repository} isn't one of #{account.presence || 'that account'}'s repositories: choose one of its own.") unless repository.split("/").first.to_s.casecmp?(account)
   end
 
   # The GitHub runner's new or changed target is one the GitHub App's last passing test found; its user isn't the

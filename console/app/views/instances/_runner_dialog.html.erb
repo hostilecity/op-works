@@ -16,9 +16,10 @@
 <% accounts = Integrations::GithubApp.accounts(integration) %>
 <% refusal = form.refusal || (ServiceMarketplace::RUNNER_NEEDS if accounts.empty?) %>
 <% target = RunnerTarget.parse(values["target"]) %>
-<% choice = RunnerChoice.new(accounts:, current: (RunnerTarget.parse(current["target"]) unless install)) if accounts.any? %>
 <% typed = params.dig(:services_request, :inputs, entry.name, :target) if refused %>
-<% account = choice&.account(typed.respond_to?(:[]) && !typed.is_a?(String) ? typed[:account] : target&.account) || accounts.first %>
+<% typed = nil unless typed.is_a?(ActionController::Parameters) %>
+<% choice = RunnerChoice.new(accounts:, current: (RunnerTarget.parse(current["target"]) unless install), typed:) if accounts.any? %>
+<% account = choice&.account(typed ? typed[:account] : target&.account) || accounts.first %>
 <% scope = target ? (target.org? ? "org" : "repo") : (typed || !account&.org? ? "repo" : "org") %>
 <% name = "services_request[inputs][#{entry.name}]" %>
 <% labels = Array(values["labels"]).join(", ") %>
@@ -47,6 +48,7 @@
           <label for="runner_account">Account</label>
           <%= select_tag "#{name}[target][account]", options_for_select(choice.accounts.map { [ choice.account_label(_1), _1.login ] }, account.login),
                          id: "runner_account", class: "fld", data: { runner_target_target: "account", action: "runner-target#account" } %>
+          <%= render "instances/runner_repositories", choice:, path: instance_path(instance, **(install ? { tab: "services", install: entry.name } : { tab: entry.name, edit: entry.name })) %>
         </div>
         <fieldset class="svc-f">
           <legend class="mb-1">Registered to</legend>
@@ -66,7 +68,7 @@
           <%= select_tag "#{name}[target][repository]",
                          options_for_select([ [ "Choose a repository", "" ], *choice.accounts.flat_map { choice.repositories(_1) } ], (target.name unless target.nil? || target.org?)),
                          id: "runner_repository", class: "fld font-mono", data: { runner_target_target: "repository", action: "runner-target#note" } %>
-          <%= render "instances/runner_repositories", choice:, account:, path: instance_path(instance, **(install ? { tab: "services", install: entry.name } : { tab: entry.name, edit: entry.name })) %>
+          <span class="h"<%= " hidden" unless account.access_url %>>Don't see it? <a href="<%= account.access_url %>" target="_blank" rel="noopener" class="text-primary" data-runner-target-target="access">Give the app access</a></span>
         </div>
       <% end %>
       <div class="svc-grid2">

@@ -9,13 +9,12 @@ module Runs
     limits_concurrency to: 1, key: ->(_run_id) { "repository_read" }, duration: 15.minutes
 
     def execute(run, log)
-      found = @app.installations.select do |login, values|
-        missing = Integrations::GithubApp.missing(values).keys.map { Integrations::GithubApp::PERMISSION_LABELS.fetch(_1) }
-        log.console("Left out #{login}: the app has no #{missing.to_sentence} there.") if missing.any?
-        missing.empty?
-      end
+      found = @app.installations
+      left_out = found.transform_values { |values| Integrations::GithubApp.missing(values).keys.map { Integrations::GithubApp::PERMISSION_LABELS.fetch(_1) }.to_sentence }.compact_blank
+      left_out.each { |login, lacks| log.console("Left out #{login}: the app has no #{lacks} there.") }
+      found = found.except(*left_out.keys)
       raise Runs::Failure.new("refused", "The app isn't installed on any account that lets it register runners") if found.empty?
-      raise Runs::Failure.new("refused", "GitHub has to be tested in Settings, Integrations first") unless Integrations::GithubApp.record_installations!(found)
+      raise Runs::Failure.new("refused", "GitHub has to be tested in Settings, Integrations first") unless Integrations::GithubApp.record_installations!(found, left_out:)
 
       count = found.sum { |_, values| values["repositories"].split(",").size }
       run.update_columns(summary: "Read #{ActionController::Base.helpers.pluralize(count, 'repository')} on #{found.keys.to_sentence.presence || 'no account'}.")
