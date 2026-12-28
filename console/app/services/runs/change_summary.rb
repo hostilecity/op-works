@@ -15,7 +15,7 @@ module Runs
   # Values Terraform marks sensitive are never read (Runs::PlanAction), and one without a rule is shown only when its
   # setting is known to hold no secret (Runs::PlanSettings.readable?).
   #
-  # The stored form: { "rows" => [{ "label", "was", "value", "note", "lines", "gone" }], "effects" => [{ "level", "text" }],
+  # The stored form: { "rows" => [{ "label", "was", "value", "note", "lines", "gone", "technical" }], "effects" => [{ "level", "text" }],
   # "also" => [{ "address", "root", "action", "changes" => [{ "name", "was", "value", "note" }] }], "complete", "nothing",
   # "destroys", "power_off" => [names], "log" }.
   class ChangeSummary

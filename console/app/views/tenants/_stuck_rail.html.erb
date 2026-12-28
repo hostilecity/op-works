@@ -3,28 +3,28 @@
 <%# locals: (tenant:, rail:) %>
 <% drop = RailDrop.new(tenant:, rail:) if rail.dropping? %>
 <% by_hand = drop ? drop.by_hand? : rail.state == "awaiting_assignment" %>
-<% others = tenant.ready_rails.map(&:label).then { "#{_1.to_sentence} #{_1.one? ? 'works' : 'work'}." } %>
+<% others = "#{TenantRail.words(tenant.ready_rails.map(&:label))} #{tenant.ready_rails.one? ? "works" : "work"}." %>
 <% waiting = drop ? by_hand : tenant.waiting_rails.include?(rail) %>
-<% said = drop ? "is being dropped" : rail.change_request&.pending? ? "is being added" : "isn't ready" %>
-<div class="stuck-rail" id="rail_<%= rail.posture %>">
-  <div class="act-line <%= waiting || drop&.stopped? ? "warn" : "run" %>" role="status">
-    <span class="msg"><b>The <%= rail.posture %> rail <%= said %>.</b> <%= by_hand ? (drop ? "OPNsense didn't unassign its interface. " : "OPNsense didn't take its interface. ") : drop&.stopped? || (waiting && !drop) ? "#{drop ? 'It' : 'Its setup'} stopped. " : "" %><%= others %></span>
-    <% if (change = [ rail.drop_change_request, rail.change_request, rail.assign_change_request ].find { _1&.pending? }) %><span class="end"><%= link_to "Change ##{change.id}", change_request_path(change) %></span>
-    <% elsif drop&.stopped? && !by_hand %><span class="end"><%= link_to "Finish dropping it", tenant_path(tenant.name, tab: "settings") %></span><% end %>
+<% stopped = drop ? drop.stopped? : waiting %>
+<% change = [ rail.drop_change_request, rail.change_request, rail.assign_change_request ].find { _1&.pending? } %>
+<% why = by_hand ? (drop ? "OPNsense didn't unassign its interface. " : "OPNsense didn't take its interface. ") : stopped ? "#{drop ? "It" : "Its setup"} stopped. " : "" %>
+<% said = capture do %><span class="msg"><b>The <%= rail.posture %> rail <%= drop ? "is being dropped" : rail.change_request&.pending? ? "is being added" : "isn't ready" %>.</b> <%= why %><%= others %></span><% end %>
+<% if waiting && !(first = (tenant.rules_refusal unless drop)) %>
+  <details class="stuck-rail" id="rail_<%= rail.posture %>"<%= " open" if @assign_error %>>
+    <summary class="act-line warn"><%= said %><span class="end">See how to finish it</span></summary>
+    <% if drop %>
+      <p class="hint"><%= rail.note %></p>
+      <div class="flex flex-wrap gap-2">
+        <%= button_to drop.unchecked? ? "Confirm again: it is unassigned" : "I've unassigned it", unassigned_tenant_rail_path(tenant.name, rail.posture), class: "btn", form: { data: { turbo: false } } %>
+        <%= button_to "Try again", drop_tenant_rail_path(tenant.name, rail.posture), class: "btn-outline", form: { data: { turbo: false } } %>
+      </div>
+    <% elsif by_hand %><%= render "tenants/by_hand", tenant:, rail: %><% else %><%= render "tenants/assign", tenant:, rail:, verify: false %><% end %>
+  </details>
+<% else %>
+  <div class="stuck-rail" id="rail_<%= rail.posture %>">
+    <div class="act-line <%= stopped ? "warn" : "run" %>" role="status"><%= said %>
+      <% if change %><span class="end"><%= link_to "Change ##{change.id}", change_request_path(change) %></span>
+      <% elsif drop && stopped %><span class="end"><%= link_to "Finish dropping it", tenant_path(tenant.name, tab: "settings") %></span><% end %></div>
+    <% if first %><p class="hint"><%= first %></p><% end %>
   </div>
-  <% if waiting %>
-    <% if !drop && (why = tenant.rules_refusal) %><p class="hint"><%= why %></p>
-    <% else %>
-      <details class="det"<%= " open" if @assign_error %>>
-        <summary>See how to finish it</summary>
-        <% if drop %>
-          <p class="hint"><%= rail.note %></p>
-          <div class="flex flex-wrap gap-2">
-            <%= button_to drop.unchecked? ? "Confirm again: it is unassigned" : "I've unassigned it", unassigned_tenant_rail_path(tenant.name, rail.posture), class: "btn", form: { data: { turbo: false } } %>
-            <%= button_to "Try again", drop_tenant_rail_path(tenant.name, rail.posture), class: "btn-outline", form: { data: { turbo: false } } %>
-          </div>
-        <% elsif by_hand %><%= render "tenants/by_hand", tenant:, rail: %><% else %><%= render "tenants/assign", tenant:, rail:, verify: false %><% end %>
-      </details>
-    <% end %>
-  <% end %>
-</div>
+<% end %>

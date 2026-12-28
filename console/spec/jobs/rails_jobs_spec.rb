@@ -70,7 +70,7 @@ RSpec.describe "Rails' jobs" do
       groups = %w[public protected private].map { resource(%(vsphere_host_port_group.tenant["shop/#{_1}"]), "create") }
       plans(host: root_plan(*groups), network: root_plan(*%w[public protected private].map { resource(%(module.tenant["shop/#{_1}"].opnsense_interfaces_vlan.this), "create") }))
       change = propose(requested("public", "protected", "private"))
-      expect(change).to have_attributes(state: "waiting_for_approval", title: "Create tenant shop (public, protected, and private)", roots: %w[shop host network])
+      expect(change).to have_attributes(state: "waiting_for_approval", title: "Create tenant shop (public, protected and private)", roots: %w[shop host network])
       providers = change.file_operations.map(&:last).find { _1.path.end_with?("providers.tf") }.content
       expect(providers).to include("rail_port_groups = {", %(private   = try(var.tenants["shop/private"].interface, null) == null ? null : var.tenants["shop/private"].name))
       expect(Tenant.networked.sole.all_rails.map { [ _1.key, _1.vlan_id, _1.cidr ] }).to eq([ [ "shop/public", 2801, "10.28.192.0/28" ], [ "shop/protected", 2701, "10.27.192.0/28" ], [ "shop/private", 2901, "10.29.192.0/28" ] ])
@@ -114,6 +114,26 @@ RSpec.describe "Rails' jobs" do
       expect(third.title).to eq("Tenant shop: rules on opt40")
       apply(propose(third))
       expect(shop.reload.all_rails.map(&:state).uniq).to eq([ "ready" ])
+    end
+
+    it "goes on without a rail whose VLAN device OPNsense doesn't list yet" do
+      requested("public", "private").update_columns(state: "applied")
+      stub_const("Runs::TenantAssignJob::DEVICE_WAITS", [])
+      stub_request(:get, %r{/vlan_settings/search_item}).to_return(rows({ "if" => "igb2", "tag" => 2801, "vlanif" => "vlan01" }))
+      stub_request(:get, "#{opnsense}/api/kea/dhcpv4/get").to_return(status: 200, body: { dhcpv4: { general: { interfaces: { opt31: { selected: "0" } } } } }.to_json)
+      ok("kea/dhcpv4/set")
+      %w[kea/service/reconfigure interfaces/assignment/reconfigure].each { ok(_1, status: "ok") }
+      made = []
+      stub_request(:get, %r{/assignment/search_item}).to_return { rows(*made) }
+      stub_request(:post, "#{opnsense}/api/interfaces/assignment/add_item").to_return do
+        made << { "identifier" => "opt31", "descr" => "t_shop_public", "if" => "vlan01", "ipaddr" => "10.28.192.1/28", "lock" => "1" }
+        { status: 200, body: { result: "saved", uuid: "opt31" }.to_json }
+      end
+      run = shop.start_assignment!(actor: operator)
+      Runs::TenantAssignJob.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "succeeded", summary: include("Assigned t_shop_public as opt31", "t_shop_private waits for you"))
+      expect(shop.reload.assign_change_request.title).to eq("Tenant shop: rules on opt31")
+      expect(shop.waiting_rails.map(&:posture)).to eq([ "private" ])
     end
 
     it "fails when none could be assigned, and tries them all again" do

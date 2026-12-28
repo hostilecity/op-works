@@ -662,7 +662,7 @@ module Runs
       return unless change.applied? && change.closing.to_h["clears"]
 
       change.update_columns(closing: change.closing.merge("done" => false)) # until it did: a worker can stop here
-      ended = change.closing["pairs"].sum { |pair| open_connections.end_between!(**pair.slice("address", "ports", "protocol", "from").symbolize_keys) }
+      ended = change.closing["pairs"].sum { |pair| open_connections.end_between!(**pair.slice("address", "ports", "protocol", "from", "except").symbolize_keys) }
       change.update_columns(closing: change.closing.merge("done" => true))
       log.console("Ended #{ended} open #{'connection'.pluralize(ended)} through what was closed.") if ended.positive?
     rescue StandardError => e

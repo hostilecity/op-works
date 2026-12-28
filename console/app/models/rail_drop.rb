@@ -37,7 +37,7 @@ class RailDrop
   # What uses it, or nil. The rest of blocked is about when.
   def in_use
     names = tenant.held_by.fetch(rail.posture, []).sort
-    return Blocked.new(what: "Move or retire #{names.size > 3 ? "its #{names.size} instances" : names.to_sentence} first") if names.any?
+    return Blocked.new(what: "Move or retire #{names.size > 3 ? "its #{names.size} instances" : TenantRail.words(names)} first") if names.any?
     return Blocked.new(what: "It's the only rail that's ready") if tenant.ready_rails.none? { _1.key != rail.key }
 
     from = rules_from_it

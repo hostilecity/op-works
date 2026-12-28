@@ -68,10 +68,10 @@
               <% if postures.many? %><dt>Between them</dt><dd><%= between.any? ? safe_join(between.map { |front, behind| "#{front.capitalize} reaches #{behind.capitalize}, on ports you expose" }, tag.br) : "Nothing" %></dd>
               <% else %><dt>Reaches</dt><dd><%= postures == %w[public] ? "The web, and what you allow" : "Only what you allow" %></dd><% end %>
             </dl>
+            <p class="hint mt-3">You can add a rail later. Its name can't be changed.</p>
           <% end %>
         </div>
       <% end %>
-      <p class="hint mt-3">You can add a rail later. Its name can't be changed.</p>
     </section>
     <div class="go">
       <% unless refusal %>

@@ -44,8 +44,8 @@ module Runs
       # A tenant made with several rails (ADR 0026), each network's own things in its line of one row.
       def about_rails
         postures = tenant_entries.map { _1["posture"] }
-        row("Rails", postures.map { POSTURES.fetch(_1) }.to_sentence, note: "#{Tenants::VM_ADDRESSES} instances on each")
-        row("Networks", tenant_entries.map { _1["subnet"] }.to_sentence)
+        row("Rails", TenantRail.words(postures.map { POSTURES.fetch(_1) }), note: "#{Tenants::VM_ADDRESSES} instances on each")
+        row("Networks", TenantRail.words(tenant_entries.map { _1["subnet"] }))
         between = TenantRail.between(postures)
         row("Between them", "Nothing yet", note: "#{between.map { |front, behind| "#{POSTURES.fetch(front)} reaches #{POSTURES.fetch(behind)}" }.join(", and ")}, on ports you expose") if between.any?
         row("Between them", "Nothing") if between.empty?
@@ -94,9 +94,15 @@ module Runs
 
       # One thing of each network: a row of its own, or a line of one row for a tenant with several.
       def tenant_row(label, value, note:)
-        return row(label, value, note:) unless tenant_entries.many?
+        unless tenant_entries.many?
+          row(label, value, note:) or return false
+          @rows.last["technical"] = true if @change.tenant_rail && @change.tenant_step == "create"
+          return true
+        end
 
         lines_of(label.pluralize, "#{value}, #{note.sub(/\A(?:On|Gives)/, &:downcase)}")
+        @rows.find { _1["label"] == label.pluralize }["technical"] = true if @change.tenant_step == "create" # the page has them in Technical details
+        true
       end
 
       # The ports that a rail opens as it becomes ready beside others (RailOpenings): each listed, as nothing else says so.

@@ -25,12 +25,14 @@ module Integrations
       false
     end
 
-    # Ends what is open to these ports of an address, from a network (nil: from anywhere). Returns how many states it ended.
-    def end_between!(address:, ports:, protocol:, from: nil)
+    # Ends what is open to these ports of an address, from a network (nil: from anywhere), but for the networks that another rule
+    # still lets in (except). Returns how many states it ended.
+    def end_between!(address:, ports:, protocol:, from: nil, except: [])
       wanted = protocol.downcase.split("/")
-      source = from && IPAddr.new(from)
+      source, kept = from && IPAddr.new(from), Array(except).map { IPAddr.new(_1) }
       found = list([ from, address ].compact.join(" "), 9999).select do |state|
-        [ state["dst_addr"], state["nat_addr"] ].include?(address) && wanted.include?(state["proto"].to_s.downcase) && port?(ports, state["dst_port"]) && (source.nil? || inside?(source, state["src_addr"]))
+        [ state["dst_addr"], state["nat_addr"] ].include?(address) && wanted.include?(state["proto"].to_s.downcase) && port?(ports, state["dst_port"]) && (source.nil? || inside?(source, state["src_addr"])) &&
+          kept.none? { inside?(_1, state["src_addr"]) }
       end
       ids = found.map { _1["id"].to_s }.grep(ID).uniq
       ids.each { post("/api/diagnostics/firewall/del_state/#{_1}", {}) }
