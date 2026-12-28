@@ -43,7 +43,7 @@ module TunnelHelper
     case read&.dns&.dig(hostname)
     when "in_place" then [ "In place", "", "Proxied CNAME to this tunnel" ]
     when "drifted" then [ "Changed outside the console", "warn", "The next change puts it back" ]
-    when "pending" then [ "Pending", "off", "Not in place yet" ]
+    when "pending" then [ "Pending", "off", "Not applied yet" ]
     else [ "Not read yet", "off", nil ]
     end
   end

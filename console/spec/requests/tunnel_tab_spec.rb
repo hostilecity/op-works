@@ -160,7 +160,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:)
     expect(page.at_css("#tunnel_asof").text.squish).to eq("Not read yet Reading…")
     expect(page.at_css("#refresh_tunnel")["disabled"]).to eq("disabled")
-    expect(rows.map(&:second)).to eq([ "Changed outside the console The next change puts it back", "Pending Not in place yet" ])
+    expect(rows.map(&:second)).to eq([ "Changed outside the console The next change puts it back", "Pending Not applied yet" ])
     reading.update!(state: "succeeded")
 
     TunnelRead.delete_all

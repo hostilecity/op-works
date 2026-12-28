@@ -99,9 +99,12 @@ module ApplicationHelper
   end
 
   # What a list of differences is, on the instance's page and on its tenant's alike.
-  def differences_words(differences)
-    "#{differences.any? { _1["kind"] == "outside" } ? "Changed outside the console" : "Not as it should be"}: #{pluralize(differences.size, "difference")}"
-  end
+  def differences_words(differences) = "#{differences_state(differences)}: #{pluralize(differences.size, "difference")}"
+
+  # The same without the count. What is on main and not applied yet was changed by nobody.
+  def differences_state(differences) = changed_outside?(differences) ? "Changed outside the console" : "Not as it should be"
+
+  def changed_outside?(differences) = differences.any? { _1["kind"] == "outside" }
 
   # What the console's own dialog asks before a form is sent (shared/_ask): a question, then what follows from it. button:
   # its yes, if the form's own button doesn't say it; keep: its no.
