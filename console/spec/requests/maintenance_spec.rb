@@ -59,7 +59,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
   # No mechanism is named (screen principles; owner, 2026-12-21).
   after do
     shown = response&.media_type == "text/html" ? page.css("#maintenance_line, #maintenance_dialog, #maintenance_blocked, #route_maintenance, #retire_maintenance, #reboot_page_kept, #reboot_page_lost").map(&:text).join(" ") : ""
-    expect(shown).not_to match(/pull request|\bplan\b|\bapply\b|\bADR\b|SSH|cloudflared|worker|config|503/i)
+    expect(shown.gsub(/with code \d+/, "")).not_to match(/pull request|\bplan\b|\bapply\b|\bADR\b|SSH|cloudflared|worker|config|503/i)
   end
 
   describe "the button" do
@@ -111,10 +111,10 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       show(dialog: "maintenance", turn: "on", tab: "settings")
       dump("dialog-on")
       expect(text("#maintenance_dialog h2")).to eq("Turn on maintenance for web-1?")
-      expect(dialog).to eq([ "Visitors to app.example.net and www.example.net see a maintenance page instead of the app. web-1 keeps running." ])
+      expect(dialog.first(2)).to match([ "Visitors to app.example.net and www.example.net get this instead of the app. web-1 keeps running.", /Maintenance page.*JSON/ ])
+      expect(page.at_css("#maintenance_others")).to be_nil
       expect(page.css("#maintenance_dialog .svc-df").text.squish).to eq("Cancel Turn on")
-      expect(page.at_css("#maintenance_dialog input:not([type=hidden])")).to be_nil
-      expect(page.at_css("#maintenance_what a")["href"]).to eq("/maintenance-page.html")
+      expect(page.at_css("#maintenance_dialog fieldset a")["href"]).to eq("/maintenance-page.html")
       routes!(tunnel, "app.example.net" => "web-1", "www.example.net" => "web-1", "shop.example.net" => "db-1", "team.example.net" => "db-1")
       show(dialog: "maintenance", turn: "on", tab: "settings")
       dump("dialog-on-others")
@@ -131,7 +131,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       InstanceService.find_by!(name: "tunnel-1").destroy!
       show(dialog: "maintenance", turn: "on")
       dump("dialog-on-itself")
-      expect(dialog.last).to eq("The tunnel runs on web-1 too, so while web-1 reboots visitors get Cloudflare's error, not this page.")
+      expect(dialog.last).to eq("The tunnel runs on web-1 too, so while web-1 reboots visitors get Cloudflare's error, not this.")
     end
 
     it "turns off what no hostname is left for" do
@@ -233,7 +233,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       dump("on")
       expect(header).to eq([ "Turn off maintenance", nil, "Maintenance" ])
       expect(line.first).to match(/\AVisitors to app\.example\.net and www\.example\.net see the maintenance page\. On since .+, by jane@example\.com\.\z/)
-      expect(line.last).to eq([ "See the page" ])
+      expect(line.last).to eq([ "See the page", "Change" ])
       get "/maintenance-page.html"
       Maintenance.sole.update!(on: false, tunnels: [], changed_at: 1.minute.ago)
       switch!("off", state: "succeeded", outcome: "switched")
@@ -381,6 +381,22 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       dump("reboot-lost")
       expect(text("#reboot_page_lost")).to eq("Its tunnel stops too, so visitors to app.example.net get Cloudflare's error until then, not the maintenance page.")
       expect(page.at_css("#reboot_page_kept, #reboot_tunnel")).to be_nil
+    end
+
+    # MAINTENANCE-JSON.
+    it "is told of as JSON where that is what visitors get" do
+      busy = MaintenanceAnswer.load(MaintenanceAnswer::FIRST)
+      on!
+      Maintenance.sole.update!(answer: busy.to_h)
+      copy!(db, tunnel)
+      routes!(tunnel, "app.example.net" => "web-1", "shop.example.net" => "db-1")
+      found!(tunnel, %w[web-1 db-1], answers: { "web-1" => busy.digest })
+      show(dialog: "reboot", tab: "settings")
+      expect(text("#reboot_page_kept")).to eq("Visitors to app.example.net keep getting the maintenance JSON.")
+      show(tunnel, dialog: "reboot", tab: "settings")
+      expect(text("#reboot_tunnel")).to end_with("and so is web-1's and db-1's maintenance page and JSON.")
+      show(dialog: "retire", tab: "settings")
+      expect(text("#retire_maintenance")).to eq("app.example.net keeps sending the maintenance JSON until you turn it off on tunnel-1.")
     end
 
     it "is told of by Retire, with where to turn it off" do

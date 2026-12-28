@@ -1,6 +1,6 @@
 # SERVICE-REACH: every service says what it must reach, and allows it in the same change
 
-Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.5. Decisions: [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md), ADR 0016. Chosen by the owner on 2026-12-27. Screens: [reach-install.html](../../mockups/console/reach-install.html) and the others beside it (**for review**).
+Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.5. Decisions: [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md), ADR 0016. Chosen by the owner on 2026-12-27. Screens: [reach-install.html](../../mockups/console/reach-install.html) and the others beside it (approved 2026-12-27).
 
 Today only the tunnel's dialog compares what it needs with the tenant's rules, and it can't add them. Docker, PostgreSQL, its backups and the runner say nothing. On a protected tenant their install fails halfway, on the first host that is blocked.
 
@@ -56,7 +56,7 @@ Every instance in the tenant gets the rule, not only this one. That is how outbo
 | Plausible | `ghcr.io`, and `pkg-containers.githubusercontent.com` | 443 | `GHCR`, `GitHub_content` |
 | | Docker Hub and its downloads | 443 | as PostgreSQL |
 | Fleet agent | `raw.githubusercontent.com` | 443 | `GitHub_content` |
-| | fleet-cmdb's API | 443 | none: question 3 |
+| | fleet-cmdb's API | 443 | none: a rule in the tenant of its instance |
 
 - **Docker Hub's downloads are a row of their own.** This is what stopped a real deploy. The tenant had a rule to `Docker_Hub`, and that alias had the name `production.cloudfront.docker.com`, but it was still blocked. The likely reason: a content network answers each lookup with other addresses, so OPNsense and the instance didn't have the same ones. What worked was an alias of CloudFront's address ranges. Those serve other sites too, and the row says so.
 - **On Ubuntu** the packages come from `archive.ubuntu.com` and `security.ubuntu.com`. The list follows the instance's system.
@@ -90,9 +90,9 @@ The table comes from reading the roles. Before this is done, each service is ins
 - The approval is refused once either plan changed. A network plan that changes anything else is refused.
 - `reach` in every catalog entry has a host, a port and an alias, and each host in a role's files is in its list.
 
-## Open questions
+## Decided by the owner, 2026-12-27
 
-1. **Should Docker also offer Docker Hub, for the images you run later?** Its install doesn't need it, but the first deploy usually does. Recommended: yes, listed and not ticked.
-2. **Should an install be stopped while a row has no alias?** Recommended: no, as drawn. It says that the alias has to be made.
-3. **The fleet agent's API is on another instance, so its rule is in that instance's tenant.** Should the same change add it there? Recommended: yes. It is the same project, and the approval says that the other tenant takes traffic from this one.
-4. **Should removing a service offer to remove its rules?** Recommended: not now.
+1. **Installing Docker also offers Docker Hub and its downloads,** for the images that are run later. They are listed and not ticked.
+2. **A missing alias doesn't stop an install.** The row names the one to make.
+3. **The fleet agent's API is on another instance, so its rule goes in that instance's tenant.** The same change adds it there. The approval says that the other tenant takes traffic from this one.
+4. **Removing a service leaves its rules,** for now.

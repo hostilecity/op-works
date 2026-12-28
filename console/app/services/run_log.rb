@@ -26,7 +26,8 @@ class RunLog
   def mask(text) = @masker.call(text.to_s)
 
   # Replaces every secret value with [NAME], and the forms tools print them in: URL-encoded, base64 and JSON-escaped
-  # (review R71-5). Matches are found in every form first and overlapping ones are masked together, so two secrets that
+  # (review R71-5): as Rails escapes it, with < > & as \u003c and so on, as most tools do, with those as they are, and as
+  # Python does (Ansible), with nothing but ASCII. Matches are found in every form first and overlapping ones are masked together, so two secrets that
   # share characters leave nothing between them. A multi-line value is masked line by line, since output is read by
   # line. A value too short to mask safely is refused: it would hide ordinary words, or leak.
   class Masker
@@ -61,7 +62,7 @@ class RunLog
 
     def forms(piece)
       [ piece, CGI.escape(piece), ERB::Util.url_encode(piece), Base64.strict_encode64(piece), Base64.urlsafe_encode64(piece, padding: false),
-        piece.to_json[1...-1] ].select { _1.length >= MIN_LENGTH }.uniq
+        piece.to_json[1...-1], JSON.generate(piece)[1...-1], JSON.generate(piece, ascii_only: true)[1...-1] ].select { _1.length >= MIN_LENGTH }.uniq
     end
 
     def occurrences(text, piece)

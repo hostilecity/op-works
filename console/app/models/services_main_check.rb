@@ -1,6 +1,6 @@
 # Check and approve on a VM's Services tab (SERVICES-CHECK-APPROVE, FR-4.2, FR-S.2; ADR 0009 amendment): a services
 # change that writes nothing. Its propose run checks main's services file and ansible/ tree as they are now with Ansible
-# (--check --diff, which changes nothing), its approval binds to their fingerprint (ServicesPlan) with a fresh second
+# (--check, which changes nothing), its approval binds to their fingerprint (ServicesPlan) with a fresh second
 # factor, and service_apply applies main only while that fingerprint holds, as any services change's apply does. For a
 # first install refused because main changed after the request's approval, for a service with no settings to edit
 # (Docker), and for drift. Refused when ServicesRequest refuses any change of the VM's services.

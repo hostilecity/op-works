@@ -166,23 +166,32 @@
           and lock out accounts with two-factor sign-in. Put the file back, or move the data aside, then run this again.
         quiet: true
 
-    - name: Generate its secret key
-      ansible.builtin.command: openssl rand -base64 48
-      register: plausible_generated_secret
-      changed_when: false # writing it is the change
-      check_mode: false # only reads, so the next task has a value in check mode too
-      no_log: true
-      when: not plausible_secret_file.stat.exists
-
-    - name: Write its secret key
-      ansible.builtin.copy:
-        content: "{{ plausible_generated_secret.stdout }}"
-        dest: "{{ plausible_data_dir }}/secret_key_base"
-        owner: 999
-        group: root
-        mode: '0400'
-      no_log: true
-      when: not plausible_secret_file.stat.exists
+    # Made here, and nothing of it is returned, so it never reaches the worker, whose log could only hide a value it was given.
+    # Written beside its place, then moved there whole. One that exists is left as it is.
+    - name: Make its secret key
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -euc
+          - |
+            umask 077
+            new=
+            trap '[ -z "$new" ] || rm -f "$new"' EXIT
+            trap 'exit 1' HUP INT TERM
+            new=$(mktemp "$1.XXXXXX")
+            value=$(openssl rand -base64 "$2")
+            [ -n "$value" ]
+            printf %s "$value" > "$new"
+            chown "$3" "$new"
+            chmod "$4" "$new"
+            sync "$new"
+            mv "$new" "$1"
+          - sh
+          - "{{ plausible_data_dir }}/secret_key_base"
+          - '48'
+          - '999:0'
+          - '0400'
+        creates: "{{ plausible_data_dir }}/secret_key_base"
 
     - name: Write ClickHouse's settings
       ansible.builtin.copy:

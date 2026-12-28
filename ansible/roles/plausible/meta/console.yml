@@ -26,7 +26,7 @@ inputs:
     folder: plausible
     description: The disk its databases and secret key are on, set at install. On a volume, it is in its own folder there.
 ports: ["8000 tcp (HTTP)"]
-check: Its configuration, compose file and containers are as the role sets them, checked with --check --diff.
+check: Its configuration, compose file and containers are as the role sets them, checked with --check.
 uninstall: >-
   Its containers and data stay on the instance and keep running. To stop it, run docker compose -p plausible down there;
   its data stays in its folder until you delete it.

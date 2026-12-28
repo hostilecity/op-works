@@ -1,0 +1,17 @@
+<%# The JSON that visitors get while maintenance is on (MAINTENANCE-JSON; mockup maintenance-json-see.html), as text. %>
+<%# locals: (instance:, status:) %>
+<% back = instance_path(instance, tab: instance_tab) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="maintenance_json_dialog" class="svc-dialog" open aria-labelledby="maintenance_json_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="maintenance_see" data-action="cancel->drawer#cancel">
+  <div class="svc-dh">
+    <h2 id="maintenance_json_title">What visitors get</h2>
+    <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+  </div>
+  <div class="svc-db">
+    <dl class="pg-dlg-kv"><dt><%= "Hostname".pluralize(status.hostnames.size) %></dt><dd><%= hostname_list(status.hostnames) %></dd><dt>HTTP code</dt><dd class="font-mono"><%= status.answer.code %></dd></dl>
+    <%# A browser drops the first line's end in pre: this one, not the JSON's own. %>
+    <%= tag.pre "\n#{status.answer.body}", class: "overflow-x-auto rounded-lg border border-line bg-canvas p-3 font-mono text-[12.5px]", tabindex: 0, "aria-label": "JSON" %>
+  </div>
+  <div class="svc-df"><%= link_to "Close", back, class: "btn-outline", data: { action: "drawer#close" } %></div>
+</dialog>
