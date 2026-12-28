@@ -210,6 +210,7 @@ RSpec.describe "Moving an instance between rails" do
 
     it "a record that others may keep for longer than it waits" do
       expect(refused(shop: card_plan(ttl: 3600))).to include("move an instance whose DNS record still lives 60 minutes (apply main first)")
+      expect(refused(shop: card_plan(ttl: 600))).to include("still lives 10 minutes")
     end
   end
 
@@ -263,9 +264,26 @@ RSpec.describe "Moving an instance between rails" do
       expect(web.reload.ipv4).to eq("10.29.192.3")
     end
 
+    it "the record, when Terraform still has the old address and so plans nothing, or would write another" do
+      old = { "address" => "module.web-1.cloudflare_record.this[0]", "mode" => "managed", "type" => "cloudflare_record", "values" => { "content" => "10.27.192.2", "ttl" => 300 } }
+      change = stopped { show("shop", 3, rail_plan(resources: [ old ])) }
+      expect(change).to have_attributes(move_step: "addressed", failure: "web-1 has 10.29.192.3, but its DNS record would say 10.27.192.2: nothing more was changed; resume once vSphere reports the new address")
+      expect(change.rail_move).not_to have_key("dns_at")
+      expect(change).to have_attributes(plan_again?: false)
+      expect(change.plan_again!(actor: operator)).to be(false)
+      expect(change.reload.state).to eq("failed") # Resume is its one way on
+      expect(tool_calls("terraform", "apply").map { File.basename(_1["dir"]) }).to eq(%w[network shop])
+      expect(resume(change, shop: [ record_plan(content: "10.29.192.9") ])).to have_attributes(state: "failed", move_step: "addressed", failure: include("would say 10.29.192.9"))
+      expect(tool_calls("terraform", "apply").size).to eq(2)
+      done = rail_plan(resources: [ old.deep_merge("values" => { "content" => "10.29.192.9" }) ])
+      addresses.replace([ "10.29.192.9" ]) # DHCP gave it another meanwhile
+      expect(resume(change, network: [ opens(change) ], shop: [ done ])).to have_attributes(state: "applied", failure: nil)
+      expect(web.reload.ipv4).to eq("10.29.192.9")
+    end
+
     it "the opening, which waits only for what is left of the ten minutes" do
       change = stopped { show("network", 3, rail_plan(*opening_changes("o0000ff", shop.rail_for("public"), "create"))) }
-      expect(change).to have_attributes(move_step: "dns", failure: include(%(openings["o0000ff"])))
+      expect(change).to have_attributes(move_step: "dns", failure: include(%(openings["o0000ff"]), "Put the network rules back as main has them (tf-config/bin/tf network), then Resume"))
       expect(web.reload.rail).to eq("protected") # not recorded before it is done
       clock[:waited].clear
       travel(8.minutes)

@@ -15,6 +15,9 @@ module Runs
 
     private
 
+    # The step's plan has something that isn't the move's: it was changed by hand, or left by another change.
+    def way_on(key) = (". Put the network rules back as main has them (tf-config/bin/tf network), then Resume" if @step && key == Tenants::Roots::NETWORK)
+
     def network(plan)
       closing = @step == :open ? [] : rules(@change.closing_rules, before: true)
       opening = @step == :close ? [] : rules(@change.opening_rules)
@@ -49,7 +52,7 @@ module Runs
     # OPNsense forgets the old address within RailMoveRequest::SETTLES only when the record doesn't live longer.
     def long_lived(plan, record)
       life = plan.resources_of("cloudflare_record", side: "before")[record].to_h["ttl"].to_i
-      @first && life > RailMoveRequest::SETTLES.to_i ? [ "move an instance whose DNS record still lives #{life / 60} minutes (apply main first)" ] : []
+      @first && life > RailMoveRequest::RECORD_LIFE.to_i ? [ "move an instance whose DNS record still lives #{life / 60} minutes (apply main first)" ] : []
     end
   end
 end

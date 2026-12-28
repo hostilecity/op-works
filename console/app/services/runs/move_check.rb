@@ -30,7 +30,7 @@ module Runs
         wrong = refusals(key, plan)
         next if wrong.empty?
 
-        raise Runs::Failure.new("refused", "#{Tenants::Roots.label(key)}'s plan would #{wrong.first(3).to_sentence}, which a move never does: nothing was applied")
+        raise Runs::Failure.new("refused", "#{Tenants::Roots.label(key)}'s plan would #{wrong.first(3).to_sentence}, which a move never does: nothing was applied#{way_on(key)}")
       end
     end
 
@@ -44,6 +44,8 @@ module Runs
     end
 
     private
+
+    def way_on(_key) = nil
 
     def words(change)
       verbs = (change.dig("change", "importing") ? [ "import" ] : []) + (change.dig("change", "actions") - [ "no-op" ])

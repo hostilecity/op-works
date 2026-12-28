@@ -290,6 +290,10 @@ RSpec.describe "Adding and dropping a rail" do
                                     files: [ { "write" => { "name" => "edge-1", "network" => "tenant", "rail" => "public", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian12_64Guest", "dns_zone" => "example.net", "image_ovf" => "/rails/storage/images/debian12.ova", "disk_label" => "disk0" } } ])
       Runs::ProposeJob.perform_now(Runs.start!(job_type: "propose", parameters: { root: "payments", change_request: asked.id }, actor: operator).id)
       expect(asked.reload).to have_attributes(state: "failed", failure: "the rail it goes on is being dropped: nothing was changed")
+      payments.write_rail!(rail, state: "ready", held_until: Time.utc(2030, 1, 1, 12, 5))
+      asked.update_columns(state: "proposing", replan_head_sha: "a" * 40)
+      travel_to(Time.utc(2030, 1, 1, 12, 0)) { Runs::ProposeJob.perform_now(Runs.start!(job_type: "propose", parameters: { root: "payments", change_request: asked.id }, actor: operator).id) }
+      expect(asked.reload).to have_attributes(state: "failed", failure: "an instance just left the rail it goes on, which is free again at 12:05 UTC: nothing was changed")
     end
 
     it "waits for the owner when OPNsense won't unassign it, and goes on once he has" do

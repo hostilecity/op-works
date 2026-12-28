@@ -10,6 +10,9 @@ class RailMoveRequest
   # this, by the record's life and how often it looks.
   SETTLES = 10.minutes
 
+  # What a record may live for that: OPNsense looks again every 5 minutes, and may have been told the old address just before.
+  RECORD_LIFE = 5.minutes
+
   Target = Data.define(:rail, :left, :reason) do
     def words = "#{rail.label}, #{reason || "#{left} #{'place'.pluralize(left)} left"}"
   end
