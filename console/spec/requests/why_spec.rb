@@ -98,8 +98,8 @@ RSpec.describe "Why something failed", :signed_in, type: :request do
     run = Run.create!(job_type: "apply", root: "shop", parameters: {}, state: "running", **Run.starter_columns(operator))
     job.instance_variable_set(:@run_log, RunLog.new(run, secrets: { "KEY_NAME" => "correct-horse" }))
     error = Runs::Failure.new("exit_status", "copy failed for correct-horse")
-    failed, waits = Array.new(2) { change!(state: "applying", failure: nil) }
-    expect { job.send(:failing_change, failed, from: "applying") { raise error } }.to raise_error(Runs::Failure)
+    failed, waits = Array.new(2) { change!(state: "proposing", failure: nil) }
+    expect { job.send(:failing_change, failed, from: "proposing") { raise error } }.to raise_error(Runs::Failure)
     expect { job.send(:refuse_unmerged!, waits, error.message) }.to raise_error(Runs::Failure)
     expect([ failed, waits ].map { _1.reload.failure }).to eq([ "copy failed for [KEY_NAME]" ] * 2)
   end
