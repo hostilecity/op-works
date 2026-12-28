@@ -11,3 +11,4 @@
   ansible.builtin.service:
     name: docker
     state: restarted
+  when: not docker_first_check

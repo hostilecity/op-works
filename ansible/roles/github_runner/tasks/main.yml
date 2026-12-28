@@ -148,6 +148,26 @@
       loop: "{{ github_runner_actions | dict2items | rejectattr('value', 'equalto', 'keep') | map(attribute='key') | list }}"
       when: not ansible_check_mode
 
+- name: Look at what a check can't do yet
+  become: true
+  block:
+    - name: Look for root's folder for the runners
+      ansible.builtin.stat:
+        path: "{{ github_runner_records }}"
+      register: github_runner_records_folder
+
+    - name: Look for the Docker clean-up's timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/op-works-runner-cleanup.timer
+      register: github_runner_cleanup_timer
+
+    - name: Look for the docker group
+      ansible.builtin.getent:
+        database: group
+        key: docker
+        fail_key: false
+      when: github_runner_docker
+
 - name: Install the runners
   become: true
   block:
@@ -186,12 +206,18 @@
     - name: Create the runners' user
       ansible.builtin.user:
         name: "{{ github_runner_user }}"
-        groups: "{{ ['docker'] if github_runner_docker else [] }}"
+        groups: "{{ ['docker'] if github_runner_docker and not github_runner_group_later else [] }}"
         append: false
         shell: /bin/bash
         system: true
         create_home: true
       register: github_runner_account
+
+    - name: Report the runners' user would join the docker group
+      ansible.builtin.debug:
+        msg: "{{ github_runner_user }} would be added to the docker group."
+      changed_when: true
+      when: github_runner_docker and github_runner_group_later
 
     - name: Record the user the role created
       ansible.builtin.copy:
@@ -203,7 +229,8 @@
 
     # Only for a runner that isn't registered yet: a registered runner updates itself, so its files no longer match the
     # release. The release stays in root's folder, unpacked there only for installdependencies.sh, and both are removed
-    # at the end. In check mode nothing is downloaded, so there is nothing to unpack (R118-12).
+    # at the end. In check mode nothing is downloaded, so there is nothing to unpack (R118-12), but GitHub is asked for it once
+    # root's folder is there.
     - name: Download the release
       ansible.builtin.get_url:
         url: https://github.com/actions/runner/releases/download/v{{ github_runner_version }}/actions-runner-linux-x64-{{ github_runner_version }}.tar.gz
@@ -212,7 +239,9 @@
         owner: root
         group: root
         mode: '0644'
-      when: github_runner_names | difference(github_runner_registered) | length > 0
+      when:
+        - github_runner_names | difference(github_runner_registered) | length > 0
+        - not ansible_check_mode or github_runner_records_folder.stat.exists
 
     - name: Make the folder for root's copy of the release
       ansible.builtin.file:
@@ -332,23 +361,17 @@
       notify: Restart the clean-up timer
       when: github_runner_docker
 
-    # In --check on a new host the unit isn't there yet; on an installed one, a stopped or disabled timer shows as drift.
+    # In --check on a new host the unit isn't there yet (its files are the change); on an installed one, a stopped or
+    # disabled timer shows as drift.
     - name: Start the daily clean-up's timer
       ansible.builtin.systemd_service:
         name: op-works-runner-cleanup.timer
         state: started
         enabled: true
         daemon_reload: true
-      ignore_errors: "{{ ansible_check_mode }}"
-      when: github_runner_docker
+      when: github_runner_docker and (not ansible_check_mode or github_runner_cleanup_timer.stat.exists)
 
     # Without docker: an instance that had it loses the Docker clean-up, its timer stopped and disabled first.
-    - name: Look for the Docker clean-up's timer
-      ansible.builtin.stat:
-        path: /etc/systemd/system/op-works-runner-cleanup.timer
-      register: github_runner_cleanup_timer
-      when: not github_runner_docker
-
     - name: Stop the Docker clean-up's timer
       ansible.builtin.systemd_service:
         name: op-works-runner-cleanup.timer
