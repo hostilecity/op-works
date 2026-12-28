@@ -175,14 +175,16 @@
           - -euc
           - |
             umask 077
-            new=$(mktemp "$1.XXXXXX")
-            trap 'rm -f "$new"' EXIT
+            new=
+            trap '[ -z "$new" ] || rm -f "$new"' EXIT
             trap 'exit 1' HUP INT TERM
+            new=$(mktemp "$1.XXXXXX")
             value=$(openssl rand -base64 "$2")
             [ -n "$value" ]
             printf %s "$value" > "$new"
             chown "$3" "$new"
             chmod "$4" "$new"
+            sync "$new"
             mv "$new" "$1"
           - sh
           - "{{ plausible_data_dir }}/secret_key_base"
