@@ -30,6 +30,13 @@ variable "tenants" {
     )]]))
     error_message = "This tenant's posture refuses these rules: a protected tenant takes none from the internet, a private one only rules from protected tenants."
   }
+  # Between its own rails, one way (var.openings). Checked here, since a check there of what is here would be a cycle.
+  validation {
+    condition = alltrue([for o in var.openings : contains(["public>protected", "protected>private"], join(">", [
+      try(var.tenants[o.rail].posture, ""), try(var.tenants[coalesce(var.vms[o.vm].rail, var.tenant)].posture, "")
+    ]))])
+    error_message = "An opening goes from a public rail to a protected one, or from a protected one to a private one."
+  }
 }
 
 variable "interfaces" {
@@ -142,12 +149,6 @@ variable "openings" {
   validation {
     condition     = alltrue([for o in var.openings : contains(keys(try(var.vms[o.vm].ports, {})), o.port)])
     error_message = "Every opening is to a port the file declares on one of its VMs."
-  }
-  validation {
-    condition = alltrue([for o in var.openings : contains(["public>protected", "protected>private"], join(">", [
-      try(var.tenants[o.rail].posture, ""), try(var.tenants[coalesce(var.vms[o.vm].rail, var.tenant)].posture, "")
-    ]))])
-    error_message = "An opening goes from a public rail to a protected one, or from a protected one to a private one."
   }
   validation {
     condition     = length(var.openings) == length(distinct([for o in var.openings : o.id]))

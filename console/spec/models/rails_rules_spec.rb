@@ -144,4 +144,42 @@ RSpec.describe "Rules by rail" do
     Instance.where(name: "web-1").update_all(ipv4: nil)
     expect(RailClosing.of(change)).to eq("pairs" => [], "lasts" => true) # an address that isn't known: never said to be ended
   end
+
+  it "knows both ends of what a change closes, whoever the rule let in, and says so when it doesn't" do
+    Instance.create!(tenant: "legacy/fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true, ipv4: "192.0.2.21", observed_at: Time.current)
+    ci = railed_tenant!("ci", "public")
+    web.update_columns(ipv4: "10.27.192.2")
+    froms = [ [ "tenant", "ci/public" ], [ "network", "public" ], [ "instance", "old-1" ], [ "instance", "gone-1" ] ]
+    pairs = froms.map do |from, source|
+      state = { "tenant" => "shop", "vms" => { "web-1" => { "host" => "web-1.example.net", "rail" => "shop/protected", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
+                "rules" => [ { "id" => "r000001", "from" => from, "source" => source, "targets" => [ { "id" => "t000001", "vm" => "web-1", "port" => "https" } ] } ] }
+      allow(ChangeRequest).to receive(:tenant_access_state).with("shop").and_return(state)
+      change = ChangeRequest.new(kind: "access", target_path: Generated::TenantAccessFile.path_for("shop"), files: [ { "delete" => Generated::TenantAccessFile.path_for("shop") } ])
+      RailClosing.of(change).then { |found| found["lasts"] ? :lasts : found["pairs"].sole["from"] }
+    end
+    expect(pairs).to eq([ ci.rail.cidr, "10.28.0.0/24", "192.0.2.21", :lasts ])
+  end
+
+  it "warns of the rail with the least room" do
+    11.times { |i| on_rail!(shop, "db-#{i}", "private") }
+    row = -> { TenantsList.new(tenants: [ shop.reload ], instance_rows: [], services: []).send(:rail_warned, shop, Instance.where(tenant: "shop").map { TenantsList::Place.new(name: _1.name, state: :on, rail: _1.rail) }) }
+    expect(row.call).to have_attributes(label: "Nearly full", detail: "Private, 2 places left")
+    2.times { |i| on_rail!(shop, "pg-#{i}", "private") }
+    expect(row.call).to have_attributes(label: "Full", detail: "Private, no places left")
+  end
+
+  it "doesn't move an instance whose ports are open to another rail" do
+    rules_on_main!(shop, vms: { "web-1" => { "host" => "web-1.example.net", "rail" => "shop/protected", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
+                         openings: [ { "id" => "o000001", "from" => "shop/public", "vm" => "web-1", "port" => "https" } ])
+    blocked = MoveRequest.new(instance: web).send(:blocked_by_rules)
+    expect(blocked.short).to eq("Stop exposing its [ports] first")
+    expect(ApplicationController.helpers.send(:blocked_path, web, blocked.target)).to eq("/instances/#{web.id}#network_heading")
+    expect(MoveRequest.new(instance: db).send(:blocked_by_rules)).to be_nil
+  end
+
+  it "says why a port couldn't be exposed when its file is refused" do
+    allow(ChangeRequest).to receive(:propose!).and_raise(ArgumentError, "the file is no use")
+    form = ExposeRequest.new(instance: web, operation: "expose", params: { "name" => "https", "ports" => "443", "protocol" => "TCP" })
+    expect([ form.submit!(actor: operator), form.errors.full_messages ]).to eq([ nil, [ "The file is no use." ] ])
+  end
 end

@@ -56,6 +56,14 @@ RSpec.describe "Rails", :signed_in, type: :request do
   end
 
   describe "its page" do
+    it "lists what another tenant reaches, by the rail it reaches" do
+      railed_tenant!("ci", "public")
+      web && rules_on_main!(shop, vms: { "web-1" => { "host" => "web-1.example.net", "rail" => "shop/protected", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
+                                  rules: [ { "id" => "r000001", "from" => "tenant", "source" => "ci/public", "targets" => [ { "id" => "t000001", "vm" => "web-1", "port" => "https" } ] } ])
+      get tenant_path("shop")
+      expect(words(".opens li")).to eq([ "Public to Protected Nothing yet", "Protected to Private Nothing yet", "Ci to Protected web-1 443" ])
+    end
+
     it "shows what flows, room and instances by rail" do
       openings_on_main!
       on_rail!(shop, "lost-1", nil)

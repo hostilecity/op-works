@@ -87,11 +87,11 @@ RSpec.describe TenantRequest do
     new_tenant!("ci", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28")
     change, form = submit(postures: %w[public])
     expect(change).to be_nil
-    expect(form.errors[:postures]).to eq([ "Public is full: every VLAN ID in 2801–2801 is taken. Drop or delete one first, or choose protected or private." ])
+    expect(form.errors[:postures]).to eq([ "Public is full: every VLAN ID in 2801–2801 is taken. Delete a tenant first, or choose protected or private." ])
     expect(described_class.full("protected")).to be_nil
     allow(Tenants).to receive(:posture_for).with("private").and_return(Tenants.posture_for("private").with(pool: IPAddr.new("10.29.192.0/28")))
     new_tenant!("db", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28")
-    expect(described_class.full("private")).to eq("Private is full: every /28 in 10.29.192.0/28 is taken. Drop or delete one first, or choose public or protected.")
+    expect(described_class.full("private")).to eq("Private is full: every /28 in 10.29.192.0/28 is taken. Delete a tenant first, or choose public or protected.")
     expect(Tenant.exists?(key: "web")).to be(false)
     expect(ChangeRequest.count).to eq(0)
   end

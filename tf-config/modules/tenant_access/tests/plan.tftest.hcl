@@ -425,7 +425,7 @@ run "public_never_opens_private" {
     egress   = []
     openings = [{ id = "o1", rail = "shadetree/public", vm = "db", port = "postgres" }]
   }
-  expect_failures = [var.openings]
+  expect_failures = [var.tenants]
 }
 
 run "nothing_opens_backwards" {
@@ -442,7 +442,7 @@ run "nothing_opens_backwards" {
     egress   = []
     openings = [{ id = "o1", rail = "shadetree/protected", vm = "edge", port = "https" }]
   }
-  expect_failures = [var.openings]
+  expect_failures = [var.tenants]
 }
 
 run "another_tenant_opens_nothing" {
