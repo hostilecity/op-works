@@ -8,7 +8,7 @@ class InstancesController < ApplicationController
   include ShowsMadePassword
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
+  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner refresh_repositories restart_runner restart_services refresh_docker prune_docker container_logs]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show choose_system rename resize retire rebuild move restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   before_action :read_restore_time, only: :restore # the same: what is confirmed is a moment
@@ -216,6 +216,14 @@ class InstancesController < ApplicationController
 
     Runs.sync_aliases!(actor: Current.operator)
     redirect_to back
+  end
+
+  # Refresh in the runner's dialog (RUNNER-REGISTRATION-SCOPE): reads the GitHub App's repositories on the worker, read-only. Its answer is
+  # that part of the dialog, so what was typed beside it stays.
+  def refresh_repositories
+    back = params[:edit].present? ? { tab: ServiceCatalog::RUNNER, edit: ServiceCatalog::RUNNER } : { tab: "services", install: ServiceCatalog::RUNNER }
+    Runs.read_repositories!(actor: Current.operator) if Integrations::GithubApp.ready?
+    redirect_to instance_path(@instance, **back)
   end
 
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.

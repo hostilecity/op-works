@@ -1,0 +1,50 @@
+module Runs
+  # Records which keys main lists (SSH-KEYS), from a plan of main, for the web app, which has no checkout: the personal ones in
+  # admin_ssh_public_keys, and the tenant's deploy key. Main is the list: a deploy key on it that isn't the one made here
+  # takes its place, as one nobody made here.
+  class SshKeysSync
+    def initialize(repo:, tenant:, log:, now: Time.current)
+      @repo = Pathname(repo)
+      @tenant = tenant
+      @log = log
+      @now = now
+    end
+
+    def call
+      personal
+      deploy if Tenants::Roots::NAME.match?(@tenant)
+    rescue Runs::Failure, Generated::Refused, SshKey::Refused, ActiveRecord::RecordInvalid => e
+      @log.console("The SSH keys on main weren't recorded: #{e.message}")
+    end
+
+    private
+
+    def personal
+      file = @repo.join("tf-config/shared.tfvars")
+      own = Integrations::InstanceAccess.current
+      found = (file.file? ? ConsoleKey.listed([ file ]) : []).to_h do |line|
+        key, comment = SshKey.read(line), line.split(" ", 3)[2]
+        [ Integrations::InstanceAccess.fingerprint(key), { name: (comment.presence || "Unnamed").first(255), public_key: key } ]
+      end.except(own)
+      SshKey.transaction do
+        SshKey.personal.where.not(fingerprint: found.keys).delete_all
+        found.each { |fingerprint, values| SshKey.personal.find_or_initialize_by(fingerprint:).update!(kind: "personal", main_at: @now, **values) }
+      end
+    end
+
+    def deploy
+      key = Generated::DeployKeyFile.read(@repo, @tenant)
+      SshKey.transaction do
+        RequestLock.take
+        row = SshKey.deploy_of(@tenant)
+        next row&.update!(main_at: nil) unless key
+
+        found = Integrations::InstanceAccess.fingerprint(key)
+        next row.update!(main_at: @now) if row&.fingerprint == found
+        next if row && row.main_at.nil? # made here since, and not on main yet: the next instance's change writes it
+
+        (row || SshKey.new(kind: "deploy", tenant: @tenant)).update!(name: @tenant, public_key: key, fingerprint: found, made_by_label: nil, made_at: nil, main_at: @now, used_at: nil)
+      end
+    end
+  end
+end

@@ -229,6 +229,21 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
       expect([ ServiceSecret.count, ChangeRequest.count ]).to eq([ 0, 0 ])
     end
 
+    it "carries the deploy key Review showed through the code's own page, and spends no password on another" do
+      Tenant.find_by!(key: "shop").update!(deploy_key_not_needed: false)
+      key = SshKey.create!(kind: "deploy", tenant: "shop", name: "shop-deploy", public_key:, fingerprint: console_key)
+      press("services", services(typed))
+      seen = review
+      press("review", seen:, deploy_key: key.fingerprint)
+      expect(page.css("main form input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("deploy_key" => key.fingerprint)
+      press("review", seen:, deploy_key: "", **with_code)
+      expect([ response.status, ServiceSecret.count, ChangeRequest.count ]).to eq([ 302, 0, 0 ])
+      travel 31.seconds
+      press("review", seen:, deploy_key: key.fingerprint, **with_code)
+      expect(shown).to match(/\A[A-Za-z0-9]{32}\z/)
+      expect(ChangeRequest.sole.files).to include("deploy_key" => { "tenant" => "shop", "public_key" => key.public_key })
+    end
+
     it "takes a saved secret as before, with no code" do
       ServiceSecret.put!(name: "SHOP_DB", value: "one that is saved", actor: operator)
       press("services", services({ **typed, app_password_choice: "saved", app_password: "" }))
