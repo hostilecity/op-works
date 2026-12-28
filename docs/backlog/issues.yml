@@ -1952,7 +1952,7 @@
   spec: specs/rails-wall.md
   goal: "No time rule, baseline entry or outbound alias lets a public network reach a private one, or time's ports reach another tenant."
   done:
-  - "The network project's plan only adds the block and the gateway's time rule, and narrows the time rules."
+  - "The network project's plan only adds two aliases, the block and the gateway's time rules, and changes the time rules' destination."
   - "On the homelab a public tenant reaches no private address on any port, and every instance still keeps time."
   blocked_by: [TENANT-RAILS]
 

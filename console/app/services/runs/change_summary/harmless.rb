@@ -11,7 +11,7 @@ module Runs
       CONSOLES = /\A(?:opw|op-works) ?/ # what the console's own firewall objects are described as
       # The provider's own order for OPNsense's rules: modules/access and modules/tenant_access put theirs at 5000,
       # modules/tenant its own at these.
-      SEQUENCES = { "tenant" => [ 4100, 4110, 4120, 4130, 8900, 8910, 9000 ], "access" => [ 5000 ] }.freeze
+      SEQUENCES = { "tenant" => [ 4100, 4105, 4108, 4110, 4120, 4130, 8900, 8910, 9000 ], "access" => [ 5000 ] }.freeze
       # VMware's range for addresses set by hand, which the console picks from (MacAddress).
       STATIC_MAC = /\A00:50:56:[0-3]\h:\h\h:\h\h\z/i
       FIRST_BOOT = %w[guestinfo.metadata guestinfo.metadata.encoding guestinfo.userdata guestinfo.userdata.encoding].freeze
