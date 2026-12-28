@@ -80,8 +80,8 @@ class MoveRequest
   # The tenant picked, when it's a current new tenant.
   def target = (@target ||= target_key && Tenant.current.networked.find_by(key: target_key))
 
-  # The rail of it: the one picked, of several.
-  def target_rail = (target.several_rails? ? target.all_rails.find { _1.posture == @posture } : target.rail if target)
+  # The rail of it: the one picked, of several. One with the tenant's name is picked by that.
+  def target_rail = target&.rail_for(@posture)
 
   # As the form's select has it.
   def target_choice = target&.several_rails? ? target_rail&.key : target_key

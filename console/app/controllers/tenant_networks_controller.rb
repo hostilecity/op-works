@@ -104,7 +104,7 @@ class TenantNetworksController < ApplicationController
   # The hand step's two buttons: I've assigned it (verify, with the identifier OPNsense gave it), and Try again (assign).
   def assign
     step = params[:step].presence_in(Tenant::ASSIGN_STEPS)
-    rail = @tenant.rail_for(params[:rail]) # none asked for, of several: each that waits
+    rail = (@tenant.rail_for(params[:rail]) if params[:rail].present? || !@tenant.several_rails?) # none asked for, of several: each that waits
     names = (rail ? [ rail ] : @tenant.waiting_rails).map(&:interface_name).to_sentence
     run = step && @tenant.start_assignment!(actor: Current.operator, step:, interface: params[:interface].to_s.strip.first(16), rail: (rail if @tenant.railed?))
     return redirect_to(run_path(run), notice: step == "verify" ? "Checking #{names} in OPNsense." : "Assigning #{names} in OPNsense again.") if run
