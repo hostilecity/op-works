@@ -102,6 +102,34 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
       expect(Rails.root.join("../ansible/roles/postgres/tasks/main.yml").read).to include("project_name: postgres\n")
     end
 
+    it "makes none without this request's own code, should the check ever be missed" do
+      allow_any_instance_of(InstancesController).to receive(:require_second_factor!)
+      install
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("[role=alert]").text).to include("making a password needs your authenticator code")
+      expect([ shown, ServiceSecret.count, ChangeRequest.count ]).to eq([ nil, 0, 0 ])
+    end
+
+    it "never takes a name that only an open change has, and Settings says who uses it" do
+      install(**with_code)
+      change = ChangeRequest.sole
+      other = Instance.create!(tenant: "shop", name: "db-2", address: "module.db-2", in_git: true, in_state: true, power_state: "on", family: "debian13")
+      get service_secrets_path
+      expect(page.at_css("#secret_SHOP_DB_PASSWORD .ce").text.squish).to eq("Used by db-1 (change ##{change.id})")
+      ServiceSecret.sole.remove!(actor: operator)
+      install(instance: other)
+      expect(ServiceSecret.sole.name).to eq("SHOP_DB_PASSWORD_2")
+      get service_secrets_path
+      expect(page.at_css("#secret_SHOP_DB_PASSWORD").text.squish).to include("db-1 (change ##{change.id})", "Not set")
+      InstanceService.create!(tenant: "shop", name: "db-1", state: "generated", services: change.files.first.dig("services", "services"), commit_sha: "a" * 40, synced_at: Time.current)
+      change.update_columns(state: "failed", merge_sha: "b" * 40)
+      expect(ServiceSecret.users["SHOP_DB_PASSWORD"]).to eq([ "db-1" ]) # once, by what main has
+      InstanceService.delete_all
+      expect(ServiceSecret.users["SHOP_DB_PASSWORD"]).to eq([ "db-1 (change ##{change.id})" ]) # Try again needs it
+      change.update_columns(merge_sha: nil)
+      expect(ServiceSecret.users).not_to have_key("SHOP_DB_PASSWORD") # nothing can try it again
+    end
+
     it "keeps no secret when the change can't be opened after all, such as when another tab was first" do
       allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)
       install(**with_code)
@@ -119,7 +147,7 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
       expect(ChangeRequest.order(:id).map { _1.files.first.dig("services", "services", "postgres", "app_password", "secret") }).to eq(%w[SHOP_DB_PASSWORD SHOP_DB_PASSWORD_2])
       ChangeRequest.first.update_columns(state: "rejected")
       get service_secrets_path
-      expect(page.at_css("#secret_SHOP_DB_PASSWORD").text.squish).to include("No instance's services", "Set", "Remove")
+      expect(page.at_css("#secret_SHOP_DB_PASSWORD").text.squish).to include("No instance's services", "Set", "Remove") # rejected: nothing has it any more
       expect(response.body).not_to include(first)
     end
   end
@@ -180,6 +208,25 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
       expect(response).to redirect_to(change_request_path(change))
       get vm_request_step_path(id, "review")
       expect([ response.body.include?(password), ServiceSecret.count ]).to eq([ false, 2 ])
+    end
+
+    it "asks for the code whatever button the post names, and makes none without it" do
+      press("services", services(typed))
+      seen = review
+      InstanceDraft.find(id).update_columns(reached: 2) # Review isn't reached: as after a step was changed
+      [ "bogus", "review", "constructor", "" ].each do |go|
+        press("review", seen:, go:)
+        expect(response).to have_http_status(:forbidden), go
+      end
+      press("review", seen:, free_tenant: "1")
+      expect(response).to have_http_status(:forbidden)
+      InstanceDraft.find(id).update_columns(reached: 3)
+      allow_any_instance_of(VmRequestsController).to receive(:require_second_factor!) # and should the check ever be missed
+      press("review", seen:, go: "bogus")
+      expect(response).to redirect_to(vm_request_step_path(id, "review"))
+      follow_redirect!
+      expect(page.text).to include("making a password needs your authenticator code")
+      expect([ ServiceSecret.count, ChangeRequest.count ]).to eq([ 0, 0 ])
     end
 
     it "takes a saved secret as before, with no code" do

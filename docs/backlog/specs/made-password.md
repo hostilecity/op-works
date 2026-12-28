@@ -28,6 +28,7 @@ Today one leaves the install to save a service secret, comes back and types its 
 - **Its name** comes from the app's user, such as `SHOP_DB_PASSWORD`. A name that is taken gets a number: a secret that exists is never replaced.
 - **Use a saved secret** lists the names in Settings, Service secrets, in place of typing one. With none saved, only "Make one" is there.
 - **The code** is asked for as for saving a secret today: once in 8 hours, and only once the install would go through.
+- **No code, no password.** What makes it asks again whether this very request's code check passed. A way in that the check misses opens nothing.
 - **Request instance** has the same choice on PostgreSQL's card. The password is made when Review is sent, never before: the draft only says that one is to be made. Review says "Password made for you, shown once".
 - **Nothing takes the page away while it shows:** it doesn't follow the change live, Escape doesn't close it, and the address becomes the change's own. Done opens the change's page anew.
 - **Its characters** are letters and digits, so it fits in a database address without escaping. At least 32 of them.
@@ -51,7 +52,7 @@ Today one leaves the install to save a service secret, comes back and types its 
 
 - **The same install sent twice:** the second is refused, as the first one's change is open. It makes nothing and shows nothing.
 - **Request instance sent twice:** the second opens the change that the first made, without the password. The page sends once however often its button is pressed.
-- **A name that is saved at the same moment** is never replaced: the password gets the next one. So does a name that isn't saved but that an instance's services still have.
+- **A name that is saved at the same moment** is never replaced: the password gets the next one. So does a name that isn't saved but that an instance's services, or an open change, still have. Settings says who uses a secret by the same list.
 - **No answer reaches the browser:** the change is open and the password can't be seen. One saves a new value in Settings, as when it is lost.
 
 ## Decided by the owner, 2026-12-28

@@ -267,9 +267,11 @@ class ServicesRequest
     @vm_change = ChangeRequest.pending_for(instance) || ChangeRequest.pending_move_of(instance)
   end
 
-  # title: the pull request's, when another form (BackupPolicy) says better what changes.
-  def submit!(actor:, title: nil)
+  # title: the pull request's, when another form (BackupPolicy) says better what changes. code_passed: whether this very
+  # request's check of a code passed. Without it no password is made, whatever led here, and nothing is opened.
+  def submit!(actor:, title: nil, code_passed: false)
     return nil unless valid?
+    return refuse_without_code if makes_password? && !code_passed
 
     RequestLock.hold(self) do
       names = services.keys
@@ -482,6 +484,11 @@ class ServicesRequest
   def agent_inputs(inputs)
     latest = agent_releases.latest
     inputs["version"].blank? && latest ? inputs.merge("version" => latest) : inputs
+  end
+
+  def refuse_without_code
+    errors.add(:base, MadePassword::NO_CODE)
+    nil
   end
 
   def make_password!(actor)

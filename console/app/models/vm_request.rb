@@ -346,10 +346,12 @@ class VmRequest
   # the form has errors. draft: the InstanceDraft it came from, which gets the change; one that has it already (Request
   # instance pressed twice) answers with it, asked before the first check, again when that fails, since the first press may
   # just have taken the name, and under the lock. seen: the fingerprint of the Review that was sent; Changed when what
-  # would be requested isn't that.
-  def submit!(actor:, draft:, seen:)
+  # would be requested isn't that. code_passed: whether this very request's check of a code passed. Without it no password
+  # is made, whatever led here, and nothing is opened.
+  def submit!(actor:, draft:, seen:, code_passed: false)
     return draft.change_request if draft.change_request
     return draft.reload.change_request unless valid?
+    return refuse_without_code if makes_password? && !code_passed
 
     RequestLock.hold(self, already: -> { draft.lock!.change_request }) do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
@@ -421,6 +423,11 @@ class VmRequest
   end
 
   private
+
+  def refuse_without_code
+    errors.add(:base, MadePassword::NO_CODE)
+    nil
+  end
 
   def ticked
     return [] unless catalog

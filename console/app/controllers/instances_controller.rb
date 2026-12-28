@@ -89,7 +89,7 @@ class InstancesController < ApplicationController
   # Install, Edit and Remove on the Services tab and a service's tab (SERVICES-MARKETPLACE, P4-INSTALL, FR-4.2): each opens
   # a change that writes the instance's services file, checked by Ansible before approval and applied by Ansible after the
   # merge. A refused one shows its dialog again, with the reason.
-  def install_service = submit_service(requested_install, tab: "services", dialog: :install)
+  def install_service = submit_service(requested_install, tab: "services", dialog: :install, code_passed: password_code_passed?)
 
   def edit_service
     form = service_form
@@ -633,8 +633,8 @@ class InstancesController < ApplicationController
     @requested_install ||= service_form.then { |form| ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups], reach: form[:reach]) }
   end
 
-  def submit_service(request, tab:, dialog:)
-    change = request.submit!(actor: Current.operator)
+  def submit_service(request, tab:, dialog:, code_passed: false)
+    change = request.submit!(actor: Current.operator, code_passed:)
     return show_made_password(change, request.made_password) if change && request.made_password
     return redirect_to(change_request_path(change), notice: "#{request.operation_title}. It needs your approval once it is ready.") if change
 

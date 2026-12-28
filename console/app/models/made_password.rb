@@ -10,6 +10,7 @@ class MadePassword
   # INPUT's text for one to make. No secret can have this name (ServiceCatalog::ENV_NAME).
   MAKE = "make".freeze
   LENGTH = 32
+  NO_CODE = "Nothing was opened: making a password needs your authenticator code. Try again.".freeze
 
   # Where the app finds the database: the role publishes no port, so only a container on the same instance reaches it, by the
   # container's name, on a Docker network they share. That is Kamal's when the install names it, else the compose project's own
@@ -52,10 +53,8 @@ class MadePassword
     Enumerator.produce(1, &:succ).lazy.map { |number| number == 1 ? first : "#{first}_#{number}" }
   end
 
-  # Saved, or named by an instance's services though it isn't saved any more: that one would get this password.
-  def self.taken?(name)
-    ServiceSecret.exists?(name:) || InstanceService.where.not(services: {}).any? { _1.secret_names.include?(name) }
-  end
+  # Saved, or named by an instance's services or by an open change though it isn't saved any more: that one would get this password.
+  def self.taken?(name) = ServiceSecret.exists?(name:) || ServiceSecret.users.key?(name)
   private_class_method :names, :taken?
 
   def initialize(secret_name:, value:, user:, databases:, network:)

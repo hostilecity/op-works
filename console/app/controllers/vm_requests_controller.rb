@@ -115,7 +115,7 @@ class VmRequestsController < ApplicationController
 
   def go_on
     return redirect_to(vm_request_step_path(@draft, @step)) if @pressed
-    return go_to(params[:go]) if InstanceDraft::STEPS.include?(params[:go]) && @draft.reached?(params[:go])
+    return go_to(params[:go]) if goes?(@draft)
     return send_request if @step == "review"
 
     @draft.drop_services && @draft.keep! if @step == "services" && given.dig("shown") != "1"
@@ -124,6 +124,9 @@ class VmRequestsController < ApplicationController
     @draft.pass!(@step)
     redirect_to vm_request_step_path(@draft, InstanceDraft::STEPS[InstanceDraft::STEPS.index(@step) + 1])
   end
+
+  # Whether a button that leaves for another step was pressed. Anything else on Review sends the request.
+  def goes?(draft) = InstanceDraft::STEPS.include?(params[:go]) && draft.reached?(params[:go])
 
   # Back, or a step in the indicator: no check, but on the way to Review a step with a problem is opened first.
   def go_to(step)
@@ -137,16 +140,18 @@ class VmRequestsController < ApplicationController
   end
 
   def sends_password?
-    return false unless params[:step] == "review" && params[:go].blank?
+    return false unless params[:step] == "review"
 
     draft = InstanceDraft.open(id: params[:id], operator: current_operator)
+    return false if goes?(draft)
+
     request = draft.request
     !draft.change_request && request.makes_password? && request.valid? && request.review.fingerprint == params[:seen].to_s
   end
 
   def send_request
     request = @draft.request
-    change = request.submit!(actor: current_operator, draft: @draft, seen: params[:seen].to_s)
+    change = request.submit!(actor: current_operator, draft: @draft, seen: params[:seen].to_s, code_passed: password_code_passed?)
     if change && request.made_password then show_made_password(change, request.made_password)
     elsif change
       redirect_to change_request_path(change), notice: "Creating #{request.name}. It needs your approval once it is ready.#{' Its services are installed once it is created.' if request.services.any?}"

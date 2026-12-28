@@ -9,6 +9,10 @@ module ShowsMadePassword
 
   private
 
+  # Whether this request's own check of a code passed, for submit!, which makes no password without it. The check is asked for by a
+  # before_action's condition: one that misses a way in then opens nothing.
+  def password_code_passed? = second_factor_result&.purpose == PURPOSE && second_factor_result.passed?
+
   def show_made_password(change, made)
     response.headers["Cache-Control"] = "no-store"
     @change = change
