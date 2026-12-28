@@ -19,7 +19,7 @@ RSpec.describe "SSH keys from main and from plans" do
       vm_access!
       shared("#{laptop} laptop", "#{public_key} homelab-console-worker", public_key(:second))
       sync
-      expect(SshKey.personal.pluck(:name, :public_key)).to eq([ [ "Unnamed", public_key(:second) ], [ "laptop", laptop ] ])
+      expect(SshKey.personal.pluck(:name, :public_key)).to match_array([ [ "Unnamed", public_key(:second) ], [ "laptop", laptop ] ])
       shared("#{laptop} jane@laptop")
       sync("legacy/fleet")
       expect(SshKey.personal.pluck(:name)).to eq([ "jane@laptop" ])

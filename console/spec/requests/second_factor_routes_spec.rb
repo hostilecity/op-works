@@ -15,6 +15,8 @@ RSpec.describe "Which routes need a second factor" do
       "instances" => %w[install_service edit_service remove_service check_approve_services change_backups tunnel_route rename resize retire move],
       "change_requests" => %w[plan_again revert tidy], "legacy_tenants" => %w[destroy], "tenant_access" => %w[change migrate], "tenant_networks" => %w[create destroy root], "vm_requests" => %w[create update], "put_back" => %w[instance tenant]
     },
+    # SSH-KEYS: a key that was never on an instance is shown, with who saved it, on the approval of each change that has it.
+    "saves a public key, which waits for the approval of the instance it goes on" => { "deploy_keys" => %w[create not_needed] },
     "ends or notes something, and starts nothing on an instance" => { "change_requests" => %w[reject dismiss power_checked retire_fleet_host], "tenant_networks" => %w[assign unassigned] },
     "reads, checks or adds a copy" => {
       "instances" => %w[refresh refresh_runner refresh_tunnel refresh_docker check_services check_backups check_reboot check_power test_restore sync_aliases], "postgres" => %w[refresh back_up_now], "integrations" => %w[test],
