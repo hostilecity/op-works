@@ -83,7 +83,7 @@ class InstancesController < ApplicationController
   # merge. A refused one shows its dialog again, with the reason.
   def install_service
     form = service_form
-    submit_service(ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups]), tab: "services", dialog: :install)
+    submit_service(ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups], reach: form[:reach]), tab: "services", dialog: :install)
   end
 
   def edit_service
@@ -612,7 +612,8 @@ class InstancesController < ApplicationController
   def service_form
     form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
     { service: form[:service].to_s, inputs: form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {},
-      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at, :zone).to_h : {} }
+      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at, :zone).to_h : {},
+      reach: form[:reach].is_a?(ActionController::Parameters) ? form[:reach].to_unsafe_h.transform_values { _1.is_a?(Hash) ? _1.slice("on", "alias").select { |_, value| value.is_a?(String) } : {} } : {} }
   end
 
   def submit_service(request, tab:, dialog:)

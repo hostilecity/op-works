@@ -11,6 +11,7 @@
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
 #   gone: the names of volumes a request made again had and that are no more, until Volumes is saved
 #   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at", "zone" }
+#   reach: { what the tenant can't reach yet => { "on" => "1", "alias" => name } }, once Services was saved (ServiceReach)
 #   disks: { role => { input => { "on" => "system" } or { "on" => "row", "row" => id } or { "on" => "gone", "name" => name } } }
 #
 # A row's id is given once and never again, also after the row is removed, and a disk choice is kept by it: a renamed
@@ -22,6 +23,7 @@ class InstanceDraft < ApplicationRecord
   FIELDS = %w[family tenant name dns_zone size vcpus memory_gb disk_gb].freeze
   MAX_TEXT = 1_000
   MAX_BYTES = 32.kilobytes
+  MAX_REACH = 60 # rows of what services must reach: more than the catalog can have
   # More rows than an instance takes, so a retired instance's volumes can be attached beside others and the step says so.
   MAX_ROWS = VmRequest::MAX_VOLUMES * 2
 
@@ -136,7 +138,7 @@ class InstanceDraft < ApplicationRecord
 
   # The form as the checks read it.
   def request
-    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "volumes_accepted_for", "rows", "disks", "not_names").symbolize_keys,
+    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "volumes_accepted_for", "rows", "disks", "not_names").symbolize_keys, reach_form: form["reach"],
                   services: { "selected" => Array(form["selected"]).index_with { "1" }, "inputs" => form["inputs"], "backups" => form["backups"] })
   end
 
@@ -212,8 +214,10 @@ class InstanceDraft < ApplicationRecord
 
     inputs, not_names = take_inputs(entries, self.class.hash_of(given["inputs"]))
     { "selected" => ticked & entries.keys, "inputs" => inputs, "not_names" => not_names,
-      "disks" => take_disks(entries, self.class.hash_of(given["disks"])), "backups" => self.class.hash_of(given["backups"]).slice("choice", "at", "zone").transform_values { text(_1) } }
+      "disks" => take_disks(entries, self.class.hash_of(given["disks"])), "backups" => self.class.hash_of(given["backups"]).slice("choice", "at", "zone").transform_values { text(_1) }, "reach" => take_reach(self.class.hash_of(given["reach"])) }
   end
+
+  def take_reach(given) = given.first(MAX_REACH).to_h.transform_values { |row| self.class.hash_of(row).slice("on", "alias").transform_values { text(_1) } }
 
   def take_inputs(entries, given)
     not_names = []

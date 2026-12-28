@@ -64,6 +64,7 @@ class VmRequest
   attribute :volumes_accepted_for, :string # the same for its disk with its volumes (volumes_key)
   attribute :rows, default: -> { [] } # the volumes, new and attached, as InstanceDraft keeps them
   attribute :disks, default: -> { {} } # each placeable path's disk, as InstanceDraft keeps it
+  attribute :reach_form # what was ticked of what its tenant can't reach yet, or nil before Services was saved (ServiceReach)
   attribute :not_names, default: -> { [] } # secret inputs ("role.input") given something that can't be a secret's name
 
   # Where a problem's attribute is put right. RequestLock's own refusals are on base.
@@ -215,6 +216,16 @@ class VmRequest
     found
   end
 
+  # What its services must reach out of its tenant (SERVICE-REACH), and what every service of the step may. A destination that the
+  # step didn't show, as the tenant was changed since, counts as one it needs: Review shows them all.
+  def reach
+    @reach ||= begin
+      cards = service_cards.reject { gated(_1) }.map(&:name)
+      parts = cards.flat_map { |name| catalog.parts_of(name).map(&:name) }
+      ServiceReach.new(tenant: Tenants::Roots.tenants.include?(tenant) ? tenant_record : nil, family: family.presence, catalog:, services:, candidates: cards + parts, form: reach_form, unseen: :ticked)
+    end
+  end
+
   # The fleet agent releases the step offers, the latest first (Integrations::FleetReleases, owner 2026-12-17), read once;
   # none, saying why, while fleet-cmdb isn't set up.
   def agent_releases = (@agent_releases ||= Integrations::FleetReleases.for_install(family: family.presence))
@@ -347,8 +358,10 @@ class VmRequest
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?
       files.concat(left_volumes_files)
+      rules, opens = reach.change_parts
+      files.concat(rules)
       title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}#{" and volumes #{volume_values.map { _1['name'] }.join(', ')}" if volume_values.any?}"
-      ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:).tap { draft.update!(change_request: _1) }
+      ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:, reach: opens).tap { draft.update!(change_request: _1) }
     end
   end
 
@@ -430,6 +443,7 @@ class VmRequest
     @zones = nil
     @volumes_of = nil
     @volumes_result = nil
+    @reach = nil
   end
 
   # The Volumes step, checked as Add and Attach are on Disks (VolumeRequest): names of 1 to 12 characters, none twice,
@@ -542,6 +556,17 @@ class VmRequest
     end
     backups_fit(given) if given.key?(ServicesRequest::BACKUP_ROLE)
     agent_fits(given.fetch(ServiceCatalog::FLEET_AGENT)) if given.key?(ServiceCatalog::FLEET_AGENT)
+    reach_fits
+  end
+
+  # Its rules, by the checks of the tenant's own page. Another change of them is waited for (FR-6.5: a file has one open change).
+  def reach_fits
+    busy = reach.busy
+    return errors.add(:services, busy.words || "#{busy.tenant.name}'s rules are in another change that isn't done yet", fix: busy.change) if busy
+
+    reach.change_parts
+  rescue ArgumentError => e
+    errors.add(:services, e.message.upcase_first)
   end
 
   def service_problem(role, message, **where) = errors.add(:services, message, service: role, **where)
