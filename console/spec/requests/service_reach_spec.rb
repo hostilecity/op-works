@@ -102,6 +102,12 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       run = Run.find_by!(job_type: "alias_sync")
       expect(page.at_css("#reach_frame turbo-cable-stream-source")["signed-stream-name"]).to eq(Turbo::StreamsChannel.signed_stream_name([ run, :state ]))
       expect(page.at_css("#reach li button").then { [ _1.text, _1.key?("disabled") ] }).to eq([ "Syncing…", true ])
+      expect(page.at_css("#reach_unread")).to be_nil
+      run.update_columns(state: "failed", failure_reason: "error")
+      dialog
+      expect(page.at_css("#reach_unread").text).to start_with("The last sync failed: ")
+      run.update_columns(state: "queued", failure_reason: nil)
+      dialog
       expect(Run::PARTS["alias_sync"]).to eq([ page.at_css("turbo-frame:has(#reach)")["id"] ])
       post sync_aliases_path, params: { draft_id: SecureRandom.uuid }
       expect(response).to redirect_to(instances_path)

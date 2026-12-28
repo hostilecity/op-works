@@ -23,9 +23,8 @@ RSpec.describe ServiceCatalog do
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24",
                                                                                  "data_volume" => "volume")
-    expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "ansible", ansible?: true, inputs: { "version" => include("type" => "release", "required" => false) }, removes: "uninstall", uninstalls?: true, family_gate: "fleet_agent",
-                                                            egress: [ "raw.githubusercontent.com", "fleet-cmdb's agent API" ], agent?: true, tab?: false)
-    expect(catalog.fetch("postgres")).to have_attributes(removes: "stop_managing", uninstalls?: false, family_gate: nil, egress: [], agent?: false, tab?: true)
+    expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "ansible", ansible?: true, inputs: { "version" => include("type" => "release", "required" => false) }, removes: "uninstall", uninstalls?: true, family_gate: "fleet_agent", agent?: true, tab?: false)
+    expect(catalog.fetch("postgres")).to have_attributes(removes: "stop_managing", uninstalls?: false, family_gate: nil, agent?: false, tab?: true)
     expect { catalog.fetch("nginx") }.to raise_error(described_class::Invalid, "nginx isn't in the catalog")
   end
 
@@ -124,8 +123,29 @@ RSpec.describe ServiceCatalog do
     end
   end
 
+  # SERVICE-REACH: each role's own files name what it reaches, so a host added there is added to its list too.
+  it "lists every host that a role's files name, with a port and an alias" do
+    named = ->(role) { repo.join("ansible/roles", role).glob("{tasks,templates,defaults,vars}/**/*").select(&:file?).flat_map { |file| file.readlines.grep_v(/\A\s*#/).join.scan(%r{\bhttps://([a-z0-9.-]+\.[a-z]{2,})(?=[/"'\s])}).flatten } }
+    elsewhere = { "backup_agent" => %w[www.googleapis.com], "fleet_agent" => %w[fleet-vm.hostilecity.net] } # the name of a permission, never asked; and fleet-cmdb itself
+    catalog.entries.each do |role, entry|
+      listed = entry.reach.flat_map { _1.hosts.values.flatten }
+      expect(named.(role).uniq - listed - elsewhere.fetch(role, [])).to be_empty, "#{role}: #{named.(role).uniq - listed}"
+      expect(entry.reach).to all(satisfy { |to| to.instance || (to.hosts.keys.sort == entry.platforms.sort && to.aliases.keys.sort == entry.platforms.sort) })
+    end
+    expect(catalog.entries.reject { |_, entry| entry.reach.any? }).to be_empty
+    images = catalog.entries.keys.select { |role| repo.join("ansible/roles", role).glob("templates/*").any? { |file| file.read.match?(/^\s+image: / ) } }
+    expect(images - %w[backup_agent]).to all(satisfy { |role| catalog.fetch(role).reach.map { _1.to_for("debian13") }.include?("Docker Hub's downloads") }) # pgBackRest's is built from PostgreSQL's
+  end
+
+  # An entry recorded before SERVICE-REACH, until the next plan of main.
+  it "reads an entry that still has egress in words" do
+    data = entry("x", "egress" => [ "anywhere" ])
+    expect(described_class.from_data("x" => data).fetch("x").reach).to eq([])
+  end
+
   it "refuses a malformed entry" do
     input = { "label" => "L", "type" => "identifier" }
+    there = { "to" => "A", "why" => "b", "hosts" => [ "a.example.com" ], "port" => 443, "aliases" => [ "A" ] }
     placed = { "label" => "Data", "type" => "volume", "fixed" => true, "default_path" => "/var/lib/x", "folder" => "x" }
     {
       "not a mapping" => "x: its catalog entry must be a mapping",
@@ -162,8 +182,18 @@ RSpec.describe ServiceCatalog do
       entry("x", "platforms" => %w[debian13 debian13]) => "x: platforms must list image families: debian13, ubuntu2604",
       entry("x", "platforms" => "debian13") => "x: platforms must list image families: debian13, ubuntu2604",
       entry("x", "family_gate" => "ubuntu") => "x: family_gate must be one of fleet_agent",
-      entry("x", "egress" => "anywhere") => "x: egress must list destinations in words",
-      entry("x", "egress" => [ "" ]) => "x: egress must list destinations in words",
+      entry("x", "reach" => "anywhere") => "x: reach must list destinations",
+      entry("x", "reach_note" => "a\nb") => "x: reach_note must be one line of 1 to 160 characters",
+      entry("x", "reach" => [ "anywhere" ]) => "x: its destination 1 must be a mapping",
+      entry("x", "reach" => [ there, there.deep_dup.merge("url" => "x") ]) => "x: its destination 2 has unknown fields url",
+      entry("x", "reach" => [ there.merge("port" => 0) ]) => "x: its destination 1 needs a port",
+      entry("x", "reach" => [ there.merge("protocol" => "any") ]) => "x: its destination 1 needs a protocol: TCP, UDP, TCP/UDP",
+      entry("x", "reach" => [ there.merge("hosts" => [ "https://a.example.com" ]) ]) => "x: its destination 1 needs hosts, for each system it installs on",
+      entry("x", "reach" => [ there.except("aliases") ]) => "x: its destination 1 needs aliases, for each system it installs on",
+      entry("x", "platforms" => %w[debian13 ubuntu2604], "reach" => [ there.merge("to" => { "debian13" => "A" }) ]) => "x: its destination 1 needs to, for each system it installs on",
+      entry("x", "reach" => [ there.merge("when" => { "a" => "b" }) ]) => "x: its destination 1 is when a choice of its own is made",
+      entry("x", "reach" => [ there.merge("instance" => "fleet_cmdb") ]) => "x: its destination 1 is to fleet_cmdb, or to hosts by aliases",
+      entry("x", "reach" => [ there.except("hosts", "aliases").merge("instance" => "web-1") ]) => "x: its destination 1 is to fleet_cmdb, or to hosts by aliases",
       entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs",
       # VOLUME-ROLES: a placeable path is fixed, never required, with its path on the system disk and its folder.
       entry("x", "inputs" => { "a" => input.merge("folder" => "x") }) => "x.a: default_path and folder are for a volume",

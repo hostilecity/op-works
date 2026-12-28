@@ -1,14 +1,14 @@
 <%# What the services chosen in a form must reach that their tenant can't yet, each with its rule to add in the same change
     (SERVICE-REACH; mockups reach-*.html). Every row that a choice of the form could need is here: reach_controller.js, on the form,
     shows those that count. scope: the fields' names. path: this page, which the part is fetched from again after a sync. Sync now is
-    shared/_reach_sync's form, outside this one. %>
+    shared/_reach_sync's form, outside this one; its data-turbo is its own, as Turbo looks at what is around the button too. %>
 <%# locals: (reach:, scope:, path:, boxed: false) %>
 <% rows = reach.rows %>
 <% name = reach.tenant&.name %>
 <% running = Run.where(job_type: "alias_sync", state: %w[queued running]).order(:id).last if rows.any? { _1.state == :no_alias } %>
 <%= live_part "reach_frame", path do %>
-  <% if running %><div hidden><%= turbo_stream_from running, :state %></div><% end %>
   <div class="rc-part" id="reach_part" data-reach-target="part"<%= " hidden" if reach.open.empty? %>>
+    <% if running %><div hidden><%= turbo_stream_from running, :state %></div><% end %>
     <h3>What <%= name %> can't reach yet</h3>
     <ul class="reach<%= " rc-card" if boxed %>" id="reach">
       <% rows.reject { _1.state == :in_place }.each do |row| %>
@@ -26,7 +26,7 @@
             <% if row.target %><small>In <%= Tenants::Roots.label(row.target["tenant"]) %>, which then takes traffic from <%= name %></small><% end %>
             <% if row.state == :no_alias %>
               <small><% if OpnsenseAlias.last_synced_at %>Make <code><%= row.alias_name %></code> in OPNsense for <%= safe_join(row.hosts.map { tag.code(_1) }, ", ") %>, then<% else %>OPNsense's aliases aren't read yet.<% end %>
-                <button type="submit" class="lk" form="reach_sync"<%= " disabled" if running %>><%= running ? "Syncing…" : "Sync now" %></button>.<% if reach.aliases.any? && !busy %> Or use another:<% end %></small>
+                <button type="submit" class="lk" form="reach_sync" data-turbo="true"<%= " disabled" if running %>><%= running ? "Syncing…" : "Sync now" %></button>.<% if reach.aliases.any? && !busy %> Or use another:<% end %></small>
               <% if reach.aliases.any? && !busy %>
                 <%= select_tag "#{field}[alias]", options_for_select([ [ "Choose an alias", "" ] ] + reach.aliases, reach.chosen_alias(row)), id:, class: "fld", data: { reach_target: "alias", key: row.key, action: "reach#ticked" } %>
               <% end %>
@@ -38,6 +38,7 @@
     </ul>
     <p class="rc-p" id="reach_rest"><span data-reach-target="allowed"<%= " hidden" if reach.adding.empty? %>>Allowed in this change, for every instance in <%= name %>.</span>
       <span data-reach-target="inPlace" data-rows="<%= rows.select { _1.state == :in_place && _1.alias_name }.map { { name: _1.alias_name, needs: JSON.parse(reach_needs(reach, _1)) } }.to_json %>"<%= " hidden" if reach.in_place.filter_map(&:alias_name).empty? %>>In place already: <%= reach.in_place.filter_map(&:alias_name).uniq.join(", ") %>.</span></p>
+    <% if running.nil? && rows.any? { _1.state == :no_alias } && (failed = OpnsenseAlias.failed_sync) %><p class="rc-p" id="reach_unread">The last sync failed: <%= OpnsenseAlias.why_failed(failed) %>.</p><% end %>
     <% reach.notes.each do |note| %><p class="rc-p"><%= note %></p><% end %>
   </div>
 <% end %>

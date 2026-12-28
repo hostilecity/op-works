@@ -73,14 +73,14 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     end
   end
 
-  it "offers Cloudflare Tunnel as a card saying what outbound it needs, and installs it with what its tenant has and lacks" do
+  it "offers Cloudflare Tunnel as a card, and installs it, listing only what its tenant lacks" do
     InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: {}, commit_sha: "a" * 40, synced_at: now)
     get instance_path(vm, tab: "services")
     dump("tunnel-marketplace")
     card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Tunnel" }
-    expect(card.at_css(".ce small").text).to eq("Needs outbound to Cloudflare: 7844 tcp and udp, 443")
-    expect(card.at_css(".ce").text).to start_with("Networking")
+    expect(card.at_css(".ce").text).to eq("Networking")
 
+    OpnsenseAlias.create!(name: "Cloudflare", alias_type: "network", seen_at: now)
     allow(ChangeRequest).to receive(:tenant_access_state).with("apps").and_return({ "egress" => [ { "alias" => "Cloudflare", "ports" => "443", "protocol" => "TCP" },
                                                                                                    { "alias" => "debian", "ports" => "80:443", "protocol" => "TCP" } ] })
     get instance_path(vm, tab: "services", install: tab)
@@ -88,27 +88,13 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(page.at_css("#service_dialog_title").text).to eq("Install Cloudflare Tunnel on cloudflared")
     expect(page.at_css("#services_request_inputs_cloudflare_tunnel_tunnel_name")["value"]).to eq("apps")
     expect(page.at_css("[name*='[routes]']")).to be_nil
-    expect(page.css("#tunnel_outbound tbody tr").map { |row| row.css("td").map { _1.text.squish } }).to eq([
-      [ "Cloudflare Tunnel connections (QUIC, or HTTP/2 over TCP)", "7844 tcp, udp", "Missing" ], [ "Cloudflare Cloudflare's API; update checks are off", "443/tcp", "In place" ],
-      [ "debian apt and unattended-upgrades", "80, 443", "In place" ], [ "pkg.cloudflare.com Cloudflare's apt repository, for install and updates", "443/tcp", "Missing" ]
-    ])
-    expect(page.css("#service_dialog a").find { _1.text == "apps's Access tab" }["href"]).to eq("/tenants/apps?tab=access")
+    expect(page.css("#reach li").map { _1.at_css("b").text + " " + _1.at_css(".rc-a").text }).to eq([ "Cloudflare Cloudflare 7844 tcp, udp" ])
+    expect(page.at_css("#reach_rest").text).to include("In place already: Cloudflare, Debian.")
 
     post install_service_instance_path(vm), params: { services_request: { service: tab, inputs: { tab => { tunnel_name: "apps" } } } }
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
     expect(change.files.last).to eq("tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "install" => true, "routes" => [] })
-  end
-
-  it "says a public tenant has HTTP and HTTPS out built in, and a legacy tenant's outbound isn't known" do
-    tenant.update!(posture: "public")
-    InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: {}, commit_sha: "a" * 40, synced_at: now)
-    get instance_path(vm, tab: "services", install: tab)
-    expect(page.css("#tunnel_outbound tbody tr td:last-child").map(&:text)).to eq([ "Missing", "In place", "In place", "In place" ])
-    legacy = Instance.create!(tenant: "legacy/shadetree", name: "edge", address: "module.edge", in_git: true, in_state: true, dns_name: "edge-vm.hostilecity.net")
-    get instance_path(legacy, tab: "services", install: tab)
-    expect(page.css("#tunnel_outbound tbody tr td:last-child").map(&:text)).to eq([ "Unknown" ] * 4)
-    expect(page.at_css("#service_dialog").text).to include("Add the missing ones on the tenant's Access tab.")
   end
 
   it "shows the tab as the mockup does: tiles, routes with their DNS state and a pending one, the log redacted, the Tunnel card, Recent runs and About" do

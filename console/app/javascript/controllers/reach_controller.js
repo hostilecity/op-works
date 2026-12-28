@@ -41,19 +41,21 @@ export default class extends Controller {
     let open = false, adds = false, held = false
     this.rowTargets.forEach((row) => {
       const needs = this.needed(JSON.parse(row.dataset.needs), chosen)
+      const required = needs.some((need) => !need.optional)
+      const before = row.dataset.was
+      row.dataset.was = needs.length === 0 ? "hidden" : String(required)
       row.hidden = needs.length === 0
       if (row.hidden) return
       open = true
-      const required = needs.some((need) => !need.optional)
       row.classList.toggle("needed", required)
       row.querySelector("[data-why]").textContent = (needs.find((need) => !need.optional) || needs[0]).why
       const box = row.querySelector("[data-reach-target=tick]")
-      if (box && !this.kept.has(box.dataset.key) && row.dataset.shown === "false") box.checked = required
+      // Ticked when a choice makes it needed, unless it was ticked or unticked by hand. Not as the page opens: that is the server's.
+      if (box && before && before !== row.dataset.was && !this.kept.has(box.dataset.key)) box.checked = required
       const list = row.querySelector("[data-reach-target=alias]")
       adds ||= Boolean(box?.checked || list?.value)
       held ||= required && "busy" in row.dataset
     })
-    this.rowTargets.forEach((row) => { row.dataset.shown = String(!row.hidden) })
     this.partTarget.hidden = !open
     this.allowedTarget.hidden = !adds
     const names = JSON.parse(this.inPlaceTarget.dataset.rows).filter((row) => this.needed(row.needs, chosen).length > 0).map((row) => row.name)
