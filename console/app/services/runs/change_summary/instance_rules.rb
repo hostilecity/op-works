@@ -28,6 +28,31 @@ module Runs
       # The key first boot lets the console in with (Runs::ConsoleKey), inside the user data the plan hides.
       def about_console_key = row("Console's SSH key", @change.console_key)
 
+      # Everyone's (SSH-KEYS). And the tenant's deploy key by itself when it was never on an instance, with whose it is, since
+      # nothing asked for a code when it was saved, or when the plan doesn't say that the instance gets it.
+      def about_ssh_keys
+        keys = Array(@change.ssh_keys)
+        keys.any? ? row("SSH keys", key_names(keys).to_sentence) : about_console_key
+        deploy = keys.find { _1["kind"] == "deploy" }&.fetch("fingerprint")
+        fingerprint = deploy || @change.planned_deploy_key&.then { Integrations::InstanceAccess.fingerprint(_1) } or return
+        known = SshKey.deploy_of(@change.root)
+        known = nil unless known&.fingerprint == fingerprint
+        deploy_key_row(fingerprint, known, read: !deploy.nil?) unless deploy && known&.used_at
+      end
+
+      # Two of one name are told apart, so none passes for the owner's.
+      def key_names(keys)
+        names = keys.map { _1["name"] }
+        keys.map { |key| names.count(key["name"]) > 1 ? "#{key['name']} (#{key['fingerprint'].first(15)}…)" : key["name"] }
+      end
+
+      def deploy_key_row(fingerprint, known, read:)
+        by = known&.made_at ? "Made by #{known.made_by_label}, #{known.made_at.utc.strftime('%-d %b %H:%M')} UTC#{', never used' unless known.used_at}" : "Nobody made it in this console: check whose it is"
+        row(known&.used_at ? "Deploy key" : "New deploy key", Tenants::Roots.label(@change.root), note: by, lines: [ ("It couldn't be read from the plan" unless read), fingerprint ].compact)
+        others = Instance.current.where(tenant: @change.root).where.not(name: @name).order(:name).pluck(:name)
+        row("Not added to", others.to_sentence, note: "A rebuild adds it there") if others.any? && !known&.used_at
+      end
+
       # A new instance's size, and the network it joins.
       def made_of(action)
         size = [ "#{say(action, :after, 'num_cpus') { "#{_1} vCPU" }}", say(action, :after, "memory") { "#{memory(_1)} memory" } ]

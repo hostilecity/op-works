@@ -132,7 +132,7 @@ class VmRequestsController < ApplicationController
 
   def send_request
     request = @draft.request
-    change = request.submit!(actor: current_operator, draft: @draft, seen: params[:seen].to_s)
+    change = request.submit!(actor: current_operator, draft: @draft, seen: params[:seen].to_s, deploy_key_seen: params[:deploy_key].to_s)
     if change
       redirect_to change_request_path(change), notice: "Creating #{request.name}. It needs your approval once it is ready.#{' Its services are installed once it is created.' if request.services.any?}"
     else

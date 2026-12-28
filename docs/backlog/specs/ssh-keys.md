@@ -1,6 +1,6 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). The mockups are for the owner's approval; nothing is built.
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in three steps; step 1 is built.
 
 ## Decided by the owner, 2026-12-28
 
@@ -9,7 +9,11 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 - **A rebuild puts all three back** by itself.
 - **SSH keys is a page in Settings,** where the laptop's and the console's key can be rotated.
 
-The rest is a proposal.
+He approved the drawings with these answers:
+
+1. **A tenant's first deploy key is downloaded before Request,** or Not needed is pressed.
+2. **The old laptop or deploy key goes when he says that the new one works.**
+3. **Removing a key needs his code in the dialog, and no approval page.** It is still a pull request.
 
 ## Drawn
 
@@ -49,7 +53,7 @@ A key opens no network. The runner still needs a way to port 22 (ADR 0026).
 - **The private half is only in the page's memory:** not in the page's text, an address, the browser's storage or Turbo's cache. While the page is open it can be downloaded again, or copied.
 - **Not needed** is for a tenant that gets no deploys. The instance then has two keys, and the tenant's next request doesn't ask again. One can be made later in the tenant's Settings.
 - **In a tenant that has a key in use, there is nothing to download.** Its key goes on.
-- **It goes on the tenant's other instances too,** and the approval lists them.
+- **It goes on the tenant's other instances too,** and the approval lists them. Until step 2 it can't: the approval and the tenant's Settings say which instances don't have it, and that a rebuild puts it there.
 - **The file** is `shop-deploy-key`, after the tenant. Its text goes in GitHub as `SSH_PRIVATE_KEY`, in the app's production environment. Copy keeps the last line break: OpenSSH may refuse a key without it.
 - **On a phone** the file lands in Files or Downloads, and some browsers ask first. Copy is there for that: it is what GitHub's secret needs anyway. A copy may be shared with one's other devices by the phone.
 - **A browser that can't make one** gets the field for a public key, with the `ssh-keygen` line. Never a key made on the server. Chrome can since 137, Safari since 17 and Firefox since 129. Phones are to be tried, the console installed as an app too.
@@ -67,7 +71,7 @@ A key opens no network. The runner still needs a way to port 22 (ADR 0026).
 | Sent twice | The same public half, so one key |
 | Two first requests in one tenant, both on Review | The first key that is saved is the tenant's. The second Make and download is refused before it downloads anything, and shows that key |
 | Another request for the tenant while the first waits | The same key goes on it. Each change carries it, so either can be rejected |
-| Replace and download while a request waits with the old | That request is planned again with the new one, and needs approval again |
+| He wants another key while a request waits with this one | There is no button: the change that has it is named and linked. Finish or reject it first |
 | Rejected or failed | The public half stays with the tenant. The next request uses it, and his file works then |
 | The file is lost | Replace and download: on Review while it was never used, in the tenant's Settings after |
 
@@ -87,10 +91,10 @@ It asks nothing. The plan takes the lists as they are then: every personal key, 
 Public keys only, in files the console generates:
 
 - `tf-config/generated/ssh_keys.tfvars` sets `admin_ssh_public_keys`: the personal keys and the console's. The line leaves `shared.tfvars` in the pull request that builds this, with the same keys, so nothing changes.
-- `tf-config/generated/ssh_keys/<tenant>.tfvars` sets `deploy_ssh_public_keys`, a new variable of each tenant's root, empty without the file. An instance's file passes both lists. One written before this gets the second when it is next written, and always before a rebuild.
+- `tf-config/generated/ssh_keys/<tenant>.tfvars` has the tenant's `deploy_ssh_public_keys`. No root declares it: the worker (`Runs::ConsoleKey`) and `bin/tf` read the file and add the key to `admin_ssh_public_keys` for that tenant's root. So no root and no instance file that exists had to change for it.
 - `tf-config/generated/ssh_keys_removed.yml` has the fingerprint of each key that was taken off, with its name, its tenant and when. An instance that was off then loses it from this.
 
-`tf-config/bin/tf` passes the first after `shared.tfvars`, and the tenant's own to its root, so a plan from the laptop has the same keys.
+`tf-config/bin/tf` passes the first after `shared.tfvars`, so a plan from the laptop has the same keys.
 
 **Main is the list, never the console's database.** A database that was restored may be older. A key on main that nobody approved in this console stops the run before it touches an instance. The page shows it, to be approved or taken off. So does `admin_ssh_public_keys` in a root's `terraform.auto.tfvars`, which would win over the generated file.
 
@@ -204,12 +208,8 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 
 ## Order of the work
 
-1. The files, the run, the page with Add and Remove, and the three keys on new and rebuilt instances.
-2. The deploy key made at Request instance and in the tenant's Settings.
-3. Rotating the laptop's and deploy keys, then the console's.
+1. **New and rebuilt instances.** The tenant's deploy key, made on Review or in the tenant's Settings, in git, on the approval, and on each instance that is made or rebuilt from then on. The personal keys stay in `shared.tfvars`, and Review shows them as the worker last read them. In the tenant's Settings a key can be made, pasted, and replaced while it was never used. One that is in use says which instances have it. **Built.**
+2. **Instances that exist.** The run, Settings, SSH keys with Add and Remove, keys added by hand, and the personal keys' own file. The deploy key's Remove.
+3. **Rotating** the laptop's and the console's key, and Replace and download for a deploy key in use.
 
-## Open, for the owner
-
-1. **Must a tenant's first deploy key be downloaded before Request?** Pick: yes, or press Not needed, for a tenant that gets no deploys. Then the third key is never missing with nobody told.
-2. **When does the old laptop or deploy key go: at once, or when he says that the new one works?** Pick: when he says. The console can't try his key, and a wrong paste would lock him out.
-3. **Does removing a key need the approval page too?** Pick: no. The dialog asks for his code, and that is the approval: a stolen key can't wait. It is still a pull request.
+A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.

@@ -150,6 +150,9 @@ RSpec.describe "Tenant change jobs" do
       FileUtils.rm(fake.join("calls"))
       expect(proposed).to have_attributes(state: "failed", failure: "tf-config/tenants/fleet/ is already on main: remove it in a reviewed pull request first, then create the tenant again")
       expect(tool_calls("git", "push")).to be_empty
+      FileUtils.rm_r(fake.join("files/tf-config/tenants/fleet"))
+      fake.join("files/#{Generated::DeployKeyFile.path_for('fleet')}").tap { _1.dirname.mkpath }.write("a former tenant's\n")
+      expect(proposed).to have_attributes(state: "failed", failure: "tf-config/generated/ssh_keys/fleet.tfvars is already on main: remove it in a reviewed pull request first")
       expect(Tenant.exists?(key: "fleet")).to be(false) # never merged: released
     end
 

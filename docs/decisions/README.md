@@ -16,7 +16,7 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0010](0010-one-terraform-root-per-project.md) | One Terraform root and state per project; application config lives with the application (proposed) | DEC-10 |
 | [0011](0011-console-deploys-with-kamal.md) | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted (proposed) | DEC-11 |
 | [0012](0012-terraform-values-in-git.md) | Non-secret Terraform values live in git; credentials come from the worker (proposed) | #23 |
-| [0013](0013-console-owned-settings-file.md) | The console may write one generated settings file: the fleet agent version (proposed) | #104 |
+| [0013](0013-console-owned-settings-file.md) | The console may write generated settings files: a tenant's deploy key (its first, the fleet agent version, is gone) | #104 |
 | [0014](0014-image-test-boot.md) | The image test boot is a throwaway VM the worker makes with Terraform, outside git (proposed) | #36 |
 | [0015](0015-console-uses-fleet-cmdb-operator-api.md) | The console pre-registers and retires fleet-cmdb hosts through its operator API; the credential stays in the worker (proposed; amends 0008) | #15 |
 | [0016](0016-access-policies-in-opnsense.md) | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own (proposed; one file per tenant since ACCESS-PORTS, approved by the owner on 2026-12-16; console objects named `opw_` / `opw …`, as built) | ACCESS-PROVIDER |

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -146,6 +146,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.datetime "dismissed_at"
     t.string "dismissed_by_label", limit: 254
     t.jsonb "reach"
+    t.jsonb "ssh_keys"
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -349,6 +350,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.datetime "power_seen_at"
     t.bigint "stop_owed_for"
     t.boolean "family_by_hand", default: false, null: false
+    t.jsonb "ssh_keys"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
@@ -645,6 +647,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
   end
 
+  create_table "ssh_keys", force: :cascade do |t|
+    t.string "kind", limit: 16, null: false
+    t.string "tenant", limit: 64
+    t.string "name", limit: 255, null: false
+    t.string "public_key", limit: 2048, null: false
+    t.string "fingerprint", limit: 64, null: false
+    t.string "made_by_label"
+    t.datetime "made_at"
+    t.datetime "main_at"
+    t.datetime "used_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["fingerprint"], name: "index_ssh_keys_personal", unique: true, where: "((kind)::text = 'personal'::text)"
+    t.index ["tenant"], name: "index_ssh_keys_one_deploy_key", unique: true, where: "((kind)::text = 'deploy'::text)"
+    t.check_constraint "(kind::text = ANY (ARRAY['personal'::character varying, 'deploy'::character varying]::text[])) AND (kind::text = 'deploy'::text) = (tenant IS NOT NULL)", name: "ssh_keys_kind"
+  end
+
   create_table "tenants", force: :cascade do |t|
     t.string "key", limit: 63, null: false
     t.string "posture", limit: 16
@@ -673,6 +692,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.jsonb "root_port_groups"
     t.bigint "root_check_run_id"
     t.jsonb "drift", default: [], null: false
+    t.boolean "deploy_key_not_needed", default: false, null: false
     t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["delete_change_request_id"], name: "index_tenants_on_delete_change_request_id"
