@@ -730,6 +730,11 @@
   .tl .rail-set li:first-child { border-top: 0; }
   .tl .rail-set small { display: block; color: #5f6368; font-size: 12.5px; }
   .tl .stuck-rail { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .tl details.stuck-rail { display: block; }
+  .tl details.stuck-rail > summary { list-style: none; cursor: pointer; }
+  .tl details.stuck-rail > summary::-webkit-details-marker { display: none; }
+  .tl details.stuck-rail > summary .end { font-weight: 500; color: #1967d2; }
+  .tl details.stuck-rail > summary ~ * { margin: 10px 16px 0; }
   .tl .rs-panel { border-color: #dde2e8; border-radius: 12px; }
   .tl .rs-sec h2 { font-size: 15.5px; font-weight: 500; }
   @media (max-width: 1160px) {

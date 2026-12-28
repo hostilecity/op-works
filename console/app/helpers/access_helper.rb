@@ -84,7 +84,7 @@ module AccessHelper
     networks = Generated::InstanceFile.networks.keys.map do |key|
       choice.("network:#{key}", "Legacy #{key} /24", Tenants.legacy_subnet(key).to_s, :network, rules.source_refusal("network")&.delete_suffix("."))
     end
-    internet = choice.("internet:", "Internet", "port forwards from WAN", :internet, rules.source_refusal("internet") && "not for a #{tenant.postures.to_sentence} tenant", internet: true)
+    internet = choice.("internet:", "Internet", "port forwards from WAN", :internet, rules.source_refusal("internet") && "not for a #{TenantRail.words(tenant.postures)} tenant", internet: true)
     [ [ "Tenants", tenants ], [ "Instances on a legacy /24", vms ], [ "Networks", networks + [ internet ] ] ]
   end
 

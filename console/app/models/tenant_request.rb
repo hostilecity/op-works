@@ -90,7 +90,7 @@ class TenantRequest
       bucket = Integration.for("state_bucket").settings.fetch("bucket")
       files = [ { "tenants" => { "tenant" => name, "step" => "create", "entries" => Tenant.file_entries } },
                 *Generated::TenantRoot.entries(tenant: name, bucket:, rails: postures) ]
-      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Create tenant #{name} (#{postures.to_sentence})", actor:, files:,
+      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Create tenant #{name} (#{TenantRail.words(postures)})", actor:, files:,
                                       audit: { "tenant" => name, "posture" => postures.to_sentence, "vlan" => tenant.all_rails.map(&:vlan_id).then { _1.one? ? _1.first : _1.to_sentence },
                                                "subnet" => tenant.all_rails.map(&:cidr).to_sentence, "root" => tenant.root })
       tenant.update!(change_request: change)

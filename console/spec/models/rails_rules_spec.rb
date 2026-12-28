@@ -28,7 +28,7 @@ RSpec.describe "Rules by rail" do
       expect(form.submit!(actor: operator).title).to eq("Allow tenant ci, protected into shop")
       expect(problem(request(shop, "add_rule", source: "tenant:ci/public", targets: %w[web-1/https db-1/pg]))).to eq("Instance db-1 is on the private rail. Public: private never takes traffic from public tenants")
       expect(problem(request(shop, "add_rule", source: "tenant:ci", targets: %w[web-1/https]))).to eq("Ci isn't a ready tenant") # which of its rails
-      expect(problem(request(shop, "add_rule", source: "tenant:shop/public", targets: %w[web-1/https]))).to eq("Same tenant: already allowed")
+      expect(problem(request(shop, "add_rule", source: "tenant:shop/public", targets: %w[web-1/https]))).to eq("Same tenant: expose the port instead")
     end
 
     it "opens the internet to its public rail alone" do
@@ -158,6 +158,26 @@ RSpec.describe "Rules by rail" do
       RailClosing.of(change).then { |found| found["lasts"] ? :lasts : found["pairs"].sole["from"] }
     end
     expect(pairs).to eq([ ci.rail.cidr, "10.28.0.0/24", "192.0.2.21", :lasts ])
+  end
+
+  it "ends nothing that another rule still lets in when one is closed" do
+    ci = railed_tenant!("ci", "public")
+    edge.update_columns(ipv4: "10.28.192.9")
+    vms = { "edge-1" => { "host" => "edge-1.example.net", "rail" => "shop/public", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" }, "ssh" => { "ports" => [ "22" ], "protocol" => "TCP" } } } }
+    rule = ->(id, from, source, port) { { "id" => "r#{id}", "from" => from, "source" => source, "targets" => [ { "id" => "t#{id}", "vm" => "edge-1", "port" => port, **(from == "internet" ? { "wan_port" => 8443 + id.to_i } : {}) } ] }.compact }
+    closing = lambda do |port, *kept|
+      before = { "tenant" => "shop", "vms" => vms, "rules" => [ rule.("000001", "internet", nil, port), *kept ] }
+      allow(ChangeRequest).to receive(:tenant_access_state).with("shop").and_return(before)
+      RailClosing.of(ChangeRequest.new(kind: "access", files: [ { "tenant_access" => { "tenant" => "shop", "state" => before.merge("rules" => kept) } } ]))
+    end
+    expect(closing.("https", rule.("000002", "tenant", "ci/public", "https"), rule.("000003", "network", "private", "ssh"))["pairs"].sole).to include("from" => nil, "address" => "10.28.192.9", "except" => [ ci.rail.cidr ])
+    expect(closing.("https")["pairs"].sole).not_to have_key("except")
+    expect(closing.("https", rule.("000002", "tenant", "gone/public", "https"))).to eq("pairs" => [], "lasts" => true) # whose network isn't known
+    expect(closing.("ssh")).to eq("pairs" => [], "lasts" => true) # nor where SSH is always let in from
+    NetworkSetting.create!(management: { "vpn" => { "interface" => "opt1", "net" => "10.27.0.0/24" } }, baseline: {}, read_at: Time.current)
+    expect(closing.("ssh")["pairs"].sole["except"]).to eq([ "10.27.0.0/24" ])
+    change = ChangeRequest.new(state: "waiting_for_approval", closing: { "pairs" => [ {} ], "lasts" => true, "clears" => true })
+    expect(RailClosing.new(change).words).to eq("Connections to a closed port are ended too. Others stay open until they end.")
   end
 
   it "warns of the rail with the least room" do

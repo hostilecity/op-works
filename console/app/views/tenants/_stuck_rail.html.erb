@@ -2,20 +2,18 @@
     the owner's to do opens under it. %>
 <%# locals: (tenant:, rail:) %>
 <% by_hand = rail.state == "awaiting_assignment" %>
-<% others = tenant.ready_rails.map(&:label).then { "#{_1.to_sentence} #{_1.one? ? 'works' : 'work'}." } %>
+<% others = "#{TenantRail.words(tenant.ready_rails.map(&:label))} #{tenant.ready_rails.one? ? "works" : "work"}." %>
 <% waiting = tenant.waiting_rails.include?(rail) %>
-<div class="stuck-rail" id="rail_<%= rail.posture %>">
-  <div class="act-line <%= waiting ? "warn" : "run" %>" role="status">
-    <span class="msg"><b>The <%= rail.posture %> rail isn't ready.</b> <%= by_hand ? "OPNsense didn't take its interface. " : waiting ? "Its setup stopped. " : "" %><%= others %></span>
-    <% if !waiting && (change = rail.assign_change_request)&.pending? %><span class="end"><%= link_to "Change ##{change.id}", change_request_path(change) %></span><% end %>
+<% said = capture do %><span class="msg"><b>The <%= rail.posture %> rail isn't ready.</b> <%= by_hand ? "OPNsense didn't take its interface. " : waiting ? "Its setup stopped. " : "" %><%= others %></span><% end %>
+<% if waiting && !(why = tenant.rules_refusal) %>
+  <details class="stuck-rail" id="rail_<%= rail.posture %>"<%= " open" if @assign_error %>>
+    <summary class="act-line warn"><%= said %><span class="end">See how to finish it</span></summary>
+    <% if by_hand %><%= render "tenants/by_hand", tenant:, rail: %><% else %><%= render "tenants/assign", tenant:, rail:, verify: false %><% end %>
+  </details>
+<% else %>
+  <div class="stuck-rail" id="rail_<%= rail.posture %>">
+    <div class="act-line <%= waiting ? "warn" : "run" %>" role="status"><%= said %>
+      <% if !waiting && (change = rail.assign_change_request)&.pending? %><span class="end"><%= link_to "Change ##{change.id}", change_request_path(change) %></span><% end %></div>
+    <% if why %><p class="hint"><%= why %></p><% end %>
   </div>
-  <% if waiting %>
-    <% if (why = tenant.rules_refusal) %><p class="hint"><%= why %></p>
-    <% else %>
-      <details class="det"<%= " open" if @assign_error %>>
-        <summary>See how to finish it</summary>
-        <% if by_hand %><%= render "tenants/by_hand", tenant:, rail: %><% else %><%= render "tenants/assign", tenant:, rail:, verify: false %><% end %>
-      </details>
-    <% end %>
-  <% end %>
-</div>
+<% end %>

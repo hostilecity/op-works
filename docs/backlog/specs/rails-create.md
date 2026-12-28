@@ -29,7 +29,8 @@ Implementation details for the GitHub issue with this key. Decision: [ADR 0026](
 - **Open connections.** The worker asks OPNsense for its states before the approval is shown, and the approval says what follows: that they are ended too, or that they stay open until they end. If ending them fails after the apply, the change says that they may still be open.
   - It takes the privilege **Diagnostics: Show States** on the OPNsense key, which also lets the key end every state. The console doesn't ask for it. Without it everything works, and connections last.
   - OPNsense's own "kill states" drops the `/` and `:` of what it is asked for, so it can't tell a port or a network. The states are listed and ended one by one.
-  - What an outbound rule led to isn't known, so closing one always says that connections last.
+  - What an outbound rule led to isn't known, so what it opened lasts, and the approval says so. A port closed in the same change is ended.
+  - What another rule still lets in to the same port isn't ended.
 - **A port that waits for its approval** shows as pending, and one that was refused can be asked for again.
 - **"You can add a rail later"** is not on Create tenant yet: it comes with RAILS-ADD-DROP.
 - **A database on a private rail can't be used from another instance yet:** the postgres role publishes no port. That is POSTGRES-LISTEN's.

@@ -25,6 +25,13 @@ RSpec.describe Integrations::OpnsenseStates do
     expect(states.end_between!(address: "10.28.192.34", ports: [ "443" ], protocol: "TCP/UDP")).to eq(1)
   end
 
+  it "leaves what another rule still lets in" do
+    stub_request(:post, list).to_return(status: 200, body: { rows: [ state("a1/b1", src: "203.0.113.9"), state("a2/b1", src: "10.28.192.40"), state("a3/b1", src: "10.27.0.9") ] }.to_json)
+    stub_request(:post, %r{/del_state/}).to_return(status: 200, body: "{}")
+    expect(states.end_between!(address: "10.27.192.34", ports: [ "443" ], protocol: "TCP", except: %w[10.28.192.32/28 10.27.0.0/24])).to eq(1)
+    expect(ended).to eq([ "a1/b1" ])
+  end
+
   it "may when the key can list them, and not when it is refused or nothing answers" do
     stub_request(:post, list).to_return({ status: 200, body: { rows: [] }.to_json }, { status: 403, body: "" }, { status: 200, body: "x" }, { status: 200, body: "[]" }, { status: 200, body: "{}" })
     expect(Array.new(5) { states.allowed? }).to eq([ true, false, false, false, false ])

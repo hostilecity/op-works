@@ -30,10 +30,10 @@ RSpec.describe "Rails", :signed_in, type: :request do
       get new_tenant_path
       expect(page.css("input[name='tenant_request[postures][]'][checked]").map { _1["value"] }).to eq([ "protected" ])
       shown = page.css("[data-posture-preview-target=preview]").reject { _1["hidden"] }
-      expect(said(shown.sole)).to eq("Room 13 instances Network Protected, 10.27.192.0/28 Reaches Only what you allow")
+      expect(said(shown.sole)).to eq("Room 13 instances Network Protected, 10.27.192.0/28 Reaches Only what you allow Its name can't be changed.")
       all = page.at_css("[data-postures='public protected private']").then { said(_1) }
       expect(all).to include("13 instances on each rail", "Public, 10.28.192.0/28", "Public reaches Protected, on ports you expose", "Protected reaches Private, on ports you expose")
-      expect(page.at_css("[data-postures='public private']").then { said(_1) }).to end_with("Between them Nothing")
+      expect(page.at_css("[data-postures='public private']").then { said(_1) }).to end_with("Between them Nothing Its name can't be changed.")
       expect(page.at_css("[data-postures='']").then { said(_1) }).to eq("Choose what will run here.")
     end
 
@@ -68,7 +68,7 @@ RSpec.describe "Rails", :signed_in, type: :request do
       openings_on_main!
       on_rail!(shop, "lost-1", nil)
       get tenant_path("shop")
-      expect(text).to include("Public, protected, and private rails")
+      expect(text).to include("Public, protected and private rails")
       expect(words(".opens li")).to eq([ "Public to Protected web-1 443", "Protected to Private Nothing yet" ])
       expect(words(".rooms li")).to eq([ "Public 0 of 13", "Protected 1 of 13", "Private 0 of 13" ])
       expect(words("h3.rail-h")).to eq([ "Public 10.28.192.0/28", "Protected 10.27.192.0/28", "Private 10.29.192.0/28", "Rail not read yet" ])
@@ -96,6 +96,8 @@ RSpec.describe "Rails", :signed_in, type: :request do
       half.update!(change_request: ChangeRequest.create!(root: "network", kind: "access", title: "x", state: "applied", files: [ { "delete" => Generated::TenantAccessFile.path_for("x") } ], **ChangeRequest.requested_by(operator)))
       half.await_assignment!("OPNsense refused the key", rail: half.all_rails.first)
       get tenant_path("half")
+      expect(page.at_css("details#rail_public > summary .end").text).to eq("See how to finish it")
+      expect(words(".opens li")).to eq([ "Public to Protected Nothing yet" ])
       expect(words("#rail_public .msg")).to eq([ "The public rail isn't ready. OPNsense didn't take its interface. Protected works." ])
       expect(text).to include("t_half_public", "OPNsense refused the key")
       expect(words(".rooms li")).to eq([ "Public Not ready", "Protected 0 of 13" ])
@@ -135,6 +137,8 @@ RSpec.describe "Rails", :signed_in, type: :request do
       expect(response).to redirect_to(change_request_path(change))
       get change_request_path(change)
       expect(text).to include("Expose https on web-1")
+      expect(words(".chg-meta").first).to end_with("web-1 in shop")
+      expect(page.at_css(".chg-meta a[href='#{instance_path(web)}']")).to be_present
       get instance_path(web)
       expect(words("#port-https").sole).to eq("443 https Pending For the public rail")
       expect(page.at_css("#port_menu_https")).to be_nil
@@ -163,6 +167,23 @@ RSpec.describe "Rails", :signed_in, type: :request do
       post expose_instance_path(edge), params: { expose_request: { name: "https", ports: "443", protocol: "TCP" } }
       expect(response).to redirect_to(instance_path(edge, anchor: "network_heading"))
     end
+  end
+
+  it "keeps the port groups and VLANs of the ones it makes for Technical details" do
+    change = TenantRequest.new(name: "blog", postures: %w[public protected]).submit!(actor: operator)
+    rows = [ { "label" => "Rails", "value" => "Public and Protected" }, { "label" => "VLANs", "value" => "2", "lines" => [ "VLAN 2801, on igb2" ], "technical" => true } ]
+    change.update_columns(state: "waiting_for_approval", plan_hash: "x", plan_summary: { "plan_hash" => "x", "rows" => rows, "effects" => [], "also" => [], "complete" => true })
+    get change_request_path(change)
+    expect(words("#change_story dt")).to eq([ "Rails" ])
+    expect(words("#technical_details section[aria-labelledby=made_heading]")).to eq([ "What it makes VLANs VLAN 2801, on igb2" ])
+  end
+
+  it "tries each rail that waits again when none is said" do
+    tenant = railed_tenant!("ci", "public", "protected", ready: [])
+    tenant.update!(change_request: ChangeRequest.create!(root: "network", kind: "access", title: "x", state: "applied", files: [ { "delete" => Generated::TenantAccessFile.path_for("x") } ], **ChangeRequest.requested_by(operator)))
+    post assign_tenant_path("ci"), params: { step: "assign" }
+    expect(Run.last.parameters).to eq("tenant" => "ci", "step" => "assign")
+    expect(flash[:notice]).to eq("Assigning t_ci_public and t_ci_protected in OPNsense again.")
   end
 
   describe "rules" do

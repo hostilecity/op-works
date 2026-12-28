@@ -82,13 +82,17 @@ module Runs
       tenant.all_rails.reject(&:ready?)
     end
 
-    # What the block says of each rail that was assigned. A refusal is another's to wait for, unless it is of them all.
+    # A rail whose VLAN device OPNsense doesn't list: tried again later, and no reason to stop at for the others.
+    class NoDevice < Runs::Failure; end
+
+    # What the block says of each rail that was assigned. One that OPNsense refuses, or has no device for, waits by itself,
+    # unless they all do.
     def assign_each(tenant, rails, log)
       @waiting, refused = [], nil
       done = rails.filter_map do |rail|
         yield rail
       rescue Runs::Failure => e
-        raise unless e.reason == "refused" && rails.many?
+        raise unless (e.reason == "refused" || e.is_a?(NoDevice)) && rails.many?
 
         log.console("#{e.message}.")
         @waiting << rail
@@ -135,7 +139,7 @@ module Runs
       end
       log.console("OPNsense's VLAN rows had the keys #{@client.vlan_keys.join(', ').presence || '(none)'}; the console reads " \
                   "#{Integrations::Opnsense::VLAN_FIELDS.values.join(', ')}.")
-      raise Runs::Failure.new("error", "OPNsense lists no VLAN device on #{posture.parent} tagged #{rail.vlan_id}: check Interfaces, Devices, VLAN in OPNsense. If it's " \
+      raise NoDevice.new("error", "OPNsense lists no VLAN device on #{posture.parent} tagged #{rail.vlan_id}: check Interfaces, Devices, VLAN in OPNsense. If it's " \
                                        "missing, apply the network project (tf-config/bin/tf network apply), then Try again from the tenant's page")
     rescue Integrations::Opnsense::Refused => e
       refused!(tenant, rail, log, e, "#{rail.interface_name} waits to be assigned by hand: the tenant's page shows how, then checks it")

@@ -18,7 +18,7 @@ module TenantPageHelper
     end
 
     state = page.state.last
-    where = tenant.several_rails? ? "#{tenant.postures.to_sentence.capitalize} rails" : "#{tenant.posture.capitalize} network, #{tenant.cidr}"
+    where = tenant.several_rails? ? "#{TenantRail.words(tenant.postures).capitalize} rails" : "#{tenant.posture.capitalize} network, #{tenant.cidr}"
     safe_join([ where, (tag.span(", #{state.downcase_first}", id: "tenant_state") unless state == "Ready") ].compact)
   end
 
@@ -76,7 +76,7 @@ module TenantPageHelper
   def tenant_openings
     held = tenant_rules.held.main.to_h
     ports = ->(targets) { targets.map { |t| [ t["vm"], Array(held.dig("vms", t["vm"], "ports", t["port"], "ports")).map { _1.tr(":", "-") }.join(", ") ] } }
-    own = TenantRail.between(@tenant.ready_rails.map(&:posture)).map do |front, behind|
+    own = TenantRail.between(@tenant.postures).map do |front, behind|
       [ "#{front.capitalize} to #{behind.capitalize}", ports.(Array(held["openings"]).select { _1["from"] == "#{@tenant.key}/#{front}" }) ]
     end
     own + Array(held["rules"]).flat_map do |rule|

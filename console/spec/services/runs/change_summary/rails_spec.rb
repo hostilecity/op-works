@@ -60,11 +60,12 @@ RSpec.describe Runs::ChangeSummary do
       made = shop.all_rails.map { |rail| planned(%(module.tenant["#{rail.key}"].opnsense_interfaces_vlan.this), "create", { "tag" => rail.vlan_id, "parent" => "igb1", "description" => "opw #{rail.interface_name}", "priority" => 0 }) }
       groups = shop.all_rails.map { |rail| planned(%(vsphere_host_port_group.tenant["#{rail.key}"]), "create", { "name" => rail.interface_name, "vlan_id" => rail.vlan_id, "virtual_switch_name" => "vSwitch1", "allow_promiscuous" => false, "allow_mac_changes" => false, "allow_forged_transmits" => false }) }
       facts = described_class.new(change("create"), Runs::CombinedPlan.new("host" => plan(*groups), "network" => plan(*made))).to_h
-      expect(rows(facts)).to eq([ [ "Rails", "Public, Protected, and Private", "13 instances on each" ], [ "Networks", "10.28.192.0/28, 10.27.192.0/28, and 10.29.192.0/28" ],
+      expect(rows(facts)).to eq([ [ "Rails", "Public, Protected and Private", "13 instances on each" ], [ "Networks", "10.28.192.0/28, 10.27.192.0/28 and 10.29.192.0/28" ],
                                   [ "Between them", "Nothing yet", "Public reaches Protected, and Protected reaches Private, on ports you expose" ],
                                   [ "Port groups", "3", "t_shop_public, VLAN 2801 on vSwitch1", "t_shop_protected, VLAN 2701 on vSwitch1", "t_shop_private, VLAN 2901 on vSwitch1" ],
                                   [ "VLANs", "3", "VLAN 2801, on igb1", "VLAN 2701, on igb1", "VLAN 2901, on igb1" ] ])
       expect(facts["also"]).to eq([])
+      expect(facts["rows"].select { _1["technical"] }.pluck("label")).to eq([ "Port groups", "VLANs" ]) # in Technical details
     end
 
     it "lists each port that a rail opens as it becomes ready" do

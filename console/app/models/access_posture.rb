@@ -76,7 +76,9 @@ class AccessPosture
 
   # Why a source can't be picked, in one line, or nil when it can.
   def source_refusal(from, source_tenant: nil)
-    return "Same tenant: already allowed." if from.to_s == "tenant" && tenant && source_tenant && TenantRail.tenant_of(source_tenant.key) == tenant.key
+    if from.to_s == "tenant" && tenant && source_tenant && TenantRail.tenant_of(source_tenant.key) == tenant.key
+      return tenant.several_rails? ? "Same tenant: expose the port instead." : "Same tenant: already allowed."
+    end
     return nil if accepts?(from, source_tenant:)
     return internet_refusal if from.to_s == "internet"
     return "#{source_tenant&.posture.to_s.capitalize}: #{posture} never takes traffic from #{source_tenant&.posture} tenants." if from.to_s == "tenant"
