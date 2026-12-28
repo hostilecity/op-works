@@ -232,6 +232,7 @@ module NeedsYouHelper
     not_in_git: Trouble.new(group: "instances", one: "%s isn't in git any more", several: "%d instances aren't in git any more"),
     unread: Trouble.new(group: "instances", one: "%s hasn't been read lately", several: "%d instances haven't been read lately", list: :all),
     drifted: Trouble.new(group: "instances", one: "%s was changed outside the console", several: "%d instances were changed outside the console"),
+    unapplied: Trouble.new(group: "instances", one: "%s isn't as it should be", several: "%d instances aren't as they should be"),
     disk_filling: Trouble.new(group: "instances", one: "%s is almost out of disk", several: "%d instances are almost out of disk", list: :disks, action: "Grow"),
     disk_full: Trouble.new(group: "instances", one: "%s's disk is filling up", several: "%d instances' disks are filling up", list: :disks, action: "Grow"),
     services_edited: Trouble.new(group: "instances", one: "%s's services were edited by hand", several: "The services of %d instances were edited by hand"),
@@ -314,7 +315,7 @@ module NeedsYouHelper
     return signal.reasons.reject { _1.cause == :backups }.map { needs_you_found(row, _1, needs_you_reason_kind(_1), (_1.value unless _1.cause == :agent)) } if signal.reasons.any?
 
     case signal.label
-    when "Configuration" then state.in?(%i[not_created not_in_git]) ? [] : [ needs_you_found(row, signal, :drifted, signal.value) ]
+    when "Configuration" then state.in?(%i[not_created not_in_git]) ? [] : [ needs_you_found(row, signal, changed_outside?(row.instance.drift) ? :drifted : :unapplied, signal.value) ]
     when "Disk" then [ needs_you_found(row, signal, signal.level == :fail ? :disk_filling : :disk_full, "#{signal.value}, #{signal.detail.downcase_first}") ]
     else [ needs_you_found(row, signal, :services_edited, signal.detail) ]
     end
