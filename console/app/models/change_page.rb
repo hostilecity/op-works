@@ -129,6 +129,9 @@ class ChangePage
     @unanswered = change.unanswered? && !needless? && !remade? && !instance_left?
   end
 
+  # Whether it may be put aside: one that is half done, or whose instance may be off, stays until it is made again.
+  def dismissable? = unanswered? && change.left_nothing?
+
   # A host in fleet-cmdb the console can try again to retire. One it never had, or that is the operator's to retire, is
   # done with a note (owner, 2026-12-21).
   FLEET_ATTENTION = %w[unchecked retire_failed].freeze
@@ -353,19 +356,19 @@ class ChangePage
   def needless? = change.puts_back? && change.failure.to_s.downcase.start_with?("there is nothing to put back")
 
   # The kinds whose later change of the same file doesn't say itself that it took this one's place (ChangeRequest::SUPERSEDABLE_KINDS).
-  def remade?
-    return false if ChangeRequest::SUPERSEDABLE_KINDS.include?(change.kind)
+  def remade? = !ChangeRequest::SUPERSEDABLE_KINDS.include?(change.kind) && @history.made_again?(change)
 
-    ChangeRequest.where(kind: change.kind, target_path: change.target_path, id: (change.id + 1)..).any? { _1.tenant_key == change.tenant_key && _1.access_list&.fetch("name") == change.access_list&.fetch("name") }
-  end
-
-  # Whether the instance it was for is gone.
+  # Whether the instance it was for is gone, and with it all that the change may have half done.
   def instance_left?
     return false if @name.blank? || %w[request tenant_root access_list].include?(change.kind) || ChangeRequest::NETWORK_KINDS.include?(change.kind)
     return false if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind) && !change.attached_volume?
 
-    Instance.current.where(tenant: change.source_root || change.root, name: change.renamed_from || @name).none?
+    !@history.instance?(change.source_root || change.root, change.renamed_from || @name) && !volume_left?
   end
+
+  # Whether it may have disconnected a volume that is still there, which doesn't go with its instance: a Delete's until its
+  # disk is gone, a Detach's while the instance is still said to have it.
+  def volume_left? = %w[volume_delete volume_detach].include?(change.kind) && !change.untouched? && @history.volume_left?(change)
 
   def applied_status
     return [ "ok", "Done" ] if @done

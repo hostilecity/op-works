@@ -347,7 +347,7 @@ RSpec.describe RunJob do
     executes { |command| command.run(%w[git --version], chdir: workspace) }
     expect { Runs::PlanJob.perform_now(run.id) }
       .to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :log ])).exactly(3).times
-      .and have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :state ])).exactly(4).times # header and change card, twice
+      .and have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :state ])).exactly(8).times # header, change card and a legacy tenant's two Delete cards, twice
   end
 
   describe "a worker restart (NFR-2, acceptance)" do

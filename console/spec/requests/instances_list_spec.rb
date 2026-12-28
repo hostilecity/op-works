@@ -372,7 +372,12 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     instance("lb", tenant: "legacy/platform")
     Run.create!(job_type: "plan", parameters: { "root" => "legacy/platform" }, root: "legacy/platform", **Run.starter_columns(operator))
     get instances_path
-    expect([ text("#instances_total"), text("#refresh_instances") ]).to eq([ "1 instance in 1 tenant", "Reading…" ])
+    expect([ text("#instances_total"), text("#refresh_instances") ]).to eq([ "1 instance in 1 tenant", "Refresh" ]) # it only waits, and the others can be read
+    get instances_path(tenant: "legacy/platform")
+    expect(text("#refresh_instances")).to eq("Reading…")
+    Run.last.update!(state: "running", started_at: Time.current)
+    get instances_path
+    expect(text("#refresh_instances")).to eq("Reading…")
     expect(page.css("turbo-cable-stream-source").size).to eq(2) # runs too: one that fails changes no instance
   end
 end

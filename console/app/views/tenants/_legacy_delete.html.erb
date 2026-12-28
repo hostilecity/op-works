@@ -19,26 +19,32 @@
   <% if pending %>
     <p id="legacy_delete_pending"><%= status(:warn, "Deleting") %> <%= link_to "Change ##{pending.id}", change_request_path(pending), class: "lk" %> (<%= pending.state.humanize(capitalize: false) %>) deletes it once you approve it.</p>
   <% else %>
-    <% if refusal %>
-      <div class="callout-note" id="legacy_delete_refused" role="note">
-        <p class="text-sm"><strong>Can't delete now.</strong> <%= refusal %></p>
-      </div>
-    <% else %>
-      <ul class="flex list-disc flex-col gap-1 pl-5 text-sm" id="legacy_delete_ready">
-        <li>No instances, and no change open on it</li>
-        <li>Nothing of it is left: <%= read_line(tenant.root_checked_at, run: run.id).then { with_times("%s", _1) } %>
-          <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form_class: "ml-2 inline", form: { data: { turbo: false } } unless checking %></li>
-        <li>Nothing about it is waiting</li>
-      </ul>
-    <% end %>
-    <% if refusal || checking %>
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="legacy_delete_check">
-        <% if checking %>
-          <span class="hint">Reading it again. <%= link_to "Details", run_path(checking), class: "lk" %></span>
-          <%= work_button "Check again", "Checking", check_legacy_tenant_path(tenant.name), running: checking, class: "text-action", form: { data: { turbo: false } } %>
+    <%# Follows the read by itself, and leaves the name typed under it. Once the card is to be the other one, the page opens again. %>
+    <% if checking && request.get? %><div hidden><%= turbo_stream_from checking, :state %></div><% end %>
+    <%= live_part "legacy_delete_#{refusal ? 'refused' : 'ready'}_frame", legacy_tenant_path(tenant.name, tab: "settings") do %>
+      <div class="flex flex-col gap-3">
+        <% if refusal %>
+          <div class="callout-note" id="legacy_delete_refused" role="note">
+            <p class="text-sm"><strong>Can't delete now.</strong> <%= refusal %></p>
+          </div>
         <% else %>
-          <span class="hint"><%= run && tenant.root_checked_at ? read_line(tenant.root_checked_at, run: run.id) : "Not read yet" %></span>
-          <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form: { data: { turbo: false } } %>
+          <ul class="flex list-disc flex-col gap-1 pl-5 text-sm" id="legacy_delete_ready">
+            <li>No instances, and no change open on it</li>
+            <li>Nothing of it is left: <%= read_line(tenant.root_checked_at, run: run.id).then { with_times("%s", _1) } %>
+              <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form_class: "ml-2 inline", form: { data: { turbo: false } } unless checking %></li>
+            <li>Nothing about it is waiting</li>
+          </ul>
+        <% end %>
+        <% if refusal || checking %>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="legacy_delete_check">
+            <% if checking %>
+              <span class="hint">Reading it again. <%= link_to "Details", run_path(checking), class: "lk" %></span>
+              <%= work_button "Check again", "Checking", check_legacy_tenant_path(tenant.name), running: checking, class: "text-action", form: { data: { turbo: false } } %>
+            <% else %>
+              <span class="hint"><%= run && tenant.root_checked_at ? read_line(tenant.root_checked_at, run: run.id) : "Not read yet" %></span>
+              <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form: { data: { turbo: false } } %>
+            <% end %>
+          </div>
         <% end %>
       </div>
     <% end %>

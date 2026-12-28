@@ -35,7 +35,7 @@ class InstanceSettings
 
   # Where a change of action stands, as status says it: the Disks tab's volume changes too (InstanceDisks).
   def standing(action, change)
-    state = if change.nil? || change.dismissed_at then nil # one that failed, and was read
+    state = if change.nil? || change.dismissed? then nil # one that failed, and was read
     elsif removed_unseen?(change) then :applying
     elsif change.rename_left? then :failed # applied, with something of it left
     else STATES[change.state]
