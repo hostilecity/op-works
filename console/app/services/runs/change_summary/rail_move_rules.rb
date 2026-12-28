@@ -39,13 +39,15 @@ module Runs
 
       # A rule that goes, or comes, with the names it is made of: each in the line that the approval has for it.
       def moved_rule?(action)
-        return part_of(action, "one of Closes") if action.delete? && @change.closing_rules.any? { ReachWork::ReachRule.new(_1, {}).ends?(action.to_plan) }
+        return part_of(action, "one of Closes") if action.delete? && @change.closing_rules.any? { ReachWork::ReachRule.new(_1, {}).ends?(action.planned) }
 
-        rule = @change.opening_rules.find { ReachWork::ReachRule.new(_1, @change.tenant_access_for(_1["tenant"])).makes?(action.to_plan) } or return false
-        ports = RailMoveEffects.numbers(Array(rule["ports"]), rule["protocol"])
-        words = { [ "interface", "interface" ] => @change.rail_to.capitalize, %w[filter source net] => @change.rail_to.capitalize, %w[filter action] => "reach", %w[filter protocol] => ports, %w[filter destination net] => rule["to"], %w[filter destination port] => ports }
-        words = words.merge([ "interface", "interface" ] => TenantRail.by_key(rule["from"])&.label, %w[filter source net] => TenantRail.by_key(rule["from"])&.label, %w[filter action] => "reaches") if rule["opening"]
-        words = { %w[content] => action.address.include?(".hosts[") ? rule["to"] : ports } if action.type == FirewallRules::ALIAS
+        rule = @change.opening_rules.find { ReachWork::ReachRule.new(_1, @change.tenant_access_for(_1["tenant"])).makes?(action.planned) } or return false
+        ports, from = RailMoveEffects.numbers(rule["ports"], rule["protocol"]), rule["opening"] ? TenantRail.by_key(rule["from"])&.label : @change.rail_to.capitalize
+        words = if action.type == FirewallRules::ALIAS then { %w[content] => action.address.include?(".hosts[") ? rule["to"] : ports }
+        else
+          { %w[interface interface] => from, %w[filter source net] => from, %w[filter action] => rule["opening"] ? "reaches" : "reach",
+            %w[filter protocol] => ports, %w[filter destination net] => rule["to"], %w[filter destination port] => ports }
+        end
         words.each do |path, said|
           through(action, *path)
           tell(action, :after, *path, said.to_s)

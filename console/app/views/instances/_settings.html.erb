@@ -8,6 +8,7 @@
     <%= render "instances/rename", instance:, rename: @rename %>
     <%= render "instances/resize", instance:, resize: @resize %>
     <%= render "instances/move", instance:, move: @move %>
+    <% if @rail_move.offered? %><%= render "instances/rail_move", instance:, move: @rail_move %><% end %>
   </section>
   <section class="card" aria-labelledby="settings_system">
     <h2 id="settings_system" class="sr-only">System</h2>

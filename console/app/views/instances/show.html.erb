@@ -62,6 +62,8 @@
     <% if setting_dialog?(:rebuild, @rebuild) %><%= render "rebuild_dialog", instance: @instance, rebuild: @rebuild %><% end %>
   <% when "move" %>
     <% if setting_dialog?(:move, @move) %><%= render "move_dialog", instance: @instance, move: @move %><% end %>
+  <% when "rail_move" %>
+    <% if @rail_move.offered? && setting_dialog?(:rail_move, @rail_move) %><%= render "rail_move_dialog", instance: @instance, move: @rail_move %><% end %>
   <% when "retire" %>
     <% if setting_dialog?(:retire, @retire) %><%= render "retire_dialog", instance: @instance, retire: @retire %><% end %>
   <% end %>

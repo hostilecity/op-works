@@ -78,6 +78,7 @@ Rails.application.routes.draw do
     # Its volumes run again, carrying the rebuild (the run page's Retry, or the card's).
     post :rebuild_volumes, on: :member
     post :move, on: :member
+    post "move-rail" => "instances#move_rail", as: :move_rail, on: :member
     # Reboot (INSTANCE-REBOOT), a worker run with no change; and Check again, which only looks.
     post :reboot, on: :member
     post :check_reboot, on: :member

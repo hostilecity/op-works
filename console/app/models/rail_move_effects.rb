@@ -13,13 +13,16 @@ class RailMoveEffects
     @reach = reach
   end
 
+  # Ports in words, with the protocol unless it is what is meant anyway.
+  def self.numbers(ports, protocol) = "#{Array(ports).map { _1.tr(":", "-") }.join(", ")}#{" #{protocol}" unless protocol == "TCP"}"
+
   def to_h
     lost, won = reached(@from), reached(@to)
     { "closes" => [ *(lost - won).map { "#{@name} can't reach #{_1} any more." }, *fronts(left).map { |front, ports| "#{front} can't reach #{@name} on #{ports} any more." },
                     ("#{@from.label} can't reach #{@name} any more." if beside(@from).any?), ("It can't open websites any more, only what a rule allows." if web?(@from) && !web?(@to)) ].compact,
       "keeps" => inbound.map { |source, ports| "#{source.upcase_first} still reaches it on #{ports}." },
       "opens" => [ "Everything on #{@to.label} reaches all its ports.", *fronts(@opening).map { |front, ports| "#{front} reaches #{@name} on #{ports}." }, *(won - lost).map { "#{@name} can reach #{_1}." },
-                   ("It can open any website." if web?(@to) && !web?(@from)), *@reach.map { |row| "#{@to.label} can reach #{row.to} on #{row.port}, which its services need." } ].compact }
+                   ("It can open any website." if web?(@to) && !web?(@from)), *@reach.map { |row| "#{@to.label} can reach #{row.to} on #{self.class.numbers([ row.port ], row.protocol)}, which its services need." } ].compact }
   end
 
   private
@@ -33,7 +36,7 @@ class RailMoveEffects
   # What a rail's instances reach by rule: what is behind it, aliases outside, and other tenants' instances.
   def reached(rail)
     behind = Array(@state["openings"]).select { _1["from"] == rail.key }.map { "#{_1["vm"]} on #{numbers(@state, _1)}" }
-    outside = Array(@state["egress"]).select { _1["rail"] == (rail.key if rail.long_key?) }.map { "#{_1["alias"]} on #{_1["ports"].tr(':', '-')}" }
+    outside = Array(@state["egress"]).select { _1["rail"] == (rail.key if rail.long_key?) }.map { "#{_1["alias"]} on #{self.class.numbers([ _1["ports"] ], _1["protocol"])}" }
     others = ChangeRequest.tenant_access_states_on_main.except(@tenant.key).flat_map do |key, state|
       state["rules"].select { _1["from"] == "tenant" && _1["source"] == rail.key }.flat_map { |rule| rule["targets"].map { "#{_1["vm"]} in #{key} on #{numbers(state, _1)}" } }
     end
@@ -48,7 +51,7 @@ class RailMoveEffects
     @state["rules"].filter_map { |rule| (mine = rule["targets"].select { _1["vm"] == @name }).any? ? [ TenantAccessRequest.source_label(rule), mine.map { numbers(@state, _1) }.join(", ") ] : nil }
   end
 
-  def numbers(state, target) = Array(state.dig("vms", target["vm"], "ports", target["port"], "ports")).map { _1.tr(":", "-") }.join(", ")
+  def numbers(state, target) = self.class.numbers(*state.dig("vms", target["vm"], "ports", target["port"]).to_h.values_at("ports", "protocol"))
 
-  def numbers_of(port) = (@instance.port_exposures.find_by(name: port)&.ports || Array(@state.dig("vms", @name, "ports", port, "ports"))).map { _1.tr(":", "-") }.join(", ")
+  def numbers_of(port) = @instance.port_exposures.find_by(name: port)&.then { self.class.numbers(_1.ports, _1.protocol) } || numbers(@state, { "vm" => @name, "port" => port })
 end

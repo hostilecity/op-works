@@ -27,6 +27,7 @@ module Runs
         rail_move_blocked!(change)
         await_checks!(change, run, log)
         rail_move_blocked!(change)
+        aliases_there!(change, log)
         merged_now = merge_move!(change, log) unless change.merged?
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: resume ? nil : self.class::HISTORY)
@@ -45,6 +46,15 @@ module Runs
     def rail_move_blocked!(change)
       why = change.rail_move_refusal or return
       refuse_unmerged!(change, "#{why.delete_suffix('.')}: nothing was merged")
+    end
+
+    # What its services need outside is by OPNsense's aliases: one that is gone would stop this halfway.
+    def aliases_there!(change, log)
+      refuse_lost_aliases!(change, log, nothing: "nothing was merged") unless change.merged?
+    rescue Runs::Failure => e
+      raise if e.reason == "interrupted"
+
+      refuse_unmerged!(change, e.message)
     end
 
     def close_rules(change, log, _resume)
