@@ -81,7 +81,7 @@ Mail leaves the console, so it has the sentence and never the tool's line. The b
 
 - `Runs::Why`: the sentences and next steps (`SAYS`), and what a message says besides how its tool ended (`rest`). `Runs::Why::Finder`: the patterns, for Terraform, Ansible and other tools. `Runs::LogQuote`: the second filter.
 - `ChangePage#cause` and `#because`, `Run#why` and `#failed_because`, `Image#failed_because`: use these, not `failure`, for what a person reads.
-- `WhyHelper`: the next step's link, the tool's line, and `run_log_path`, which opens a run's log at the line. **`why_allow_path` is the one place that says where a blocked host is allowed.** Today that is the tenant's outbound rules. SERVICE-REACH can lead it to its own list: `why.host`, `why.role` and `why.instance` say what was blocked, for which service, and where.
+- `WhyHelper`: the next step's link, the tool's line, and `run_log_path`, which opens a run's log at the line. **`why_allow_path` is the one place that says where a blocked host is allowed.** Today that is the tenant's outbound rules. With SERVICE-REACH it becomes `reach_allow_path(tenant, why.host)`, which fills the rule in.
 - A change that left an instance off, gone or half moved still says that first, and why under it.
 
 **Differs from the drawings, as built:** a wait that ran out says "PostgreSQL took too long at …", as no tool says how long for all of them. A refused sign-in says "Cloudflare refused the console's sign-in". A package manager that is busy has a sentence of its own ("db-1 is installing updates"), and so has the host's full datastore. When Ansible can't get into an instance, `Runs::Reach`'s sentences stay, with their own next step.
