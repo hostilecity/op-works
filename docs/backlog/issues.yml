@@ -1909,3 +1909,15 @@
   - "One change makes the tunnel when there is none, allows what is missing, and adds the sign-in and the hostname; its page lists all of it."
   - "The hostname never answers before its sign-in is in place, shown by a test and once on the homelab."
   - "A failure partway says what is in place, and Try again does the rest."
+
+- key: MADE-PASSWORD
+  title: "FR-4.3, FR-S.6: the console makes the database password"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-4.3, FR-S.6]
+  spec: specs/made-password.md
+  goal: "PostgreSQL is installed without leaving to save a secret first, and its password is copied into the app once."
+  done:
+  - "Install makes and saves a password unless a saved secret is chosen, shows it once, and nothing else ever holds it unsealed but the worker."
+  - "A secret that exists is never replaced, and a refused install saves none."

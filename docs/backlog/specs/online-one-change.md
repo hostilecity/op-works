@@ -1,6 +1,6 @@
 # ONLINE-ONE-CHANGE: an app goes online in one change
 
-Implementation details for the GitHub issue with this key. Requirements: FR-6.8, FR-6.9, FR-6.5. Decisions it rests on: [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md), [ADR 0025](../../decisions/0025-cloudflare-access-allow-lists.md). Screens: [online-new.html](../../mockups/console/online-new.html) and the others beside it, **waiting for the owner's approval**. Nothing here is built.
+Implementation details for the GitHub issue with this key. Requirements: FR-6.8, FR-6.9, FR-6.5. Decisions it rests on: [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md), [ADR 0025](../../decisions/0025-cloudflare-access-allow-lists.md). Screens: [online-new.html](../../mockups/console/online-new.html) and the others beside it, approved by the owner on 2026-12-28. Nothing here is built, and the build waits: he is considering tenants with more than one network, which could change where a new tunnel goes (question 2). That isn't decided.
 
 Today a tunnel installs with no hostname, and a sign-in with nothing to protect. Each needs a second change to do anything, and an app in another tenant than its tunnel needs a rule too: up to five changes (F11 of the UX audit, 2026-12-27).
 
@@ -20,14 +20,12 @@ Today a tunnel installs with no hostname, and a sign-in with nothing to protect.
 | `online-failed.html` | It stopped partway |
 | `online-done.html` | web-1's Overview afterwards |
 
-## Questions for the owner
+## Decided by the owner, 2026-12-28
 
-1. **Where does it start?** Pick: on the app's own instance. He thinks of the app first, and only there are the port, the sign-in and the tunnel all known.
-2. **No tunnel yet: where does the new one go?** Pick: on the app's own instance, with others to choose from. It needs no way in from another tenant. ADR 0024 put the owner's own tunnel in a tenant of its own, so the choice stays visible.
-3. **Is the sign-in on to begin with?** Pick: yes, by email. An app left open by mistake is worse than one sign-in too many.
-4. **The token can't manage sign-ins: may an app still go online without one?** Pick: yes, but None has to be chosen by hand. A public site needs no sign-in.
-
-The drawings show the picks.
+1. **Where it starts:** on the app's own instance. He thinks of the app first, and only there are the port, the sign-in and the tunnel all known.
+2. **Where a new tunnel goes** when there is none: on the app's own instance, with others to choose from. It needs no way in from another tenant. ADR 0024 put the owner's own tunnel in a tenant of its own, so the choice stays visible.
+3. **The sign-in is on to begin with,** by email. An app left open by mistake is worse than one sign-in too many.
+4. **When the token can't manage sign-ins,** an app may still go online without one, but None has to be chosen by hand. A public site needs no sign-in.
 
 ## The form
 
