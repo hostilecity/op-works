@@ -6,7 +6,7 @@ import { Controller } from "@hotwired/stimulus"
 // without script the dialog still works, with every repository listed.
 export default class extends Controller {
   static targets = ["account", "org", "orgWords", "repositoryField", "repository", "count", "labels", "words"]
-  static values = { instance: String, target: String, count: Number, labels: String }
+  static values = { instance: String, target: String, count: Number, labels: String, repositories: Object }
 
   connect() {
     this.account()
@@ -20,18 +20,22 @@ export default class extends Controller {
     this.orgTarget.hidden = !org
     this.orgWordsTarget.textContent = `Any of ${login}'s repositories can use it.`
     if (!org) this.element.querySelector("#runner_scope_repo").checked = true
-    const options = Array.from(this.repositoryTarget.options)
-    options.forEach((choice) => { choice.hidden = choice.dataset.account !== login })
-    if (this.repositoryTarget.selectedOptions[0]?.hidden) {
-      const first = options.find((choice) => !choice.hidden)
-      if (first) first.selected = true
-    }
-    this.scope()
+    this.registeredTo()
   }
 
-  scope() {
+  // Not named scope: Stimulus has a scope of its own on every controller, and none starts without it.
+  registeredTo() {
+    this.list()
     this.repositoryFieldTarget.hidden = !this.element.querySelector("#runner_scope_repo").checked
     this.note()
+  }
+
+  // The chosen account's repositories and no other's, which would be another target. Not by hidden, which Safari ignores on an option.
+  list() {
+    const chosen = this.repositoryTarget.value
+    const own = this.repositoriesValue[this.accountTarget.value] || []
+    this.repositoryTarget.replaceChildren(...own.map((name) => new Option(name, name)))
+    this.repositoryTarget.value = own.includes(chosen) ? chosen : own[0] ?? ""
   }
 
   // What the change does: every runner re-registers for a new target or labels; a smaller count removes the last ones.
