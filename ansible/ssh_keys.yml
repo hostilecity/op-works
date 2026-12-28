@@ -1,0 +1,15 @@
+---
+# Public keys on an instance that exists (SSH-KEYS): the console's ssh_keys run, limited to the instance, twice:
+#   ansible-playbook ssh_keys.yml --limit <host>    with ssh_keys_user and ssh_keys_wanted: adds the keys and sets the undo
+#   the same again, by a new connection             with ssh_keys_keep, the first's token: calls the undo off
+# It restarts nothing, so it runs on the console's own instance too.
+- name: SSH keys
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Put the keys there, or keep them
+      ansible.builtin.include_role:
+        name: ssh_keys
+        tasks_from: "{{ 'keep' if ssh_keys_keep is defined else 'main' }}"

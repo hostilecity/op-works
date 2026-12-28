@@ -188,6 +188,16 @@ RSpec.describe Runs::PowerJob do
       expect(lines(run)).to eq([ "Asked web-1 to start.", "web-1 is running.", "Its services are checked next, in a run of its own." ])
     end
 
+    it "has the tenant's deploy key added that it waited for while it was off (SSH-KEYS)" do
+      key = SshKey.create!(kind: "deploy", tenant: "app", name: "app", public_key:, fingerprint: console_key, everywhere_at: 1.day.ago, main_at: 1.day.ago)
+      start
+      expect(Run.where(job_type: "ssh_keys").sole).to have_attributes(root: "app", started_by_type: "system")
+      expect(key.missing).to eq([ web ])
+      allow(Runs).to receive(:put_owed_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      self.power = ->(t) { t < 5 ? "poweredOff" : "poweredOn" }
+      expect(lines(start)).to include("Couldn't start adding its deploy key (ConnectionTimeoutError): the daily run does.")
+    end
+
     it "says that it is on but doesn't answer, and isn't stopped any more" do
       self.tools = ->(_) { false }
       ends(start, "not_up", "web-1 is on, but isn't answering after 10 minutes. Look at its console in ESXi.", check_again: true)

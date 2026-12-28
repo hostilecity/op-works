@@ -1,0 +1,161 @@
+require "rails_helper"
+
+# A tenant's deploy key on its instances that exist (SSH-KEYS), against stand-ins for git, ansible-inventory and ansible-playbook.
+# What the script does on an instance is ansible/tests/test_ssh_keys.py's, and real_ssh_keys.py's with OpenSSH and systemd.
+RSpec.describe Runs::SshKeysJob do
+  let(:operator) { create(:operator) }
+  let(:fake) { Pathname(Dir.mktmpdir) }
+  let(:workspaces) { Pathname(Dir.mktmpdir) }
+  let(:laptop) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "a" * 32 ].pack("Na*Na*") ].pack('m0')} laptop" }
+  let(:token) { "0123456789abcdef" * 2 }
+  let!(:tenant) { new_tenant!("shop", root_written: true, deploy_key_not_needed: false) }
+  let!(:key) { SshKey.make!(tenant:, public_key: public_key(:second), actor: operator).tap { _1.update!(main_at: Time.current, everywhere_at: Time.current) } }
+
+  def calls = fake.join("calls").read.lines(chomp: true).map { JSON.parse(_1) }
+
+  def plays = calls.select { _1["tool"] == "ansible-playbook" }.map { _1["args"] }
+
+  def lines(run) = run.log_lines.pluck(:text)
+
+  def instance!(name, **) = Instance.create!(tenant: "shop", name:, address: "module.#{name}", in_git: true, in_state: true, power_state: "on", **)
+
+  def listed(*keys) = keys.map { |line| { fingerprint: Integrations::InstanceAccess.fingerprint(line), comment: line.split(" ", 3)[2].to_s } }
+
+  # What a step's play prints for a host. said: its report, or nil for none.
+  def answer(host, step, said, recap: "ok=6 changed=1 unreachable=0 failed=0", error: nil)
+    message = said && "ok: [#{host}.example.net] => {\n    \"msg\": #{"OP_WORKS_SSH_KEYS #{said.is_a?(String) ? said : said.to_json}".to_json}\n}\n"
+    fake.join("play_#{host}.example.net_#{step}").write("#{message}#{error}PLAY RECAP ****\n#{host}.example.net : #{recap}\n")
+  end
+
+  def good(host)
+    keys = listed("#{public_key} homelab-console-worker", laptop, "#{public_key(:second)} shop-deploy-key", "#{laptop.sub('YWFh', 'YmJi').split.first(2).join(' ')} by hand")
+    answer(host, "put", { changed: true, token:, keys: })
+    answer(host, "keep", { changed: true, token:, keys: })
+  end
+
+  def on_main(text) = fake.join("shop.tfvars").write(text)
+
+  def run!(**)
+    run = Runs.put_keys!(tenant: "shop", actor: operator, **)
+    described_class.perform_now(run.id)
+    run.reload
+  end
+
+  before do
+    infrastructure_app!("example/infra", actor: operator)
+    vm_access!
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => %w[web-1 db-1].to_h { [ "#{_1}.example.net", { "instance_tenant" => "shop", "instance_name" => _1 } ] } } }.to_json)
+    fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n]\n")
+    on_main(Generated::DeployKeyFile.new(tenant: "shop", public_key: public_key(:second)).content)
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], ssh: ENV["ANSIBLE_SSH_ARGS"], vars: ARGV.last.start_with?("@") ? JSON.parse(File.read(ARGV.last[1..])) : nil }.to_json) }' -- "$(basename "$0")" "$@")
+    { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => <<~PLAY }.each do |tool, body|
+      case "$1" in
+        clone)
+          mkdir -p "$8/ansible" "$8/tf-config/tenants/shop" "$8/tf-config/generated/ssh_keys"
+          cp "#{fake}/shared.tfvars" "$8/tf-config/"
+          [ -f "#{fake}/shop.tfvars" ] && cp "#{fake}/shop.tfvars" "$8/tf-config/generated/ssh_keys/" ;;
+        rev-parse) echo "#{'a' * 40}" ;;
+      esac
+      true
+    SH
+      case "$*" in *ssh_keys_keep*) step=keep ;; *) step=put ;; esac
+      cat "#{fake}/play_$3_$step"
+    PLAY
+      fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")
+      fake.join(tool).chmod(0o755)
+    end
+    stub_const("Runs::Command::BASE_ENV", Runs::Command::BASE_ENV.merge("PATH" => "#{fake}:/usr/local/bin:/usr/bin:/bin"))
+    stub_const("#{described_class}::WORKSPACES", -> { workspaces.join("runs") })
+    stub_const("#{described_class}::KNOWN_HOSTS", -> { workspaces.join("known_hosts") })
+  end
+
+  after { FileUtils.rm_rf([ fake, workspaces ]) }
+
+  it "adds what main lists, the console's own and the tenant's, then keeps it by a connection of its own, and records what opens it" do
+    web = instance!("web-1", ssh_keys_note: "Can't reach web-1")
+    good("web-1")
+    run = run!
+    expect(run).to have_attributes(state: "succeeded", summary: "The deploy key is on web-1 now."), lines(run).last
+    put, keep = plays
+    expect(put.first(3)).to eq([ "ssh_keys.yml", "--limit", "web-1.example.net" ])
+    expect(JSON.parse(put[4])).to eq("ssh_keys_user" => "engineer", "ssh_keys_wanted" => [ laptop, "#{public_key} homelab-console-worker", "#{public_key(:second)} shop-deploy-key" ])
+    expect(JSON.parse(keep[4])).to eq("ssh_keys_keep" => token)
+    first, second = calls.select { _1["tool"] == "ansible-playbook" }
+    [ first["ssh"], first["vars"]["ansible_ssh_args"] ].each { expect(_1).to include("ControlMaster=auto", "ControlPersist=60s", "IdentitiesOnly=yes") }
+    [ second["ssh"], second["vars"]["ansible_ssh_args"] ].each { expect(_1).to include("ControlMaster=no", "ControlPath=none", "IdentityAgent=none", "IdentitiesOnly=yes").and(satisfy { |args| args.exclude?("ControlPersist") }) }
+    expect(web.reload.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[Console console], %w[laptop personal], %w[shop deploy], [ "by hand", "personal" ] ])
+    expect([ web.ssh_keys_note, key.reload.used_at.present?, key.missing ]).to eq([ nil, true, [] ])
+    expect(run!.summary).to eq("Every instance had the deploy key already.")
+    expect(plays.size).to eq(2)
+  end
+
+  it "signs in once where the keys were there already" do
+    instance!("web-1")
+    answer("web-1", "put", { changed: false, token: nil, keys: listed("#{public_key(:second)} x") })
+    expect(run!.state).to eq("succeeded")
+    expect(plays.size).to eq(1)
+  end
+
+  it "goes on past one it can't get into and one that is off, says why of each, and tries them again when that may help" do
+    db, web, old = instance!("db-1"), instance!("web-1"), instance!("old-1", power_state: "off")
+    good("web-1")
+    answer("db-1", "put", nil, recap: "ok=0 changed=0 unreachable=1 failed=0", error: "fatal: [db-1.example.net]: UNREACHABLE! => {\"msg\": \"Connection timed out\"}\n")
+    run = run!
+    reach = "Can't reach db-1: check that it's on and that its address is right"
+    expect(run).to have_attributes(state: "failed", summary: "The deploy key is on web-1 now. old-1 is off: it goes on once it's back. It isn't on db-1: #{reach}.")
+    expect([ db, web, old ].map { _1.reload.ssh_keys_note }).to eq([ reach, nil, "It's off" ])
+    expect(Runs.put_owed_keys!(key).parameters).to eq("tenant" => "shop")
+    expect(Runs.put_owed_keys!(key)).to be_nil # one is at it
+    Run.where(state: "queued").delete_all
+    OwedSshKeysJob.perform_now
+    expect(Run.where(job_type: "ssh_keys", state: "queued").count).to eq(1)
+    Run.where(state: "queued").delete_all
+    db.update!(power_state: "off")
+    expect(Runs.put_owed_keys!(key)).to be_nil
+    db.update!(power_state: "on")
+    key.update!(everywhere_at: nil)
+    expect(Runs.put_owed_keys!(key)).to be_nil
+    Integration.for("vm_access").destroy!
+    OwedSshKeysJob.perform_now
+    expect(Run.where(state: "queued")).to be_empty
+  end
+
+  it "says that the instance puts its old keys back when the console can't sign in anew" do
+    web = instance!("web-1")
+    good("web-1")
+    answer("web-1", "keep", nil, recap: "ok=0 changed=0 unreachable=1 failed=0", error: "fatal: [web-1.example.net]: UNREACHABLE! => {\"msg\": \"Permission denied (publickey)\"}\n")
+    expect(run!.state).to eq("failed")
+    expect(web.reload).to have_attributes(ssh_keys: nil, ssh_keys_note: "The console couldn't sign in to web-1 again, so it puts its old keys back by itself within 2 minutes")
+  end
+
+  it "believes no report that isn't the play's, nor one without the key" do
+    web = instance!("web-1")
+    shape = "The play's report isn't the shape ssh_keys.yml prints"
+    undone = "The console couldn't sign in to web-1 again, so it puts its old keys back by itself within 2 minutes"
+    { { changed: true, token: "x; reboot", keys: [] } => undone, { changed: false } => shape, "{" => shape, nil => shape,
+      { changed: false, keys: listed(laptop) } => "web-1 doesn't report the deploy key it was given" }.each do |said, why|
+      answer("web-1", "put", said)
+      expect(run!.state).to eq("failed")
+      expect(web.reload).to have_attributes(ssh_keys: nil, ssh_keys_note: why)
+    end
+    expect(plays.size).to eq(5) # what isn't a token is never handed on
+    answer("web-1", "put", nil, recap: "ok=2 changed=0 unreachable=0 failed=1")
+    run!
+    expect(web.reload.ssh_keys_note).to eq("The keys weren't added to web-1: read the log")
+  end
+
+  it "touches nothing for a key that isn't approved for them, or isn't the one on main" do
+    instance!("web-1")
+    on_main(Generated::DeployKeyFile.new(tenant: "shop", public_key:).content)
+    expect(lines(run!).last).to include("main has another deploy key for shop than the one approved here: nothing was changed")
+    fake.join("shop.tfvars").delete
+    expect(lines(run!).last).to include("main has no deploy key for shop: nothing was changed")
+    key.update!(everywhere_at: nil)
+    expect(lines(run!).last).to include("shop's deploy key isn't approved for its instances: nothing was changed")
+    key.update!(everywhere_at: Time.current)
+    on_main(Generated::DeployKeyFile.new(tenant: "shop", public_key: public_key(:second)).content)
+    allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return(nil)
+    expect(lines(run!).last).to include("the Instance access key can't be read")
+    expect(plays).to be_empty
+  end
+end

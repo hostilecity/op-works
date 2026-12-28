@@ -6,7 +6,7 @@
 # deploy: a tenant's one deploy key, on the tenant's new and rebuilt instances. Its pair is made in the browser, and only
 # this half is sent. made_by_label and made_at: who made it and when; none when main has a key nobody made here. main_at:
 # since when main has its file (Generated::DeployKeyFile), which the next change that makes an instance writes until then.
-# used_at: when it was first on an instance. Until then it isn't trusted for being here: saving it takes no code, so Review
+# everywhere_at: since when it is approved for the instances that were there (Runs::SshKeysJob). used_at: when it was first on an instance. Until then it isn't trusted for being here: saving it takes no code, so Review
 # and each approval say who made it and when, and it can be replaced.
 class SshKey < ApplicationRecord
   # Said to whoever pasted or made it. Never has what was typed.
@@ -59,7 +59,7 @@ class SshKey < ApplicationRecord
         refuse_twice!(found)
         was = row&.fingerprint
         row ||= new(kind: "deploy", tenant: tenant.key)
-        row.update!(name: tenant.name, public_key: key, fingerprint: found, made_by_label: actor.email, made_at: Time.current, main_at: nil, used_at: nil)
+        row.update!(name: tenant.name, public_key: key, fingerprint: found, made_by_label: actor.email, made_at: Time.current, main_at: nil, used_at: nil, everywhere_at: nil)
         tenant.update!(deploy_key_not_needed: false)
         Audit.record(actor:, action: was ? Audit::Actions::DEPLOY_KEY_REPLACED : Audit::Actions::DEPLOY_KEY_MADE, target: tenant, changes: { "fingerprint" => [ was, found ] })
         row
@@ -81,6 +81,12 @@ class SshKey < ApplicationRecord
     # The keys an instance was made with are on an instance from now on.
     def used!(keys, now: Time.current)
       deploy.where(used_at: nil, fingerprint: Array(keys).map { _1["fingerprint"] }).update_all(used_at: now, updated_at: now)
+    end
+
+    # An applied change's key is on main, before the next plan reads it there (Runs::SshKeysSync).
+    def on_main!(change)
+      keys = change.files.filter_map { _1.is_a?(Hash) && _1.dig("deploy_key", "public_key") }
+      deploy.where(tenant: change.root, public_key: keys, main_at: nil).update_all(main_at: Time.current) if keys.any?
     end
 
     # What a change that makes or rebuilds an instance in tenant writes: the key's file, while main hasn't got it.
@@ -108,6 +114,44 @@ class SshKey < ApplicationRecord
 
   # The open change that puts it on main, or nil.
   def carried_by = ChangeRequest.pending.where(root: tenant).where("files @> ?", [ { "deploy_key" => { "public_key" => public_key } } ].to_json).order(:id).first
+
+  # The tenant's instances that aren't known to have it.
+  def missing = spread(Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).to_a).last
+
+  # The change that put it on the instances that were there, or that tried to, or nil: approved with a code by itself.
+  def put_by = ChangeRequest.where(root: tenant, state: "applied").where("plan_summary ->> 'puts_key' = ?", fingerprint).order(:id).last
+
+  # Approved, with a code, for the instances that are there: those the page named, or Refused. It starts the run.
+  def everywhere!(actor:, seen:)
+    transaction do
+      RequestLock.take
+      lock!
+      raise Refused, "main hasn't got #{tenant}'s deploy key yet" unless main_at
+      raise Refused, "The key or the instances are others by now. Check them again" unless seen == seen_as
+
+      update!(everywhere_at: Time.current)
+      Audit.record(actor:, action: Audit::Actions::DEPLOY_KEY_PUT, target: Tenant.find_by!(key: tenant), changes: { "fingerprint" => fingerprint, "instances" => missing.map(&:name) })
+      Runs.put_keys!(tenant:, actor:)
+    end
+  end
+
+  # What a page showed of it: the key, and the instances without it.
+  def seen_as = Digest::SHA256.hexdigest([ fingerprint, *missing.map(&:name) ].to_json)
+
+  # The change that puts it on main and then on the tenant's instances, for one that main hasn't got.
+  def propose!(actor:)
+    transaction do
+      RequestLock.take
+      reload
+      raise Refused, "main has #{tenant}'s deploy key already. Reload the page" if main_at
+      raise Refused, "Change ##{carried_by.id} has this key. Finish or reject it first" if carried_by
+      raise Refused, "#{tenant} has no instances to add it to" if missing.empty?
+
+      ChangeRequest.propose!(root: tenant, kind: "deploy_key", title: "Add #{tenant}'s deploy key", files: self.class.files_for(tenant), actor:)
+    end
+  rescue ChangeRequest::Held => e
+    raise Refused, e.message
+  end
 
   # Its private half's file, as the browser names it.
   def file_name = "#{tenant}-deploy-key"

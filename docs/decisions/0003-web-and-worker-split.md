@@ -128,3 +128,14 @@ One job type:
 > `system_disk` (tenant, instance): Ansible limited to that host, after a Grow of its system disk is applied, and from Grow filesystem and Try again. Grows the root partition and filesystem online. A swap partition in the way becomes a swap file. It restarts nothing, so the console's own instance is allowed.
 
 The apply of such a Grow also reads the disk's layout over Ansible before its merge, with the Instance access credential, when that is set up. The daily `size_check` reads it too. Both change nothing.
+
+## Amendment: SSH keys on instances that exist (SSH-KEYS, 2026-12-28; the owner approved the spec with #690)
+
+One job type:
+
+> `ssh_keys` (tenant, change_request): Ansible limited to one of the tenant's instances after another. Adds the public keys that main lists, the console's own and the tenant's deploy key to the admin user's `authorized_keys`, on each instance that isn't known to have the deploy key. It takes nothing off. `change_request` is the change that approved it.
+
+- **Only a key approved for the instances that exist,** by the approval that names them or with a code in the tenant's Settings, and only while main has that very key.
+- **It undoes itself.** Each instance first sets an undo, for 2 minutes and for its next start. Only a sign-in by a new connection, with the console's key alone, calls that off.
+- It restarts nothing, so the console's own instance is allowed.
+- The worker starts it itself after such an approval, once a day, and after a start from the console, for the instances that still wait.

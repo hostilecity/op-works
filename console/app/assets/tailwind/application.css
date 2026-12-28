@@ -1570,6 +1570,7 @@
   .dk-acts { @apply mt-2 mb-1.5 flex flex-wrap gap-2; }
   .dk-done { @apply flex items-start gap-1.5; }
   .dk-done svg { @apply mt-0.5 flex-none text-ok; }
+  .dk-missing { @apply my-1.5 flex flex-col gap-1.5; }
   .dk-paste { @apply mt-2; }
   .dk-paste[open] > :is(textarea, button, p) { @apply mt-2; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }

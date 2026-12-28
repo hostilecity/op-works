@@ -1,0 +1,6 @@
+[Unit]
+Description=Undo a change of the SSH keys that nobody confirmed, in 2 minutes
+
+[Timer]
+OnActiveSec=2min
+AccuracySec=1s

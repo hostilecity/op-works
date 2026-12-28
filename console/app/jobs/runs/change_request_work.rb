@@ -322,6 +322,7 @@ module Runs
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
+      return if change.kind == "deploy_key" # no resource is its own: what the plan does comes from main, and the page lists it
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
       return refuse_rebuild_plan!(plan, change) if change.kind == "rebuild"

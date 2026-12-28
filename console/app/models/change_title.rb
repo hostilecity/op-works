@@ -37,6 +37,7 @@ class ChangeTitle
     when "access" then access
     when "access_migrate" then "Move #{@change.files.first.dig('tenant_access', 'tenant')}'s rules together"
     when "tenant" then tenant
+    when "deploy_key" then "Add #{Tenants::Roots.label(@change.root)}'s deploy key"
     when "tenant_root" then "Delete tenant #{Tenants::Roots.label(@change.root)}"
     when "move" then "Move #{@name} to #{@change.target_label}"
     when "rename" then @change.name_changes? ? "Rename #{@change.renamed_from} to #{@name}" : "Change #{@name}'s DNS name to #{@change.dns_to}"

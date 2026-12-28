@@ -70,7 +70,9 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key].freeze
+  # A deploy_key change (SSH-KEYS) adds a tenant's deploy key alone ([{ "deploy_key" => { "tenant", "public_key" } }]), for the
+  # instances that are there: Terraform has nothing to do for it, and Runs::SshKeysJob puts it on them after the merge.
   # A rename (INSTANCE-RENAME) writes an instance's files under its new name and every other file that names it; RenameChange
   # has its files, its steps and the names.
   # A rebuild (VOLUME-REBUILD, ADR 0017) writes the instance's file again with the current image and its rebuild marker
@@ -97,7 +99,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -144,6 +146,9 @@ class ChangeRequest < ApplicationRecord
   attr_accessor :planned_deploy_key
 
   def merged? = merge_sha.present?
+
+  # The instances that were there which its approval also gives the tenant's deploy key, as its page named them.
+  def puts_key_on = Array(plan_facts&.fetch("puts_key_on", nil))
 
   # Records the merge: main's file is this change's from now on (review R91-3).
   def merged!(sha) = update!(merge_sha: sha, merged_at: merged_at || Time.current)
@@ -281,7 +286,8 @@ class ChangeRequest < ApplicationRecord
 
   # The instance this change is for, by its file's name: also the VM's hostname.
   # A put_back's is the one it was asked for on, or "" for its whole tenant.
-  def instance_name = puts_back? ? files.first["put_back"]["name"].to_s : File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
+  # A deploy_key's is its whole tenant.
+  def instance_name = kind == "deploy_key" ? "" : puts_back? ? files.first["put_back"]["name"].to_s : File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
 
   # Whether the volume a Grow or Delete acts on is attached: its instance's file is the change's.
   def attached_volume? = VOLUME_CHANGE_KINDS.include?(kind) && files.first.to_h.key?("write")
@@ -1322,6 +1328,7 @@ class ChangeRequest < ApplicationRecord
   def files_match_kind
     return unless files_shaped? && errors[:files].none?
 
+    return if kind == "deploy_key" && files.map(&:keys) == [ [ "deploy_key" ] ] && files.first["deploy_key"]["tenant"] == root
     return errors.add(:files, "can only add its own tenant's deploy key, once, to an instance it makes") unless key_files_match?
 
     shape = (own_files - key_files).map(&:keys)

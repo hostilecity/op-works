@@ -43,7 +43,7 @@ module Runs
         next row.update!(main_at: @now) if row&.fingerprint == found
         next if row && row.main_at.nil? # made here since, and not on main yet: the next instance's change writes it
 
-        (row || SshKey.new(kind: "deploy", tenant: @tenant)).update!(name: @tenant, public_key: key, fingerprint: found, made_by_label: nil, made_at: nil, main_at: @now, used_at: nil)
+        (row || SshKey.new(kind: "deploy", tenant: @tenant)).update!(name: @tenant, public_key: key, fingerprint: found, made_by_label: nil, made_at: nil, main_at: @now, used_at: nil, everywhere_at: nil)
       end
     end
   end

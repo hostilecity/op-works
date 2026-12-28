@@ -1,0 +1,44 @@
+---
+# The first half (SSH-KEYS): the keys the console gives, on the instance beside what is there, with the undo set. The second
+# is keep.yml, over a connection of its own.
+- name: Make a folder for the console's own script
+  ansible.builtin.file:
+    path: /usr/local/lib/op-works
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy the script
+  ansible.builtin.copy:
+    src: opw-ssh-keys.py
+    dest: /usr/local/lib/op-works/opw-ssh-keys.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy the undo's units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [opw-ssh-keys-undo.service, opw-ssh-keys-undo.timer]
+  register: ssh_keys_units
+
+- name: Read the units again # noqa: no-handler
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: ssh_keys_units is changed
+
+- name: Put the keys there
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -I, /usr/local/lib/op-works/opw-ssh-keys.py, put]
+    stdin: "{{ {'user': ssh_keys_user, 'keys': ssh_keys_wanted} | to_json }}"
+  register: ssh_keys_put
+  changed_when: "'\"changed\": true' in ssh_keys_put.stdout"
+
+- name: Report the keys
+  ansible.builtin.debug:
+    msg: "{{ ssh_keys_put.stdout }}"

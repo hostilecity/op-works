@@ -159,6 +159,12 @@ Rails.application.routes.draw do
   # Its deploy key (SSH-KEYS): the public half, made in the browser or pasted.
   post "tenants/:name/deploy-key" => "deploy_keys#create", as: :tenant_deploy_key, constraints: { name: /#{tenant_name}/ }
   post "tenants/:name/deploy-key/not-needed" => "deploy_keys#not_needed", as: :tenant_deploy_key_not_needed, constraints: { name: /#{tenant_name}/ }
+  # The same on its instances that are there: with a code, or in a change when main hasn't got the key; and again.
+  scope "tenants/:name/deploy-key", constraints: { name: /#{tenant_name}/ }, controller: "deploy_keys" do
+    post "instances", action: :put, as: :put_tenant_deploy_key
+    post "propose", action: :propose, as: :propose_tenant_deploy_key
+    post "try-again", action: :try_again, as: :try_tenant_deploy_key_again
+  end
   get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
   # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section
   # 5's fallback: the owner's identifier checked, or Try again), and its deletion (Delete, Cancel, Clear or Continue).
