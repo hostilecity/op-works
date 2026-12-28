@@ -122,7 +122,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(text("#resize_state")).to eq("Resizing… getting ready Details")
       expect(page.css("#resize_open, #resize_blocked")).to be_empty
       expect(page.css("#rebuild_blocked, #move_blocked, #retire_blocked").map(&:text)).to eq([ "After the resize" ] * 3)
-      expect(page.css("turbo-cable-stream-source").size).to eq(2) # its line follows its runs
+      expect(page.css("turbo-cable-stream-source").size).to eq(3) # its line follows its runs and its steps
       %w[resize move retire rebuild].each do |name|
         settings(dialog: name)
         expect(dialog).to be_nil

@@ -51,7 +51,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
   def header = [ text("a#reboot_open")&.then { _1 if page.at_css(".act-line a#reboot_open").nil? }, text("#reboot_blocked") ]
 
   # The status line: [ its words, its buttons ].
-  def line = [ text("#reboot_line .msg"), page.css("#reboot_line .end a, #reboot_line .end button").map(&:text) ]
+  def line = [ text("#reboot_line .msg").to_s.sub(/, \d s\b/, ", moments"), page.css("#reboot_line .end a, #reboot_line .end button").map(&:text) ]
 
   before do
     vm_access!
@@ -335,7 +335,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       expect(AuditEvent.where(action: "instance.reboot_requested")).to be_empty
       show(tab: "settings")
       dump("checking")
-      expect(line).to eq([ "Checking whether web-1 is back, 0 s", [ "Details" ] ])
+      expect(line).to eq([ "Checking whether web-1 is back, moments", [ "Details" ] ])
       expect(page.at_css("#resize_blocked")).to be_nil # nothing restarts
       post check_reboot_instance_path(db) # none was ever asked for
       expect(Run.where(job_type: "reboot").count).to eq(2)

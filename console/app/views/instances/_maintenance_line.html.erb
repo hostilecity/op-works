@@ -4,11 +4,7 @@
 <%# locals: (instance:, status:) %>
 <% details = (link_to("Details", run_path(status.run)) if status.run) %>
 <% if %i[turning_on turning_off changing].include?(status.state) %>
-  <div class="act-line" role="status" id="maintenance_line">
-    <span class="setting-spin" aria-hidden="true"></span>
-    <span class="msg"><%= maintenance_progress(status) %></span>
-    <span class="end"><%= details %></span>
-  </div>
+  <%= render "shared/under_way_line", id: "maintenance_line", words: maintenance_progress(status), since: status.run.started_at || status.run.created_at, run: status.run, path: run_path(status.run) %>
 <% else %>
   <% level, words = maintenance_line(status) %>
   <% again = maintenance_retry(status) %>

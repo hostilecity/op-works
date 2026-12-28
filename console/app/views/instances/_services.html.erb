@@ -27,7 +27,8 @@
   <% if row&.any? && !Integration.for("vm_access").set_up? %>
     <%= render "shared/banner", kind: :warn, title: "Checks and installs need Instance access", path: edit_integration_path("vm_access"), go: "Set it up" %>
   <% end %>
-  <% if (failure = marketplace.failure) && failure.role.nil? && failure.run.job_type == "service_apply" && marketplace.request.pending_change.nil? %>
+  <%# Not while the page's own banner speaks of its change. %>
+  <% if (failure = marketplace.failure) && failure.role.nil? && failure.run.job_type == "service_apply" && marketplace.request.pending_change.nil? && !failure.run.change_request&.unanswered? %>
     <%= render "shared/banner", kind: :bad, title: "The last apply of #{instance.name}'s services didn't finish", path: run_path(failure.run), go: "Open run",
           detail: [ ("Stopped at \"#{failure.task}\"" if failure.task), failure.message&.delete_suffix(".") || "See the run" ].compact.join(": ") %>
   <% end %>
