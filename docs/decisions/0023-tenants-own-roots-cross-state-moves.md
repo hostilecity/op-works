@@ -1,6 +1,6 @@
 # ADR 0023: Tenants replace projects: each with its own root, legacy tenants emptied by cross-state moves, DNS zone per VM
 
-- Status: Proposed. The owner decided points 1 to 8 on 2026-12-13 (asked for as ADR 0022; that number is Ubuntu Pro's), and the same day answered the eleven questions this ADR left open (see "Owner decisions (2026-12-13)"). Those answers added point 9 (one VM module shape) and the mapping of an ADR 0021 tenant in point 7. How each point is carried out is still proposed, for review with this ADR.
+- Status: Proposed. The owner decided points 1 to 8 on 2026-12-13 (asked for as ADR 0022; that number is Ubuntu Pro's), and the same day answered the eleven questions this ADR left open (see "Owner decisions (2026-12-13)"). Those answers added point 9 (one VM module shape) and the mapping of an ADR 0021 tenant in point 7. How each point is carried out is still proposed, for review with this ADR. Point 3 is amended by [ADR 0026](0026-tenant-rails.md) (owner, 2026-12-28: a tenant is made with one to three rails).
 - Decision issue: DEC-23 (TENANT-RENAME, TENANT-CREATE, VM-ONE-SHAPE, TENANT-MOVE, VM-DNS-ZONE, LEGACY-TENANT-DELETE, CONSOLE-MOVE-RUNBOOK)
 - Requirements: `FR-S.7`, `FR-6.7`, `FR-2.2`, `FR-2.3`, `FR-2.4`, `FR-S.1`, `FR-S.4`, `FR-S.6`, `FR-6.3`, `FR-6.5`, `NFR-1`
 - Supersedes: parts of [ADR 0021](0021-tenants-one-vlan-each.md) (listed in "What this supersedes"), and the naming and per-root DNS zone of [ADR 0010](0010-one-terraform-root-per-project.md)
