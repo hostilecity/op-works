@@ -57,17 +57,27 @@ Nothing changes on the network or on screen.
 
 ### Proving that nothing changes
 
-[`console/script/same_plans.rb`](../../../console/script/same_plans.rb) plans `network`, `host` and every tenant's root at two commits and compares the plans as an approval does. It runs in the worker, which has the credentials, and needs nothing of the change it checks. So it can run before the merge. From the repository, on the branch to check:
+[`console/script/same_plans.rb`](../../../console/script/same_plans.rb) plans `network`, `host` and every tenant's root at two commits and compares the plans as an approval does. It runs in the worker, which has the credentials, and needs nothing of the change it checks. So it can run before the merge. From the repository:
 
 ```sh
-ssh <user>@<the console> 'docker exec -i $(docker ps -qf label=role=worker | head -1) bin/rails runner - main pull/<number>/head' < console/script/same_plans.rb
+C=<user>@<the console>
+P=<the pull request's number>
+git fetch origin main pull/$P/head:pr-$P
+B=$(git rev-parse pr-$P)
+A=$(git merge-base origin/main $B)
+W='$(docker ps -qf label=service=console -f label=role=worker | head -1)'
+git show $B:console/script/same_plans.rb | ssh $C "docker exec -i $W bin/rails runner - $A $B"
 ```
 
-It only plans: no state is written, nothing is locked and nothing is recorded in the console. It ends with `Nothing changes: 11 roots plan the same at both.` or says which root doesn't, with the addresses and never a value. A difference that is in both, because main isn't applied there or something was changed by hand, is named and doesn't count. Something changed by hand between the two plans of a root shows as a change: run it again.
+`A` is the commit before and `B` the one after, by their whole ids, so what was compared is what is merged. The script itself comes from `B`; for a pull request without it, take it from a commit that has it.
+
+It only plans: no state is written, nothing is locked and nothing is recorded in the console. It ends with `Nothing changes: 12 roots plan the same at both.` (`network`, `host`, the old `platform` root and nine tenants, on 2026-12-28) or says which root doesn't, with the addresses and never a value. A difference that is in both, because main isn't applied there or something was changed by hand, is named and doesn't count. Something changed by hand between the two plans of a root shows as a change: run it again.
+
+**It doesn't start** while a run or a deploy is going on, or in the 25 minutes before the hourly plans (at :07) and the other large scheduled runs, since it shares the worker's memory. It says when to try again. A run that starts later isn't held up, so start none meanwhile. A folder that no root can be called by stops it too.
 
 It gives the pull request's Terraform the credentials to read with, as planning any pull request does. Run it on one that has been reviewed.
 
-**Before and after the merge** are the same command with other commits: `main` and `pull/<number>/head` before it, and after it the ids of main before the merge and of the merge.
+**Before and after the merge** are the same command with other commits: `A` and `B` as above before it, and after it main's commit before the merge and the merge itself.
 
 ## The other steps
 
