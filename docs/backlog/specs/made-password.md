@@ -22,7 +22,8 @@ Today one leaves the install to save a service secret, comes back and types its 
 ## What changes
 
 - **Make one:** Install makes a random password in the web app, seals it and saves it as a service secret, in one transaction with the change. The services file names it, as today. If the change is refused, no secret is saved.
-- **It is shown once,** in the answer to Install, with what else the app needs: host, user, database. It is held in memory for that one request, as a typed one is today.
+- **It is shown once,** in the answer to Install, with what else the app needs: host, port, user, database. It is held in memory for that one request, as a typed one is today.
+- **The host is one that works.** The role publishes no port, so only a container on the same instance reaches the database, as `postgres`, on Kamal's network when the install names one, else on the database's own. The dialog says so, and never offers the instance's hostname. Once the role can listen for other instances, the dialog has to say that too.
 - **It is nowhere else:** not in the address, the session, a notice, the change, the pull request, the audit log or a log. The page isn't cached, by the browser or by Turbo. Going back or loading it again doesn't show it.
 - **Its name** comes from the app's user, such as `SHOP_DB_PASSWORD`. A name that is taken gets a number: a secret that exists is never replaced.
 - **Use a saved secret** lists the names in Settings, Service secrets, in place of typing one. With none saved, only "Make one" is there.

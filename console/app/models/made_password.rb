@@ -11,7 +11,14 @@ class MadePassword
   MAKE = "make".freeze
   LENGTH = 32
 
-  attr_reader :secret_name, :value, :user, :databases
+  # Where the app finds the database: the role publishes no port, so only a container on the same instance reaches it, by the
+  # container's name, on a Docker network they share. That is Kamal's when the install names it, else the compose project's own
+  # (ansible/roles/postgres/templates/postgres-compose.yml.j2).
+  HOST = "postgres".freeze
+  PORT = 5432
+  OWN_NETWORK = "postgres_postgres_net".freeze
+
+  attr_reader :secret_name, :value, :user, :databases, :network
 
   def self.input?(role, input) = role == ROLE && input == INPUT
 
@@ -35,7 +42,7 @@ class MadePassword
   def self.make!(services, actor:)
     value = SecureRandom.alphanumeric(LENGTH)
     name = names(services).find { !taken?(_1) && ServiceSecret.add(name: _1, value:, actor:) }
-    new(secret_name: name, value:, user: services[ROLE]["app_user"], databases: services[ROLE]["app_databases"])
+    new(secret_name: name, value:, user: services[ROLE]["app_user"], databases: services[ROLE]["app_databases"], network: services[ROLE]["kamal_network"] || OWN_NETWORK)
   end
 
   def self.names(services)
@@ -51,11 +58,12 @@ class MadePassword
   end
   private_class_method :names, :taken?
 
-  def initialize(secret_name:, value:, user:, databases:)
+  def initialize(secret_name:, value:, user:, databases:, network:)
     @secret_name = secret_name
     @value = value
     @user = user
     @databases = databases
+    @network = network
   end
 
   def inspect = "#<MadePassword #{secret_name}>"

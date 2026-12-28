@@ -68,7 +68,8 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
       password = shown
       expect(password).to match(/\A[A-Za-z0-9]{32}\z/)
       expect(response.body.scan(password).size).to eq(1)
-      expect(page.css("#made_password dd").map(&:text)).to eq(%w[postgres shop shop_production SHOP_DB_PASSWORD])
+      expect(page.css("#made_password dd").map(&:text)).to match([ start_with("postgres, port 5432"), "shop", "shop_production", "SHOP_DB_PASSWORD" ])
+      expect(page.at_css("#made_password_from").text).to eq("Only from containers on db-1, on the Docker network postgres_postgres_net")
       expect(page.at_css("#made_password_done")["href"]).to eq(change_request_path(change))
       expect(page.at_css("h1").text).to eq("Install PostgreSQL on db-1")
       expect(change.files.first.dig("services", "services", "postgres", "app_password")).to eq("secret" => "SHOP_DB_PASSWORD")
@@ -86,6 +87,19 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.at_css("[role=alert]").text).to include("Change ##{change.id} for db-1's services is still open")
       expect([ shown, ServiceSecret.count, ChangeRequest.count ]).to eq([ nil, 1, 1 ])
+    end
+
+    # The role publishes no port, so no other instance reaches it: its hostname is never offered as the host.
+    it "says where the app reaches the database, as the role sets it up" do
+      db.update!(dns_name: "db-1.example.net")
+      install({ **typed, kamal_network: "kamal", kamal_subnet: "172.30.5.0/24" }, **with_code)
+      expect(page.at_css("#made_password_from").text).to eq("Only from containers on db-1, on the Docker network kamal")
+      expect(page.at_css("#made_password").text).not_to include("db-1.example.net")
+      compose = YAML.safe_load(Rails.root.join("../ansible/roles/postgres/templates/postgres-compose.yml.j2").read.gsub(/^\{%.*%\}\n/, "").gsub(/\{\{.*?\}\}/, "x"))
+      expect(compose.dig("services", "postgres")).to include("container_name" => MadePassword::HOST)
+      expect(compose.dig("services", "postgres").keys).not_to include("ports", "network_mode")
+      expect(compose["networks"].keys).to include("postgres_net") # postgres_ before it: the project's name
+      expect(Rails.root.join("../ansible/roles/postgres/tasks/main.yml").read).to include("project_name: postgres\n")
     end
 
     it "keeps no secret when the change can't be opened after all, such as when another tab was first" do
