@@ -133,8 +133,8 @@ RSpec.describe Integrations::GithubApp do
       {
         "org:example-org" => nil, "repo:example-org/web-app" => nil, "repo:jane-doe/side-project" => nil,
         "org:jane-doe" => "jane-doe is a user account: register its runners to one repository.",
-        "org:other" => "The GitHub App isn't installed on other, as of its last test.",
-        "repo:jane-doe/secret" => "The GitHub App can't see jane-doe/secret, as of its last test."
+        "org:other" => "The GitHub App isn't installed on other: install it there on GitHub, then refresh the list.",
+        "repo:jane-doe/secret" => "The GitHub App can't see jane-doe/secret: give it access on GitHub, then refresh the list."
       }.each { |target, said| expect(described_class.target_refusal(RunnerTarget.parse(target))).to eq(said), target }
     end
 

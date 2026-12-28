@@ -38,6 +38,7 @@ class ServicesRequest
   attr_accessor :reach_form # what was ticked of what the tenant can't reach yet (ServiceReach)
 
   validate :changeable
+  validate :runner_repository_chosen, if: -> { errors.none? && service == ServiceCatalog::RUNNER && operation != "remove" }, prepend: true
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
   validate :on_its_system, if: -> { errors.none? }
@@ -528,6 +529,17 @@ class ServicesRequest
     elsif self.class.route_hostnames(after) != self.class.route_hostnames(before) && tunnel_on_main.nil?
       errors.add(:base, "No merged change wrote #{instance.name}'s tunnel file, so the console can't change its records: install Cloudflare Tunnel again.")
     end
+  end
+
+  # One repository, as the dialog sent it: one, and the chosen account's. Another account's is never taken for it.
+  def runner_repository_chosen
+    form = @inputs.to_h.dig(service, "target")
+    return unless form.respond_to?(:to_h) && !form.is_a?(String) && (form = form.to_h.transform_keys(&:to_s))["scope"].to_s != "org"
+
+    repository, account = form.values_at("repository", "account").map { _1.to_s.strip }
+    return errors.add(:base, "Choose a repository.") if repository.empty?
+
+    errors.add(:base, "#{repository} isn't one of #{account.presence || 'that account'}'s repositories: choose one of its own.") unless repository.split("/").first.to_s.casecmp?(account)
   end
 
   # The GitHub runner's new or changed target is one the GitHub App's last passing test found; its user isn't the
