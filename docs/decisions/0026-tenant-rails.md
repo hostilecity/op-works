@@ -200,7 +200,7 @@ This is lighter than TENANT-MOVE. There is no import, no `removed` block, no sec
 
 ### 12. The deploys
 
-- **Two versions run side by side for a while.** The old one may write a tenant's row after the migration has copied it. So the new one reads the old columns as what counts until a later release, and the rails are filled in again from them when it starts.
+- **Two versions run side by side for a while.** The old one may write a tenant's row after the migration has copied it. So the new one reads the old columns as what counts until a later release, and the worker fills the rails in again from them every minute.
 - **A change approved before a merge that touches `modules/` or the tenants file's readers asks for approval once more,** as any such merge does today.
 
 ## Rejected

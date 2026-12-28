@@ -51,7 +51,7 @@ Nothing changes on the network or on screen.
 
 ### Built, and what differs
 
-- **A tenant's rail is made from its own columns when it is asked for** (`Tenant#rail`), and nothing reads the rows of `tenant_rails` yet but a rule's check, for a rail with a long key. A row follows its tenant when that is saved. What the version before wrote during a deploy is filled in when the worker starts and every minute after.
+- **A tenant's rail is made from its own columns when it is asked for** (`Tenant#rail`), and nothing reads the rows of `tenant_rails` yet but a rule's check, for a rail with a long key. A row follows its tenant when that is saved. What the version before wrote during a deploy is filled in by the worker every minute.
 - **What is a rail's now:** the names and addresses, the tenants file, the rules between tenants, the checks of plans and the summaries. What reads a tenant's posture or interface alone still reads its columns, which are the same thing until RAILS-CREATE.
 - **What still takes a tenant's name for a rule's source** is RAILS-CREATE's: the Access tab, the check before a tenant is deleted, moves, and what a service reaches.
 
