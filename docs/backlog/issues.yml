@@ -1825,3 +1825,18 @@
   done:
   - "The Overview of a new console lists the steps left, each linking to where it is done, and goes back to normal once an instance exists."
   - "Nothing else points to a page that can't be used yet: each says what is missing and links to the step."
+
+- key: SERVICE-REACH
+  title: "FR-4.1, FR-6.5: every service says what it must reach, and allows it in the same change"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  covers: [FR-4.1, FR-6.5]
+  spec: specs/service-reach.md
+  goal: "Installing a service, or requesting an instance with one, lists what its tenant can't reach yet and allows it with one approval."
+  done:
+  - "Each catalog entry lists its destinations with hosts, port and aliases, checked by installing it in a protected tenant that has only those rules."
+  - "One change adds the missing outbound rules and then the service; if the service fails the rules stay and the page says so; a public tenant is shown only what its posture doesn't give."
+  - "A destination whose alias OPNsense doesn't have names the alias to make, and another can be chosen; the console makes none."
