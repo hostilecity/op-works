@@ -16,7 +16,7 @@ class RequestReview
 
   def facts
     @facts ||= { name: @request.name, hostname: @request.hostname, tenant: @request.tenant.present? ? Tenants::Roots.label(@request.tenant) : nil, size:, disk_gb: @request.resources[:disk_gb],
-                 system: ImageFamilies.fetch(VmRequest::FAMILY).label, image: image_label, wildcard: @request.wildcard }.compact
+                 system: ImageFamilies[@request.family]&.label, image: image_label, wildcard: @request.wildcard }.compact
   end
 
   def volumes
@@ -44,8 +44,8 @@ class RequestReview
   end
 
   def image_label
-    image = VmRequest.image
-    image[:label].presence || File.basename(image[:ovf_path].to_s)
+    image = @request.image or return
+    image[:label].presence || File.basename(image[:ovf_path])
   end
 
   def titles_on(row)

@@ -100,9 +100,12 @@ class VmRequestsController < ApplicationController
     elsif params[:remove_volume] then @draft.remove_row(params[:remove_volume])
     elsif params[:attach_volume] then @draft.attach(@draft.request.attachable.select { _1.id.to_s == params[:attach_pick].to_s })
     elsif params[:attach_kept] then @draft.attach(@draft.request.kept_here)
-    else @pressed = false
+    else @pressed = first_choice?
     end
   end
+
+  # The operating system alone, from a page whose other fields waited for it and no script opened: they open now.
+  def first_choice? = @step == "instance" && !given.key?("name") && @draft.request.family.present?
 
   def go_on
     return redirect_to(vm_request_step_path(@draft, @step)) if @pressed

@@ -149,18 +149,14 @@ class RebuildRequest
     new(instance:).status&.then { _1.change.nil? } || false
   end
 
-  # The image it is rebuilt on: its family's promoted one ({ label:, ovf_path: }); before any is, Request instance's
-  # configured default for the family it requests; else nil.
+  # The image it is rebuilt on, as Request instance has it for its family ({ label:, ovf_path: }), or nil.
   def image
     return @image if defined?(@image)
 
-    promoted = family && Image.offered(family)
-    @image = if promoted then { label: promoted.version, ovf_path: promoted.ova_path }
-    elsif family && family == VmRequest::FAMILY then VmRequest.image.presence
-    end
+    @image = (VmRequest.image(family)&.except(:built_at) if family)
   end
 
-  # Its OS family: its image's, else the one family its guest ID names.
+  # Its OS family: its image's, else the one family its guest ID names. Never the one said by hand (blocked_by_image).
   def family = instance.image&.family || ImageFamilies.by_guest_id[instance.guest_id]
 
   # Why it can't be rebuilt here, or nil: its message (refusal) for the backup run's log and anything else that tries,
@@ -242,6 +238,11 @@ class RebuildRequest
   def blocked_by_image
     name = instance.name
     return block("#{name} wasn't created from an image (imported or moved): there is no image to rebuild it from.", "Not created from an image: can't be rebuilt", lasting: true) if generated_values["image_ovf"].blank?
+    # Chosen by hand (Instance#choose_system!), which its image or guest ID contradicts: a rebuild would replace its system.
+    if family && instance.family && instance.family != family
+      said, found = [ instance.family, family ].map { ImageFamilies[_1]&.label || _1 }
+      return block("#{name} is said to run #{said}, but its #{instance.image ? 'image' : 'guest ID'} is #{found}'s: it can't be rebuilt until they agree.", "Said to run #{said}, but its #{instance.image ? 'image' : 'guest ID'} is #{found}'s")
+    end
     return block("#{name}'s OS family isn't known: there is no current image to rebuild it on.", "No image for its operating system", :images) unless image
     unless image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
       return block("#{image[:label] || 'The current image'} isn't a console image: rebuild once one is promoted.", "[Promote an image] first", :images)
@@ -329,7 +330,9 @@ class RebuildRequest
 
   def services_change = ServicesRequest.new(instance:).pending_change
 
+  # The instance too: what it is said to run may have changed since it was read (Instance#choose_system!, UBI-REQUEST).
   def reset_checks
+    instance.reload
     %i[@generated_values @pending_change @image].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 

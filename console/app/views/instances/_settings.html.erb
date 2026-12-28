@@ -12,6 +12,7 @@
   <section class="card" aria-labelledby="settings_system">
     <h2 id="settings_system" class="sr-only">System</h2>
     <%= render "instances/reboot", instance: %>
+    <%= render "instances/system", instance: %>
     <%= render "instances/rebuild", instance:, rebuild: @rebuild %>
   </section>
   <section class="card gone" aria-labelledby="settings_remove">

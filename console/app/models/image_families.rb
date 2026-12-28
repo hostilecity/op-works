@@ -6,6 +6,9 @@ module ImageFamilies
   # What Runs::ImageBuildJob can build. An enabled family of another OS is refused at boot, so the schedule never queues a
   # build that can only fail.
   BUILDS = %w[debian ubuntu].freeze
+  # config/console.yml's default_image, which requests use before the first promotion, is Debian 13's.
+  DEFAULT_IMAGE = "debian13"
+  ENDING_DAYS = 90
   VERSION_NUMBER = /\A\d+\.\d+\.\d+\z/
 
   Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since, :free_needed_gb, :baseline_gate) do
@@ -20,6 +23,25 @@ module ImageFamilies
 
     # Past its support end: not offered for new VMs, and its VMs are warned about.
     def supported?(on: Date.current) = on <= support_ends
+
+    # From 90 days before its support ends, which its VMs are warned about too (UBI-REQUEST; owner, 2026-12-27).
+    def ending?(on: Date.current) = supported?(on:) && (support_ends - on).to_i <= ENDING_DAYS
+
+    # What there is to say of its support, or nil: "ends in 60 days", "has ended".
+    def support_warning(on: Date.current)
+      return "has ended" unless supported?(on:)
+      return unless ending?(on:)
+
+      days = (support_ends - on).to_i
+      days.zero? ? "ends today" : "ends in #{days} #{'day'.pluralize(days)}"
+    end
+
+    # Why no VM may be made on it now, or nil, whatever its images. A family that is off isn't shown in a request.
+    def closed
+      return "#{label} isn't offered any more." unless enabled?
+
+      "#{label}'s support has ended." unless supported?
+    end
 
     # Whether the fleet agent at this release installs on the family (FR-8.6): nil since means not yet.
     def fleet_agent?(version)

@@ -182,7 +182,7 @@ RSpec.describe "Images", :signed_in, type: :request do
 
       image.update!(promoted_at: Time.current) # one promoted before its family was turned off
       expect(Image.offered("ubuntu2604")).to be_nil
-      expect(VmRequest.image("ubuntu2604")[:ovf_path]).not_to eq(image.ova_path)
+      expect(VmRequest.image("ubuntu2604")).to be_nil
       instance = Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", ovf_path: image.ova_path, family: "ubuntu2604")
       expect(RebuildRequest.new(instance:).image).to be_nil
     end
@@ -217,7 +217,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       promote(candidate, code: totp_code(totp_secret, offset: 1))
       expect(flash[:notice]).to include("debian13-2026-w47 is the default")
       expect(Image.default("debian13")).to eq(candidate)
-      expect(VmRequest.image).to eq(label: "debian13-2026-w47", ovf_path: candidate.ova_path)
+      expect(VmRequest.image("debian13")).to include(label: "debian13-2026-w47", ovf_path: candidate.ova_path)
       get image_path(candidate)
       expect(page.text.squish).to include("In use for new instances", "Approved", "by #{operator.email}")
       expect(page.at_css("form[data-second-factor]")).to be_nil

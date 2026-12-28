@@ -530,7 +530,8 @@
 
   /* Instances (NEW-LOOK; mockup instances-v3.html). Beside the menu, the system goes first, then the size. */
   .tl .c-in { grid-template-columns: minmax(170px,1.15fr) 210px minmax(105px,.6fr) minmax(130px,.75fr) minmax(165px,.95fr) 30px; }
-  .tl .ce small.bad { color: #c5221f; }
+  .tl .ce small.bad, .tl .who small .bad { color: #c5221f; }
+  .tl .ce small.ends, .tl .who small .ends, .tl .facts small.ends, .setting-state .ends, .rs-oses .ends { color: #8a5a00; }
   @media (max-width: 1300px) {
     .tl .c-in { grid-template-columns: minmax(170px,1.15fr) 210px minmax(105px,.6fr) minmax(165px,.95fr) 30px; }
     .tl .cols.c-in span:nth-child(4), .tl .tn.c-in .ce:not(.mono) { display: none; }
@@ -1375,6 +1376,11 @@
   .rs-set { @apply flex min-w-0 flex-col gap-1.5; }
   .rs-set legend { @apply mb-1.5; }
   .rs-sizes { @apply grid grid-cols-4 gap-2.5; }
+  .rs-oses { @apply grid grid-cols-2 gap-2.5; }
+  .rs-oses b { @apply font-semibold; }
+  .rs-later { @apply contents; }
+  /* The size cards are grey by themselves (.svc-opt). */
+  .rs-later:disabled > :not(.contents), .rs-later:disabled > .contents > :not(.rs-set), .rs-later:disabled .rs-set legend { @apply opacity-45; }
   .rs-sizes b { @apply font-semibold; }
   .rs-nums { @apply flex flex-wrap gap-4; }
   .rs-num { @apply flex flex-col gap-[5px]; }
@@ -1418,6 +1424,7 @@
     .rs-steps li.now:not(:last-child) { @apply grow-[2.2]; }
     .rs-field { @apply max-w-none; }
     .rs-sizes { @apply grid-cols-2; }
+    .rs-oses { @apply grid-cols-1; }
     .rs .field-input, .rs .pk-x .fld, .rs .mk-search input, .hn-search input, .ap-box input { @apply text-base; }
     .ap-chip, .ap-chip button { @apply min-h-8; }
     .hn-row, .hn-option { @apply min-h-11; }

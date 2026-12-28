@@ -8,7 +8,7 @@
     <% if page %><%= instance_tile(instance) %><% end %>
     <span>
       <strong><%= instance.name %><% if instance.protected %> <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span><% end %></strong>
-      <small><% if page %><% name, words, bad = instance_system_words(instance, images) %><%= name %><% if words %>, <%= tag.span words.downcase_first, class: ("bad" if bad) %><% end %><% else %><%= tenant_label(instance.tenant) %><% end %><% if maintenance_board.names.include?(instance.name) && (badge = maintenance_badge(maintenance_board.status(instance.name))) %> <%= badge %><% end %></small>
+      <small><% if page %><% name, words, css = instance_system_words(instance, images) %><%= name %><% if words %>, <%= tag.span words.downcase_first, class: css %><% end %><% else %><%= tenant_label(instance.tenant) %><% end %><% if maintenance_board.names.include?(instance.name) && (badge = maintenance_badge(maintenance_board.status(instance.name))) %> <%= badge %><% end %></small>
     </span>
   </div>
   <div class="use"><% if (reserved = instance_reserved(instance)) %><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %><% else %><span class="none">Not read yet</span><% end %></div>

@@ -380,7 +380,7 @@ RSpec.describe RenameRequest do
 
   it "refuses a new instance the name another one's backups are kept under" do
     services!("shop", "shop-1", { "backup_agent" => { "method" => "pg_dump", "folder" => "web-9" } })
-    request = VmRequest.new(tenant: "shop", name: "web-9")
+    request = VmRequest.new(family: "debian13", tenant: "shop", name: "web-9")
     request.valid?
     expect(request.errors[:name]).to include("web-9 is where shop-1's backups are kept in the bucket: choose another name")
   end

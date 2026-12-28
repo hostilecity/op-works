@@ -69,8 +69,9 @@ RSpec.describe "Accessibility", type: :system do
 
   def request_steps
     visit new_vm_request_path(tenant: "shop")
+    choose "Debian 13"
     fill_in "Hostname", with: "shop-1"
-    choose "S"
+    choose "S1 vCPU"
     find_by_id("continue").click
     expect(page).to have_css(".rs-steps [aria-current=step]", text: "Volumes")
     %w[instance volumes services review].map { current_path.sub("volumes", _1) }
@@ -159,6 +160,7 @@ RSpec.describe "Accessibility", type: :system do
     end
     found += refused.("Request instance") do
       visit new_vm_request_path(tenant: "shop")
+      choose "Debian 13"
       choose "Custom"
       find_by_id("continue").click
     end

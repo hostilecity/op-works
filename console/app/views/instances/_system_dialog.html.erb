@@ -1,0 +1,27 @@
+<%# Choose what an instance runs (UBI-REQUEST; mockups ubi-unknown-choose.html, ubi-system-change.html): every system the console knows, one that is
+    off too, since it may run it all the same. %>
+<%# locals: (instance:, error: nil) %>
+<% back = setting_card_path(instance, :system) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="system_dialog" class="svc-dialog" open aria-labelledby="system_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="system_open" data-action="cancel->drawer#cancel">
+  <%= form_with url: choose_system_instance_path(instance), method: :post, data: { turbo: false } do %>
+    <div class="svc-dh">
+      <h2 id="system_dialog_title">What does <%= instance.name %> run?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <fieldset class="size-opts" id="system_family" <%= tag.attributes("aria-describedby": "system_family_error") if error %>>
+        <legend class="sr-only">Operating system</legend>
+        <% ImageFamilies.all.each_value do |family| %>
+          <label class="svc-opt"><%= radio_button_tag :family, family.key, instance.family == family.key, id: "system_family_#{family.key}" %><b><%= family.label %></b></label>
+        <% end %>
+      </fieldset>
+      <%= field_error(error, "system_family") %>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn">Save</button>
+    </div>
+  <% end %>
+</dialog>

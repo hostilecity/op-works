@@ -8,7 +8,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
   let(:image) { { label: "debian13-2026-w47", ovf_path: "/rails/storage/images/debian13-2026-w47.ova" } }
   let!(:small) { InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 40) }
 
-  let(:defaults) { { tenant: "fleet", name: "stg-fleet", size: small.id.to_s } }
+  let(:defaults) { { family: "debian13", tenant: "fleet", name: "stg-fleet", size: small.id.to_s } }
 
   def problem(id) = page.at_css("##{id}_error")&.text&.squish
 
@@ -551,9 +551,9 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     it "doesn't offer the fleet agent where no release supports the family (ADR 0020)" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      stub_const("VmRequest::FAMILY", "ubuntu2604")
-      allow(ImageFamilies).to receive(:[]).and_call_original
-      allow(ImageFamilies).to receive(:[]).with("ubuntu2604").and_return(ImageFamilies["ubuntu2604"].with(fleet_agent_since: nil))
+      family!("ubuntu2604", enabled: true, fleet_agent_since: nil)
+      family_image!("ubuntu2604")
+      defaults[:family] = "ubuntu2604"
       show_services!
       expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to eq("disabled")
       expect(page.css(".pk.gated").map { _1.text.squish }).to include(a_string_including("Not offered", "No agent release supports Ubuntu 26.04 LTS yet."), a_string_including("Plausible", "Not available on Ubuntu 26.04 LTS yet."))

@@ -551,9 +551,9 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 
 ### FR-8.5 Choosing the OS
 
-- **The request.** It starts with the OS, and none is preselected (OQ-14): a request without one is refused. Each enabled family shows its default image, that image's age and the family's support end. A family with no promoted image, past its support end, or disabled can't be chosen, and the page says why.
-- **Fixed for life.** The instance's family is fixed. A resize keeps it; a rebuild (FR-7.2) stays within it.
-- **Where it shows.** The OS appears on the Instances list, which can filter by it, and on each instance's page.
+- **The request.** It starts with the OS, and none is preselected (OQ-14): a request without one is refused. Each enabled family shows its default image, that image's age and the family's support end. It keeps that image if a newer one becomes the default before it is approved. A family with no promoted image or past its support end can't be chosen, and the page says why. A disabled one isn't shown, and a request for it is refused.
+- **Fixed for life.** The instance's family is fixed; only one that a person said, because the console didn't know it, can be corrected. A resize keeps it; a rebuild (FR-7.2) stays within it.
+- **Where it shows.** The OS appears on the Instances list, which can filter by it, and on each instance's page. From 90 days before its support ends, both say so, and "Needs you" does once per OS (owner, 2026-12-27).
 
 ### FR-8.6 The fleet agent per family
 

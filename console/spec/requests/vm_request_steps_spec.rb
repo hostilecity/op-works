@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: :request do
   let(:image) { { label: "debian13-2026-w50", ovf_path: "/rails/storage/images/debian13-2026-w50.ova" } }
   let!(:small) { InstanceType.create!(name: "S", vcpus: 1, memory_gb: 2, disk_gb: 40) }
-  let(:defaults) { { tenant: "shop", name: "web-1", size: small.id.to_s } }
+  let(:defaults) { { family: "debian13", tenant: "shop", name: "web-1", size: small.id.to_s } }
 
   before do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
@@ -151,7 +151,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
 
   it "keeps only the fields it knows, and refuses more text than it holds" do
     press("instance", { **defaults, admin: "1", image: "x", form: { a: "b" } })
-    expect(draft.form.keys).to match_array(%w[tenant name size accepted_for])
+    expect(draft.form.keys).to match_array(%w[family tenant name size accepted_for])
     [ { name: "x" * 1_001 }, { name: { nested: "y" * 40_000 } } ].each do |form|
       press("instance", { **defaults, **form })
     end
@@ -169,7 +169,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
 
   it "reads a draft of another release: a key it doesn't know is left out, and one that is missing is empty" do
     press("instance", defaults)
-    draft.update!(form: { "name" => "web-1", "tenant" => "shop", "size" => small.id.to_s, "colour" => "blue" }, reached: 3)
+    draft.update!(form: { "family" => "debian13", "name" => "web-1", "tenant" => "shop", "size" => small.id.to_s, "colour" => "blue" }, reached: 3)
     %w[instance volumes services review].each do |at|
       open_step(at)
       expect(response).to have_http_status(:ok)
@@ -239,7 +239,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(nil)
     open_step("review")
     expect(page.css("#review_instance_error a, #review_services_error a").map { [ _1.text, _1["href"] ] })
-      .to eq([ [ "Open Cloudflare", edit_integration_path("cloudflare") ], [ "Open Images", images_path ], [ "Open Instance access", edit_integration_path("vm_access") ], [ "Open Instance access", edit_integration_path("vm_access") ] ])
+      .to eq([ [ "Open Images", images_path ], [ "Open Cloudflare", edit_integration_path("cloudflare") ], [ "Open Instance access", edit_integration_path("vm_access") ], [ "Open Instance access", edit_integration_path("vm_access") ] ])
     expect(page.at_css("#continue")).to be_nil
   end
 
@@ -393,7 +393,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
       post vm_request_path, params: { vm_request: "x" }
       follow
       expect(step).to eq("review")
-      expect(page.at_css("#review_instance_error").text).to include("Tenant is required")
+      expect(page.at_css("#review_instance_error").text).to include("Choose an operating system") # the rest once it is
     end
   end
 

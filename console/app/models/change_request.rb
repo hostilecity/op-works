@@ -214,6 +214,12 @@ class ChangeRequest < ApplicationRecord
 
   def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
+  # Why a request can't be approved for its operating system, or nil (UBI-REQUEST): it was switched off, or its support
+  # ended, since it was requested. Its image is kept until then (Image.paths_in_use).
+  def system_refusal
+    ImageFamilies[Image.family_of(files.first.dig("write", "image_ovf"))]&.closed if kind == "request" && waiting_for_approval?
+  end
+
   # Why a legacy tenant's deletion can't be approved or merged now (LEGACY-TENANT-DELETE), or nil: its refusals again,
   # with this change left out of what's pending on its root. nil for any other kind.
   def root_deletion_refusal
@@ -344,6 +350,8 @@ class ChangeRequest < ApplicationRecord
     return nil unless kind == "rebuild"
 
     instance = Instance.current.find_by(tenant: root, name: instance_name) or return "#{instance_name} isn't an instance now. Reject this change."
+    other = rebuild_system_refusal and return other
+
     lost = RebuildRequest.new(instance:).data_on_system_disk
     return "#{instance_name}'s services can't be checked until a plan records the catalog from main: Refresh on Instances, then approve." if lost.nil? && ServicesRequest.new(instance:).current.any?
 
@@ -351,6 +359,19 @@ class ChangeRequest < ApplicationRecord
     return nil if unconfirmed.empty?
 
     "#{unconfirmed.to_sentence} #{unconfirmed.one? ? 'is' : 'are'} on the system disk now, which this rebuild's confirmation didn't cover. Reject this change, then rebuild again."
+  end
+
+  # Why a rebuild that isn't merged can't go on, or nil (UBI-REQUEST): its image is another system's than the instance is
+  # said to run, so it would replace that system. Checked when it opens (RebuildRequest), at approval, with
+  # rebuild_unconfirmed, and before the merge (Runs::ApplyJob): it may have been said since, of a failed one planned again.
+  def rebuild_system_refusal
+    return unless kind == "rebuild" && !merged? && (instance = Instance.current.find_by(tenant: root, name: instance_name))&.family
+
+    found = Image.family_of(files.first.dig("write", "image_ovf")) || RebuildRequest.new(instance:).family
+    return if found.nil? || found == instance.family
+
+    said, new = [ instance.family, found ].map { ImageFamilies[_1]&.label || _1 }
+    "#{instance_name} is said to run #{said}, and this rebuild would put #{new} on it. Reject this change."
   end
 
   # The operator says the instance the worker powered off for this change's Grow, and didn't power on again, is on or
@@ -706,7 +727,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
