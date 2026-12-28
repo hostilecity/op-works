@@ -1909,6 +1909,7 @@
   - "One change makes the tunnel when there is none, allows what is missing, and adds the sign-in and the hostname; its page lists all of it."
   - "The hostname never answers before its sign-in is in place, shown by a test and once on the homelab."
   - "A failure partway says what is in place, and Try again does the rest."
+  blocked_by: [RAILS-MOVE]
 
 - key: MADE-PASSWORD
   title: "FR-4.3, FR-S.6: the console makes the database password"
@@ -1921,3 +1922,75 @@
   done:
   - "Install makes and saves a password unless a saved secret is chosen, shows it once, and nothing else ever holds it unsealed but the worker."
   - "A secret that exists is never replaced, and a refused install saves none."
+
+- key: TENANT-RAILS
+  title: "FR-6.7: today's tenants have one rail each, with nothing changed on the network"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "area:network"
+  - "security"
+  - "risk:high"
+  covers: [FR-6.7]
+  spec: specs/tenant-rails.md
+  goal: "A tenant's network is a rail of its own in the console and the generated files, so that a tenant can have more than one."
+  done:
+  - "The network and host projects and every tenant's root plan no changes, and today's generated files are written byte for byte as they are."
+  - "A change opened before the deploy is approved and applied after it."
+
+- key: RAILS-CREATE
+  title: "FR-6.7, FR-6.4: a tenant is made with public, protected and private rails"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "area:network"
+  - "security"
+  - "risk:high"
+  covers: [FR-6.7, FR-6.3, FR-6.4, FR-6.5]
+  spec: specs/rails-create.md
+  goal: "Create tenant takes one to three rails, and only exposed ports are open between them, Public to Protected to Private."
+  done:
+  - "A tenant with three rails needs no more approvals than one with one, and works on the others when one rail isn't ready."
+  - "On the homelab each rail reaches only the exposed ports of the rail behind it, and Public never reaches Private."
+  - "A plan that opens anything the approval doesn't list is refused."
+  blocked_by: [TENANT-RAILS]
+
+- key: RAILS-ADD-DROP
+  title: "FR-6.7: a rail is added to a tenant, or dropped once it is empty"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "area:network"
+  - "security"
+  - "risk:high"
+  covers: [FR-6.7]
+  spec: specs/rails-add-drop.md
+  goal: "A tenant's Settings add a rail and drop an empty one, each with one approval that lists what opens or goes."
+  done:
+  - "Adding a rail plans no change for the tenant's other rails or its instances."
+  - "A rail that has an instance, that another tenant's rule comes from, or that is the last can't be dropped, and the button's place says why."
+  blocked_by: [RAILS-CREATE]
+
+- key: RAILS-MOVE
+  title: "FR-6.7: an instance moves to another rail of its tenant"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "area:network"
+  - "security"
+  - "risk:high"
+  covers: [FR-6.7, FR-6.5]
+  spec: specs/rails-move.md
+  goal: "An instance changes rail in place, keeping its disks, name, services and backups, with one approval that says what closes and what opens."
+  done:
+  - "The plan may change only its network card, then its DNS record; a failure after each step is tried again from there."
+  - "On the homelab an instance with a volume and PostgreSQL moves each way and keeps its data."
+  blocked_by: [RAILS-ADD-DROP]
