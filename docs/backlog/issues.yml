@@ -1894,3 +1894,15 @@
   - "Each catalog entry lists its destinations with hosts, port and aliases, checked by installing it in a protected tenant that has only those rules."
   - "One change adds the missing outbound rules and then the service; if the service fails the rules stay and the page says so; a public tenant is shown only what its posture doesn't give."
   - "A destination whose alias OPNsense doesn't have names the alias to make, and another can be chosen; the console makes none."
+
+- key: MADE-PASSWORD
+  title: "FR-4.3, FR-S.6: the console makes the database password"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-4.3, FR-S.6]
+  spec: specs/made-password.md
+  goal: "PostgreSQL is installed without leaving to save a secret first, and its password is copied into the app once."
+  done:
+  - "Install makes and saves a password unless a saved secret is chosen, shows it once, and nothing else ever holds it unsealed but the worker."
+  - "A secret that exists is never replaced, and a refused install saves none."
