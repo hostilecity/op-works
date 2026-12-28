@@ -22,5 +22,12 @@
     </dl>
     <% end %>
   <% end %>
+  <% if tenant.ready? && !tenant.legacy? %>
+    <% key = SshKey.deploy_of(tenant.key) %>
+    <%= render layout: "shared/card", locals: { title: "Deploy key", id: "deploy_key" } do %>
+      <%= render "tenants/deploy_key", tenant:, key:, instances: page.instances %>
+      <%= render "tenants/deploy_key_forms", tenant:, key:, draft: nil unless key&.used_at %>
+    <% end %>
+  <% end %>
   <%= render tenant.legacy? ? "tenants/legacy_delete" : "tenants/delete", tenant:, deletion: @deletion %>
 </div>

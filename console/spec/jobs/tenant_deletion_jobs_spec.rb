@@ -93,12 +93,18 @@ RSpec.describe "Tenant deletion jobs" do
     expect(tenant).to have_attributes(interface_identifier: nil, unassigned_at: be_present)
     expect(remove).to have_attributes(tenant_step: "remove", roots: %w[network host], files: [ include("tenants" => include("entries" => [])) ])
 
+    # Its deploy key goes with it (SSH-KEYS).
+    key = fake.join("files/#{Generated::DeployKeyFile.path_for('fleet')}").tap { _1.dirname.mkpath }
+    key.write(Generated::DeployKeyFile.new(tenant: "fleet", public_key:).content)
+    SshKey.make!(tenant: tenant.reload, public_key: public_key(:second), actor: operator)
     remove = propose(remove)
+    expect(remove.paths).to eq([ Generated::TenantsFile::PATH, Generated::DeployKeyFile.path_for("fleet") ])
+    expect(SshKey.count).to eq(1)
     answer("parent", merge_sha) # the second merge's first parent: main as the remove change was planned on it
     remove = apply(remove)
     expect(remove.state).to eq("applied")
     expect(tool_calls("terraform", "apply").map { _1["dir"][%r{projects/\w+\z}] }.last(2)).to eq(%w[projects/network projects/host])
-    expect(Tenant.exists?(key: "fleet")).to be(false)
+    expect([ Tenant.exists?(key: "fleet"), SshKey.count ]).to eq([ false, 0 ])
     expect(lines(remove.apply_run).last).to eq("Tenant fleet is deleted: VLAN 2701 and 10.27.192.0/28 are free again.")
     expect(AuditEvent.where(action: Audit::Actions::TENANT_DELETED).count).to eq(1)
   end

@@ -49,6 +49,7 @@ module Runs
           prepare_rename!(change, workspace, log)
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
+          drop_deploy_key!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
@@ -450,6 +451,10 @@ module Runs
     def refuse_root_folder!(change, repo)
       return unless change.writes_root?
 
+      # A new tenant never takes over the deploy key of one that had its name.
+      key = Generated::DeployKeyFile.path_for(change.tenant_key)
+      raise Runs::Failure.new("refused", "#{key} is already on main: remove it in a reviewed pull request first") if change.tenant_step == "create" && (repo.join(key).exist? || repo.join(key).symlink?)
+
       folder = Tenants::Roots.path(change.tenant_key)
       return unless repo.join(folder).exist? || repo.join(folder).symlink?
 
@@ -577,6 +582,14 @@ module Runs
       change.update!(files:) unless files == change.files
     end
 
+    # A deleted tenant's deploy key goes with its last change, when main has it (SSH-KEYS).
+    def drop_deploy_key!(change, repo)
+      return unless change.kind == "tenant" && change.tenant_step == "remove"
+
+      delete = { "delete" => Generated::DeployKeyFile.path_for(change.tenant_key) }
+      change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
+    end
+
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without
     # them, or deleted with its last. Main's file must hold every volume the request takes from it (attaches), and nothing
     # the console doesn't know of; each attached volume's size is main's.
@@ -634,7 +647,7 @@ module Runs
       operations.each_with_index.map do |(operation, target), i|
         later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
         result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result) unless joined || root_file_expected?(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
         result
       end
@@ -661,7 +674,7 @@ module Runs
     # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
     # tenants file, which EXPECTED checks.
     def root_file_expected?(change, operation, target, result)
-      root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : Generated::TenantRoot::PATH.match?(target.to_s)
+      root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : [ Generated::TenantRoot::PATH, Generated::DeployKeyFile::PATH ].any? { _1.match?(target.to_s) }
       return false unless change.kind == "tenant" && root_file
       return true if result == (operation == :write ? :created : :deleted)
 

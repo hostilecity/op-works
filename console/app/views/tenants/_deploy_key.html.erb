@@ -1,0 +1,48 @@
+<%# A tenant's deploy key (SSH-KEYS), on Request instance's Review and on the tenant's Settings, which gives its instances. Its
+    pair is made by the deploy-key controller, in the browser. Its forms (deploy_key_forms) are outside the request's own. %>
+<%# locals: (tenant:, key:, instances: nil) %>
+<% if key&.used_at %>
+  <p><b class="font-semibold"><%= key.name %></b> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
+  <% if instances %>
+    <% on, without = key.spread(instances) %>
+    <p class="hint"><% if on.any? %>On <%= on.map(&:name).to_sentence %>.<% end %><% if without.any? %> Not on <%= without.map(&:name).to_sentence %>: a rebuild adds it.<% end %></p>
+    <p class="hint">Whoever has it can do anything on this tenant's instances.</p>
+  <% end %>
+<% else %>
+<% open = key&.carried_by %>
+<div data-controller="deploy-key" data-deploy-key-url-value="<%= tenant_deploy_key_path(tenant.name) %>" data-deploy-key-replaces-value="<%= key&.fingerprint %>" data-deploy-key-file-value="<%= tenant.key %>-deploy-key">
+  <div data-deploy-key-target="before">
+    <% if key %>
+      <p><%= key.name %> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
+      <p class="hint text-[12.5px]"><% if key.made_at %>Made by <%= key.made_by_label %>, <%= local_time(key.made_at) %>, never used<% else %>Nobody made it in this console<% end %></p>
+    <% else %>
+      <p><%= tenant.deploy_key_not_needed ? "Not needed" : "#{tenant.name} has none yet" %></p>
+    <% end %>
+    <% if open %>
+      <p class="hint text-[12.5px]"><%= link_to "Change ##{open.id}", change_request_path(open), class: "lk" %> puts it on <%= open.instance_name %></p>
+    <% else %>
+      <div class="dk-acts">
+        <button type="button" class="btn-outline" data-deploy-key-target="make" data-action="deploy-key#make" hidden><%= key ? "Replace and download" : "Make and download" %></button>
+        <% unless key || tenant.deploy_key_not_needed %><button type="submit" form="deploy_key_not_needed" class="chg-quiet">Not needed</button><% end %>
+      </div>
+      <p class="hint text-[12.5px]"><% if key&.made_at %>The file from <%= local_time(key.made_at, :date) %> stops working.<% else %>Whoever has it can do anything on <%= tenant.name %>'s instances. The console never sees it.<% end %></p>
+      <details class="det dk-paste" data-deploy-key-target="paste"<%= " data-only-without" unless instances %>><summary>Paste a public key</summary>
+        <label class="sr-only" for="deploy_key_public_key">Public key</label>
+        <textarea id="deploy_key_public_key" name="public_key" form="paste_deploy_key" rows="3" required maxlength="2048" spellcheck="false" autocomplete="off" class="field-input font-mono" placeholder="ssh-ed25519 AAAA…" data-deploy-key-target="typed"></textarea>
+        <button type="submit" form="paste_deploy_key" class="btn-outline" data-action="deploy-key#check">Save</button>
+        <p class="hint text-[12.5px]">Make one with <code>ssh-keygen -t ed25519 -f <%= tenant.key %>-deploy-key</code></p>
+      </details>
+    <% end %>
+  </div>
+  <div data-deploy-key-target="after" hidden tabindex="-1">
+    <p class="dk-done"><%= icon(:check, size: 16) %><span>Downloaded as <b class="font-semibold"><%= tenant.key %>-deploy-key</b><br><span class="hint" data-deploy-key-target="fingerprint"></span></span></p>
+    <div class="dk-acts">
+      <button type="button" class="btn-outline" data-action="deploy-key#download">Download again</button>
+      <button type="button" class="btn-outline" data-action="deploy-key#copy" data-deploy-key-target="copy">Copy</button>
+    </div>
+    <p class="hint text-[12.5px]">In GitHub, save it as <span class="font-mono">SSH_PRIVATE_KEY</span> in the app's production environment.</p>
+    <p class="hint text-[12.5px]">You can't get it again once you leave this page.</p>
+  </div>
+  <p class="field-error" role="alert" data-deploy-key-target="error" hidden></p>
+</div>
+<% end %>

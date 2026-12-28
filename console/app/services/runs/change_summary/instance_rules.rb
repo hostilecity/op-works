@@ -28,6 +28,26 @@ module Runs
       # The key first boot lets the console in with (Runs::ConsoleKey), inside the user data the plan hides.
       def about_console_key = row("Console's SSH key", @change.console_key)
 
+      # Everyone's (SSH-KEYS), and a deploy key that was never on an instance by itself, with whose it is: nothing asked for a
+      # code when it was saved.
+      def about_ssh_keys
+        keys = Array(@change.ssh_keys)
+        return about_console_key if keys.empty?
+
+        row("SSH keys", keys.map { _1["name"] }.to_sentence)
+        deploy = keys.find { _1["kind"] == "deploy" } or return
+        known = SshKey.deploy_of(@change.root)
+        known = nil unless known&.fingerprint == deploy["fingerprint"]
+        new_deploy_key(deploy, known) unless known&.used_at
+      end
+
+      def new_deploy_key(deploy, known)
+        by = known&.made_at ? "Made by #{known.made_by_label}, #{known.made_at.utc.strftime('%-d %b %H:%M')} UTC, never used" : "Nobody made it in this console: check whose it is"
+        row("New deploy key", deploy["name"], note: by, lines: [ deploy["fingerprint"] ])
+        without = Instance.current.where(tenant: @change.root).where.not(name: @name).order(:name).pluck(:name)
+        row("Not on", without.to_sentence, note: "Made before this key. A rebuild puts it there") if without.any?
+      end
+
       # A new instance's size, and the network it joins.
       def made_of(action)
         size = [ "#{say(action, :after, 'num_cpus') { "#{_1} vCPU" }}", say(action, :after, "memory") { "#{memory(_1)} memory" } ]

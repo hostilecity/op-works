@@ -174,6 +174,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::MoveFiles::RemovedFile.new(tenant: source_root, name: file.fetch("removed").fetch("name")) ]
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
+      elsif file.key?("deploy_key")
+        [ :write, Generated::DeployKeyFile.new(**file.fetch("deploy_key").slice("tenant", "public_key").symbolize_keys) ]
       elsif file.key?("tenant_root")
         [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access").symbolize_keys) ]
       elsif file.key?("access_control")
@@ -1244,6 +1246,7 @@ class ChangeRequest < ApplicationRecord
     when "import" then Generated::MoveFiles::ImportFile.path_for(root, name)
     when "removed" then Generated::MoveFiles::RemovedFile.path_for(source_root, name)
     when "tenants" then Generated::TenantsFile::PATH
+    when "deploy_key" then Generated::DeployKeyFile.path_for(tenant)
     when "tenant_root" then [ Tenants::Roots.path(tenant), values["file"] ].compact.join("/") # none: the whole folder
     when "access_control" then Generated::AccessControlFile.path_for(tenant, name)
     when "access" then Generated::AccessFile.path_for(name)
@@ -1281,7 +1284,7 @@ class ChangeRequest < ApplicationRecord
   def request_files_shape(shape)
     return shape unless shape.first == [ "write" ] && shape.size > 1
 
-    rest = own_files.drop(1)
+    rest = (own_files - key_files).drop(1)
     if rest.first.key?("services")
       unless rest.first["services"].is_a?(Hash) && rest.first["services"]["name"] == files.first["write"].to_h["name"]
         errors.add(:files, "must be the instance's file, then its services file, for a request")
@@ -1316,7 +1319,9 @@ class ChangeRequest < ApplicationRecord
   def files_match_kind
     return unless files_shaped? && errors[:files].none?
 
-    shape = own_files.map(&:keys)
+    return errors.add(:files, "can only add its own tenant's deploy key, once, to an instance it makes") unless key_files_match?
+
+    shape = (own_files - key_files).map(&:keys)
     if kind == "request"
       shape = request_files_shape(shape)
       return unless shape
@@ -1340,6 +1345,13 @@ class ChangeRequest < ApplicationRecord
 
     errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
+  end
+
+  # The tenant's deploy key, which a request or a rebuild writes while main hasn't got it (SSH-KEYS).
+  def key_files = files.select { _1.key?("deploy_key") }
+
+  def key_files_match?
+    key_files.empty? || (%w[request rebuild].include?(kind) && key_files.one? && key_files.first.keys == [ "deploy_key" ] && key_files.first["deploy_key"]["tenant"] == root && files.last == key_files.first)
   end
 
   # A retire of an instance with services, Cloudflare Tunnel or Cloudflare Access (owner, 2026-12-17): its instance
@@ -1519,9 +1531,10 @@ class ChangeRequest < ApplicationRecord
   end
 
   def tenant_root_deletes_match(list)
-    return if list.all? { _1.keys == [ "delete" ] } && list.map { _1["delete"] } == Generated::TenantRoot.paths(tenant_key)
+    paths = list.map { _1["delete"] } - [ Generated::DeployKeyFile.path_for(tenant_key) ] # which the worker adds when main has it
+    return if list.all? { _1.keys == [ "delete" ] } && [ [], Generated::TenantRoot.paths(tenant_key) ].include?(paths)
 
-    errors.add(:files, "can delete only #{Tenants::Roots.label(tenant_key)}'s root files, all four, when removing it")
+    errors.add(:files, "can delete only #{Tenants::Roots.label(tenant_key)}'s root files, all four, and its deploy key when removing it")
   end
 
   # An image retirement deleted (P3-PROMOTE): its OVA is gone, so a plan of the file would fail. propose! holds the image

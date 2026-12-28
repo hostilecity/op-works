@@ -156,6 +156,9 @@ Rails.application.routes.draw do
   # Put it back (APPLY-MAIN), for a whole tenant.
   post "tenants/legacy/:name/put-back" => "put_back#tenant", as: :put_back_legacy_tenant, defaults: { legacy: "1" }, constraints: { name: /#{tenant_name}/ }
   post "tenants/:name/put-back" => "put_back#tenant", as: :put_back_tenant, constraints: { name: /#{tenant_name}/ }
+  # Its deploy key (SSH-KEYS): the public half, made in the browser or pasted.
+  post "tenants/:name/deploy-key" => "deploy_keys#create", as: :tenant_deploy_key, constraints: { name: /#{tenant_name}/ }
+  post "tenants/:name/deploy-key/not-needed" => "deploy_keys#not_needed", as: :tenant_deploy_key_not_needed, constraints: { name: /#{tenant_name}/ }
   get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
   # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section
   # 5's fallback: the owner's identifier checked, or Try again), and its deletion (Delete, Cancel, Clear or Continue).

@@ -69,7 +69,7 @@ class VmRequest
 
   # Where a problem's attribute is put right. RequestLock's own refusals are on base.
   STEP_OF = { family: "instance", tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
-              accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", accept_volumes: "volumes", services: "services", base: "review" }.freeze
+              accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", accept_volumes: "volumes", services: "services", deploy_key: "review", base: "review" }.freeze
 
   # What Review showed isn't what would be requested now: another tab's save, a new image, a changed size.
   class Changed < StandardError; end
@@ -91,6 +91,7 @@ class VmRequest
   end
   validate :volumes_fit, :kept_volumes_are_taken, :fits_with_volumes, if: -> { checking?("volumes") }
   validate :services_fit, if: -> { checking?("services") }
+  validate :deploy_key_ready, if: -> { checking?("review") }
 
   def self.step_of(error) = STEP_OF.fetch(error.attribute)
 
@@ -332,6 +333,12 @@ class VmRequest
 
   def accept_volumes = volumes_accepted_for.present? && volumes_accepted_for == volumes_key
 
+  # The tenant's deploy key, which the instance gets, or nil (SSH-KEYS).
+  def deploy_key = (@deploy_key ||= SshKey.deploy_of(tenant))
+
+  # The tenant has no deploy key, and nobody said that it needs none.
+  def needs_deploy_key? = tenant_record.present? && deploy_key.nil? && !tenant_record.deploy_key_not_needed
+
   # What Review shows, and its fingerprint.
   def review = RequestReview.new(self)
 
@@ -339,14 +346,16 @@ class VmRequest
   # the form has errors. draft: the InstanceDraft it came from, which gets the change; one that has it already (Request
   # instance pressed twice) answers with it, asked before the first check, again when that fails, since the first press may
   # just have taken the name, and under the lock. seen: the fingerprint of the Review that was sent; Changed when what
-  # would be requested isn't that.
-  def submit!(actor:, draft:, seen:)
+  # would be requested isn't that. deploy_key_seen: the fingerprint of the deploy key it showed, blank for none, by itself since
+  # it can be made on that page.
+  def submit!(actor:, draft:, seen:, deploy_key_seen: nil)
     return draft.change_request if draft.change_request
     return draft.reload.change_request unless valid?
 
     RequestLock.hold(self, already: -> { draft.lock!.change_request }) do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       raise Changed unless review.fingerprint == seen && draft.request.review.fingerprint == seen
+      raise Changed unless deploy_key_seen.nil? || deploy_key_seen == deploy_key&.fingerprint.to_s
 
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(family).guest_id, "dns_zone" => chosen_zone, "dns_name" => name, "image_ovf" => image[:ovf_path],
@@ -360,6 +369,7 @@ class VmRequest
       files.concat(left_volumes_files)
       rules, opens = reach.change_parts
       files.concat(rules)
+      files.concat(SshKey.files_for(tenant)) # the tenant's deploy key, until main has it (SSH-KEYS)
       title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}#{" and volumes #{volume_values.map { _1['name'] }.join(', ')}" if volume_values.any?}"
       ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:, reach: opens).tap { draft.update!(change_request: _1) }
     end
@@ -438,6 +448,7 @@ class VmRequest
   def reset_checks
     super if defined?(super)
     @tenant_record = nil
+    @deploy_key = nil
     @image = nil
     @name_holder = nil
     @zones = nil
@@ -489,6 +500,9 @@ class VmRequest
     kept = kept_here
     errors.add(:volumes, "#{name} had volumes before. Attach them, or choose another name", kept: kept.map(&:name)) if kept.any?
   end
+
+  # Review asks for it before it can be sent: the browser downloads the private half there, once.
+  def deploy_key_ready = needs_deploy_key? && errors.add(:deploy_key, "Download the deploy key first")
 
   def tenant_has_room
     return unless Tenants::Roots.tenants.include?(tenant)

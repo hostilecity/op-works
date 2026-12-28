@@ -27,5 +27,6 @@
   <% end %>
   <%= render @step %>
 <% end %>
+<% if @step == "review" && @request.tenant_record && @request.deploy_key&.used_at.nil? %><%= render "tenants/deploy_key_forms", tenant: @request.tenant_record, key: @request.deploy_key, draft: @draft %><% end %>
 <% if @step == "services" %><%= render "shared/reach_sync", back: { draft_id: @draft.id } %><% end %>
 </div>
