@@ -96,5 +96,5 @@
     </div>
   <% end %>
   <% if reach&.rows.present? %><%= render "shared/reach_sync", back: { instance_id: instance.id, install: entry.name } %><% end %>
-  <%= form_with url: refresh_repositories_instance_path(instance), method: :post, id: "repositories_refresh", data: { turbo_frame: "repositories_frame" } do %><%= hidden_field_tag :edit, "1", id: nil unless install %><% end %>
+  <%= render "instances/runner_refresh", instance:, install: %>
 </dialog>
