@@ -20,10 +20,10 @@ ANSIBLE = Path(__file__).resolve().parent.parent
 PLATFORMS = {"debian:13": "debian13", "ubuntu:26.04": "ubuntu2604"}
 HOST = "first-check"
 # What the image has of what the roles and Ansible use (images/scripts/base.sh and the hardening role; python3-requests comes with
-# cloud-init). Not python3-debian, which no list of the image's names. Its lists are read here, as the instance's own timer does.
+# cloud-init). Not python3-debian, which no list of the image's names. Without package lists, as the image ships.
 DOCKERFILE = """FROM mirror.gcr.io/library/{image}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl dbus gnupg minisign openssl procps python3 python3-apt python3-requests sudo systemd systemd-sysv tzdata > /dev/null
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl dbus gnupg minisign openssl procps python3 python3-apt python3-requests sudo systemd systemd-sysv tzdata > /dev/null && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /bin/bash engineer && echo 'engineer ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/engineer && chmod 0440 /etc/sudoers.d/engineer
 CMD ["/lib/systemd/systemd"]
 """
@@ -109,6 +109,7 @@ def check(image):
             subprocess.run(["docker", "exec", name, "sh", "-c", "for n in $(seq 60); do systemctl is-system-running 2> /dev/null | grep -qE 'running|degraded' && exit; sleep 1; done; exit 1"], check=True)
             new = [case for case in NEW if all(available(role, platform) for role in case[0])]
             for services, inputs, reports in new:
+                instance.root("sh", "-c", "rm -rf /var/lib/apt/lists/*")  # each is the first
                 fine.append(finishes(instance, "On a new instance", services, inputs, reports))
 
             if available("github_runner", platform):
