@@ -660,6 +660,14 @@ RSpec.describe Runs::ChangeSummary do
       end
     end
 
+    it "describes a rail of the tenant's as the tenant's own (ADR 0026)" do
+      facts = summary(tenant_change("create"), combined(host: plan_of(planned('vsphere_host_port_group.tenant["shop/private"]', "create", after: group.merge("name" => "t_shop_private"))),
+                                                        network: plan_of(planned('module.tenant["shop/private"].opnsense_interfaces_vlan.this', "create", after: vlan), variables: { "tenants" => { "lab/public" => { "subnet" => "x" }, "shop/private" => entry } })))
+      expect(rows(facts)).to eq([ [ "Name", "shop" ], [ "Posture", "Protected" ], [ "Address range", "198.51.100.0/28" ], [ "Port group", "t_shop_private", "VLAN 2702 on vSwitch0" ], [ "Network", "VLAN 2702", "On igb1" ] ])
+      expect(facts["complete"]).to be(true)
+      expect(summary(tenant_change("create"), combined(host: plan_of(planned('vsphere_host_port_group.tenant["shop-2/private"]', "create", after: group))))["complete"]).to be(false)
+    end
+
     it "lists what a new tenant's plan puts back on another tenant's network as from outside the request" do
       theirs = planned('module.tenant["lab"].opnsense_kea_subnet.this[0]', "update", before: kea.merge("domain_name" => "example.net", "auto_collect" => true, "match_client_id" => true), after: kea)
       facts = summary(tenant_change("assign"), plan_of(planned('module.tenant["shop"].opnsense_kea_subnet.this[0]', "create", after: kea), theirs))

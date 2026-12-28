@@ -75,6 +75,8 @@ module CiScope
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The room a move of PostgreSQL's data needs, which its dialog goes by.
     "spec/requests/mount_move_spec.rb" => [ "ansible/roles/postgres/files/opw-postgres-move.py" ],
+    # The names that the modules and the host root take for a tenant's networks.
+    "spec/models/tenant_rail_spec.rb" => [ "tf-config/{modules/tenant,projects/host}/variables.tf" ],
     # The console's own instance, which config/console.yml names, so that Reboot never stops refusing it.
     "spec/models/reboot_request_spec.rb" => [ "tf-config/{projects,tenants}/*/instance_console.tf" ],
     # The maintenance page: the console shows the one that the tunnel's role installs, which is the approved mockup.

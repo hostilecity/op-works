@@ -261,6 +261,18 @@ RSpec.describe "Tenant deletion jobs" do
     expect(remove.failure).to include("(host, create)")
   end
 
+  it "takes the objects of any of its rails for its own, and never those of a tenant whose name starts as its does (ADR 0026)" do
+    plans(network: root_plan(*rules, resource('module.tenant["fleet/private"].opnsense_firewall_filter.last[0]', "opnsense_firewall_filter", [ "delete" ])))
+    expect(propose(TenantDeletion.new(tenant:).submit!(actor: operator)).state).to eq("waiting_for_approval")
+
+    [ 'module.tenant["fleet/private"].opnsense_interfaces_vlan.this', 'module.tenant["fleet-2/private"].opnsense_firewall_filter.last[0]', 'module.tenant["fleet/dmz"].opnsense_firewall_filter.last[0]' ].each do |address|
+      ChangeRequest.where(state: "waiting_for_approval").update_all(state: "rejected")
+      tenant.reload.update!(delete_change_request: nil)
+      plans(network: root_plan(*rules, resource(address, "x", [ "delete" ])))
+      expect(propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) }).failure).to start_with("the plan would change #{address} (network, delete)"), address
+    end
+  end
+
   it "refuses a deletion's plan that touches more than this tenant's own objects, or its VLAN device before the interface is unassigned" do
     plans(network: root_plan(*rules, device))
     drop = propose(TenantDeletion.new(tenant:).submit!(actor: operator))

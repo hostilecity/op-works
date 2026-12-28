@@ -169,6 +169,64 @@ RSpec.describe Runs::MainMoved do
     expect(log(change)).to include("Main had moved since the approval, and #{TENANTS} changed.")
   end
 
+  # Tenants with rails (TENANT-RAILS, ADR 0026), whose entries have their keys.
+  describe "with rails" do
+    def entry(tenant, posture, i, **said) = { key: "#{tenant}/#{posture}", tenant:, name: "t_#{tenant}_#{posture}", alias: "opw_#{tenant}_#{i}", posture:, vlan: 2900 + i, subnet: "10.29.#{i}.0/28", gateway: "10.29.#{i}.1", pool: %w[a b], parent: "vmx0", vswitch: "vs0", interface: "opt#{i + 20}", **said }
+
+    def with_rails(*rails) = Generated::TenantsFile.new(entries: Generated::TenantsFile.new(entries: %w[ci shop].each_with_index.map { |name, i| { tenant: name, name: "t_#{name}", posture: "protected", vlan: 2700 + i, interface: "opt#{i + 5}" } }).entries + rails).content
+
+    before { write(TENANTS => with_rails(entry("shop", "private", 1))) }
+
+    it "goes on when another tenant's rail came, changed or went" do
+      [ [ entry("ci", "public", 2) ], [ entry("ci", "public", 2, interface: "opt99") ], [] ].each_with_index do |others, i|
+        change = proposed("shop", i + 1, files: { "tf-config/tenants/shop/instance_old.tf" => "gone #{i}\n" })
+        write(TENANTS => with_rails(entry("shop", "private", 1), *others))
+        approve(change)
+        expect(apply(change).state).to eq("applied"), "case #{i}: #{log(change).last(2)}"
+      end
+    end
+
+    it "asks again when one of its own came, changed or went, whichever of its networks the root reads" do
+      own = entry("shop", "private", 1)
+      { "came" => [ own, entry("shop", "public", 3) ], "changed" => [ own.merge(interface: "opt99") ], "went" => [] }.each_with_index do |(what, rails), i|
+        write(TENANTS => with_rails(own), "README.md" => "#{what}\n")
+        change = proposed("shop", i + 1, files: { "tf-config/tenants/shop/instance_old.tf" => "gone #{i}\n" })
+        write(TENANTS => with_rails(*rails))
+        approve(change)
+        expect(apply(change).state).to eq("waiting_for_approval"), what
+        expect(log(change)).to include("Main had moved since the approval, and #{TENANTS} changed."), what
+        change.update_columns(state: "rejected")
+      end
+    end
+
+    it "goes on for a root that reads several of its own, and asks for one that reads another's or loops over them" do
+      { %(a = var.tenants["shop/private"].name\nb = var.tenants["shop"].name\n) => "applied", %(a = var.tenants["shop-2/private"].name\n) => "waiting_for_approval",
+        %(a = var.tenants["shop/dmz"].name\n) => "waiting_for_approval", %(a = [for k, v in var.tenants : v.name]\n) => "waiting_for_approval" }.each_with_index do |(text, state), i|
+        write("tf-config/tenants/shop/providers.tf" => text)
+        change = proposed("shop", i + 1, files: { "tf-config/tenants/shop/instance_old.tf" => "gone #{i}\n" })
+        write(TENANTS => with_rails(entry("shop", "private", 1), entry("ci", "public", i + 4)))
+        approve(change)
+        expect(apply(change).state).to eq(state), text
+        change.update_columns(state: "rejected") unless state == "applied"
+      end
+    end
+
+    # Whatever isn't certain to be another tenant's counts, so that it is never passed over.
+    it "counts an entry that it can't read, or that says two tenants" do
+      theirs = with_rails(entry("shop", "private", 1), entry("ci", "public", 2))
+      [ [ "ci/public", "ci/dmz" ], [ "ci/public", "CI/public" ], [ %(tenant    = "ci"), %(tenant    = "shop") ], [ %(tenant    = "ci"), %(tenant    = var.x) ], [ %(    tenant    = "ci"\n), "" ],
+        [ %("ci" = {\n), %("ci" = {\n    tenant = "shop"\n) ] ].each_with_index do |(from, to), i|
+        write(TENANTS => theirs, "README.md" => "#{to}\n")
+        change = proposed("shop", i + 1, files: { "tf-config/tenants/shop/instance_old.tf" => "gone #{i}\n" })
+        expect(theirs).to include(from)
+        write(TENANTS => theirs.sub(from, to))
+        approve(change)
+        expect(apply(change).state).to eq("waiting_for_approval"), to
+        change.update_columns(state: "rejected")
+      end
+    end
+  end
+
   it "asks again when a file of its own was changed on main, in whichever folder" do
     own = "tf-config/projects/network/access_old.tf"
     shop, ci = [ proposed("shop", 1), proposed("ci", 2) ].each { approve(_1) }
