@@ -24,7 +24,7 @@ The rest is a proposal.
 | [`keys-review-unused.html`](../../mockups/console/keys-review-unused.html), [`keys-approve-unused.html`](../../mockups/console/keys-approve-unused.html) | A deploy key that was made earlier and never used; approving an instance with it |
 | [`keys-review-has.html`](../../mockups/console/keys-review-has.html) | The same in a tenant that has one |
 | [`keys-approve.html`](../../mockups/console/keys-approve.html) | Approving that instance with its new key |
-| [`keys-tenant.html`](../../mockups/console/keys-tenant.html), [`keys-tenant-rotate.html`](../../mockups/console/keys-tenant-rotate.html) | A tenant's deploy key, and rotating it |
+| [`keys-tenant.html`](../../mockups/console/keys-tenant.html), [`keys-tenant-replace.html`](../../mockups/console/keys-tenant-replace.html) | A tenant's deploy key, and replacing it |
 
 ## Which key goes where
 
@@ -56,20 +56,20 @@ A key opens no network. The runner still needs a way to port 22 (ADR 0026).
 
 **A key that was never used isn't trusted for being there.** Saving the public half asks for no code, so someone with a stolen session could leave one of theirs for a later request. Until the key has been on an instance:
 
-- Review shows it as new, with who made it and when, and offers Make a new one.
-- Every approval that carries it shows the same, with the fingerprint. The approval asks for the code.
+- Review shows who made it and when, and that it was never used. **Replace and download** (the owner asked for words that say it is replaced and downloaded again, 2026-12-28) makes another in its place, and a line says that the earlier file stops working.
+- Every approval that carries it shows it as new, with the same words and the fingerprint. The approval asks for the code.
 
 **A key he has for a change that never happened:**
 
 | What happened | What he sees |
 |---|---|
-| The page is left or loaded again before sending | Review shows the key as new, not on an instance yet, with Make a new one |
+| The page is left or loaded again before sending | Review shows the key, never used, with Replace and download |
 | Sent twice | The same public half, so one key |
 | Two first requests in one tenant, both on Review | The first key that is saved is the tenant's. The second Make and download is refused before it downloads anything, and shows that key |
 | Another request for the tenant while the first waits | The same key goes on it. Each change carries it, so either can be rejected |
-| Make a new one while a request waits with the old | That request is planned again with the new one, and needs approval again |
+| Replace and download while a request waits with the old | That request is planned again with the new one, and needs approval again |
 | Rejected or failed | The public half stays with the tenant. The next request uses it, and his file works then |
-| The file is lost | Make a new one before it is on an instance, Rotate in the tenant's Settings after |
+| The file is lost | Replace and download: on Review while it was never used, in the tenant's Settings after |
 
 ## A rebuild
 
@@ -129,9 +129,9 @@ If any of it fails, the instance has its old keys back and is named.
 
 **The instance's page** gets one line in its closed Details: "SSH keys: 3, and 1 added by hand", with a link.
 
-## Rotating
+## Rotating and replacing
 
-The same for every key: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
+The laptop's and the console's key have **Rotate**. A deploy key has **Replace and download**, since there is a new file to take. Both work the same: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
 
 **The second half is a second pull request,** which the console opens and merges within that approval, and which the approval page names. It says "take this fingerprint off", and is made from main's list as it is then.
 
@@ -139,7 +139,7 @@ The same for every key: **the new one goes on, both work, the old one goes.** On
 
 **The laptop's.** He pastes the new public key. The console can't try his private one, so the old key stays until he presses Remove old key. If the laptop was lost or stolen, he presses it as soon as the new one is on. The Overview shows it as waiting for him.
 
-**A deploy key.** The same, made or pasted. He saves the new one in GitHub in between, so no deploy fails.
+**A deploy key.** Replace and download saves the new public half, starts the download and opens the change. The dialog stays, with Download again, Copy and a link to the approval. He can paste a public key instead. The old key keeps working until he presses Remove old key, so he saves the new one in GitHub in between and no deploy fails. One that was never used is on no instance, so there the old one is simply gone.
 
 **The console's own.** Nothing is pasted.
 

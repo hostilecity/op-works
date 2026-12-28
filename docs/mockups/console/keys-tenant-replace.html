@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Rotate a deploy key</title><link rel="stylesheet" href="ssh-keys.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Replace a deploy key</title><link rel="stylesheet" href="ssh-keys.css"></head>
 <body class="bg-white font-sans text-sm text-ink">
 <a href="#main" class="skip">Skip to content</a>
 <div class="flex min-h-screen flex-col">
@@ -120,7 +120,7 @@ Read from the console's own records when this page loaded.
 <dt>State</dt><dd class="mono">tenants/shop</dd>
 </dl>
 </details>
-</section><section class="card" aria-labelledby="k_dep"><div class="ch"><h2 id="k_dep">Deploy key</h2></div><ul class="k-set"><li><div><strong>shop</strong><small>SHA256:u8GdXe3M… · On all 2 instances</small><small>Made by jane@example.com, 28 Dec</small></div><a class="bs" href="#" aria-label="Rotate shop">Rotate</a><a class="bs bad" href="#">Remove</a></li></ul><p class="hint">Whoever has it can do anything on this tenant's instances.</p></section>
+</section><section class="card" aria-labelledby="k_dep"><div class="ch"><h2 id="k_dep">Deploy key</h2></div><ul class="k-set"><li><div><strong>shop</strong><small>SHA256:u8GdXe3M… · On all 2 instances</small><small>Made by jane@example.com, 28 Dec</small></div><a class="bs" href="#">Replace and download</a><a class="bs bad" href="#">Remove</a></li></ul><p class="hint">Whoever has it can do anything on this tenant's instances.</p></section>
 <section class="card stack gone" id="delete" aria-labelledby="delete_heading">
 <h2 id="delete_heading">Delete tenant shop</h2>
 <p>
@@ -138,7 +138,7 @@ Its VLAN 2801 and <span class="mono">10.28.192.16/28</span> are free again once 
 </section>
 </div>
 </div>
-<div class="svc-scrim" aria-hidden="true"></div><dialog class="svc-dialog" open="" aria-labelledby="k_title"><div class="svc-dh"><h2 id="k_title">Rotate shop's deploy key</h2><a href="#" class="x" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a></div><div class="svc-db"><div class="k-acts" style="margin-top:0"><button type="button" class="btn-outline">Make and download</button><button type="button" class="btn-outline">Paste a public key</button></div><p>Then save it in GitHub as <span class="font-mono">SSH_PRIVATE_KEY</span>. The old key keeps working until you remove it.</p></div><div class="svc-df"><span class="l">Needs approval</span><a href="#" class="btn-outline">Cancel</a><button type="button" class="btn" disabled="">Rotate</button></div></dialog></main>
+<div class="svc-scrim" aria-hidden="true"></div><dialog class="svc-dialog" open="" aria-labelledby="k_title"><div class="svc-dh"><h2 id="k_title">Replace shop's deploy key?</h2><a href="#" class="x" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a></div><div class="svc-db"><p>Save the new one in GitHub as <span class="font-mono">SSH_PRIVATE_KEY</span>. The old key keeps working until you remove it.</p><p><a href="#" class="lk">Paste a public key instead</a></p></div><div class="svc-df"><span class="l">Needs approval</span><a href="#" class="btn-outline">Cancel</a><button type="button" class="btn">Replace and download</button></div></dialog></main>
 </div>
 </div>
 <dialog id="ask_dialog" class="svc-dialog" aria-labelledby="ask_dialog_title">

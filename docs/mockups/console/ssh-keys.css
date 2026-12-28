@@ -529,6 +529,7 @@ body:has(.svc-scrim) { position: relative; }
 @media not all and (min-width: 760px), (pointer: coarse) {
 input:not([type="checkbox"], [type="radio"], .code-field, .hn-name), select, textarea { font-size: 16px; }
 }
+:is(p, dd, li, small, .hint, .msg, .note, .svc-callout, .svc-f > span, li > span) > a:is(.lk, .text-primary), .tl .top.hv p a { text-underline-offset: 2px; text-decoration: underline; }
 @property --tw-border-style { syntax: "*"; inherits: false; initial-value: solid; }
 @property --tw-leading { syntax: "*"; inherits: false; }
 @property --tw-font-weight { syntax: "*"; inherits: false; }
