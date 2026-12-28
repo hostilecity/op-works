@@ -55,7 +55,7 @@ module Integrations
         response = @http.get("#{API}/accounts/#{@account_id}/access/#{what}?per_page=50&page=#{page}", headers: { "Authorization" => "Bearer #{@token}" })
         unless response.ok?
           said = begin
-            response.json.dig("errors", 0, "message").to_s.first(200)
+            Said.short(response.json.dig("errors", 0, "message"), @token)
           rescue Http::Unreachable
             ""
           end

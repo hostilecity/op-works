@@ -41,8 +41,11 @@ module Runs
       # What Ansible says of a module's failure, around the module's own words.
       AROUND = /\A(?:\[ERROR\]: )?(?:Task failed: )?(?:Module failed: |Action failed: )?/
       NO_WORDS = /\A(?:non-zero return code|MODULE FAILURE.*|Unexpected failure.*)?\z/m
-      # A line of a program that goes on after it: what it says of a failure is no cause.
-      GOES_ON = /\bretr(?:y|ies|ying)\b|\btry(?:ing)? again\b|\bwill (?:re)?try\b|\battempt \d+|\bfalling back\b|\bwarn(?:ing)?\b/i
+      # A line of a program that goes on after it: neither it nor what came before it is a cause.
+      GOES_ON = /\bretr(?:y|ies|ying)\b|\btry(?:ing)? again\b|\bwill (?:re)?try\b|\battempt \d+|\bfalling back\b|\binstead\b/i
+      WARNS = /\AW: |\bwarn(?:ing)?\b/i
+      # What apt and dpkg end with, whatever was wrong: the line before says it.
+      SUMMARY = /unable to fetch some archives|returned an error code|errors were encountered while processing|no apport report written|killed by signal|\A\S+\.deb\z/i
       # What makes a line an error's.
       WRONG = /error|fail|denied|cannot|can't|could ?n[o']t|unable|time(?:d )?-?out|refused|no space|not enough|already|invalid|not found|no such|unreachable/i
       LAST = 5
@@ -88,19 +91,24 @@ module Runs
           result(rows)[part].to_s
         end
 
-        # The lines a cause may be in, the last first: every one of a module's own message, as its last can be a mere summary, and of a
-        # program's errors only the one that says how it ended.
+        # The lines a cause may be in, the last first: of a module's own message its last, and those before it only while they are a mere
+        # summary; of a program's errors the one that says how it ended.
         def said(text, part)
           return [ picked(text, part) ].compact unless part == "msg"
 
-          text.to_s.lines.last(BLOCK).map { _1.strip.first(TEXT) }.reject { _1.empty? || GOES_ON.match?(_1) }.reverse
+          lines = ended(text, BLOCK)
+          lines.first((lines.index { !SUMMARY.match?(_1) } || lines.size) + 1)
         end
 
-        # The one line of an output that says how it ended: of its last few, the last that is an error's and that nothing was tried again
-        # after. An earlier one may have been got over. A module's own message (msg) is about its failure in any words.
+        # An output's last lines, the last first, back to where it last went on after something. No warnings.
+        def ended(text, most)
+          text.to_s.lines.map(&:strip).reject(&:empty?).last(most).map { _1.first(TEXT) }.reverse.take_while { !GOES_ON.match?(_1) }.reject { WARNS.match?(_1) }
+        end
+
+        # The one line of an output that says how it ended: of a program's last few, the last that is an error's. An earlier one may have
+        # been got over. A module's own message (msg) is about its failure in any words.
         def picked(text, part)
-          lines = text.to_s.lines.map(&:strip).reject(&:empty?).last(LAST).map { _1.first(TEXT) }.reject { GOES_ON.match?(_1) }.reverse
-          lines.find { WRONG.match?(_1) } || (lines.first if part == "msg")
+          part == "msg" ? said(text, part).last : ended(text, LAST).find { WRONG.match?(_1) }
         end
       end
 
@@ -310,12 +318,19 @@ module Runs
       # The text with each link cut to its host: what a link asks for is no host that was asked.
       def bare(text) = text.gsub(LogQuote::LINK) { "#{$1}#{$2.rpartition('@').last}" }.gsub(LogQuote::BARE_LINK) { $1 }
 
-      # The host the words are about: the last link's before them, as that is what was asked for, wherever it led; else the first named
+      # A link that was being fetched when it failed, and one that is only advice.
+      FETCHED = /\b(?:fetch|get|head|post|put|access|request|download|downloading|open|from|pull|pulling|to)\s+["']?\z/i
+      ADVICE = %r{\b(?:see|visit|read|at|help)\b:?\s+["'(]?[a-z][a-z0-9+.-]{0,20}://[^\s"'<>]+}i
+
+      # The host the words are about: the link's that was being fetched, as that is what was asked for, wherever it led; else the first named
       # after them, else the last before them, else the task's own address.
       def host_near(text, found, url)
         own = [ instance, *instance_hosts ].compact
         before, after = text[...found.begin(0)], text[found.begin(0)..]
-        from = before.scan(LogQuote::LINK).last(1).flat_map { hosts(_1[1]) } + hosts(after) + hosts(before).reverse + hosts(bare(url.to_s))
+        before = before.gsub(ADVICE, " ")
+        link = before.to_enum(:scan, LogQuote::LINK).map { Regexp.last_match }.last
+        asked = link && FETCHED.match?(link.pre_match) ? hosts(link[2]) : []
+        from = asked + hosts(after) + hosts(before).reverse + hosts(bare(url.to_s))
         from.map(&:downcase).find { |host| own.exclude?(host) && !host.match?(/\.(?:tf|yml|yaml|json|sh|py|deb|gz|service|sock|localdomain|timeout)\z/) && !LogQuote.random?(host) }
       end
 

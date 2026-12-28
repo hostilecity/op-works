@@ -155,7 +155,7 @@ module Runs
       { jobs:, scanned_runs: scanned, jobs_read_at: Time.current, jobs_note: partial_note(found) }
     rescue Runs::Failure => e
       log.console("GitHub's jobs couldn't be read: #{e.message}")
-      { jobs_note: "GitHub's jobs couldn't be read: #{e.message}".first(300) }
+      { jobs_note: "GitHub's jobs couldn't be read: #{masked(e.message)}".first(300) }
     end
 
     # Each repository's runs, read with one narrowed token and one budget of job reads across them. An organization's
@@ -173,7 +173,7 @@ module Runs
       rescue Runs::Failure => e
         raise unless target.org?
 
-        found[:errors] << "#{repository}'s workflow runs: #{e.message}"
+        found[:errors] << "#{repository}'s workflow runs: #{masked(e.message)}"
       end
       found[:errors].each { log.console("GitHub: #{_1}") }
       found

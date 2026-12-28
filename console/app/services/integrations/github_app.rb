@@ -166,7 +166,7 @@ module Integrations
     end
 
     def call(method, path, token: nil, body: nil, jwt: false)
-      bearer = jwt ? self.class.jwt(@app_id, @key) : token
+      bearer = @sent = jwt ? self.class.jwt(@app_id, @key) : token
       headers = { "Authorization" => "Bearer #{bearer}", "Accept" => "application/vnd.github+json", "X-GitHub-Api-Version" => "2022-11-28" }
       return @http.public_send(method, "#{API}#{path}", headers:) if %i[get delete].include?(method)
 
@@ -177,7 +177,7 @@ module Integrations
 
     def refuse(response, what)
       said = begin
-        response.json["message"].to_s.first(200).presence
+        Said.short(response.json["message"], @sent)
       rescue Http::Unreachable
         nil
       end

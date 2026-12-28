@@ -309,6 +309,24 @@ RSpec.describe Runs::Why do
     expect(ansible("docker : Install", { "msg" => "https://download.docker.com/x: timed out, retrying\nthe package is broken" }).why).to have_attributes(sentence: "Docker stopped at “Install”.", quote: "the package is broken")
   end
 
+  it "takes nothing that the message's own lines got over, nor a warning" do
+    { "could not connect to a.example.org\nretrying in 5 seconds\npulled\nthe checksum is wrong" => "the checksum is wrong",
+      "W: Failed to fetch http://mirror.example.org/x  Connection timed out\nE: Package 'x' has no installation candidate" => "E: Package 'x' has no installation candidate",
+      "could not connect to a.example.org\nusing b.example.org instead\nunpack failed: bad archive" => "unpack failed: bad archive",
+      "could not connect to a.example.org\nthe checksum is wrong" => "the checksum is wrong" }.each do |msg, quote|
+      expect(ansible("docker : Get it", { "msg" => msg }).why).to have_attributes(sentence: "Docker stopped at “Get it”.", quote:), msg
+      stderr = ansible("docker : Get it", { "msg" => "non-zero return code", "stderr" => msg.sub("checksum is wrong", "checksum is invalid") }).why
+      expect(stderr.sentence).to eq("Docker stopped at “Get it”."), msg
+    end
+    expect(ansible("docker : Get it", { "msg" => "E: Unable to fetch some archives" }).why).to have_attributes(sentence: "Docker stopped at “Get it”.", quote: "E: Unable to fetch some archives")
+  end
+
+  it "names no host of a link that is only advice" do
+    { "See https://docs.example.org/help: could not connect to db.example.org" => "db.example.org", "could not connect to db.example.org, see https://docs.example.org/help" => "db.example.org", "See https://docs.example.org/help: connection timed out" => nil }.each do |msg, host|
+      expect(ansible("docker : Get it", { "msg" => msg }).why.host).to eq(host), msg
+    end
+  end
+
   it "skips a failure that the play ignored" do
     lines = <<~LOG
       $ ansible-playbook playbook.yml --limit queue-1.example.net

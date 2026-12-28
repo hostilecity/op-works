@@ -273,7 +273,7 @@ module Integrations
 
       def fault(response)
         text = Nokogiri::XML(response.body).at_xpath("//faultstring")&.text
-        [ "HTTP #{response.status}", text.presence&.first(200) ].compact.join(": ")
+        [ "HTTP #{response.status}", (@log.mask(text).first(200) if text.present?) ].compact.join(": ")
       end
 
       def x(value) = ERB::Util.html_escape(value.to_s)
