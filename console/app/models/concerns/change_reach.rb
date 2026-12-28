@@ -17,6 +17,8 @@ module ChangeReach
     validate :reach_matches_files, if: -> { reach.present? || (KINDS.include?(kind) && reach_files.any?) }
     # Holds the tenants' access files it writes: until its rules are applied, as nothing changes them after that.
     scope :holding_rules, -> { pending.where("change_requests.reach IS NULL OR change_requests.reach->>'opened_at' IS NULL") }
+    # Its rules are still to be applied.
+    scope :opening_reach, -> { pending.where("change_requests.reach IS NOT NULL AND change_requests.reach->>'opened_at' IS NULL") }
   end
 
   def reach_files = KINDS.include?(kind) && files_shaped? ? files.select { _1.key?("tenant_access") } : []
@@ -39,15 +41,38 @@ module ChangeReach
   # The aliases its rules are to.
   def reach_aliases = reach_rules.filter_map { _1["alias"] }.uniq
 
-  # Why it can't be approved now, or nil: an alias that the last sync no longer found.
-  def reach_refusal
-    return unless waiting_for_approval? && opens_reach?
+  # The change to finish before this one is merged, or nil: one that main has and whose network rules aren't all applied. The plans of
+  # both would hold the rules of both, so each would be refused for the other's, and neither could be rejected. A change with rules of
+  # its own waits for any such change; one whose plan may add no other rule waits for those with rules to open.
+  def rules_first(applying: true)
+    return if merged?
 
-    gone = reach_aliases - OpnsenseAlias.present.where(name: reach_aliases).pluck(:name)
-    "OPNsense has no #{'alias'.pluralize(gone.size)} #{gone.to_sentence} any more. Make #{gone.one? ? 'it' : 'them'} again and sync, or reject this change." if gone.any?
+    open = if opens_reach? then self.class.open_on([ Tenants::Roots::NETWORK ], except: id)
+    elsif adds_no_rules? then self.class.opening_reach.where.not(id:).order(:id)
+    end
+    open&.where&.not(merge_sha: nil)&.find { applying || !_1.applying? }
   end
 
+  def self.rules_first_words(change) = "Finish change ##{change.id} first: its firewall rules aren't in place yet"
+
+  # Why it can't be approved now, or nil: another's rules come first, or an alias that the last sync no longer found. One being applied
+  # is only waited for (Runs::ApplyJob#earlier_apply).
+  def reach_refusal
+    return unless waiting_for_approval?
+    return "#{ChangeReach.rules_first_words(rules_before)}." if rules_before
+    return unless opens_reach?
+
+    gone = reach_aliases - OpnsenseAlias.present.where(name: reach_aliases).pluck(:name)
+    "OPNsense has no #{'alias'.pluralize(gone.size)} #{gone.to_sentence} any more. Make #{gone.one? ? 'it' : 'them'} again and sync#{', or reject this change' unless merged?}." if gone.any?
+  end
+
+  # rules_first, for its page.
+  def rules_before = rules_first(applying: false)
+
   private
+
+  # Its network plan is refused for a rule it doesn't list, or for any new one.
+  def adds_no_rules? = kind == "access_migrate" || (kind == "tenant" && %w[drop remove].include?(tenant_step)) || (kind == "rename" && roots.include?(Tenants::Roots::NETWORK))
 
   # Every rule it says is in a file that it writes, and no file is written for anything else.
   def reach_matches_files

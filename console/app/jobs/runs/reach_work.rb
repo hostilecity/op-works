@@ -89,6 +89,7 @@ module Runs
     def recheck_reach!(change, log)
       return if change.merged?
 
+      first = change.rules_first and raise Runs::Failure.new("refused", "#{ChangeReach.rules_first_words(first).downcase_first}; nothing was merged")
       refuse_lost_aliases!(change, log, nothing: "nothing was merged")
     rescue Runs::Failure => e
       raise if e.reason == "interrupted"
@@ -97,10 +98,14 @@ module Runs
     end
 
     def refuse_reach_plan!(plan, change)
-      allowed = change.reach_rules.map { ReachRule.new(_1) }
-      wrong = plan.managed_changes.filter_map { |planned| "#{planned.dig('change', 'actions').join(' and ')} #{planned['address']}" if allowed.none? { _1.makes?(planned) } }
-      wrong += plan.output_changes.keys.map { "change the output #{_1}" }
+      allowed = change.reach_rules.map { ReachRule.new(_1, change.tenant_access_for(_1["tenant"])) }
+      raise Runs::Failure.new("refused", "#{plan.unfinished}: nothing was changed", plan_again: true) if plan.unfinished
+
+      other = plan.managed_changes.reject { |planned| allowed.any? { _1.makes?(planned) } }
+      wrong = other.map { |planned| "#{planned.dig('change', 'actions').join(' and ')} #{planned['address']}" } + plan.output_changes.keys.map { "change the output #{_1}" } +
+              plan.unread_changes.map { |section, address| "do more than it says (#{section.humanize(capitalize: false)}: #{address})" }
       if wrong.any?
+        first = whose_rules(other, change) and raise Runs::Failure.new("refused", "#{ChangeReach.rules_first_words(first).downcase_first}, then try again; nothing was changed", plan_again: true)
         raise Runs::Failure.new("refused", "the plan would also #{wrong.first(3).to_sentence}, which this change doesn't list: put the network rules back as main has them first " \
                                            "(tf-config/bin/tf network), then try again; nothing was changed", plan_again: true)
       end
@@ -110,23 +115,31 @@ module Runs
       raise Runs::Failure.new("refused", "the plan doesn't add the rule to #{lost.map(&:to).to_sentence}: nothing was changed", plan_again: true) if lost.any?
     end
 
-    # One of the change's rules, as the network project's plan has it (modules/tenant_access).
+    # The change on main that some of these are the rules of, not applied yet, or nil.
+    def whose_rules(planned, change)
+      ChangeRequest.open_on([ Tenants::Roots::NETWORK ], except: change.id).where.not(merge_sha: nil).find do |other|
+        own = other.tenant_access_entries.keys.map { "module.#{Generated::TenantAccessFile.module_name(_1)}." }
+        planned.any? { _1["address"].to_s.start_with?(*own) }
+      end
+    end
+
+    # One of the change's rules, as the network project's plan has it (modules/tenant_access). state: its file's.
     class ReachRule
-      def initialize(rule) = @rule = rule
+      def initialize(rule, state) = (@rule, @state = rule, state.to_h)
 
       def to = @rule["to"]
 
       def address = %(#{own}.opnsense_firewall_filter.#{outbound? ? 'egress' : 'targets'}["#{@rule['id']}"])
 
-      # Whether the planned change is this rule being made, as the approval says it.
+      # Whether the planned change is this rule being made, as the approval says it: from whom, on which interface, to what.
       def makes?(planned)
         return false unless planned.dig("change", "actions") == %w[create]
 
         after = planned.dig("change", "after").to_h
         case planned["address"]
-        when address then outbound? ? outbound_as_said?(after["filter"].to_h) : after.dig("filter", "action") == "pass"
-        when %(#{own}.opnsense_firewall_alias.hosts["#{@rule['vm']}"]) then !outbound?
-        when %(#{own}.opnsense_firewall_alias.ports["#{@rule['vm']}/#{@rule['port']}"]) then !outbound? && Array(after["content"]).map(&:to_s).sort == @rule["ports"].sort
+        when address then passes?(after, planned.dig("change", "after_unknown").to_h)
+        when %(#{own}.opnsense_firewall_alias.hosts["#{@rule['vm']}"]) then !outbound? && holds?(after, "host", vm["host_alias"], [ vm["host"] ])
+        when %(#{own}.opnsense_firewall_alias.ports["#{@rule['vm']}/#{@rule['port']}"]) then !outbound? && holds?(after, "port", port["alias"], @rule["ports"])
         end
       end
 
@@ -136,9 +149,28 @@ module Runs
 
       def own = "module.#{Generated::TenantAccessFile.module_name(@rule['tenant'])}"
 
-      def outbound_as_said?(filter)
-        filter.values_at("action", "protocol") == [ "pass", @rule["protocol"] ] && filter["destination"].to_h.values_at("net", "port") == [ @rule["alias"], @rule["ports"].tr(":", "-") ]
+      def vm = @state.dig("vms", @rule["vm"]).to_h
+
+      def port = vm.dig("ports", @rule["port"]).to_h
+
+      # From the tenant whose instances it lets out, or in to another's: on that one's interface, from its own addresses.
+      def from = Tenant.by_key(outbound? ? @rule["tenant"] : @rule["from"])
+
+      def destination = outbound? ? [ @rule["alias"], @rule["ports"].tr(":", "-") ] : [ vm["host_alias"], port["alias"] ]
+
+      def passes?(after, unknown)
+        filter, on = after["filter"].to_h, after["interface"].to_h
+        source, to = filter.values_at("source", "destination").map(&:to_h)
+        said = [ on["interface"], *filter.values_at("action", "direction", "protocol"), source["net"], *to.values_at("net", "port") ]
+        left = [ on["invert"], source["invert"], to["invert"], source["port"].presence ]
+        said.all?(&:present?) && said == [ [ from&.interface_identifier ], "pass", "in", @rule["protocol"], "opw_#{from&.interface_name}", *destination ] &&
+          left.none? && LEFT.none? { unknown.dig(*_1) }
       end
+
+      # What the rule leaves alone, which would turn it round: never something that only the apply will tell.
+      LEFT = [ %w[interface invert], %w[filter source invert], %w[filter destination invert], %w[filter source port] ].freeze
+
+      def holds?(after, type, name, content) = name.present? && after.values_at("type", "name") == [ type, name ] && Array(after["content"]).map(&:to_s).sort == content.sort
     end
   end
 end

@@ -5,20 +5,22 @@ module ReachHelper
     row.needs.map { |role, destination| { service: role, when: destination.conditions, optional: destination.optional, why: destination.why_for(reach.family) } }.to_json
   end
 
-  # "443", "7844 tcp, udp".
-  def reach_port(row) = [ row.port.tr(":", "-"), (row.protocol.downcase.tr("/", " ").split.join(", ") unless row.protocol == "TCP") ].compact.join(" ")
+  # "443", "7844 tcp, udp". A rule to an instance opens every port of what it exposes.
+  def reach_port(row) = row.target ? reach_ports(*row.target.values_at("ports", "protocol")) : reach_ports([ row.port ], row.protocol)
+
+  def reach_ports(ports, protocol) = [ ports.map { _1.tr(":", "-") }.join(", "), (protocol.downcase.split("/").join(", ") unless protocol == "TCP") ].compact.join(" ")
 
   # What each tenant may reach by a change's rules, and which other tenants let it in: [[label, words, small]].
   def reach_lines(change)
     outward, inward = change.reach_rules.partition { _1["alias"] }
     lines = outward.group_by { _1["tenant"] }.map do |tenant, rules|
-      by_port = rules.group_by { [ _1["ports"].tr(":", "-"), (_1["protocol"].downcase unless _1["protocol"] == "TCP") ].compact.join(" ") }
+      by_port = rules.group_by { reach_ports([ _1["ports"] ], _1["protocol"]) }
       small = by_port.map { |port, some| safe_join([ "on #{port}: ", safe_join(some.map { tag.code(_1["alias"]) }, ", ") ]) }
       [ "#{Tenants::Roots.label(tenant)} may reach", reach_names(rules), safe_join([ "For every instance in #{Tenants::Roots.label(tenant)}, ", safe_join(small, "; ") ]) ]
     end
     lines + inward.map do |rule|
       from, into = rule.values_at("from", "tenant").map { Tenants::Roots.label(_1) }
-      [ "#{into} takes traffic", "From #{from}, to #{rule['vm']}", safe_join([ "For #{rule['to']}, from every instance in #{from}, on ", tag.code(rule["ports"].map { _1.tr(":", "-") }.join(", ")) ]) ]
+      [ "#{into} takes traffic", "From #{from}, to #{rule['vm']}", safe_join([ "For #{rule['to']}, from every instance in #{from}, on ", tag.code(reach_ports(rule["ports"], rule["protocol"])) ]) ]
     end
   end
 

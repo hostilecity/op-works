@@ -928,7 +928,7 @@ class ChangeRequest < ApplicationRecord
   # Every tenant's access file as main has it, and as its open change, or one that keeps its rules after a failure, would
   # leave it: { tenant => [states] }.
   def self.tenant_access_states
-    open = (touching_tenant_access.pending.to_a + unprepared_tenant_accesses).flat_map { _1.tenant_access_entries.to_a }
+    open = (touching_tenant_access.holding_rules.to_a + unprepared_tenant_accesses).flat_map { _1.tenant_access_entries.to_a }
     (tenant_access_states_on_main.to_a + open).each_with_object(Hash.new { |h, k| h[k] = [] }) { |(key, state), states| states[key] << state if state }
   end
 

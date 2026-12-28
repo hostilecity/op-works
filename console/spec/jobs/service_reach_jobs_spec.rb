@@ -4,6 +4,7 @@ require "rails_helper"
 # applied first, and what is left when a part fails. Against stand-ins for git, terraform and Ansible.
 RSpec.describe "Changes that open what a service must reach" do
   include_context "terraform stand-ins"
+  include ChangePlans
 
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
   let(:rules_file) { "tf-config/projects/network/access_tenant_shop.tf" }
@@ -22,8 +23,9 @@ RSpec.describe "Changes that open what a service must reach" do
   # The network project's plan of a change's rules, as modules/tenant_access makes it, and anything else asked for.
   def rules_plan(change, *other, only: change.reach_rules)
     made = only.map do |rule|
-      { "address" => %(module.access_tenant_shop.opnsense_firewall_filter.egress["#{rule['id']}"]), "module_address" => "module.access_tenant_shop", "mode" => "managed", "type" => "opnsense_firewall_filter",
-        "change" => { "actions" => [ "create" ], "before" => nil, "after" => { "description" => "opw shop egress #{rule['id']} to #{rule['alias']}", "filter" => { "action" => "pass", "protocol" => rule["protocol"], "destination" => { "net" => rule["alias"], "port" => rule["ports"] } } } } }
+      { "address" => %(module.access_tenant_#{rule['tenant']}.opnsense_firewall_filter.egress["#{rule['id']}"]), "module_address" => "module.access_tenant_#{rule['tenant']}", "mode" => "managed", "type" => "opnsense_firewall_filter",
+        "change" => { "actions" => [ "create" ], "before" => nil, "after_unknown" => { "id" => true },
+                      "after" => firewall_rule(source: "opw_t_#{rule['tenant']}", to: rule["alias"], port: rule["ports"], on: Tenant.by_key(rule["tenant"]).interface_identifier, description: "opw #{rule['tenant']} egress #{rule['id']} to #{rule['alias']}") } }
     end
     { "format_version" => "1.2", "resource_changes" => made + other, "configuration" => { "root_module" => {} }, "prior_state" => { "values" => { "root_module" => { "child_modules" => [] } } } }
   end
@@ -137,6 +139,8 @@ RSpec.describe "Changes that open what a service must reach" do
       expect(refused.() { |change| rules_plan(change).tap { _1["resource_changes"].first["change"]["after"]["filter"]["destination"]["port"] = "" } }).to include("which this change doesn't list")
       expect(refused.() { |change| rules_plan(change).tap { _1["resource_changes"].first["change"]["actions"] = %w[delete create] } }).to include("the plan would also delete and create")
       expect(refused.() { |change| rules_plan(change).merge("output_changes" => { "x" => { "actions" => [ "create" ] } }) }).to include("change the output x")
+      expect(refused.() { |change| rules_plan(change).merge("deferred_changes" => [ { "resource_change" => { "address" => "module.x.y.z" } } ]) }).to include("the plan would also do more than it says (deferred changes: module.x.y.z)")
+      expect(refused.() { |change| rules_plan(change).merge("complete" => false) }).to eq("Terraform left some of it for a later plan: nothing was changed")
       expect(refused.() { |change| rules_plan(change, only: change.reach_rules.drop(1)) }).to start_with("the plan doesn't add the rule to Debian: nothing was changed")
     end
 
@@ -255,6 +259,77 @@ RSpec.describe "Changes that open what a service must reach" do
   end
 
   # The rules, then the instance, then its services (Runs::ServiceInstallJob, in a run of its own).
+  # Main has the rules of both once both are merged, so each plan would be refused for the other's, and neither can be rejected.
+  describe "beside another tenant's change that main has and whose rules aren't in place" do
+    let!(:other) do
+      new_tenant!("depot", posture: "protected", root_written: true, interface_identifier: "opt9")
+      Instance.create!(tenant: "depot", name: "crate-1", address: "module.crate-1", in_git: true, in_state: true, network: "tenant", dns_name: "crate-1.example.net", family: "debian13", observed_at: Time.current)
+    end
+
+    def other_change
+      ServicesRequest.install(instance: other, service: "docker", reach: { "debian-80-tcp" => { "on" => "1" } }).submit!(actor: operator).tap do |change|
+        change.update_columns(state: "waiting_for_approval", plan_hash: "a" * 64, head_sha: "b" * 40, pr_number: 43, branch: "change/other", plan_run_id: nil)
+      end
+    end
+
+    # As it was approved, just before it is merged.
+    def last_look(change)
+      job = Runs::ServiceApplyJob.new
+      change.update_columns(state: "applying", approved_plan_hash: "a" * 64, approved_head_sha: "b" * 40)
+      job.send(:recheck_reach!, change, nil)
+    end
+
+    { "whose apply failed" => { state: "failed", failure: "terraform exited with status 1" }, "that waits for a new approval" => { state: "waiting_for_approval" } }.each do |words, columns|
+      it "isn't merged after one #{words}, says which comes first, and goes on once that is done" do
+        change = install
+        propose(change)
+        stub_ci(ci_passed, branch: change.branch)
+        first = other_change
+        expect(change.reach_refusal).to be_nil # neither is on main
+        first.update_columns(**columns, merge_sha: "d" * 40, merged_at: Time.current)
+        expect(change.reach_refusal).to eq("Finish change ##{first.id} first: its firewall rules aren't in place yet.")
+        expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false)
+        expect { last_look(change) }.to raise_error(Runs::Failure, "finish change ##{first.id} first: its firewall rules aren't in place yet; nothing was merged")
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", merged?: false)
+        expect(first.reach_refusal).to be_nil # the first of them can always go on
+
+        first.reach_opened!
+        expect(change.reach_refusal).to be_nil
+        apply(change)
+        expect(change.state).to eq("applied")
+      end
+    end
+
+    it "waits for one being applied rather than refusing the approval, but isn't merged beside it" do
+      change = install
+      propose(change)
+      first = other_change
+      first.update_columns(state: "applying", merge_sha: "d" * 40, merged_at: Time.current, approved_plan_hash: "a" * 64, approved_head_sha: "b" * 40, approved_by_label: "operator@example.com", approved_at: Time.current)
+      expect(change.reach_refusal).to be_nil
+      expect { last_look(change) }.to raise_error(Runs::Failure, /\Afinish change ##{first.id} first/)
+    end
+
+    it "names it when the plan holds its rules" do
+      first = other_change
+      first.update_columns(state: "failed", merge_sha: "d" * 40, merged_at: Time.current)
+      change = install
+      network_plan(rules_plan(change, *rules_plan(first)["resource_changes"]))
+      propose(change)
+      expect(change).to have_attributes(state: "failed", failure: "finish change ##{first.id} first: its firewall rules aren't in place yet, then try again; nothing was changed")
+    end
+
+    it "holds back a change that may add no rule, a move and a rename too, but not one of rules alone" do
+      first = other_change
+      first.update_columns(state: "failed", merge_sha: "d" * 40, merged_at: Time.current)
+      another = ->(**columns) { ChangeRequest.new(root: "network", title: "x", state: "waiting_for_approval", files: [ { "tenants" => { "tenant" => "shop", "step" => "drop" } } ], **columns).rules_first }
+      expect([ another.(kind: "tenant"), another.(kind: "access_migrate"), another.(kind: "access") ]).to eq([ first, first, nil ])
+      expect(ChangeRequest.open_on([ "network" ])).to include(first)
+      first.reach_opened!
+      expect(ChangeRequest.open_on([ "network" ])).not_to include(first)
+      expect(another.(kind: "tenant")).to be_nil
+    end
+  end
+
   describe "a request with a service" do
     let(:write) { { "write" => { "name" => "web-1", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } }
 
@@ -332,17 +407,41 @@ RSpec.describe "Changes that open what a service must reach" do
   end
 
   # fleet-cmdb's API is on an instance in another tenant, which takes traffic from this one (owner, 2026-12-27).
-  describe "a rule in another tenant" do
-    let(:rule) { { "id" => "t00000a", "tenant" => "fleet", "to" => "fleet-cmdb", "from" => "shop", "vm" => "fleet-1", "port" => "https", "ports" => [ "443" ], "protocol" => "TCP" } }
+  describe "one rule in the network project's plan" do
+    let(:file) { { "vms" => { "fleet-1" => { "host" => "fleet-1.example.net", "host_alias" => "opw_fleet_1_abcdef", "ports" => { "https" => { "alias" => "opw_fleet_1_https_abcdef", "ports" => [ "443", "8000:9000" ], "protocol" => "TCP/UDP" } } } } } }
+    let(:inward) { Runs::ReachWork::ReachRule.new({ "id" => "t00000a", "tenant" => "fleet", "to" => "fleet-cmdb", "from" => "shop", "vm" => "fleet-1", "port" => "https", "ports" => [ "443", "8000:9000" ], "protocol" => "TCP/UDP" }, file) }
+    let(:outward) { Runs::ReachWork::ReachRule.new({ "id" => "e00000a", "tenant" => "shop", "to" => "Docker Hub", "alias" => "Docker_Hub", "ports" => "443", "protocol" => "TCP" }, {}) }
 
-    def made(address, after, actions: %w[create]) = { "address" => "module.access_tenant_fleet.#{address}", "change" => { "actions" => actions, "after" => after } }
+    before { new_tenant!("fleet", posture: "protected", root_written: true, interface_identifier: "opt10") }
 
-    it "may only make its filter and the aliases of the instance and the port" do
-      own = Runs::ReachWork::ReachRule.new(rule)
-      pass = { "filter" => { "action" => "pass" } }
-      expect([ made('opnsense_firewall_filter.targets["t00000a"]', pass), made('opnsense_firewall_alias.hosts["fleet-1"]', { "content" => [ "fleet-1.example.net" ] }), made('opnsense_firewall_alias.ports["fleet-1/https"]', { "content" => [ "443" ] }) ]).to all(satisfy { own.makes?(_1) })
-      expect([ made('opnsense_firewall_filter.targets["t00000b"]', pass), made('opnsense_firewall_alias.ports["fleet-1/https"]', { "content" => %w[22 443] }), made('opnsense_firewall_alias.hosts["fleet-1"]', {}, actions: %w[update]),
-               made('opnsense_firewall_filter.egress["t00000a"]', pass), made('opnsense_firewall_filter.targets["t00000a"]', { "filter" => { "action" => "block" } }) ]).to all(satisfy { !own.makes?(_1) })
+    def made(address, after, actions: %w[create], unknown: {}) = { "address" => address, "change" => { "actions" => actions, "after" => after, "after_unknown" => unknown } }
+
+    # Each way to be another rule than the one said.
+    def turned(rule)
+      { "source any" => %w[filter source net any], "inverted source" => [ "filter", "source", "invert", true ], "a source port" => %w[filter source port 53], "another destination" => %w[filter destination net any],
+        "inverted destination" => [ "filter", "destination", "invert", true ], "any port" => [ "filter", "destination", "port", "" ], "any protocol" => %w[filter protocol any], "outwards" => %w[filter direction out],
+        "a block" => %w[filter action block], "another interface" => [ "interface", "interface", [ "opt99" ] ], "one more interface" => [ "interface", "interface", %w[opt8 opt99] ], "every other interface" => [ "interface", "invert", true ] }
+        .transform_values { |(*path, last, value)| rule.deep_dup.tap { |copy| copy.dig(*path)[last] = value } }
+    end
+
+    it "is an outbound one only from its tenant, on its interface, to the alias, on the port and protocol said" do
+      address = 'module.access_tenant_shop.opnsense_firewall_filter.egress["e00000a"]'
+      rule = firewall_rule(source: "opw_t_shop", to: "Docker_Hub", port: "443", on: "opt8")
+      expect(outward.makes?(made(address, rule, unknown: { "id" => true }))).to be(true)
+      expect(turned(rule).select { |_, other| outward.makes?(made(address, other)) }.keys).to be_empty
+      expect(outward.makes?(made(address, rule, unknown: { "filter" => { "destination" => { "invert" => true } } }))).to be(false)
+      expect(outward.makes?(made(address, rule, actions: %w[update]))).to be(false)
+    end
+
+    it "is an inbound one only from the tenant said, to the instance's own alias and the exposed ports" do
+      at = ->(name) { "module.access_tenant_fleet.opnsense_#{name}" }
+      address, host, port = at.('firewall_filter.targets["t00000a"]'), at.('firewall_alias.hosts["fleet-1"]'), at.('firewall_alias.ports["fleet-1/https"]')
+      rule = firewall_rule(source: "opw_t_shop", to: "opw_fleet_1_abcdef", port: "opw_fleet_1_https_abcdef", protocol: "TCP/UDP", on: "opt8")
+      own_host, own_port = firewall_alias("opw_fleet_1_abcdef", "fleet-1.example.net"), firewall_alias("opw_fleet_1_https_abcdef", %w[8000:9000 443], type: "port")
+      expect([ made(address, rule), made(host, own_host), made(port, own_port) ]).to all(satisfy { inward.makes?(_1) })
+      expect(turned(rule).select { |_, other| inward.makes?(made(address, other)) }.keys).to be_empty
+      expect([ made(host, own_host.merge("content" => [ "10.0.0.0/8" ])), made(host, own_host.merge("type" => "network")), made(host, own_host.merge("name" => "opw_t_shop")), made(host, own_host, actions: %w[update]),
+               made(port, own_port.merge("content" => %w[22 443])), made(at.('firewall_filter.targets["t00000b"]'), rule), made(at.('firewall_filter.egress["t00000a"]'), rule) ]).to all(satisfy { !inward.makes?(_1) })
     end
   end
 end

@@ -759,7 +759,7 @@ module Runs
     def reach_body(change)
       return "" unless change.opens_reach?
 
-      rules = change.reach_rules.map { |rule| rule["alias"] ? "tenant `#{rule['tenant']}` to `#{rule['alias']}` on #{rule['ports']}/#{rule['protocol']}" : "tenant `#{rule['from']}` to `#{rule['vm']}`'s #{rule['port']} in tenant `#{rule['tenant']}`" }
+      rules = change.reach_rules.map { |rule| rule["alias"] ? "tenant `#{rule['tenant']}` to `#{rule['alias']}` on #{rule['ports']}/#{rule['protocol']}" : "tenant `#{rule['from']}` to `#{rule['vm']}`'s #{rule['port']} (#{rule['ports'].join(', ')}/#{rule['protocol']}) in tenant `#{rule['tenant']}`" }
       "Also allows #{rules.to_sentence} (SERVICE-REACH), in the network project, applied first under the same approval.\n\n"
     end
 

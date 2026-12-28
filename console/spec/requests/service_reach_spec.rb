@@ -162,17 +162,17 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
     it "lets this tenant into fleet-cmdb's, which it says" do
       aliases!("Debian", "GitHub_content")
       new_tenant!("fleet", posture: "protected", root_written: true, interface_identifier: "opt10")
-      PortExposure.create!(instance: instance!("fleet-1", "fleet"), name: "https", ports: [ "443" ], protocol: "TCP")
+      PortExposure.create!(instance: instance!("fleet-1", "fleet"), name: "https", ports: [ "443", "8000:9000" ], protocol: "TCP/UDP")
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet-1.example.net", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       stub_fleet_releases(url: "https://fleet-1.example.net", tags: %w[0.3.0])
       dialog("fleet_agent")
-      expect(rows.last).to eq("fleet-cmdb Where it reports to Without it the install fails. In fleet, which then takes traffic from payments fleet-1 443")
+      expect(rows.last).to eq("fleet-cmdb Where it reports to Without it the install fails. In fleet, which then takes traffic from payments fleet-1 443, 8000-9000 tcp, udp")
       post install_service_instance_path(queue), params: { services_request: { service: "fleet_agent", reach: { "fleet-cmdb-443-tcp" => { on: "1" }, "debian-80-tcp" => { on: "1" } } } }
       change = ChangeRequest.order(:id).last
       expect(change.recorded_paths.drop(1)).to eq(%w[tf-config/projects/network/access_tenant_payments.tf tf-config/projects/network/access_tenant_fleet.tf])
       change.update_columns(state: "waiting_for_approval", plan_hash: "a" * 64)
       get change_request_path(change)
-      expect(page.css("#change_reach > div").map { _1.text.squish }).to eq([ "payments may reachDebianFor every instance in payments, on 80: Debian", "fleet takes trafficFrom payments, to fleet-1For fleet-cmdb, from every instance in payments, on 443" ])
+      expect(page.css("#change_reach > div").map { _1.text.squish }).to eq([ "payments may reachDebianFor every instance in payments, on 80: Debian", "fleet takes trafficFrom payments, to fleet-1For fleet-cmdb, from every instance in payments, on 443, 8000-9000 tcp, udp" ])
       get tenant_path("fleet", tab: "activity")
       expect(page.css("main").text).to include("Fleet agent")
     end
@@ -271,6 +271,18 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       show(merge_sha: "c" * 40, merged_at: Time.current)
       expect(page.at_css("#reach_started").text).to eq("It has started, so it can't be rejected.")
       expect(page.at_css("#reject_change")).to be_nil
+      expect(page.at_css("#change_notice .now").text).to eq("OPNsense has no alias CloudFront any more. Make it again and sync.")
+    end
+
+    it "names the change that comes first, with a link to it" do
+      new_tenant!("depot", posture: "protected", root_written: true, interface_identifier: "opt12")
+      first = rules!("depot", state: "failed")
+      first.update_columns(merge_sha: "d" * 40, merged_at: Time.current)
+      show(state: "waiting_for_approval", plan_hash: "a" * 64)
+      expect(page.at_css("#change_notice .now").text).to eq("Finish change ##{first.id} first: its firewall rules aren't in place yet.")
+      expect(page.at_css("#rules_first a").then { [ _1.text, _1["href"] ] }).to eq([ "Open change ##{first.id}", change_request_path(first) ])
+      expect(page.at_css("#approve_change")).to be_nil
+      expect(page.at_css("#reject_change")).to be_present
     end
 
     it "says that the rules stay when the service failed after them" do

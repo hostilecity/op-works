@@ -28,7 +28,7 @@ A service is in the tenant's own Terraform root and services file. An outbound r
 - **One pull request** with the services file and `access_tenant_<name>.tf`, made by `TenantAccessRequest`'s own code, with its checks.
 - **One approval,** for both: the hash covers the network plan and the service's. If main changed either since, it asks again, as a tunnel's change does.
 - **The rules are applied first,** then the service. For a request: the rules, then the instance, then its services.
-- **The network plan may only add these rules.** Anything else in it is refused, as for an access change today.
+- **The network plan may only add these rules,** each exactly as said: from whom, on which interface, to what, and which ports and protocol. Anything else in it is refused, as for an access change today.
 - **If the rules fail,** nothing else starts. **If the service fails,** the rules stay, and the page says so. Try again finds them in place.
 - **Rejecting it** leaves no rule behind. Once it is merged and its rules aren't applied yet, it can't be rejected, since main has them: Try again is the way on.
 - The network project's lock is held only while the rules are applied.
@@ -87,6 +87,7 @@ The table comes from reading the roles. Before this is done, each service is ins
 - **Another change to the tenant's rules is open.** A file has one open change at a time, so the reason takes the button's place, with a link. With nothing missing, the install goes on as usual.
 - **A legacy tenant** has no rules of its own here. Nothing is shown.
 - **The alias goes away** between the request and its approval: the plan is refused, naming it.
+- **Two changes with rules, in different tenants.** Once a change is merged and its rules aren't in place, another with rules isn't merged before it is done: each plan would hold the other's rules, and be refused for them. The page names the one that comes first. A move, a rename with rules and a tenant's deletion wait for it too.
 - **Two services are being installed in one tenant.** The second waits for the first only if both add rules.
 - **Removing a service leaves its rules,** as another instance may need them.
 - **Old services files** aren't touched. Nothing is checked for services that are installed already, nor when a service's settings change: going from pg_dump to pgBackRest on Ubuntu needs a rule to `Debian`, which isn't listed then.
