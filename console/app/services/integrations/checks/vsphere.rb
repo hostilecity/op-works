@@ -66,7 +66,7 @@ module Integrations
         content = soap("<vim25:RetrieveServiceContent><vim25:_this type=\"ServiceInstance\">ServiceInstance</vim25:_this></vim25:RetrieveServiceContent>")
         about = content.at_xpath("//vim25:about/vim25:fullName", NS)&.text
         passed("Reached #{@settings['server']}#{" (#{about})" if about}#{', its certificate the pinned one' if @settings['certificate_sha256']}")
-        stop("Signs in as root: use a dedicated account with only the privileges Terraform needs (NFR-1)") if @settings["user"].casecmp?("root")
+        stop("Signs in as root: use a dedicated account with only the privileges the console needs") if @settings["user"].casecmp?("root")
 
         @session_manager = content.at_xpath("//vim25:sessionManager", NS)&.text
         login(@session_manager)
@@ -88,10 +88,10 @@ module Integrations
       def privileges(authorization_manager, root)
         held = held_privileges(authorization_manager, root)
         missing = self.class::NEEDED - held
-        missing.empty? ? passed(self.class::HOLDS) : failed("Lacks privileges Terraform needs: #{missing.join(', ')}")
+        missing.empty? ? passed(self.class::HOLDS) : failed("Lacks privileges the console needs: #{missing.join(', ')}")
         volumes_held(held) if self.class::VOLUMES.any?
         extra = held.grep(self.class::FORBIDDEN)
-        extra.empty? ? passed(self.class::LIMITED) : failed("Has more access than it needs: #{extra.first(8).join(', ')}#{' and more' if extra.size > 8} (NFR-1)")
+        extra.empty? ? passed(self.class::LIMITED) : failed("Has more access than it needs: #{extra.first(8).join(', ')}#{' and more' if extra.size > 8}")
         remove_disk(authorization_manager, held) if self.class::REMOVE_DISK
       end
 
@@ -215,7 +215,7 @@ module Integrations
         end
         if groups.any?
           failed("Groups on the host have more access than this account should, and membership can't be checked here: #{groups.join('; ')}. " \
-                 "Grant the console's role to the account directly, and keep it out of those groups (NFR-1)")
+                 "Grant the console's role to the account directly, and keep it out of those groups")
         end
         passed("Read the roles granted to #{@settings['user']} directly on the host's root folder (it can't answer for a session)")
 

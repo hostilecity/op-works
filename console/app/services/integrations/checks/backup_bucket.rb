@@ -68,7 +68,7 @@ module Integrations
         if response.status == 403
           passed("#{who} is refused: can't #{what}")
         elsif response.ok? || response.status == 204
-          failed("#{who} can #{what}: take that permission away (NFR-1)")
+          failed("#{who} can #{what}: take that permission away")
         else
           failed("#{who} trying to #{what} gave #{said(response, 'error', 'message')}, not a refusal")
         end

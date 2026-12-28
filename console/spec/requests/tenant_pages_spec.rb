@@ -127,7 +127,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("a[href^='#{new_tenant_path}']")).to be_nil
       why = page.at_css("#legacy_why")
       expect(why.at_css("h2").text).to eq("A legacy tenant takes no new instances")
-      expect(why.text.squish).to include("fleet is the former project fleet", "never gets a VLAN", "Request new instances in a new tenant, such as fleet.")
+      expect(why.text.squish).to include("fleet is the former project fleet", "Request new instances in a new tenant, such as fleet.")
       expect(why.at_css("a")["href"]).to eq(tenant_path("fleet"))
       expect(names).to eq(%w[fleet sandbox])
       expect(fourth).to eq([ "Tenant fleet In its /28", "Legacy protected /24 Move out from Settings" ])
@@ -137,7 +137,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(facts(legacy_tenant_path("fleet", tab: "settings"))).to eq("Addresses" => "Legacy protected /24, 10.27.0.0/24", "Terraform root" => "tf-config/projects/fleet", "State" => "projects/fleet")
       delete = page.at_css("section#delete")
       expect(delete.at_css("h2").text).to eq("Delete legacy tenant fleet")
-      expect(delete.at_css("button.btn-danger[aria-disabled=true]").text).to eq("Delete fleet (Legacy)")
+      expect(delete.css("button.btn-danger")).to be_empty # the reason is in its place (UX-CONSISTENCY)
       expect(delete.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. fleet (Legacy) still has fleet and sandbox: move or retire them first.")
       expect(page.at_css("form[action^='/tenants/fleet']")).to be_nil # no network to assign or delete
     end

@@ -176,7 +176,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     SizeSample.create!(tenant: "shadetree", name: "shadetree", kind: "database", subject: "shadetree_production", bytes: 5, taken_at: now)
     read!("latest_version" => nil, "largest" => [], "errors" => { "shadetree_production_queue" => "too many connections" }).update!(read_at: now - 3.hours)
     get instance_path(vm, tab: "postgres")
-    expect(page.at_css("#pg_asof").text.squish).to include("Older than two hours")
+    expect(page.at_css("#pg_asof").text.squish).to include("Read about 3 hours ago", "The hourly read isn't getting through")
     expect(words(page.at_css(".tab > .figs > div"))).to eq("Version 17.6 Couldn't ask the registry")
     expect(words(page.at_css("section#backups"))).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Last backup Sun 13 Dec 03:00 UTC pg_dump, 584 MB, 1 database",
                                                                   "Restore test Failed")
@@ -196,7 +196,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
 
     InstanceService.sole.update!(services: InstanceService.sole.services.except("backup_agent"))
     get instance_path(vm, tab: "postgres")
-    expect(page.at_css("section#backups").text.squish).to include("No backup policy on main", "Backups need the Backup bucket")
+    expect(page.at_css("section#backups").text.squish).to eq("Backups No backups set up Edit settings")
     InstanceService.sole.update!(services: InstanceService.sole.services.merge("backup_agent" => { "method" => "rsync" }))
     get instance_path(vm, tab: "postgres")
     expect(page.at_css("section#backups").text.squish).to include("backup_agent's method \"rsync\" isn't one the console knows")
