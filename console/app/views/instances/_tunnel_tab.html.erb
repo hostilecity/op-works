@@ -56,7 +56,7 @@
                 <% if route_in_maintenance(instance, app) %>
                   <% status = maintenance_board.status(app) %>
                   <div class="why" data-maintenance="<%= app %>"><%= status.state == :turning_off ? "Turning off maintenance…" : maintenance_badge(status) %>
-                    <% unless %i[turning_on turning_off].include?(status.state) %><%= link_to "Turn off", maintenance_dialog_path(instance, "off", tab: entry.name, app:), class: "bs", "aria-label": "Turn off maintenance for #{app}" %><% end %></div>
+                    <% unless %i[turning_on turning_off changing].include?(status.state) %><%= link_to "Turn off", maintenance_dialog_path(instance, "off", tab: entry.name, app:), class: "bs", "aria-label": "Turn off maintenance for #{app}" %><% end %></div>
                 <% end %>
               </li>
             <% end %>

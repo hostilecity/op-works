@@ -75,6 +75,7 @@ class RunTitle
   # A type from before, kept for its rows, has no words of its own.
   def base
     return "Check whether #{on} is #{run.parameters.fetch('turn', 'back')}" if run.parameters["look_only"]
+    return "Change what visitors to #{run.parameters['app']} get" if run.job_type == "maintenance" && MaintenanceSwitch.new(run).change?
     return "Start #{on}" if run.job_type == "power" && run.parameters["turn"] == "on"
     return "Restart #{run.parameters['container']} on #{on}" if run.job_type == "services_restart" && run.parameters["container"]
 

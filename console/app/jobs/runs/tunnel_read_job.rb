@@ -72,14 +72,16 @@ module Runs
       Turbo::StreamsChannel.broadcast_refresh_later_to(:instances)
     end
 
-    # The names, and each thing that must hold (MaintenanceStatus), as the instance's own script says them; nothing when it
-    # said nothing.
+    # The names, what they send (Maintenance.current_answers), and each thing that must hold (MaintenanceStatus), as the
+    # instance's own script says them; nothing when it said nothing.
     def maintenance(report)
       given = report["maintenance"]
       return {} unless given.is_a?(Hash)
 
       holds = %w[matches loaded ready page].index_with { given[_1] == true }
-      { "maintenance" => { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => Array(given["names"]).grep(Generated::InstanceFile::NAME), "renamed" => given["renamed"].to_s[RENAMED].to_s, "at" => Time.current.utc.iso8601(6), **holds } }
+      names = Array(given["names"]).grep(Generated::InstanceFile::NAME)
+      answers = given["answers"].is_a?(Hash) ? given["answers"].slice(*names).select { _2.to_s.match?(/\A\h{64}\z/) } : {}
+      { "maintenance" => { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => names, "answers" => answers, "wrong" => Array(given["wrong"]) & names, "renamed" => given["renamed"].to_s[RENAMED].to_s, "at" => Time.current.utc.iso8601(6), **holds } }
     end
 
     def reported(file)

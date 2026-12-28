@@ -7,7 +7,7 @@
 # It never compares with main, and applies nothing of it but the maintenance page and its unit: the routes are those the
 # role last applied, kept on the instance (roles/cloudflare_tunnel/files/tunnel_state.py), and it changes one name. It puts
 # the old configuration back when the tunnel doesn't connect with the new one. Prints one line that the worker reads:
-# OP_WORKS_MAINTENANCE {"outcome": ..., "why": ..., "now": what is so on the instance after it}.
+# OP_WORKS_MAINTENANCE {"outcome": ..., "why": ..., "now": what is so on the instance after it}. The JSON itself is in none of it.
 - name: Turn maintenance on or off
   hosts: all
   remote_user: engineer
@@ -22,14 +22,21 @@
           - maintenance_app is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
           - maintenance_turn in ['on', 'off']
           - maintenance_renamed is sequence
-        fail_msg: Name exactly one host with --limit, and maintenance_app, maintenance_turn (on or off) and maintenance_renamed (the console's renames).
+          # What visitors get (MAINTENANCE-JSON): the page without one, or JSON, {code, body}, the body in base64.
+          - >-
+            (maintenance_answer | default(none)) is none
+            or (maintenance_answer.code is integer and maintenance_answer.body is match('^[A-Za-z0-9+/]+=*$'))
+        fail_msg: >-
+          Name exactly one host with --limit, and
+          maintenance_app, maintenance_turn (on or off), maintenance_renamed (the console's renames) and, for JSON, maintenance_answer.
         quiet: true
 
     - name: Look whether it can be switched
       ansible.builtin.script:
         cmd: >-
           roles/cloudflare_tunnel/files/tunnel_state.py look
-          {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
+          {{ {'app': maintenance_app, 'turn': maintenance_turn, 'answer': maintenance_answer | default(none),
+          'renamed': maintenance_renamed} | to_json | quote }}
         executable: python3
       register: maintenance_look
       changed_when: false
@@ -54,11 +61,12 @@
                 fail_msg: The maintenance page didn't start.
                 quiet: true
 
-        - name: Change the one name, and restart cloudflared
+        - name: Change the one name, and restart cloudflared if its configuration changed
           ansible.builtin.script:
             cmd: >-
               roles/cloudflare_tunnel/files/tunnel_state.py turn
-              {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
+              {{ {'app': maintenance_app, 'turn': maintenance_turn, 'answer': maintenance_answer | default(none),
+              'renamed': maintenance_renamed} | to_json | quote }}
             executable: python3
           register: maintenance_switch
           changed_when: true

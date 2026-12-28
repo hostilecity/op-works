@@ -29,7 +29,7 @@ In `docs/mockups/console/`: `instance-maintenance.html` (the button), `instance-
 
 The owner was asked "do you approve the Maintenance screens, with my suggestions for all four?" and answered "i approve the Maintenance screens" (2026-12-22).
 
-1. **The page can't be edited in the console.** One plain page for every app, kept as a file in this repository. Changing it is a pull request.
+1. **The page can't be edited in the console.** One plain page for every app, kept as a file in this repository. Changing it is a pull request. (JSON in its place, for an API, is [MAINTENANCE-JSON](maintenance-json.md), asked for on 2026-12-27.)
 2. **All of an instance's hostnames switch together.** It is the instance that is in maintenance.
 3. **Other sites on the tunnel may drop briefly on each switch,** as the tunnel restarts. A route change does the same today, and the dialog says so. No second copy of the tunnel's program is run to avoid it.
 4. **It asks for a code under the 8-hour rule** of [CODE-DIALOG](code-dialog.md), as Reboot does. No approval step.

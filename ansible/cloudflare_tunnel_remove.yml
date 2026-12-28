@@ -59,6 +59,7 @@
         - /etc/systemd/system/op-works-maintenance.service
         - /usr/local/share/op-works/maintenance.html
         - /usr/local/lib/op-works/maintenance_page.py
+        - /etc/op-works-maintenance
         - /etc/cloudflared/op-works.json
 
     - name: Have systemd forget the maintenance page's unit
