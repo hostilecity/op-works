@@ -51,8 +51,8 @@ class ChangePage
   def troubled_at = (stopped&.run || (stopped ? change.apply_run : change.fleet_run) || change.apply_run)&.finished_at || change.updated_at
 
   # The changes whose steps have a say, or whether they can still be made again, each by its page: { group => ids }. Read once
-  # for a list and its counts.
-  def self.undecided = self.for(ChangeSteps.undecided.to_a + ChangeRequest.unanswered.to_a).group_by(&:group).transform_values { |pages| pages.map { _1.change.id } }
+  # for a list and its counts; in needing_attention's order, so that a page with both asks once.
+  def self.undecided = self.for((ChangeSteps.undecided.to_a + ChangeRequest.unanswered.to_a).sort_by(&:id)).group_by(&:group).transform_values { |pages| pages.map { _1.change.id } }
 
   # The changes of a group: by their columns, but the undecided ones each by its page.
   def self.in_group(group, undecided: self.undecided)
