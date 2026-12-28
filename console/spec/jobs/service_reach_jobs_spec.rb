@@ -46,9 +46,9 @@ RSpec.describe "Changes that open what a service must reach" do
   end
 
   # Approved, and applied from main with it merged.
-  def apply(change)
+  def apply(change, ansible: change.head_sha)
     main_has(change)
-    answer("head", change.head_sha) # the stand-in's ansible/ tree
+    answer("head", ansible) # the stand-in's ansible/ tree
     expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
     perform("service_apply", Runs::ServiceApplyJob).tap { change.reload }
   end
@@ -120,7 +120,8 @@ RSpec.describe "Changes that open what a service must reach" do
       expect([ change.files.size, change.reach ]).to eq([ 1, nil ])
       propose(change)
       expect(change).to have_attributes(state: "waiting_for_approval", plan_hash: Runs::ServicesPlan.for(change.files.first["services"]["content"], File.read(fake.join("head")).strip, nil).fingerprint)
-      expect([ tool_calls("terraform"), a_request(:get, /opnsense/) ]).to match([ be_empty, satisfy { |asked| expect(asked).not_to have_been_made || true } ])
+      expect(tool_calls("terraform")).to be_empty
+      expect(a_request(:get, /opnsense/)).not_to have_been_made
     end
 
     it "is refused when the network plan does anything that the approval doesn't list, or not all that it does" do
@@ -149,7 +150,9 @@ RSpec.describe "Changes that open what a service must reach" do
       expect(done).to be_empty
       expect(change.reject!(actor: operator)).to be(false)
       expect(ChangeRequest.pending_tenant_access("shop")).to eq(change)
-      apply(change)
+      expect(apply(change, ansible: "f" * 40).failure_reason).to eq("needs_approval") # the same rules, and another role
+      expect([ done, change.reach_opened? ]).to eq([ [], false ])
+      apply(change, ansible: "f" * 40)
       expect(change.state).to eq("applied")
     end
 
@@ -222,7 +225,6 @@ RSpec.describe "Changes that open what a service must reach" do
       stub_request(:get, /opnsense/).to_timeout
       propose(change)
       expect(change.failure).to end_with("nothing was pushed")
-      Integration.for("opnsense").update_columns(credential_ciphertext: nil) if Integration.column_names.include?("credential_ciphertext")
       allow_any_instance_of(Integration).to receive(:set_up?).and_wrap_original { |original| original.receiver.provider != "opnsense" && original.call }
       change = install
       propose(change)
