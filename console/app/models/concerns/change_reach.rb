@@ -53,7 +53,7 @@ module ChangeReach
     open&.where&.not(merge_sha: nil)&.find { applying || !_1.applying? }
   end
 
-  def self.rules_first_words(change) = "Finish change ##{change.id} first: its firewall rules aren't in place yet"
+  def self.rules_first_words(change) = "Finish change ##{change.id} first: #{%w[move revert tenant].include?(change.kind) ? "it isn't done yet" : "its firewall rules aren't in place yet"}"
 
   # Why it can't be approved now, or nil: another's rules come first, or an alias that the last sync no longer found. One being applied
   # is only waited for (Runs::ApplyJob#earlier_apply).

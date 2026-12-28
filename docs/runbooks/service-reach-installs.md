@@ -42,6 +42,7 @@ Install PostgreSQL. **Expect:** nothing is listed, and it installs. For a tunnel
 2. **The service fails.** Install PostgreSQL in a new protected tenant with **Docker Hub's downloads** unticked. **Expect:** "Without it the install fails" beside the row. After the failure, the page says that the tenant may reach the rest now, and that it stays. Add the rule on the tenant's **Access** tab, then **Try again** and approve. Only the service is installed.
 3. **The rules fail.** Don't break OPNsense for this. If it happens, **expect:** the page says that the firewall may be partly changed, no service was touched, and **Try again** adds only what is missing.
 4. **The tenant's rules stay locked.** A change that is merged, with its rules not in place, can't be rejected. If anything else in the network project differs from main, its rules are refused each time, and other changes with rules wait for it. Try again doesn't help until that difference is applied from the command line: `tf-config/bin/tf network plan` shows it, and `tf-config/bin/tf network apply` puts it back as main has it. Look at the whole plan first: it lists this change's rules too, which main has already. Then **Try again**.
+5. **Two such pull requests merged by hand on GitHub.** The console merges one at a time, but GitHub's own button doesn't wait. Each change is then refused for the other's rules, and names it. The way out is the same as in 4: apply the network project from the command line, which puts the rules of both in place, then **Try again** on each.
 
 ## After
 

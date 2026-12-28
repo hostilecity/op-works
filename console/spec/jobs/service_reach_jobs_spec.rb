@@ -20,14 +20,32 @@ RSpec.describe "Changes that open what a service must reach" do
 
   def recap(changed: 0, failed: 0) = answer("recap", "queue-1.example.net : ok=9 changed=#{changed} unreachable=0 failed=#{failed} skipped=0")
 
-  # The network project's plan of a change's rules, as modules/tenant_access makes it, and anything else asked for.
+  # The network project's plan of a change's rules, and anything else asked for: what modules/tenant_access makes of the very files that
+  # the change writes, so no name, address or port here is the spec's own.
   def rules_plan(change, *other, only: change.reach_rules)
-    made = only.map do |rule|
-      { "address" => %(module.access_tenant_#{rule['tenant']}.opnsense_firewall_filter.egress["#{rule['id']}"]), "module_address" => "module.access_tenant_#{rule['tenant']}", "mode" => "managed", "type" => "opnsense_firewall_filter",
-        "change" => { "actions" => [ "create" ], "before" => nil, "after_unknown" => { "id" => true },
-                      "after" => firewall_rule(source: "opw_t_#{rule['tenant']}", to: rule["alias"], port: rule["ports"], on: Tenant.by_key(rule["tenant"]).interface_identifier, description: "opw #{rule['tenant']} egress #{rule['id']} to #{rule['alias']}") } }
-    end
+    made = change.file_operations.map(&:last).grep(Generated::TenantAccessFile).flat_map { |file| module_plan(file, only.map { _1["id"] }) }
     { "format_version" => "1.2", "resource_changes" => made + other, "configuration" => { "root_module" => {} }, "prior_state" => { "values" => { "root_module" => { "child_modules" => [] } } } }
+  end
+
+  def module_plan(file, ids)
+    tenant, vms, rules, egress = written(file.content).values_at("tenant", "vms", "rules", "egress")
+    at = ->(address, after) { planned("module.access_tenant_#{tenant}.opnsense_firewall_#{address}", %w[create], after:, unknown: { "id" => true }) }
+    rule = ->(key, **said) { firewall_rule(source: "opw_#{Tenant.by_key(key).interface_name}", on: Tenant.by_key(key).interface_identifier, **said) }
+    outward = egress.select { ids.include?(_1["id"]) }.map { |e| at.(%(filter.egress["#{e['id']}"]), rule.(tenant, to: e["alias"], port: e["ports"].tr(":", "-"), protocol: e["protocol"])) }
+    inward = rules.flat_map { |from| from["targets"].map { [ from["source"], _1 ] } }.select { |_, target| ids.include?(target["id"]) }.flat_map do |source, target|
+      vm = vms.fetch(target["vm"])
+      port = vm["ports"].fetch(target["port"])
+      [ at.(%(filter.targets["#{target['id']}"]), rule.(source, to: vm["host_alias"], port: port["alias"], protocol: port["protocol"])), at.(%(alias.hosts["#{target['vm']}"]), firewall_alias(vm["host_alias"], vm["host"])),
+        at.(%(alias.ports["#{target['vm']}/#{target['port']}"]), firewall_alias(port["alias"], port["ports"], type: "port")) ]
+    end
+    outward + inward
+  end
+
+  # A generated file's values, read back from its text.
+  def written(content)
+    lines = content.lines.reject { _1.start_with?("#", "module ", "}") || _1.match?(/^  (?:source|tenants|interfaces|wan_interface) /) }
+    json = lines.join.gsub(/("[^"]*"|\b[a-z_]+) += /) { "#{_1[/"[^"]*"/] || _1[/\w+/].to_json}: " }.gsub(/([}\]"])\n(?=\s*")/, "\\1,\n").gsub(/,(?=\s*[}\]])/, "")
+    JSON.parse("{#{json}}")
   end
 
   def network_plan(json) = answer("network.json", json.to_json)
@@ -327,6 +345,7 @@ RSpec.describe "Changes that open what a service must reach" do
       first.reach_opened!
       expect(ChangeRequest.open_on([ "network" ])).not_to include(first)
       expect(another.(kind: "tenant")).to be_nil
+      expect(%w[move tenant access rename].map { ChangeReach.rules_first_words(ChangeRequest.new(id: 7, kind: _1)) }.tally.values).to eq([ 2, 2 ])
     end
   end
 
@@ -408,13 +427,22 @@ RSpec.describe "Changes that open what a service must reach" do
 
   # fleet-cmdb's API is on an instance in another tenant, which takes traffic from this one (owner, 2026-12-27).
   describe "one rule in the network project's plan" do
-    let(:file) { { "vms" => { "fleet-1" => { "host" => "fleet-1.example.net", "host_alias" => "opw_fleet_1_abcdef", "ports" => { "https" => { "alias" => "opw_fleet_1_https_abcdef", "ports" => [ "443", "8000:9000" ], "protocol" => "TCP/UDP" } } } } } }
-    let(:inward) { Runs::ReachWork::ReachRule.new({ "id" => "t00000a", "tenant" => "fleet", "to" => "fleet-cmdb", "from" => "shop", "vm" => "fleet-1", "port" => "https", "ports" => [ "443", "8000:9000" ], "protocol" => "TCP/UDP" }, file) }
-    let(:outward) { Runs::ReachWork::ReachRule.new({ "id" => "e00000a", "tenant" => "shop", "to" => "Docker Hub", "alias" => "Docker_Hub", "ports" => "443", "protocol" => "TCP" }, {}) }
+    # Real changes: what the console records, against what the files they write would make.
+    let(:change) { install(ticked: %w[docker-hub-443-tcp]) }
+    let(:agent) do
+      new_tenant!("fleet", posture: "protected", root_written: true, interface_identifier: "opt10")
+      fleet = Instance.create!(tenant: "fleet", name: "fleet-1", address: "module.fleet-1", in_git: true, in_state: true, network: "tenant", dns_name: "fleet-1.example.net", family: "debian13", observed_at: Time.current)
+      PortExposure.create!(instance: fleet, name: "https", ports: [ "443", "8000:9000" ], protocol: "TCP/UDP")
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet-1.example.net", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      stub_fleet_releases(url: "https://fleet-1.example.net", tags: %w[0.3.0])
+      ServicesRequest.install(instance:, service: "fleet_agent", reach: { "fleet-cmdb-443-tcp" => { "on" => "1" }, "debian-80-tcp" => { "on" => "1" } }).submit!(actor: operator)
+    end
 
-    before { new_tenant!("fleet", posture: "protected", root_written: true, interface_identifier: "opt10") }
+    def rule_of(change, tenant) = change.reach_rules.find { _1["tenant"] == tenant }.then { Runs::ReachWork::ReachRule.new(_1, change.tenant_access_for(tenant)) }
 
     def made(address, after, actions: %w[create], unknown: {}) = { "address" => address, "change" => { "actions" => actions, "after" => after, "after_unknown" => unknown } }
+
+    def parts(change, tenant) = rules_plan(change)["resource_changes"].select { _1["address"].start_with?("module.access_tenant_#{tenant}.") }.map { [ _1["address"], _1.dig("change", "after") ] }
 
     # Each way to be another rule than the one said.
     def turned(rule)
@@ -425,8 +453,8 @@ RSpec.describe "Changes that open what a service must reach" do
     end
 
     it "is an outbound one only from its tenant, on its interface, to the alias, on the port and protocol said" do
-      address = 'module.access_tenant_shop.opnsense_firewall_filter.egress["e00000a"]'
-      rule = firewall_rule(source: "opw_t_shop", to: "Docker_Hub", port: "443", on: "opt8")
+      outward = rule_of(change, "shop")
+      address, rule = parts(change, "shop").sole
       expect(outward.makes?(made(address, rule, unknown: { "id" => true }))).to be(true)
       expect(turned(rule).select { |_, other| outward.makes?(made(address, other)) }.keys).to be_empty
       expect(outward.makes?(made(address, rule, unknown: { "filter" => { "destination" => { "invert" => true } } }))).to be(false)
@@ -434,14 +462,19 @@ RSpec.describe "Changes that open what a service must reach" do
     end
 
     it "is an inbound one only from the tenant said, to the instance's own alias and the exposed ports" do
-      at = ->(name) { "module.access_tenant_fleet.opnsense_#{name}" }
-      address, host, port = at.('firewall_filter.targets["t00000a"]'), at.('firewall_alias.hosts["fleet-1"]'), at.('firewall_alias.ports["fleet-1/https"]')
-      rule = firewall_rule(source: "opw_t_shop", to: "opw_fleet_1_abcdef", port: "opw_fleet_1_https_abcdef", protocol: "TCP/UDP", on: "opt8")
-      own_host, own_port = firewall_alias("opw_fleet_1_abcdef", "fleet-1.example.net"), firewall_alias("opw_fleet_1_https_abcdef", %w[8000:9000 443], type: "port")
+      inward = rule_of(agent, "fleet")
+      (address, rule), (host, own_host), (port, own_port) = parts(agent, "fleet")
+      expect([ own_host["content"], own_port["content"] ]).to eq([ [ "fleet-1.example.net" ], [ "443", "8000:9000" ] ])
       expect([ made(address, rule), made(host, own_host), made(port, own_port) ]).to all(satisfy { inward.makes?(_1) })
       expect(turned(rule).select { |_, other| inward.makes?(made(address, other)) }.keys).to be_empty
       expect([ made(host, own_host.merge("content" => [ "10.0.0.0/8" ])), made(host, own_host.merge("type" => "network")), made(host, own_host.merge("name" => "opw_t_shop")), made(host, own_host, actions: %w[update]),
-               made(port, own_port.merge("content" => %w[22 443])), made(at.('firewall_filter.targets["t00000b"]'), rule), made(at.('firewall_filter.egress["t00000a"]'), rule) ]).to all(satisfy { !inward.makes?(_1) })
+               made(port, own_port.merge("content" => %w[22 443])), made(address.sub(/"t\h+"/, '"t00000b"'), rule), made(address.sub("targets", "egress"), rule) ]).to all(satisfy { !inward.makes?(_1) })
+    end
+
+    it "lets the fleet agent's change be planned, with its rule in the other tenant" do
+      propose(agent)
+      expect(agent).to have_attributes(state: "waiting_for_approval", failure: nil)
+      expect(agent.reach_rules.map { _1["tenant"] }).to eq(%w[shop fleet])
     end
   end
 end

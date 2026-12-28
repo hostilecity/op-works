@@ -138,8 +138,8 @@ module Runs
         after = planned.dig("change", "after").to_h
         case planned["address"]
         when address then passes?(after, planned.dig("change", "after_unknown").to_h)
-        when %(#{own}.opnsense_firewall_alias.hosts["#{@rule['vm']}"]) then !outbound? && holds?(after, "host", vm["host_alias"], [ vm["host"] ])
-        when %(#{own}.opnsense_firewall_alias.ports["#{@rule['vm']}/#{@rule['port']}"]) then !outbound? && holds?(after, "port", port["alias"], @rule["ports"])
+        when %(#{own}.opnsense_firewall_alias.hosts["#{@rule['vm']}"]) then !outbound? && holds?(after, "host", host_alias, [ vm["host"] ])
+        when %(#{own}.opnsense_firewall_alias.ports["#{@rule['vm']}/#{@rule['port']}"]) then !outbound? && holds?(after, "port", port_alias, @rule["ports"])
         end
       end
 
@@ -151,12 +151,15 @@ module Runs
 
       def vm = @state.dig("vms", @rule["vm"]).to_h
 
-      def port = vm.dig("ports", @rule["port"]).to_h
+      # The names that its file gives them.
+      def host_alias = Generated::TenantAccessFile.host_alias(@rule["vm"])
+
+      def port_alias = Generated::TenantAccessFile.port_alias(@rule["vm"], @rule["port"])
 
       # From the tenant whose instances it lets out, or in to another's: on that one's interface, from its own addresses.
       def from = Tenant.by_key(outbound? ? @rule["tenant"] : @rule["from"])
 
-      def destination = outbound? ? [ @rule["alias"], @rule["ports"].tr(":", "-") ] : [ vm["host_alias"], port["alias"] ]
+      def destination = outbound? ? [ @rule["alias"], @rule["ports"].tr(":", "-") ] : [ host_alias, port_alias ]
 
       def passes?(after, unknown)
         filter, on = after["filter"].to_h, after["interface"].to_h
@@ -170,7 +173,7 @@ module Runs
       # What the rule leaves alone, which would turn it round: never something that only the apply will tell.
       LEFT = [ %w[interface invert], %w[filter source invert], %w[filter destination invert], %w[filter source port] ].freeze
 
-      def holds?(after, type, name, content) = name.present? && after.values_at("type", "name") == [ type, name ] && Array(after["content"]).map(&:to_s).sort == content.sort
+      def holds?(after, type, name, content) = after.values_at("type", "name") == [ type, name ] && content.all?(&:present?) && Array(after["content"]).map(&:to_s).sort == content.sort
     end
   end
 end
