@@ -395,8 +395,13 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
     post sync_aliases_path
     expect(response).to redirect_to(instances_path)
-    expect(flash[:notice]).to eq("Reading OPNsense's aliases.")
-    post sync_aliases_path
-    expect(flash[:notice]).to eq("A read of OPNsense's aliases is already on its way.")
+    expect(Run.where(job_type: "alias_sync").sole).to have_attributes(state: "queued", started_by_id: operator.id)
+    get tenant_path("shadetree", tab: "access")
+    sync = page.at_css("form[action^='#{sync_aliases_path}'] button")
+    expect([ sync.text, sync.key?("disabled"), sync["aria-busy"] ]).to eq([ "Syncing…", true, "true" ])
+    expect { post sync_aliases_path }.not_to change(Run, :count)
+    Run.last.update!(state: "succeeded", finished_at: Time.current)
+    get tenant_path("shadetree", tab: "access")
+    expect(page.at_css("form[action^='#{sync_aliases_path}'] button").text).to eq("Sync now")
   end
 end

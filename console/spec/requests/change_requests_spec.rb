@@ -235,10 +235,10 @@ RSpec.describe "Changes", :signed_in, type: :request do
     get change_request_path(change)
     expect(page.at_css("h1").text).to eq("Create stg-fleet can't go ahead")
     expect(page.at_css("title").text.strip).to eq("Create stg-fleet can't go ahead · Homelab Cloud")
-    expect(page.at_css("#change_status").text).to eq("Not done")
+    expect(page.at_css("#change_status").text).to eq("Needs attention")
     expect(page.at_css(".chg-meta").text).to start_with("Requested by") # not the title again
     expect(page.at_css(".chg-crumb").text.squish).to eq("Activity/Change ##{change.id}")
-    expect(page.at_css("#change_notice").text.squish).to eq("Nothing was done. GitHub wouldn't open the pull request (HTTP 422) Make it again")
+    expect(page.at_css("#change_notice").text.squish).to eq("Nothing was done. GitHub wouldn't open the pull request (HTTP 422) Make it again Dismiss")
     expect(page.css("form[action='#{plan_again_change_request_path(change)}']")).to be_empty
     change.update!(approved_at: Time.current)
     get change_request_path(change)

@@ -4,7 +4,7 @@
   <section class="chg-card chg-say" id="legacy_change"><p>An old kind of change, kept to read.</p></section>
 <% elsif change.proposing? %>
   <section class="chg-card chg-say" id="change_progress">
-    <p>You can approve once this is checked.</p>
+    <p>You can approve once this is checked.<% if (usual = UsualTime.words(change.latest_run)) %> It usually takes <%= usual %>.<% end %></p>
     <% if change.access_list %><%= render "access_list", change: %><% end %>
     <% if (run = change.latest_run) %><div class="chg-line"><%= link_to "View log", run_path(run) %></div><% end %>
   </section>
@@ -14,7 +14,7 @@
   <section class="chg-card chg-say" id="change_progress">
     <p role="status">
       <% if (behind = page.behind) %>Waiting for <%= link_to ChangeTitle.new(behind).now, change_request_path(behind) %> to finish.
-      <% else %><%= page.progress %><% end %>
+      <% else %><%= page.progress %><% end %><% if (usual = UsualTime.words(change.apply_run)) %> It usually takes <%= usual %> in all.<% end %>
     </p>
     <div class="chg-line">
       <% if change.rejectable_while_waiting? %>
@@ -52,4 +52,7 @@
   <section class="chg-card chg-say" id="old_copy"><p>The old copy is still on <%= page.data_move.from %><%= ", #{DataMovePage.size(size)}" if size %>. <%= link_to "Remove it", disks_tab_path(kept_on, dialog: "remove_copy", copy: change.id) %> once you no longer need it.</p></section>
 <% end %>
 <% if change.kind == "rename" && change.applied? && !change.rename_left? %><%= render "rename_done", change: %><% end %>
+<% if change.applied? && page.status.first == "ok" && (name, path = change_about(page)) %>
+  <div class="chg-line" id="change_done"><%= link_to "Open #{name}", path, class: "btn" %></div>
+<% end %>
 <% if change.fleet_state %><%= render "fleet_cmdb", change: %><% end %>

@@ -351,6 +351,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.css("#service_github_runner .act a").map { _1["href"] }).to eq([ change_request_path(change), instance_path(fleet, tab: "github_runner", edit: "github_runner") ])
     run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id }, summary: "the change has no approval")
     get instance_path(fleet, tab: "services")
+    expect(page.css("a.ask.bad").map { _1.text.squish }).to eq([ "Change didn't finish Change services on fleet Look into it" ]) # said once
+    change.update!(dismissed_at: Time.current)
+    get instance_path(fleet, tab: "services")
     expect(page.at_css("a.ask.bad").text.squish).to include("The last apply of fleet's services didn't finish", "the change has no approval", "Open run")
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1[1] }).to eq(%w[Installed Installed])
     # Once a services change has applied, the request's install is no longer retried.
@@ -441,7 +444,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(card("Docker").last).to eq("Ansible stopped at \"Install Docker\": Ansible didn't finish. Check and approve tries again, once you approve it.")
     expect(page.at_css("#service_docker form")["action"]).to eq(check_approve_services_instance_path(fleet))
     get change_request_path(change)
-    expect(page.text.squish).to include("Approved by #{operator.email},", "Not done", "Ansible didn't finish on fleet (1 unreachable, 0 failed)", "fleet's Services tab")
+    expect(page.text.squish).to include("Approved by #{operator.email},", "Needs attention", "Ansible didn't finish on fleet (1 unreachable, 0 failed)", "fleet's Services tab")
 
     # Applied, and a later check found drift: offered beside Check now, as nothing failed.
     change.update!(state: "applied")

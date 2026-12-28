@@ -197,6 +197,8 @@ Rails.application.routes.draw do
     member do
       post :approve
       post :reject
+      # One that failed before anything was done, and isn't to be made again (UX-UNDER-WAY).
+      post :dismiss
       post :plan_again
       # A Grow's instance the worker powered off and didn't power on again (VOLUME-DISKS part 3): its power is as wanted.
       post :power_checked

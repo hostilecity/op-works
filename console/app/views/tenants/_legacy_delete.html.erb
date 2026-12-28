@@ -35,6 +35,7 @@
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="legacy_delete_check">
         <% if checking %>
           <span class="hint">Reading it again. <%= link_to "Details", run_path(checking), class: "lk" %></span>
+          <%= work_button "Check again", "Checking", check_legacy_tenant_path(tenant.name), running: checking, class: "text-action", form: { data: { turbo: false } } %>
         <% else %>
           <span class="hint"><%= run && tenant.root_checked_at ? read_line(tenant.root_checked_at, run: run.id) : "Not read yet" %></span>
           <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form: { data: { turbo: false } } %>

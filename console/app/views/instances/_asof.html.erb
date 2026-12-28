@@ -3,5 +3,6 @@
 <%# locals: (id:, url:, button_id:, reading: false, blocked: nil, params: {}) %>
 <div class="asof" id="<%= id %>">
   <span><%= yield %></span>
-  <% if blocked && !reading %><span class="act-why"><%= blocked %></span><% else %><%= button_to url, params:, id: button_id, class: "bs", disabled: reading do %><%= icon(:refresh, size: 15) %><%= reading ? "Reading…" : "Refresh" %><% end %><% end %>
+  <% if blocked && !reading %><span class="act-why"><%= blocked %></span>
+  <% else %><%= work_button "Refresh", "Reading", url, running: reading, icon: :refresh, params:, id: button_id, class: "bs" %><% end %>
 </div>

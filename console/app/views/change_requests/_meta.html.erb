@@ -1,6 +1,7 @@
 <%# Who and when, the tenant, and the change this one follows. Its title only where the headline doesn't have it. %>
 <%# locals: (change:, page:) %>
 <% parts = [] %>
+<% about = change_about(page) %>
 <% parts << page.title.now if page.retitled? && page.headline.exclude?(page.title.now) %>
 <% if change.approved_by_label %>
   <% parts << with_times("%s by %s, %s", parts.any? ? "approved" : "Approved", change.approved_by_label, local_time(change.approved_at)) %>
@@ -10,12 +11,13 @@
 <% end %>
 <% finished = page.steps.finished_at || change.apply_run&.finished_at if change.applied? && !page.following? && !page.stopped && !page.ungrown? %>
 <% parts << with_times("finished %s", local_time(finished)) if finished %>
+<% usual = UsualTime.words(change.apply_run) if change.applying? && page.steps.any? && !change.apply_wait %>
+<% parts << "usually takes #{usual}" if usual %>
 <% if change.kind == "move" %>
+  <% parts << link_to(*about) if about %>
   <% parts << safe_join([ "from tenant ", tenant_label(change.source_root, link: true), " to ", tenant_label(change.root, link: true) ]) %>
-<% elsif change.moves_data? %>
-  <% parts << safe_join([ "#{change.instance_name} in ", tenant_label(change.root, link: true) ]) %>
 <% elsif (tenant = page.tenant) && !change.legacy? %>
-  <% parts << safe_join([ "tenant ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ]) %>
+  <% parts << (about && change.kind != "tenant" && change.kind != "access" ? safe_join([ link_to(*about), " in ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ]) : safe_join([ "tenant ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ])) %>
 <% end %>
 <p class="chg-meta"><%= safe_join(parts, " · ") %></p>
 <% if (move = change.move_change_request) %>

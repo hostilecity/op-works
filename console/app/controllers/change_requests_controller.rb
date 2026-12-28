@@ -48,6 +48,12 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), notice:
   end
 
+  # A failed change with nothing left to try again, read: it no longer needs anyone.
+  def dismiss
+    @change.dismiss!(actor: Current.operator)
+    redirect_to change_request_path(@change)
+  end
+
   # Retires an applied retire's host in fleet-cmdb again, after that failed or fleet-cmdb wasn't set up, while no instance
   # or change has the name again (ADR 0015, review R107-B1); or an applied Remove of the fleet agent's, while the VM still
   # has that host (FLEET-AGENT-SERVICE).

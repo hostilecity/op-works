@@ -49,11 +49,34 @@ module RunsHelper
     said.match(/\A([^()]+) \(([^()]+)\)\z/)&.captures || [ said, nil ]
   end
 
-  # Its tenant, linked while it has a page.
+  # The instance a run is about and its tenant, each linked while it has a page.
   def run_place(run)
     return if run.root.nil? || Tenants::Roots.system?(run.root)
 
-    safe_join([ "tenant ", tenant_label(run.root, link: Tenant.current.exists?(key: run.root)) ])
+    instance = run_instance(run)
+    tenant = tenant_label(run.root, link: Tenant.current.exists?(key: run.root))
+    safe_join(instance ? [ link_to(instance.name, run_instance_path(run, instance)), " in ", tenant ] : [ "tenant ", tenant ])
+  end
+
+  # The instance it is about, under the name it has now, or nil: maintenance's is the app's, not the tunnel's it runs on.
+  def run_instance(run)
+    name = run.job_type == "maintenance" ? run.parameters["app"] : run.parameters["instance"]
+    Instance.current.find_by(name: InstanceNames.new.current(name, since: run.created_at)) if name
+  end
+
+  # The tab where the instance's page shows what a run did.
+  RUN_TABS = { "service_check" => "services", "service_install" => "services", "size_check" => "disks", "volumes" => "disks", "system_disk" => "disks", "old_copy" => "disks", "docker_read" => "docker", "docker_prune" => "docker",
+               "services_restart" => "docker", "runner_read" => "github_runner", "runner_restart" => "github_runner", "tunnel_read" => ServiceCatalog::TUNNEL,
+               **%w[backup_check backup_now restore_test restore postgres_read postgres_maintenance postgres_upgrade].index_with("postgres") }.freeze
+
+  def run_instance_path(run, instance) = instance_path(instance, tab: RUN_TABS[run.job_type])
+
+  # Where a run's page leads back to: its change, else its instance, else the list it is in.
+  def run_back(run, change)
+    return [ "Change ##{change.id}", change_request_path(change) ] if change
+
+    instance = run_instance(run)
+    instance ? [ instance.name, run_instance_path(run, instance) ] : [ "Checks and backups", other_activity_path ]
   end
 
   def run_duration(run)

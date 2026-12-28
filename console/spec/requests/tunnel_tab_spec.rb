@@ -223,10 +223,10 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     installed!
     post refresh_tunnel_instance_path(vm)
     expect(response).to redirect_to(instance_path(vm, tab:))
-    expect(flash[:notice]).to eq("Reading cloudflared's tunnel.")
     expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(parameters: { "tenant" => "apps", "instance" => "cloudflared" }, started_by_type: "operator")
-    post refresh_tunnel_instance_path(vm)
-    expect(flash[:notice]).to eq("A read of cloudflared's tunnel is already on its way.")
+    expect { post refresh_tunnel_instance_path(vm) }.not_to change(Run, :count)
+    get instance_path(vm, tab:)
+    expect(page.at_css("#refresh_tunnel")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Reading…", true ] }
   end
 
   # TUNNEL-ROUTE-TAKEOVER.

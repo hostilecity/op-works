@@ -10,7 +10,7 @@
 <% host = params[:hostname].presence && control.host(params[:hostname].to_s) %>
 <div class="tl in tab" id="access_control">
   <%= render "access_control_dialogs", instance:, control: %>
-  <%= render layout: "instances/asof", locals: { id: "access_asof", url: refresh_instances_path, button_id: "refresh_access", params: { tenant: instance.tenant, instance_id: instance.id, tab: AccessControl::SERVICE } } do %>
+  <%= render layout: "instances/asof", locals: { id: "access_asof", url: refresh_instances_path, button_id: "refresh_access", reading: @planning, params: { tenant: instance.tenant, instance_id: instance.id, tab: AccessControl::SERVICE } } do %>
     <% if plan %><%= read_line(instance.observed_at, run: plan.id) %><% else %>Not read yet<% end %>
   <% end %>
   <% if host %>

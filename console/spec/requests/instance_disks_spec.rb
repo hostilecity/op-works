@@ -141,7 +141,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       change = grow!(200)
       state = -> { tab.then { text("#volume_#{db_data.id}_state") } }
       expect(state.()).to eq("Growing to 200 GB… getting ready Details")
-      expect(page.css("turbo-cable-stream-source").size).to eq(2) # the instance's, and the runs'
+      expect(page.css("turbo-cable-stream-source").size).to eq(3) # the instance's, the runs', and the change's own steps
       change.update!(state: "applying", approved_plan_hash: "f" * 64)
       expect(state.()).to eq("Growing to 200 GB… Details")
       dump("growing")

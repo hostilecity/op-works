@@ -65,10 +65,10 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(flash[:alert]).to eq("fleet has no services to check.")
       record("fleet", services: { "docker" => {} })
       expect { post check_services_instance_path(fleet) }.to change(Run, :count).by(1)
-      expect(flash[:notice]).to eq("Checking fleet's services.")
       expect(Run.last.parameters).to eq("tenant" => "legacy/fleet", "instance" => "fleet")
       expect { post check_services_instance_path(fleet) }.not_to change(Run, :count)
-      expect(flash[:notice]).to eq("A check of fleet's services is already on its way.")
+      get instance_path(fleet, tab: "services")
+      expect(page.at_css("form[action='#{check_services_instance_path(fleet)}'] button")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Checking…", true ] }
     end
   end
 
@@ -204,11 +204,10 @@ RSpec.describe "Services", :signed_in, type: :request do
       vm_access!
       bucket!
       expect { post check_backups_instance_path(fleet) }.to change(Run, :count).by(1)
-      expect(flash[:notice]).to eq("Checking fleet's backups.")
-      post check_backups_instance_path(fleet)
-      expect(flash[:notice]).to eq("A check of fleet's backups is already on its way.")
+      expect { post check_backups_instance_path(fleet) }.not_to change(Run, :count)
       expect { post test_restore_instance_path(fleet) }.to change(Run, :count).by(1)
-      expect(flash[:notice]).to eq("Testing a restore of fleet's newest backup.")
+      get instance_path(fleet, tab: "postgres")
+      expect(page.css("#backups button[disabled]").map(&:text)).to include("Checking…", "Testing…")
       post test_restore_instance_path(sandbox)
       expect(flash[:alert]).to eq("sandbox has no backups set up.")
 

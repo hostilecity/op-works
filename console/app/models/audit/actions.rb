@@ -43,6 +43,7 @@ module Audit
     CHANGE_SAME_PLAN = "change_request.same_plan"
     CHANGE_REJECTED = "change_request.rejected"
     CHANGE_SUPERSEDED = "change_request.superseded"
+    CHANGE_DISMISSED = "change_request.dismissed"
     # An operator said the instance a Grow's worker powered off and didn't power on again is as they want it
     # (VOLUME-DISKS part 3).
     CHANGE_POWER_CHECKED = "change_request.power_checked"
@@ -111,6 +112,7 @@ module Audit
       CHANGE_SAME_PLAN => "Main had moved, same plan as approved",
       CHANGE_REJECTED => "Change rejected",
       CHANGE_SUPERSEDED => "Change superseded",
+      CHANGE_DISMISSED => "Change dismissed",
       CHANGE_POWER_CHECKED => "Instance's power confirmed after a grow",
       CHANGE_JOINED => "Change extended",
       TENANT_DELETING => "Tenant deletion started",

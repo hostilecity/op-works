@@ -73,8 +73,10 @@
     <% end %>
     <div class="more synced">
       <span><%= (synced = OpnsenseAlias.last_synced_at) ? with_times("OPNsense's aliases read %s", time_ago(synced)) : "OPNsense's aliases haven't been read yet" %></span>
-      <% if (needed = needs_integrations(:opnsense)) %><span class="act-why" id="alias_sync_needs"><%= needed %></span>
-      <% else %><%= button_to "Sync now", sync_aliases_path, method: :post, params: { tenant_key: tenant.key }, class: "lk" %><% end %>
+      <% syncing = Run.where(job_type: "alias_sync", state: %w[queued running]).order(:id).last %>
+      <% if syncing && request.get? %><% turbo_refreshes_with method: :morph, scroll: :preserve %><%= turbo_stream_from :runs %><% end %>
+      <% if syncing.nil? && (needed = needs_integrations(:opnsense)) %><span class="act-why" id="alias_sync_needs"><%= needed %></span>
+      <% else %><%= work_button "Sync now", "Syncing", sync_aliases_path, running: syncing, params: { tenant_key: tenant.key }, class: "lk" %><% end %>
     </div>
   <% end %>
 </section>

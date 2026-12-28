@@ -3,9 +3,9 @@ module ActivityHelper
   # A row's tile, by its status.
   TILES = { ok: :grn, wait: :blu, run: :blu, held: :blu, off: :gry, bad: :red }.freeze
 
-  # "2 changes need you", whatever the list is filtered to.
+  # "2 changes need you", whatever the list is filtered to: those to approve and those that didn't finish, as the bell has them.
   def activity_facts
-    waiting = ChangeRequest.waiting.count
+    waiting = needs_you.groups.select { _1.key.in?(%w[wait apply]) }.sum { _1.items.size }
     waiting.zero? ? "Nothing needs you" : "#{pluralize(waiting, 'change')} #{waiting == 1 ? 'needs' : 'need'} you"
   end
 

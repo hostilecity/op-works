@@ -29,7 +29,7 @@ module Integrations
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).
       KNOWN_FORBIDDEN = %w[Authorization.ModifyPermissions Authorization.ModifyRoles Host.Config.Settings Host.Config.Network Host.Config.Storage
                            Global.Settings Global.Licenses Sessions.TerminateSession].freeze
-      HOLDS = "Holds the privileges Terraform needs to manage instances".freeze
+      HOLDS = "Holds the privileges the console needs to manage instances".freeze
       LIMITED = "Can't change the host's configuration or its permissions".freeze
       NO_ACCESS_ROLE = "-5"
       NS = { "soapenv" => "http://schemas.xmlsoap.org/soap/envelope/", "vim25" => "urn:vim25" }.freeze

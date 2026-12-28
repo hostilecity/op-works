@@ -33,7 +33,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
 
   def row_menu(instance = web) = (get instances_path) && page.css("#instance_#{instance.id} .mr li").map { _1.text.squish }
 
-  def line = [ text("#power_line .msg"), page.css("#power_line .end a, #power_line .end button").map(&:text) ]
+  def line = [ text("#power_line .msg").to_s.sub(/, \d s\b/, ", moments"), page.css("#power_line .end a, #power_line .end button").map(&:text) ]
 
   def power!(turn: "off", state: "failed", reason: nil, look_only: nil, at: 1.minute.ago, **facts)
     reason ||= facts[:outcome] || "interrupted" if state == "failed"
@@ -70,7 +70,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     expect(response).to redirect_to(instance_path(web, tab: "settings"))
     expect(Run.where(job_type: "power").sole.parameters).to include("turn" => "off")
     show(tab: "settings")
-    expect(line).to eq([ "Stopping…", [ "Details" ] ])
+    expect(line).to eq([ "Waiting to stop, moments", [ "Details" ] ])
     expect(header).to eq([]) # nothing else while it goes on
     expect(page.text).to include("After the stop") # Resize and the others wait
     Run.where(job_type: "power").update_all(state: "running")
@@ -92,7 +92,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     post start_instance_path(web)
     expect(response).to redirect_to(instance_path(web, tab: "overview"))
     show
-    expect(line).to eq([ "Starting…", [ "Details" ] ])
+    expect(line).to eq([ "Waiting to start, moments", [ "Details" ] ])
     Run.where(job_type: "power").update_all(state: "running")
     show
     expect(text(".top p")).to eq("Starting in shop")
@@ -132,7 +132,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     post page.at_css("#power_line form")["action"]
     expect(Run.last).to have_attributes(job_type: "power", parameters: include("look_only" => true, "turn" => "off"), power: { "asked_at" => be_present })
     show
-    expect(line.first).to eq("Checking whether web-1 is off…")
+    expect(line.first).to eq("Checking whether web-1 is off, moments")
     Run.last.update_columns(state: "failed", failure_reason: "still_on", power: { "asked_at" => 20.minutes.ago.utc.iso8601(6), "outcome" => "still_on" })
     show(dialog: "stop")
     expect(text("#stop_again")).to eq("The first request may still stop it too.")
@@ -156,13 +156,13 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     show
     post page.at_css("#power_line form")["action"]
     show
-    expect(line.first).to eq("Checking whether web-1 is running…")
+    expect(line.first).to eq("Checking whether web-1 is running, moments")
     Run.where(job_type: "power").delete_all
     Run.create!(job_type: "size_check", state: "running", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, **Run.starter_columns(operator))
     { "off" => "Stop", "on" => "Start" }.each do |turn, word|
       power!(turn:, state: "queued")
       show
-      expect(line.first).to eq("#{word} waits for what is running on it")
+      expect(line.first).to eq("#{word} waits for what is running on it, 1 min")
     end
   end
 

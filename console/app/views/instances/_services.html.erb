@@ -27,7 +27,8 @@
   <% if row&.any? && !Integration.for("vm_access").set_up? %>
     <%= render "shared/banner", kind: :warn, title: "Checks and installs need Instance access", path: edit_integration_path("vm_access"), go: "Set it up" %>
   <% end %>
-  <% if (failure = marketplace.failure) && failure.role.nil? && failure.run.job_type == "service_apply" && marketplace.request.pending_change.nil? %>
+  <%# Not while the page's own banner speaks of its change. %>
+  <% if (failure = marketplace.failure) && failure.role.nil? && failure.run.job_type == "service_apply" && marketplace.request.pending_change.nil? && !failure.run.change_request&.unanswered? %>
     <%= render "shared/banner", kind: :bad, title: "The last change to #{instance.name}'s services didn't finish", path: run_path(failure.run), go: "Open run",
           detail: [ ("Stopped at \"#{failure.task}\"" if failure.task), failure.message&.delete_suffix(".") || "See the run" ].compact.join(": ") %>
   <% end %>
@@ -43,7 +44,7 @@
           <% elsif check %><small><%= link_to run_path(check.run), class: "lk", id: "services_check_run" do %>Checked <%= time_ago(check.checked_at) %><% end %></small><% end %></span>
       </div>
       <div class="do">
-        <% unless needs_integrations(:vm_access) %><%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "bs" %><% end %>
+        <% if running || !needs_integrations(:vm_access) %><%= work_button "Check now", "Checking", check_services_instance_path(instance), running:, class: "bs" %><% end %>
         <%# SERVICES-CHECK-APPROVE: drift, or an apply that stopped outside any service; a failed row offers it itself. %>
         <% if marketplace.check_and_approve? && marketplace.cards.none? { _1.state == :failed } %>
           <%= button_to "Check and approve", check_approve_services_instance_path(instance), method: :post, class: "bs" %>

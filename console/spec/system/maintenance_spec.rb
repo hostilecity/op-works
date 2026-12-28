@@ -26,7 +26,7 @@ RSpec.describe "Maintenance", type: :system do
     within("#maintenance_dialog") { click_on "Turn on" }
     expect(page).to have_text("Enter your code to turn on maintenance for web-1")
     page.driver.browser.keyboard.type(code)
-    expect(page).to have_css("#maintenance_line", text: "Turning on maintenance…")
+    expect(page).to have_css("#maintenance_line", text: "Waiting to turn on maintenance")
     expect(page).to have_no_css("#maintenance_open")
     expect(switches.sole.parameters).to include("app" => "web-1", "instance" => "tunnel-1", "turn" => "on")
   end
@@ -51,7 +51,7 @@ RSpec.describe "Maintenance", type: :system do
     within("#maintenance_dialog") { click_on "Turn on" }
     expect(page).to have_text("Enter your code to turn on maintenance for web-1")
     page.driver.browser.keyboard.type(code)
-    expect(page).to have_css("#maintenance_line", text: "Turning on maintenance…")
+    expect(page).to have_css("#maintenance_line", text: "Waiting to turn on maintenance")
     expect(switches.sole.maintenance["answer"]).to eq("code" => 429, "body" => typed)
 
     switches.destroy_all
