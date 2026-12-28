@@ -49,6 +49,14 @@
           </li>
         <% end %>
       </ul>
+      <% if review.reach.any? %>
+        <dl class="rs-kv mt-3 border-t border-[#eceff2] pt-3" id="review_reach">
+          <% review.reach.group_by { _1[:into] }.each do |into, rows| %>
+            <dt><%= into ? "#{Tenants::Roots.label(into)} takes traffic" : "#{tenant_label(@request.tenant)} may reach" %></dt>
+            <dd><%= into ? "From every instance in #{tenant_label(@request.tenant)}, to #{rows.map { _1[:through] }.to_sentence}" : reach_names(rows.map { { "to" => _1[:to] } }) %><% unless into %><br><span class="hint text-[12.5px]">For every instance in <%= tenant_label(@request.tenant) %></span><% end %></dd>
+          <% end %>
+        </dl>
+      <% end %>
     <% end %>
   </section>
   <% steps = bad - [ "review" ] %>

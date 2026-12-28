@@ -67,6 +67,12 @@ RSpec.describe "Why something failed", :signed_in, type: :request do
       show(change_request_path(change))
       expect(text("#change_notice .done")).to eq("It failed partway, so queue-1 may be partly changed. Check that payments allows it, then try again.")
       expect(page.at_css("#change_notice .done a")["href"]).to eq("/tenants/payments?drawer=outbound&tab=access")
+      OpnsenseAlias.create!(name: "CloudFront", alias_type: "network", entries: 3, seen_at: Time.current)
+      allow_any_instance_of(ChangeRequest).to receive(:reach_opened?).and_return(true) # its rules were applied before it failed
+      show(change_request_path(change))
+      expect(page.at_css("#change_notice .done a")["href"]).to start_with("/tenants/payments?").and include("CloudFront", "drawer=outbound")
+      expect(page.css("#change_notice > p").map { _1["class"] || _1["id"] }.first(3)).to eq(%w[now done done])
+      expect(page.css("#change_notice .done").last["id"]).to eq("reach_stays")
       expect(text(".bell-panel")).to include("queue-1 can't reach production.cloudfront.docker.com")
       expect(response.body).not_to include("Signature")
       show(root_path)

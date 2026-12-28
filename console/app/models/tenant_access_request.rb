@@ -125,9 +125,41 @@ class TenantAccessRequest
     end
   end
 
+  # Its file with more rules, for a change that isn't only of its rules (SERVICE-REACH): egress, outbound rules by alias, port
+  # and protocol; targets, its instances' ports that another tenant is to reach. All or none: ArgumentError with why not.
+  # Nothing else in the file is touched, so its plan adds these alone. Returns the change's file entry, and the new rules'
+  # ids as given: [[an outbound rule or a target, its id]].
+  Added = Data.define(:file, :ids)
+
+  def adding(egress: [], targets: [])
+    why = refusal || (pending_change && pending_refusal)
+    raise ArgumentError, why.delete_suffix(".") if why
+
+    state = base.deep_dup.except("moved")
+    egress.group_by { _1.values_at("ports", "protocol") }.each do |(ports, protocol), rules|
+      with("aliases" => rules.map { _1["alias"] }, "ports" => ports, "protocol" => protocol) { state = after_egress(state) }
+    end
+    targets.each { |target| with("source_tenant" => target["from"], "target" => "#{target['vm']}/#{target['port']}") { state = after_allow_from(state) } }
+    state["vms"] = declared(state).deep_merge(state["vms"]) # what is in the file stays as it is there
+    checked = Generated::TenantAccessFile.new(tenant: tenant.key, state:, posture: tenant.posture)
+    ids = egress.map { |rule| [ rule, state["egress"].reverse.find { _1.slice("alias", "ports", "protocol") == rule.slice("alias", "ports", "protocol") }["id"] ] }
+    ids += targets.map { |target| [ target, target_id(state, target) ] }
+    Added.new(file: { "tenant_access" => { "tenant" => tenant.key, "state" => checked.state } }, ids:)
+  end
+
   def conflict_message = "Another change for #{tenant.name}'s rules was opened just now: open it from Activity, or try again."
 
   private
+
+  def with(params)
+    @params, @aliases = params, nil
+    yield
+  end
+
+  def target_id(state, target)
+    rule = state["rules"].find { _1["from"] == "tenant" && _1["source"] == target["from"] }
+    rule["targets"].find { _1.values_at("vm", "port") == target.values_at("vm", "port") }["id"]
+  end
 
   # The open change takes the new file at once, and waits for no plan without it: its run writes what the change holds
   # when it gets to it, and looks again, under this row's lock, before it puts a plan up for approval

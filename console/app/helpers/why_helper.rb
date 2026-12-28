@@ -17,9 +17,8 @@ module WhyHelper
     end
   end
 
-  # Where what an instance can't reach is allowed: its tenant's outbound rules. The one place that says so (SERVICE-REACH's
-  # reach_allow_path(tenant, why.host), once it is there).
-  def why_allow_path(why) = Tenant.current.find_by(key: why.run.root)&.then { tenant_access_url(_1, drawer: "outbound") }
+  # Where what an instance can't reach is allowed: Add outbound rule in its tenant, filled in where the catalog knows the host.
+  def why_allow_path(why) = Tenant.current.find_by(key: why.run.root)&.then { reach_allow_path(_1, why.host) }
 
   # The tool's own line, small, or that it is hidden, or nothing.
   def why_said(why, tag_name = :p)

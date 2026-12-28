@@ -13,7 +13,7 @@
     <%= service_tile(entry, color) %>
     <span><strong><%= entry.title %></strong><small class="desc"><%= service_summary_line(entry) %></small></span>
   </div>
-  <div class="ce"><%= entry.category_label %><% if entry.tunnel? %><small>Needs outbound to <%= entry.egress.first %></small><% end %><% if needs.any? %><small>Needs <%= needs.map(&:title).to_sentence %><%= ": added with it" if card.state == :available && needs.any? { !marketplace.current.key?(_1.name) } %></small><% end %></div>
+  <div class="ce"><%= entry.category_label %><% if needs.any? %><small>Needs <%= needs.map(&:title).to_sentence %><%= ": added with it" if card.state == :available && needs.any? { !marketplace.current.key?(_1.name) } %></small><% end %></div>
   <div class="sta"><%= list_status(kind, words, detail:) %></div>
   <div class="act">
     <% case card.state %>

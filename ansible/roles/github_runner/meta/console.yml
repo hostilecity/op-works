@@ -15,6 +15,29 @@ category: ci
 icon: runner
 depends_on: []
 removes: uninstall
+# What it must reach out of its tenant (SERVICE-REACH; console/app/models/service_destination.rb).
+reach:
+  - to: Debian
+    why: For the packages it needs
+    hosts: [deb.debian.org]
+    port: 80
+    aliases: [Debian]
+  - to: GitHub
+    why: To register, and for the runner itself
+    hosts: [github.com]
+    port: 443
+    aliases: [GitHub_git]
+  - to: GitHub's API
+    why: To register
+    hosts: [api.github.com]
+    port: 443
+    aliases: [GitHub_api]
+  - to: GitHub's downloads
+    why: For the runner itself
+    hosts: [release-assets.githubusercontent.com]
+    port: 443
+    aliases: [GitHub_content]
+reach_note: Jobs need more of GitHub than an alias can hold. A public tenant suits it better.
 inputs:
   target:
     label: Registered to

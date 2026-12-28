@@ -41,7 +41,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(storage.first.css("option").map(&:text)).to eq([ "System disk", "data", "logs" ])
     expect(storage.map { _1.at_css("[data-placement-target=path]").text }).to eq(%w[/var/lib/docker /opt/postgres/data])
     expect(JSON.parse(storage.last["data-placement-paths-value"])).to eq("" => "/opt/postgres/data", "data" => "/srv/data/postgresql/17", "logs" => "/srv/logs/postgresql/17")
-    expect(dialog.css("h3").map(&:text)).to eq(%w[Settings Storage Backups])
+    expect(dialog.css("h3").map(&:text)).to eq([ "Settings", "Storage", "Backups", "What orchard can't reach yet" ])
 
     install(db, typed.merge(data_volume: "other"))
     expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("PostgreSQL data directory can't go on other: it isn't one of db-1's volumes.")
@@ -83,7 +83,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     record("db-2", {})
     get instance_path(bare, tab: "services", install: "postgres")
     dump("placement-no-volumes")
-    expect(dialog.css("h3").map(&:text)).to eq(%w[Settings Backups])
+    expect(dialog.css("h3").map(&:text)).to eq([ "Settings", "Backups", "What orchard can't reach yet" ])
     expect(dialog.css("[data-controller=placement]")).to be_empty
   end
 

@@ -6,8 +6,8 @@ module RebuildsHelper
   # The image the instance runs, by name, or nil when it isn't known.
   def running_image(instance) = instance.image&.version || File.basename(instance.ovf_path.to_s, ".ova").presence
 
-  # Whether it runs its family's current image, or nil when either isn't known.
-  def rebuild_up_to_date?(instance, rebuild) = instance.ovf_path.present? && rebuild.image ? instance.ovf_path == rebuild.image[:ovf_path] : nil
+  # Whether it runs its family's current image or a newer one, or nil when either isn't known.
+  def rebuild_up_to_date?(instance, rebuild) = instance.image_current?(rebuild.current)
 
   # "PostgreSQL's and Docker's data"
   def lost_data(rebuild) = rebuild.services_losing_data.presence&.then { |titles| "#{titles.map { "#{_1}'s" }.to_sentence} data" }

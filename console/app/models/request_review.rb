@@ -12,7 +12,7 @@ class RequestReview
     @request = request
   end
 
-  def fingerprint = Digest::SHA256.hexdigest([ facts, volumes.map(&:to_h), services.map { |service| service.to_h.merge(disks: service.disks.map(&:to_h)) } ].to_json)
+  def fingerprint = Digest::SHA256.hexdigest([ facts, volumes.map(&:to_h), services.map { |service| service.to_h.merge(disks: service.disks.map(&:to_h)) }, *reach.presence ].to_json)
 
   def facts
     @facts ||= { name: @request.name, hostname: @request.hostname, tenant: @request.tenant.present? ? Tenants::Roots.label(@request.tenant) : nil, size:, disk_gb: @request.resources[:disk_gb],
@@ -24,6 +24,11 @@ class RequestReview
       volume = @request.volume_of(row) if row["volume_id"]
       VolumeLine.new(name: @request.row_name(row), gb: @request.row_gb(row), from: volume&.volumes_file, services: titles_on(row))
     end
+  end
+
+  # What its tenant may reach once this is approved: { "to", "alias" or the other tenant's instance }. Empty while its services have a problem.
+  def reach
+    @reach ||= @request.reach.adding.map { |row| { to: row.to, port: row.port, through: @request.reach.chosen_alias(row) || (row.target ? row.target["vm"] : row.alias_name), into: row.target&.fetch("tenant") } }
   end
 
   # Those ticked, then what they need, each with its settings and where its data goes.

@@ -22,6 +22,7 @@ module FirstRunHelper
 
   def setup_start_path(step)
     case step.key
+    when "authenticator" then setup_second_factor_path
     when "totals" then sizes_path
     when "image" then images_path
     when "tenant" then new_tenant_path

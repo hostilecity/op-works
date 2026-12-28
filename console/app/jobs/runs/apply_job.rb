@@ -75,6 +75,7 @@ module Runs
         change.rebuild_system_refusal&.then { refuse_unmerged!(change, "#{_1} Nothing was merged") }
         refuse_stuck_request!(change) unless change.merged?
         refuse_stuck_disk!(change, run, log) unless change.merged?
+        recheck_reach!(change, log)
         refuse_unfinished_takeover_unmerged!(change, run, log)
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
@@ -92,6 +93,7 @@ module Runs
           end
 
           refuse_stuck_volumes!(change, plan.new_volume_files)
+          open_reach!(change, log) # before anything of its own
           APPLY_STEP[change.kind]&.then { steps.start(_1) }
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
@@ -256,7 +258,7 @@ module Runs
     # Another change's apply on a root a move holds (TENANT-MOVE) is refused, naming the move; the move's own revert
     # isn't. Unmerged, the change waits again with its plan.
     def refuse_held!(change)
-      hold = RootHold.on(change.roots)
+      hold = RootHold.on(change.planned_roots)
       return unless hold && [ change.id, change.move_change_request_id ].exclude?(hold.change_request_id)
 
       message = hold.refusal
@@ -572,10 +574,21 @@ module Runs
       ci_wait!(run, log, { "state" => (verdict || :error).to_s, "since" => since.iso8601, "said" => ci_words(change, states, error) })
     end
 
+    # The earliest apply that this one waits for: one on its own concurrency key, or while it has rules to apply (SERVICE-REACH), or is
+    # a change of the network project, one that has any there. Two applies never wait for each other: only for one started before.
+    def earlier_apply(change, run) = earlier_on_key(change, run) || earlier_on_network(change, run)
+
+    def earlier_on_network(change, run)
+      return unless change.planned_roots.include?(Tenants::Roots::NETWORK)
+
+      others = Run.where(job_type: %w[apply service_apply], id: ...run.id).where("state = 'running' OR (state = 'queued' AND queued_job_id IS NOT NULL)").order(:id)
+      others.find { |other| ChangeRequest.find_by(id: other.parameters["change_request"])&.planned_roots.to_a.include?(Tenants::Roots::NETWORK) }
+    end
+
     # The earliest apply started before this one on the same concurrency key, not ended: running (parked or not), or
     # queued with its job (a queued run whose job was never queued is Runs.recover_interrupted!'s). The key is the root's
     # for an apply, and the instance's for a services change (Runs::ServiceProposeJob.ansible_key).
-    def earlier_apply(change, run)
+    def earlier_on_key(change, run)
       runs = Run.where(job_type: run.job_type, id: ...run.id).where("state = 'running' OR (state = 'queued' AND queued_job_id IS NOT NULL)").order(:id)
       return runs.where(root: run.root).first unless run.job_type == "service_apply"
 

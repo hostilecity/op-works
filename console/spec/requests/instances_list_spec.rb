@@ -55,6 +55,56 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     Image.create!(family: "debian13", version: name, state: "built", build_run: build, built_at:, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: "/rails/storage/images/#{name}.ova").ova_path
   end
 
+  # UX-CONSISTENCY: which run an older image, counted on Images and filtered here, in the words of each one's own page.
+  it "says and filters which run an older image than new instances of their system use" do
+    old, current = image!("debian13-2026-w40", 11.weeks.ago), image!("debian13-2026-w51", 1.day.ago)
+    instance("db-1", ovf_path: old)
+    instance("web-1", ovf_path: current)
+    instance("by-hand")
+    get instances_path
+    expect(page.at_css("#older_image")).to be_nil # nothing to update to yet
+    expect(item("db-1").text.squish).to include("11 weeks old")
+
+    Image.find_by!(ova_path: current).update!(promoted_at: Time.current)
+    get instances_path
+    expect(text("#older_image")).to eq("Update available1")
+    expect(item("db-1").text.squish).to include("Debian 13 Update available")
+    expect(item("web-1").text).to include("This week's image")
+    get page.at_css("#older_image")["href"]
+    expect(names).to eq([ "db-1" ])
+    expect([ page.at_css("#older_image")["aria-current"], page.at_css(".tools .clear")["href"] ]).to eq([ "true", instances_path ])
+    expect(page.at_css(".tools input[name=image]")["value"]).to eq("older") # a search keeps it
+
+    get images_path
+    expect(page.at_css("section[aria-labelledby=family_debian13] a[href*='image=older']")).to have_attributes(text: "1 on an older image")
+      .and(satisfy { _1["href"] == instances_path(os: "debian13", image: "older") })
+    get instances_path(os: "debian13", image: "older")
+    expect(names).to eq([ "db-1" ])
+    Instance.find_by!(name: "db-1").update!(ovf_path: current)
+    get instances_path(image: "older")
+    expect([ text("#no_match strong"), text("#older_image") ]).to eq([ "Nothing matches", "Update available0" ])
+    get images_path
+    expect(page.css("a[href*='image=older']")).to be_empty
+  end
+
+  # As its Settings tab: by its own image or guest ID, and by when each was built.
+  it "calls no image older that isn't known to be: one's own, or a newer build than the one promoted since" do
+    older, newer = image!("debian13-2026-w50", 9.days.ago), image!("debian13-2026-w51", 2.days.ago)
+    instance("web-1", ovf_path: newer)
+    instance("by-hand", ovf_path: "/images/mine.ova", guest_id: nil)
+    Image.find_by!(ova_path: newer).update!(promoted_at: 1.day.ago)
+    Image.find_by!(ova_path: older).update!(promoted_at: Time.current)
+    get instances_path
+    expect(page.at_css("#older_image")).to be_nil
+    expect(item("web-1").text + item("by-hand").text).not_to include("Update available")
+    get images_path
+    expect(page.css("a[href*='image=older']")).to be_empty
+    get instance_path(Instance.find_by!(name: "web-1"), tab: "settings")
+    expect(text("#rebuild_image_state")).to eq("Up to date")
+    get instance_path(Instance.find_by!(name: "by-hand"), tab: "settings")
+    expect(page.at_css("#rebuild_image_state")).to be_nil
+  end
+
   it "is as drawn: what each instance is, its size, its address, its system and one status, the most pressing first" do
     Tenant.where(legacy: true).delete_all
     %w[shop analytics media identity payments].each_with_index { |name, i| new_tenant!(name, posture: "public", vlan_id: 2801 + i, subnet: "10.28.192.#{i * 16}/28", root_written: true, interface_identifier: "opt#{i + 1}") }

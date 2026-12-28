@@ -116,7 +116,7 @@ module Runs
       return ChangeRequest.hold_refusal(change.roots, except: change.id) if RootHold.on(change.roots)
 
       open = ChangeRequest.open_on(change.roots, except: change.id).first
-      "Change ##{open.id} is open on #{open.roots.find { change.roots.include?(_1) }.then { Tenants::Roots.label(_1) }}: finish it first" if open
+      "Change ##{open.id} is open on #{open.planned_roots.find { change.roots.include?(_1) }.then { Tenants::Roots.label(_1) }}: finish it first" if open
     end
 
     def move_blocked!(change)

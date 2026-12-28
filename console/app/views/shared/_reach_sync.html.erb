@@ -1,0 +1,4 @@
+<%# The form of Sync now in shared/_reach, which is inside another form: its answer is that part alone, so what was typed beside it
+    stays. back: where that part is (InstancesController#sync_aliases). %>
+<%# locals: (back:) %>
+<%= form_with url: sync_aliases_path, method: :post, id: "reach_sync", data: { turbo_frame: "reach_frame" } do %><% back.each do |key, value| %><%= hidden_field_tag key, value, id: nil %><% end %><% end %>

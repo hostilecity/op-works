@@ -69,6 +69,8 @@ module CiScope
     "spec/services/runs/volume_ansible_spec.rb" => [ "ansible/roles/volumes/tasks/main.yml" ],
     "spec/services/runs/console_key_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/shared.tfvars", "tf-config/modules/vm/main.tf" ],
     "spec/jobs/backup_folder_spec.rb" => [ "ansible/roles/backup_agent/**/*" ],
+    # The hosts and images that each role names, which its catalog entry must list (SERVICE-REACH).
+    "spec/models/service_catalog_spec.rb" => [ "ansible/roles/*/{tasks,templates,defaults,vars}/**/*" ],
     "spec/services/generated/moved_spec.rb" => [ "tf-config/test-instance-file/renamed/**/*" ],
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The room a move of PostgreSQL's data needs, which its dialog goes by.

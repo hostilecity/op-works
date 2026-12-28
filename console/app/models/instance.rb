@@ -56,6 +56,17 @@ class Instance < ApplicationRecord
 
   def drifted? = drift.any? || !in_git || !in_state
 
+  # The family its image is of, else the one its guest ID names: never the one said by hand.
+  def image_family(image = self.image) = image&.family || ImageFamilies.by_guest_id[guest_id]
+
+  # Whether it runs its family's current image ({ ovf_path:, built_at: }, as VmRequest.image has it) or one built after it, or
+  # nil when either isn't known. An older build can be promoted after a newer one.
+  def image_current?(current, image: self.image)
+    return if ovf_path.blank? || current.nil?
+
+    ovf_path == current[:ovf_path] || (image&.built_at && current[:built_at] ? image.built_at > current[:built_at] : false)
+  end
+
   def drift_of(kind) = drift.select { _1["kind"] == kind }
 
   # Where git declares it, by the convention instance files follow (ADR 0004); nil for a for_each or count instance.

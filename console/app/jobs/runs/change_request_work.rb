@@ -3,6 +3,7 @@ module Runs
   # and the change marked failed when the run fails before anything moved it on.
   module ChangeRequestWork
     extend ActiveSupport::Concern
+    include ReachWork
 
     included do
       parameter :root, :root # a tenant's root, or the network project for an access or tenant change
@@ -26,7 +27,7 @@ module Runs
     # (ChangeRequest#waiting_on!). A summary that can't be made is none at all, never part of one: the page then shows
     # the plan's counts, with its technical details open.
     def waits_for_approval!(change, run, plan, head_sha:, base_sha:, workspace:, terraform: plan, services: nil)
-      change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform, services || requested_services(change, workspace)))
+      change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform.is_a?(ReachWork::RequestPlan) ? terraform.own : terraform, services || requested_services(change, workspace)))
     end
 
     MAKES_INSTANCE = %w[request rebuild].freeze
@@ -123,7 +124,7 @@ module Runs
     end
 
     # The roots the change plans and applies, in order: two for a tenant's first change (ADR 0021 section 5).
-    def roots_for(run) = change_request(run).roots
+    def roots_for(run) = change_request(run).planned_roots
 
     # Plans every root of the change from the checkout, each with its own credentials (TerraformWork), after refusing a
     # committed credential-bound value in any of them. One root's plan, or a CombinedPlan of them all, whose fingerprint
@@ -133,7 +134,13 @@ module Runs
     # its own home, so a saved plan, which holds that root's sensitive variables in clear, is never in the other root's
     # tree. The boundary is the environment plus separate directories: every root runs as the worker's one user, so code
     # on main, reviewed before the merge, is trusted not to read across them.
-    def plan_change(log, workspace, change, lock: false) = checked_plan(log, change, plan_roots(log, workspace, change, lock:))
+    #
+    # A request's rules (Runs::ReachWork) are planned and checked on their own, and bound with the rest.
+    def plan_change(log, workspace, change, lock: false)
+      rules = reach_plan(change, log, workspace, lock:)
+      plan = checked_plan(log, change, plan_roots(log, workspace, change, lock:))
+      rules ? ReachWork::RequestPlan.new(rules, plan, root: change.root) : plan
+    end
 
     # { root key => its plan }, not checked yet. Terraform can't plan a root whose import names a DNS record that is gone.
     def plan_roots(log, workspace, change, lock: false)
@@ -219,13 +226,15 @@ module Runs
     def root_workspaces(workspace, keys)
       return { keys.first => workspace } if keys.one?
 
-      keys.to_h do |key|
-        dir = workspace.join("roots", key.tr("/", "_"))
-        FileUtils.mkdir_p(dir.join("home"))
-        dir.join("terraformrc").write("")
-        FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))
-        [ key, dir ]
-      end
+      keys.index_with { root_workspace(workspace, _1) }
+    end
+
+    def root_workspace(workspace, key)
+      dir = workspace.join("roots", key.tr("/", "_"))
+      FileUtils.mkdir_p(dir.join("home"))
+      dir.join("terraformrc").write("")
+      FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))
+      dir
     end
 
     # The clone of main, with the approved commit merged into it as GitHub would, never pushed: what main will be.

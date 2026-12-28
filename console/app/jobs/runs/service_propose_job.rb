@@ -28,7 +28,7 @@ module Runs
       "ansible:#{ChangeRequest.find(run.parameters.fetch('change_request')).instance_name}"
     end
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super) }
 
     def execute(run, log)
       change = change_request(run)
@@ -43,6 +43,7 @@ module Runs
           base = clone(log, workspace)
           repo = workspace.join("repo")
           look_at_records!(change, workspace, log) if change.tunnel_values
+          refuse_lost_aliases!(change, log, nothing: "nothing was pushed")
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           before = main_file(change, repo) # before the change writes over it
           refuse_console_restart!(change, change.files.first.dig("services", "services").to_h, before: YAML.safe_load(before) || {})
@@ -110,6 +111,7 @@ module Runs
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       refuse_console_restart!(change, YAML.safe_load(content) || {})
+      rules = reach_plan(change, log, workspace)
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
       @nothing_listed = nothing_listed?(content)
@@ -135,6 +137,7 @@ module Runs
       summary = "#{summary} #{removal_summary(runner_removal, runner: true)}" if change.removes_runner?
       services = ServicesPlan.for(content, ansible_tree(log, workspace), summary)
       plan = terraform ? TunnelPlan.for(services, terraform) : services
+      plan = BoundPlan.for(rules, plan) if rules
       run.update_columns(summary: plan.summary)
       plan
     end

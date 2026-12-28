@@ -224,7 +224,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal || change.put_back_refusal || change.system_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal || change.put_back_refusal || change.system_refusal || change.reach_refusal
   end
 
   def power_off_at = change.volume_powered_off_at
@@ -268,7 +268,7 @@ class ChangePage
   end
 
   # Every tenant it is about: the one it is in, those whose roots it changes, and the one it moves from.
-  def tenants = [ tenant, change.source_root, *change.roots ].compact.uniq
+  def tenants = [ tenant, change.source_root, *change.roots, *change.reach_rules.map { _1["tenant"] } ].compact.uniq
 
   def undone? = change.superseded? && change.superseded_by_id.nil? && change.kind == "move"
 
@@ -530,7 +530,7 @@ class ChangePage
 
   def subject
     return Tenants::Roots.label(change.root) if change.puts_back?
-    return "the firewall" if ChangeRequest::NETWORK_KINDS.include?(change.kind) && change.kind != "tenant"
+    return "the firewall" if (ChangeRequest::NETWORK_KINDS.include?(change.kind) && change.kind != "tenant") || change.opens_reach? # its rules come before all else
 
     change.kind == "tenant" ? Tenants::Roots.label(change.tenant_key) : @name.presence || "it"
   end
