@@ -16,6 +16,7 @@ module ImagesHelper
     return [ :off, "Retired", nil ] if image.retired?
     return [ :off, "Not offered", nil ] unless image.offered?
     return [ :off, "Replaced", nil ] if image.promoted_at
+    return [ :off, "Not checked", "Made before the Baseline check" ] if image.unchecked?
 
     default.nil? || image.built_at > default.built_at ? [ :wait, "Ready to approve", nil ] : [ :off, "Not approved", nil ]
   end

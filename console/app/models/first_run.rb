@@ -95,7 +95,7 @@ class FirstRun
     build = Run.where(job_type: "image_build").order(:id).last
     return Now.new(kind: :run, words: build.running? ? "Building now" : "Queued", record: build) if build && !build.finished?
 
-    built = Image.built.current.where(promoted_at: nil).newest_first.find(&:offered?)
+    built = Image.built.current.where(promoted_at: nil).newest_first.find(&:candidate?)
     return Now.new(kind: :wait, words: "Built: ready to promote", record: built) if built
 
     Now.new(kind: :bad, words: "Last build failed", record: build) if build&.state == "failed"
