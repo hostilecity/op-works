@@ -176,6 +176,7 @@ module Runs
     # as it is now (ChangeRequestWork#check_tenant_removable!), since the tenant's root may have changed by hand since.
     # Refused, nothing is merged and the change waits again, to be rejected or approved once the root is empty.
     def recheck_removable!(change, run, log)
+      return refuse_used_rail!(change) if change.tenant_rail && !change.merged?
       return unless change.kind == "tenant" && change.tenant_step == "remove" && !change.merged?
 
       in_workspace(run) do |workspace|
@@ -337,6 +338,7 @@ module Runs
       return unless change.kind == "tenant" && change.applied?
 
       tenant = Tenant.by_key(change.tenant_key) or return
+      return rail_drop_next(tenant, change, run, log) if change.tenant_rail && change.tenant_step != "create" && change.tenant_step != "assign"
       return deletion_next(tenant, change, run, log) if %w[drop remove].include?(change.tenant_step)
 
       log.console("Tenant #{tenant.name}'s root #{tenant.root} is written, with its first, empty state.") if tenant.root_written!(change)
@@ -348,19 +350,31 @@ module Runs
         return if ready.empty?
 
         log.console("Tenant #{tenant.name} is ready#{" on #{ready.map(&:label).to_sentence}" if tenant.several_rails?}.")
-      elsif assignment_started?(tenant, run)
-        log.console("Assigning #{tenant.all_rails.map(&:interface_name).to_sentence}'s #{tenant.several_rails? ? 'interfaces' : 'interface'} in OPNsense in a run of its own.")
+      elsif assignment_started?(tenant, run, change)
+        names = change.tenant_rail ? [ TenantRail.interface_name(change.tenant_rail) ] : tenant.all_rails.map(&:interface_name)
+        log.console("Assigning #{names.to_sentence}'s #{names.many? ? 'interfaces' : 'interface'} in OPNsense in a run of its own.")
       end
     rescue StandardError => e
       log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the tenant's page offers it again.")
       Rails.error.report(e, handled: true, source: "runs")
     end
 
-    def assignment_started?(tenant, run)
+    def assignment_started?(tenant, run, change)
       steps.follows(:assign_interface)
-      started = tenant.start_assignment!(actor: run.starter)
+      started = tenant.start_assignment!(actor: run.starter, rail: tenant.all_rails.find { _1.key == change.tenant_rail })
       steps.following(:assign_interface, started, root: tenant.key)
       started
+    end
+
+    # The same for one rail of a tenant that stays (RailDrop).
+    def rail_drop_next(tenant, change, run, log)
+      drop = RailDrop.of(change) or return
+      return unless drop.rail.dropping? && drop.rail.drop_change_request_id == change.id
+
+      steps.follows(:unassign_interface) if change.tenant_step == "drop"
+      result = Tenant.transaction { drop.advance!(actor: run.starter) }
+      steps.following(:unassign_interface, result, root: tenant.key) if change.tenant_step == "drop"
+      log.console(result == :cleared ? "#{tenant.name}'s #{drop.rail.posture} rail is dropped: VLAN #{drop.rail.vlan_id} and #{drop.rail.cidr} are free again." : "Unassigning #{drop.rail.interface_name}'s interface in OPNsense in a run of its own.")
     end
 
     # A deleting tenant's own change applied (part 5): its rules gone (drop), the worker unassigns its interface; its VLAN

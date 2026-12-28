@@ -51,7 +51,7 @@ module Runs
     def execute(run, log)
       tenant = Tenant.current.networked.find_by(key: run.root)
       step = run.parameters.fetch("step")
-      unless tenant&.change_request&.applied? && tenant.all_rails.any? { %w[creating awaiting_assignment].include?(_1.state) }
+      unless tenant && rails_of(tenant, run).compact.any? { %w[creating awaiting_assignment].include?(_1.state) && tenant.laid?(_1) }
         raise Runs::Failure.new("refused", "#{Tenants::Roots.label(run.root)} has no tenant waiting for its interface")
       end
       raise Runs::Failure.new("refused", "#{tenant.name}'s interface isn't waiting for a check: OPNsense didn't refuse it") if step == "verify" && rails_of(tenant, run).none? { _1.state == "awaiting_assignment" }
@@ -79,7 +79,7 @@ module Runs
       return [ tenant.rail ] unless tenant.several_rails?
       return [ tenant.rail_for(run.parameters["rail"]) ] if run.parameters["rail"]
 
-      tenant.all_rails.reject(&:ready?)
+      tenant.rails_to_assign
     end
 
     # What the block says of each rail that was assigned. A refusal is another's to wait for, unless it is of them all.

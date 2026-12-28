@@ -35,6 +35,8 @@ class ExposeRequest
 
     # Its approval lists what is exposed, as it was when it was opened.
     coming = tenant.stuck_rails.filter_map(&:assign_change_request).find(&:pending?) and return "Change ##{coming.id} makes a rail of #{tenant.name}'s ready: expose ports once it's done."
+    # And a rail in front that may yet stay, when its drop is rejected, would miss what is exposed meanwhile.
+    going = tenant.dropping_rails.filter_map(&:drop_change_request).find { _1.pending? && _1.tenant_step == "drop" } and return "Change ##{going.id} drops a rail of #{tenant.name}'s: expose ports once it's done."
     (TenantAccessRequest.new(tenant:).own_rules_refusal if front)
   end
 

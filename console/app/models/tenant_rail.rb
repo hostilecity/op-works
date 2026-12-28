@@ -8,7 +8,8 @@
 # A tenant from before that has the one rail of its own columns, and those are what counts (Tenant#rail), not its row here.
 # The row follows them when the tenant is saved, and is filled in within a minute if something else wrote them (fill_in!).
 # A tenant made since has rails of its own (Tenant#railed): these rows are what counts, each with how far it is, and the
-# tenant's columns follow its first (Tenant#write_rail!, the one way to change either).
+# tenant's columns follow one of them (Tenant#write_rail!, the one way to change either). So has one from before while it has
+# more than that one (RailAddition): the rail with its name is still what its files say without naming a rail.
 #
 # Between two of a tenant's rails only the ports that instances expose are open, one way: Public to Protected to Private
 # (FRONT, RailOpenings).
@@ -30,6 +31,9 @@ class TenantRail < ApplicationRecord
   belongs_to :tenant, inverse_of: false
   # The change that adds its rules (Tenant#propose_assigned!).
   belongs_to :assign_change_request, class_name: "ChangeRequest", optional: true
+  # The change that added it to a tenant that was there (RailAddition), and the one its drop is on now (RailDrop).
+  belongs_to :change_request, optional: true
+  belongs_to :drop_change_request, class_name: "ChangeRequest", optional: true
 
   # Every key that a tenant's rails may have.
   def self.keys_of(tenant) = [ tenant, *Tenants::POSTURES.map { "#{tenant}/#{_1}" } ]
@@ -62,10 +66,9 @@ class TenantRail < ApplicationRecord
 
   # Its words, where a tenant's one rail is just the tenant: "payments", or "payments, public" of several.
   def self.label(key)
-    return key.to_s unless key.to_s.include?("/")
-
-    tenant, posture = key.split("/")
-    Tenant.networked.find_by(key: tenant)&.several_rails? ? "#{tenant}, #{posture}" : tenant
+    name = tenant_of(key)
+    tenant = Tenant.networked.find_by(key: name) if name
+    tenant&.several_rails? ? "#{name}, #{tenant.posture_of(key)}" : name.to_s
   end
 
   # The rows of tenants that have none, or whose columns say something else since. only: one tenant's id. Returns how many.
@@ -80,6 +83,9 @@ class TenantRail < ApplicationRecord
   end
 
   def ready? = state == "ready"
+
+  # On its way out: nothing new goes onto it, and no rule is made from it (RailDrop).
+  def dropping? = state == "deleting"
 
   # Its interface is made and its rules aren't yet: its tenant's next change adds them.
   def assigned? = state == "creating" && interface_identifier.present?

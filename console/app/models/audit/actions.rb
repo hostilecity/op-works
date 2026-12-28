@@ -50,6 +50,8 @@ module Audit
     # An access change took another operation while it waited for approval (ACCESS-V3): a new commit on its branch.
     CHANGE_JOINED = "change_request.joined"
     TENANT_DELETING = "tenant.deleting"
+    RAIL_DROPPING = "tenant.rail_dropping"
+    RAIL_DROPPED = "tenant.rail_dropped"
     TENANT_DELETED = "tenant.deleted"
     # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
     TENANTS_RENAMED = "tenants.renamed"
@@ -116,6 +118,8 @@ module Audit
       CHANGE_POWER_CHECKED => "Instance's power confirmed after a grow",
       CHANGE_JOINED => "Change extended",
       TENANT_DELETING => "Tenant deletion started",
+      RAIL_DROPPING => "Rail drop started",
+      RAIL_DROPPED => "Rail dropped",
       TENANT_DELETED => "Tenant deleted",
       TENANTS_RENAMED => "Projects became tenants",
       TENANTS_RENAME_REVERTED => "Tenants became projects again",

@@ -71,16 +71,22 @@ module TenantPageHelper
     end
   end
 
+  # The rail whose Drop is asked about, when it can be dropped.
+  def tenant_rail_to_drop
+    rail = @tenant.rail_for(params[:drop].to_s.presence || "none") if @tenant.several_rails?
+    RailDrop.new(tenant: @tenant, rail:).then { |drop| drop unless rail.dropping? || drop.blocked } if rail
+  end
+
   # What a tenant with several rails has open (rails-tenant.html): [ from where to where, [[ an instance, its ports ]] ], between
   # its own rails, then from and to other tenants, from the rules on main.
   def tenant_openings
     held = tenant_rules.held.main.to_h
     ports = ->(targets) { targets.map { |t| [ t["vm"], Array(held.dig("vms", t["vm"], "ports", t["port"], "ports")).map { _1.tr(":", "-") }.join(", ") ] } }
     own = TenantRail.between(@tenant.ready_rails.map(&:posture)).map do |front, behind|
-      [ "#{front.capitalize} to #{behind.capitalize}", ports.(Array(held["openings"]).select { _1["from"] == "#{@tenant.key}/#{front}" }) ]
+      [ "#{front.capitalize} to #{behind.capitalize}", ports.(Array(held["openings"]).select { @tenant.posture_of(_1["from"]) == front }) ]
     end
     own + Array(held["rules"]).flat_map do |rule|
-      rule["targets"].group_by { held.dig("vms", _1["vm"], "rail").to_s.split("/").last }.map { |rail, targets| [ "#{TenantAccessRequest.source_label(rule).delete_prefix("tenant ").upcase_first} to #{rail.to_s.capitalize}", ports.(targets) ] }
+      rule["targets"].group_by { @tenant.posture_of(held.dig("vms", _1["vm"], "rail")) }.map { |rail, targets| [ "#{TenantAccessRequest.source_label(rule).delete_prefix("tenant ").upcase_first} to #{rail.to_s.capitalize}", ports.(targets) ] }
     end
   end
 

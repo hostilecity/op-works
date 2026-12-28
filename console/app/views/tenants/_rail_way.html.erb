@@ -1,0 +1,12 @@
+<%# The end of a rail's line in Settings (RAILS-ADD-DROP; mockup rails-settings.html): Drop, why not, or where its change is. %>
+<%# locals: (tenant:, rail:) %>
+<% drop = RailDrop.new(tenant:, rail:) %>
+<% change = [ rail.drop_change_request, rail.change_request, rail.assign_change_request ].find { _1&.pending? } %>
+<% if rail.dropping? && !change %>
+  <% if drop.under_way? %><span class="act-why">Being dropped</span>
+  <% elsif drop.by_hand? %><%= link_to "Finish dropping it", tenant_path(tenant.name, anchor: "rail_#{rail.posture}"), class: "bs" %>
+  <% elsif (blocked = drop.blocked) %><span class="act-why"><%= blocked.what %></span>
+  <% else %><%= button_to "Finish dropping it", drop_tenant_rail_path(tenant.name, rail.posture), class: "bs", form: { data: { turbo: false } } %><% end %>
+<% elsif change && !rail.ready? %><span class="act-why"><%= rail.dropping? ? "Being dropped" : "Being added" %>, <%= link_to "change ##{change.id}", change_request_path(change), class: "lk" %></span>
+<% elsif (blocked = drop.blocked) %><span class="act-why"><% if blocked.change %><%= link_to blocked.what, change_request_path(blocked.change), class: "lk" %><% else %><%= blocked.what %><% end %></span>
+<% else %><%= link_to "Drop", tenant_path(tenant.name, tab: "settings", drop: rail.posture), class: "bs", id: "drop_#{rail.posture}", "aria-label": "Drop the #{rail.posture} rail" %><% end %>

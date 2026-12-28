@@ -356,7 +356,7 @@ class VmRequest
                  "disk_uuid" => true, # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
                  # A static MAC address of its own, which every rebuild keeps (VOLUME-REBUILD; owner, 2026-12-21).
                  "mac_address" => MacAddress.allocate!(tenant:, name:) }
-      values["rail"] = rail_record.posture if tenant_record.railed?
+      values["rail"] = rail_record.posture if rail_record.long_key?
       values["volumes"] = volume_values if volume_values.any?
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?
@@ -384,6 +384,7 @@ class VmRequest
 
   # The same for one of its rails, in place of FULL and "isn't ready yet".
   def self.rail_refusal(tenant, rail)
+    return "is being dropped" if rail.dropping?
     return "isn't ready yet" unless rail.ready?
 
     "is full" if tenant.full?(rail)

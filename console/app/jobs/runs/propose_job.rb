@@ -45,6 +45,7 @@ module Runs
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
           refuse_unwalled!(change, workspace)
+          refuse_used_rail!(change)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_lost_aliases!(change, log, nothing: "nothing was pushed")
           prepare_rename!(change, workspace, log)
@@ -449,7 +450,7 @@ module Runs
     # A tenant's root folder on main already (TENANT-CREATE's edge case: left by hand, or by an earlier change): the
     # console never writes into a folder it didn't make, so the change is refused, naming it.
     def refuse_root_folder!(change, repo)
-      return unless change.writes_root?
+      return if !change.writes_root? || change.tenant_rail
 
       folder = Tenants::Roots.path(change.tenant_key)
       return unless repo.join(folder).exist? || repo.join(folder).symlink?
@@ -664,7 +665,7 @@ module Runs
     def root_file_expected?(change, operation, target, result)
       root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : Generated::TenantRoot::PATH.match?(target.to_s)
       return false unless change.kind == "tenant" && root_file
-      return true if result == (operation == :write ? :created : :deleted)
+      return true if result == (operation == :write ? (change.tenant_rail ? :updated : :created) : :deleted)
 
       # A write never finds its file: refuse_root_folder! refused a root folder already on main. A delete may not.
       raise Runs::Failure.new("refused", "#{operation == :write ? target.path : target} isn't as the #{change.tenant_step} step expects on main (#{result}): nothing was pushed")
@@ -675,6 +676,7 @@ module Runs
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
       return refuse_unexpected_rules!(target, result) if operation == :write && target.is_a?(Generated::TenantAccessFile) && (change.reach_rules.any? || change.kind == "tenant") # its first rules too
+      return if change.tenant_rail && operation == :delete && result == :deleted # its tenant's last rules went with it (RailDrop)
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.

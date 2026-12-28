@@ -704,7 +704,7 @@ module Runs
     def refuse_tenant_root_plan!(plans, change)
       root = plans[change.tenant_key] or return
       changed = root.resource_actions.map { |address, actions| "#{address} (#{actions.join(' and ')})" }
-      held = root.state_resources
+      held = change.tenant_rail ? [] : root.state_resources # a tenant that was there has its instances in it
       return if changed.empty? && held.empty?
 
       what = changed.any? ? "would change #{changed.first(3).to_sentence}" : "finds #{held.first(3).to_sentence} in its state"
@@ -720,15 +720,17 @@ module Runs
     def refuse_tenant_removal!(plan, change)
       device = /\Amodule\.tenant\["[^"]+"\]\.opnsense_interfaces_vlan\.this\z/
       plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
+      refuse_tenant_root_plan!(plans, change) if change.tenant_rail
       wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
-          allowed = TenantRail.object_of?(change.tenant_key, address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
+          own = change.tenant_rail ? address[TenantRail::OBJECT, :key] == change.tenant_rail || change.rules_dropped.include?(address) : TenantRail.object_of?(change.tenant_key, address)
+          allowed = own && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
           "#{address} (#{key}, #{actions.join(' and ')})" unless allowed
         end
       end
       return if wrong.empty?
 
-      raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which deleting tenant #{change.tenant_key} never does: nothing was changed")
+      raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which #{change.tenant_rail ? "dropping a rail of" : "deleting tenant"} #{change.tenant_key} never does: nothing was changed")
     end
 
     # A tenant's deletion's last change (step remove) deletes its root's files, so first, on main (when it's proposed, and
@@ -737,7 +739,7 @@ module Runs
     # root's state must hold no resource, read under the root's lock and recorded on the tenant. Data sources (its
     # placement lookups) aren't resources: nothing in ESXi or Cloudflare is left behind by them.
     def check_tenant_removable!(change, workspace, log)
-      return unless change.kind == "tenant" && change.tenant_step == "remove"
+      return unless change.kind == "tenant" && change.tenant_step == "remove" && !change.tenant_rail
 
       tenant = Tenant.by_key(change.tenant_key) or return
       refuse_port_group_passed!(tenant, workspace)
@@ -751,6 +753,17 @@ module Runs
                                            "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
       end
       log.console("Tenant #{tenant.name}'s root state holds no resource: its files can go.")
+    end
+
+    # A rail's drop, before each of its changes is pushed and again before it is merged: nothing came onto it, or into a rule from
+    # it, in a way that its mark doesn't stop (RailDrop#still_free).
+    def refuse_used_rail!(change)
+      return unless change.tenant_rail && %w[drop remove].include?(change.tenant_step)
+
+      why = RailDrop.of(change)&.still_free or return
+      raise Runs::Failure.new("refused", "#{why.delete_suffix('.')}: nothing was changed") if change.approved_plan_hash.nil?
+
+      refuse_unmerged!(change, "#{why} Nothing was merged")
     end
 
     def refuse_port_group_passed!(tenant, workspace)

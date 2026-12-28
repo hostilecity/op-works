@@ -18,6 +18,7 @@ module Runs
     UNCHECKED = "Unchecked:".freeze
     parameter :tenant, :tenant
     parameter :step, :choice, in: STEPS
+    parameter :rail, :choice, in: Tenants::POSTURES, optional: true # the one that is dropped (RailDrop), of a tenant that stays
     # One OPNsense interface run at a time, with Runs::TenantAssignJob (the same group and key).
     limits_concurrency to: 1, key: ->(_run_id) { "opnsense_assign" }, group: "opnsense", duration: 30.minutes
 
@@ -35,24 +36,26 @@ module Runs
 
     def execute(run, log)
       tenant = Tenant.current.networked.find_by(key: run.root)
-      raise Runs::Failure.new("refused", "#{Tenants::Roots.label(run.root)} has no tenant waiting for its interface to be unassigned") unless tenant&.state == "deleting" && tenant.deletion_step == :unassign
+      drop = RailDrop.new(tenant:, rail: tenant.rail_for(run.parameters["rail"])) if tenant && run.parameters["rail"]
+      waits = drop ? drop.rail&.dropping? && drop.next_step == :unassign : tenant&.state == "deleting" && tenant.deletion_step == :unassign
+      raise Runs::Failure.new("refused", "#{Tenants::Roots.label(run.root)} has no tenant waiting for its interface to be unassigned") unless waits
 
       @client = Integrations::Opnsense.new(settings: @integration.settings, credential: @credential, beat: -> { run.beat! })
       step, gone = run.parameters.fetch("step"), []
       # The hand step was one rail's, the first that is left; the worker tries the others.
-      while (rail = tenant.all_rails.find { _1.unassigned_at.nil? })
+      while (rail = (drop ? [ tenant.rail_for(drop.rail.posture) ] : tenant.all_rails).find { _1.unassigned_at.nil? })
         name = rail.interface_name
         case step
         when "verify" then verify(tenant, rail, name, log)
         when "confirm" then confirm(tenant, name, log)
-        else unassign(tenant, name, log)
+        else unassign(tenant, rail, name, log)
         end
         tenant.unassigned!(rail)
         gone << name
         step = "unassign"
       end
       Tenant.transaction do
-        change = tenant.advance_deletion!(actor: run.starter)
+        change = drop ? RailDrop.new(tenant:, rail: tenant.rail_for(drop.rail.posture)).advance!(actor: run.starter) : tenant.advance_deletion!(actor: run.starter)
         summary = "#{gone.to_sentence} #{gone.one? ? 'is' : 'are'} unassigned; change ##{change.id} removes #{gone.one? ? 'its VLAN device and port group' : 'their VLAN devices and port groups'}."
         run.update_columns(summary:)
         log.console(summary)
@@ -63,12 +66,12 @@ module Runs
 
     private
 
-    def unassign(tenant, name, log)
+    def unassign(tenant, rail, name, log)
       log.console(@client.kea_stop!(name:) ? "Took #{name} out of Kea's interfaces." : "No interface is described #{name}: nothing for Kea to stop serving.")
       log.console(@client.unassign!(name:) ? "Unassigned #{name} and applied it." : "#{name} wasn't assigned: nothing to unassign.")
     rescue Integrations::Opnsense::Refused => e
       message = log.mask(e.message)
-      tenant.write_rail!(tenant.rail_to_unassign, note: "#{message}. Unassign #{name} by hand: in OPNsense, take it out of Services, Kea DHCPv4's interfaces, then in Interfaces, " \
+      tenant.write_rail!(rail, note: "#{message}. Unassign #{name} by hand: in OPNsense, take it out of Services, Kea DHCPv4's interfaces, then in Interfaces, " \
                            "Assignments, clear its lock and delete it. Then confirm it on the tenant's page.")
       raise Runs::Failure.new("refused", "#{message}: unassign #{name} by hand as the tenant's page shows, then confirm it there")
     end

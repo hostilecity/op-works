@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -663,7 +663,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
     t.text "note"
     t.datetime "unassigned_at"
     t.bigint "assign_change_request_id"
+    t.bigint "change_request_id"
+    t.bigint "drop_change_request_id"
     t.index ["assign_change_request_id"], name: "index_tenant_rails_on_assign_change_request_id"
+    t.index ["change_request_id"], name: "index_tenant_rails_on_change_request_id"
+    t.index ["drop_change_request_id"], name: "index_tenant_rails_on_drop_change_request_id"
     t.index ["key"], name: "index_tenant_rails_on_key", unique: true
     t.index ["subnet"], name: "index_tenant_rails_on_subnet", unique: true
     t.index ["tenant_id", "posture"], name: "index_tenant_rails_on_tenant_id_and_posture", unique: true
@@ -792,6 +796,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
   add_foreign_key "service_checks", "runs"
   add_foreign_key "size_samples", "runs", on_delete: :nullify
   add_foreign_key "tenant_rails", "change_requests", column: "assign_change_request_id", on_delete: :nullify
+  add_foreign_key "tenant_rails", "change_requests", column: "drop_change_request_id", on_delete: :nullify
+  add_foreign_key "tenant_rails", "change_requests", on_delete: :nullify
   add_foreign_key "tenant_rails", "tenants", on_delete: :cascade
   add_foreign_key "tenants", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "delete_change_request_id", on_delete: :nullify

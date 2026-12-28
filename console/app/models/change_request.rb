@@ -176,7 +176,7 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("tenant_root")
-        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails").symbolize_keys) ]
+        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails", "first").symbolize_keys) ]
       elsif file.key?("access_control")
         values = file.fetch("access_control")
         [ :write, Generated::AccessControlFile.new(tenant: values.fetch("tenant"), name: values.fetch("name"), hostnames: values.fetch("hostnames"), **moved_from(file)) ]
@@ -257,7 +257,7 @@ class ChangeRequest < ApplicationRecord
 
     case tenant_step
     when "create" then [ *(tenant_key if writes_root?), Tenants::Roots::HOST, Tenants::Roots::NETWORK ]
-    when "remove" then [ Tenants::Roots::NETWORK, Tenants::Roots::HOST ]
+    when "remove" then [ *(tenant_key if writes_root?), Tenants::Roots::NETWORK, Tenants::Roots::HOST ] # its root first: it lets go of the port group
     when "root" then [ tenant_key ]
     else [ root ]
     end
@@ -268,8 +268,14 @@ class ChangeRequest < ApplicationRecord
   # VLAN device and port group go); root, its root's files alone (Write its root).
   def tenant_key = kind == "tenant" ? (files.first["tenants"] || files.first["tenant_root"])&.fetch("tenant", nil) : nil
 
+  # The one rail it adds to a tenant that was there or drops from it, by its key, or nil (RailAddition, RailDrop).
+  def tenant_rail = kind == "tenant" ? files.first.dig("tenants", "rail") : nil
+
   # The rail that the instance it writes is on, by posture, or nil.
   def rail = files_shaped? ? files.first.dig("write", "rail") : nil
+
+  # What a rail's drop takes out of the network project beside the rail itself, by address (RailDrop#rules_gone).
+  def rules_dropped = tenant_rail ? Array(files.first.dig("tenants", "gone")) : []
 
   # The openings between a tenant's rails that it lists, by their ids: of a port it exposes, or of a rail that becomes ready.
   def opens = exposure ? (exposure["operation"] == "expose" ? exposure["opens"].map { _1["id"] } : []) : (tenant_step == "assign" ? Array(tenant_access_for(tenant_key).to_h["openings"]).map { _1["id"] } : [])
@@ -921,13 +927,16 @@ class ChangeRequest < ApplicationRecord
   # Every change that writes or deletes a tenant's access file, or any tenant's: those, and renames (INSTANCE-RENAME).
   def self.touching_tenant_access(key = nil)
     own = key ? tenant_access.where(target_path: Generated::TenantAccessFile.path_for(key)) : tenant_access
-    own.or(where(kind: [ "rename", "tenant", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
+    own = own.or(where(kind: [ "rename", "tenant", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
+    # The drop of a rail that had its last rules (RailDrop).
+    own.or(where(kind: "tenant").where(key ? [ "files @> ?", [ { delete: Generated::TenantAccessFile.path_for(key) } ].to_json ] : [ "jsonb_path_exists(files, ?::jsonpath)", '$[*].delete ? (@ starts with "tf-config/projects/network/access_tenant_")' ]))
   end
 
   # The state this change leaves each tenant's access file in: { tenant => state, or nil when it deletes it }.
   def tenant_access_entries
     written = files.filter_map { _1["tenant_access"] }.to_h { [ _1["tenant"], _1["state"] ] }
-    written.empty? && (match = Generated::TenantAccessFile::PATH.match(target_path.to_s)) ? { match[:tenant] => nil } : written
+    gone = kind == "tenant" ? files.last["delete"].to_s : target_path.to_s
+    written.empty? && (match = Generated::TenantAccessFile::PATH.match(gone)) ? { match[:tenant] => nil } : written
   end
 
   def tenant_access_for(key) = tenant_access_entries[key]
@@ -1504,6 +1513,8 @@ class ChangeRequest < ApplicationRecord
   def tenant_file_matches
     root_files = files.drop(1)
     # The rules of a rail that comes beside others open the ports between them (RailOpenings).
+    return tenant_rail_matches(root_files) if tenant_rail && tenant_step != "assign"
+
     root_files = [] if tenant_step == "assign" && root_files.map { _1.dig("tenant_access", "tenant") } == [ tenant_key ]
     return tenant_root_files_match(files, "write its root") if tenant_step == "root"
     return errors.add(:files, "must be the tenants file first for a tenant change") unless files.first.keys == [ "tenants" ]
@@ -1521,6 +1532,20 @@ class ChangeRequest < ApplicationRecord
       errors.add(:files, "must hold the tenant it's for") unless entry
       errors.add(:files, "must leave out the interface of the tenant it drops") if tenant_step == "drop" && entry && entry["interface"]
     end
+  end
+
+  # One rail's: the tenants file with it, without its interface, or without it, then the tenant's root file that names its rails
+  # (create, remove), or its rules without that rail's (drop).
+  def tenant_rail_matches(rest)
+    return errors.add(:files, "must name one of its tenant's rails") unless TenantRail.keys_of(tenant_key).include?(tenant_rail) && %w[create drop remove].include?(tenant_step)
+
+    fits = if tenant_step == "drop" then rest.empty? || (rest.one? && (rest.first.dig("tenant_access", "tenant") == tenant_key || rest.first == { "delete" => Generated::TenantAccessFile.path_for(tenant_key) }))
+    else rest.one? && rest.first["tenant_root"].to_h.values_at("tenant", "file") == [ tenant_key, "providers.tf" ]
+    end
+    errors.add(:files, "must be the tenants file and what else of its tenant names the rail") unless fits
+    entry = files.first.dig("tenants", "entries").find { Generated::TenantsFile.key_of(_1) == tenant_rail }
+    errors.add(:files, "must #{tenant_step == 'remove' ? 'leave out' : 'hold'} the rail it's for") unless entry.present? == (tenant_step != "remove")
+    errors.add(:files, "must leave out the interface of the rail") if entry && entry["interface"]
   end
 
   # A legacy tenant's deletion (LEGACY-TENANT-DELETE): its one entry names its own root's tenant, a legacy one, and the

@@ -38,7 +38,7 @@ class TenantRootRequest
     RequestLock.hold(self) do
       bucket = Integration.for("state_bucket").settings.fetch("bucket")
       change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Write tenant #{tenant.name}'s root", actor:,
-                                      files: Generated::TenantRoot.entries(tenant: tenant.key, bucket:, rails: (tenant.postures if tenant.railed?)),
+                                      files: Generated::TenantRoot.entries(tenant: tenant.key, bucket:, **tenant.root_rails),
                                       audit: { "tenant" => tenant.key, "root" => tenant.root })
       tenant.update!(root_change_request: change)
       change
