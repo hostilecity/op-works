@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>A request that didn't finish: its name is taken</title><link href="failure-why.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<a class="skip" href="#main">Skip to content</a>
+<template><div class="field-error"><span><svg aria-hidden="true" height="18" viewbox="0 0 24 24" width="18"><circle cx="12" cy="12" fill="var(--color-fail)" r="10"></circle><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="2.4"></path></svg><span></span></span></div></template>
+<div class="flex min-h-screen flex-col">
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<form accept-charset="UTF-8" class="find-any" method="get" role="search">
+<label><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input aria-label="Search the console" autocomplete="off" id="find_q" maxlength="100" name="q" placeholder="Search" type="search"/></label>
+<div class="find-pop" hidden=""></div>
+<div class="sr-only" role="status"></div>
+</form> <div class="ml-auto flex items-center gap-1">
+<a aria-label="Search" class="find-open" href="#"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+<details class="bell">
+<summary aria-label="Needs you: 3 items">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+<span aria-hidden="true" class="bell-badge">3</span>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">3 items</span>
+<a href="activity-v3.html">All activity</a>
+</div>
+<section aria-labelledby="bell_apply" class="bell-group">
+<h3 id="bell_apply">Needs attention (1)</h3>
+<ul>
+<li>
+<a class="bell-item" href="#">
+<span class="bell-mark bad"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5M12 16h.01"></path></svg><span class="sr-only">Failure: </span></span>
+<span class="bell-text">
+<b>Create web-3</b>
+<span>shop · <time datetime="2026-12-28T00:32:29Z" title="28 Dec 00:32 UTC">27 Dec 19:32</time>: terraform exited with status 1</span>
+</span>
+<span class="bell-go">Try again</span>
+</a> </li>
+</ul>
+</section>
+<section aria-labelledby="bell_backups" class="bell-group">
+<h3 id="bell_backups">Backups (1)</h3>
+<ul>
+<li>
+<a class="bell-item" href="#">
+<span class="bell-mark warn"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5M12 16h.01"></path></svg><span class="sr-only">Warning: </span></span>
+<span class="bell-text">
+<b>queue-1 has no backup</b>
+<span>payments · Its database isn't copied anywhere</span>
+</span>
+<span class="bell-go">Set up</span>
+</a> </li>
+</ul>
+</section>
+<section aria-labelledby="bell_instances" class="bell-group">
+<h3 id="bell_instances">Instances needing attention (1)</h3>
+<ul>
+<li>
+<a class="bell-item" href="#">
+<span class="bell-mark warn"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5M12 16h.01"></path></svg><span class="sr-only">Warning: </span></span>
+<span class="bell-text">
+<b>app-1's state isn't known</b>
+<span>fleet<span class="sr-only"> (Legacy)</span> <span aria-hidden="true" class="pill off">Legacy</span></span>
+</span>
+<span class="bell-go">Look into it</span>
+</a> </li>
+</ul>
+</section>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+Each item goes once it's dealt with.
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a aria-current="page" class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7" id="main" tabindex="-1">
+<div hidden=""></div>
+<div class="chg">
+<nav aria-label="Breadcrumb" class="chg-crumb"><a href="activity-v3.html"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>Activity</a><span aria-hidden="true">/</span><span>Change #44</span></nav>
+<header class="chg-head">
+<div class="chg-title">
+<h1>Create web-3 didn't finish</h1>
+<span id="change_status" role="status"><span class="chg-pill bad">Needs attention</span></span>
+</div>
+<p class="chg-meta">Approved by jane@example.com, <time datetime="2026-12-28T00:27:29Z" title="28 Dec 00:27 UTC">27 Dec 19:27</time> · requested by jane@example.com · tenant <a href="#">shop</a></p>
+</header>
+<section aria-label="What happened" class="chg-card chg-alert bad" id="change_notice">
+<p class="now">web-3.example.net already has a DNS record.</p>
+<p class="done">It failed partway, so web-3 may be partly changed. Delete the record in Cloudflare, then try again.</p><p class="said"><span>Terraform</span> <code>Failed to create DNS record: An identical record already exists. (81058)</code></p>
+<div class="chg-line">
+<form class="button_to" method="post"><button class="btn" type="submit">Try again</button></form>
+<a href="#">View log</a>
+<span class="chg-small">Checks it again, then asks you to approve.</span>
+</div>
+</section>
+<details class="chg-card chg-tech" id="technical_details">
+<summary>Technical details</summary>
+<div class="bd">
+<section aria-labelledby="plan_heading" class="part">
+<h2 id="plan_heading">Plan </h2>
+<p class="chg-small">Not planned yet.</p>
+</section>
+<section aria-labelledby="files_heading" class="part">
+<h2 id="files_heading">Changed files</h2>
+<ul class="fl">
+<li><span class="font-mono">tf-config/tenants/shop/instance_web-3.tf</span>
+<span class="chip">generated</span></li>
+</ul>
+</section>
+<section aria-label="Commits" class="part">
+<dl class="kv">
+<dt>Pull request</dt><dd><a href="#">#54 on GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>, merged <time datetime="2026-12-28T00:29:29Z" title="28 Dec 00:29 UTC">27 Dec 19:29</time></dd>
+<dt>Merged as</dt><dd><span class="font-mono">ccccccc</span></dd>
+<dt>Folder</dt><dd class="font-mono">tf-config/tenants/shop</dd>
+<dt>Requested by</dt><dd>jane@example.com, <time datetime="2026-12-28T00:37:29Z" title="28 Dec 00:37 UTC">27 Dec 19:37</time></dd>
+</dl>
+</section>
+<section aria-labelledby="runs_heading" class="part">
+<h2 id="runs_heading">Runs</h2>
+<ul class="runs">
+<li><a href="#">Apply #20</a><span>Failed: exit status</span><span>4m 0s</span></li>
+</ul>
+</section>
+</div>
+</details>
+</div>
+</main>
+</div>
+</div>
+</body></html>

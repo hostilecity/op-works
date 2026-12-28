@@ -19,5 +19,5 @@ inputs:
     folder: docker
     description: The disk its images, containers and volumes are on, set at install. On a volume, it is in its own folder there.
 ports: []
-check: The packages and the repository are as the role sets them, checked with --check --diff.
+check: The packages and the repository are as the role sets them, checked with --check.
 uninstall: Docker and its containers stay on the instance and keep running. Removing Docker by hand would stop every container; retire the instance instead.

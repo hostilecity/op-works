@@ -26,6 +26,7 @@ DROPIN = "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf"
 UNIT, BOOT = "opw-postgres-move", "opw-postgres-move-recover.service"
 COMPOSE = Path.home() / "docker-compose"
 PASSWORD = "only-for-this-test"
+PASSWORD_FILE = "/opt/postgres/.pgpass"
 REPOSITORY = "/etc/op-works-backup/pgbackrest/repo"  # under the folder that restore_test.yml gives its own containers
 # What backup_agent's tasks do with its files, but for the bucket. The stanza is made by the test.
 BACKUPS = """- hosts: postgres
@@ -175,23 +176,46 @@ class RealMoveTest(unittest.TestCase):
         anything else makes /opt/postgres, which hid that the role didn't."""
         if there("/opt/postgres"):
             raise AssertionError("/opt/postgres is there already, so this would try nothing")
-        self.role(self, VOLUME)
+        self.role(self, VOLUME, "-vvv")  # which prints everything that each task returned
+        RealMoveTest.password(self)
         if RealMoveTest.psql(self, "SELECT 1", "app").strip() != "1" or not there(f"{PLACED}/pgdata/PG_VERSION") or there(SYSTEM):
             raise AssertionError("PostgreSQL's data isn't on the volume, and only there")
         if (again := self.role(self, VOLUME)):
             raise AssertionError(f"a second run changed something: {again}")
+        if self.read(PASSWORD_FILE) != self.made:
+            raise AssertionError("a second run made another password")
         sh("docker", "compose", "--project-name", "postgres", "--file", COMPOSE / "postgres.yml", "down")
         root("rm", "-r", "/opt/postgres", f"/srv/{VOLUME}/postgresql", COMPOSE / "postgres.yml", DROPIN)
         root("systemctl", "daemon-reload")
 
+    @staticmethod
+    def read(path):
+        return root("cat", path).stdout
+
+    def password(self):
+        """The superuser's password, as the role made it: its own user's alone, whole, and in nothing Ansible printed."""
+        self.made = self.read(PASSWORD_FILE)
+        folder = root("ls", "-A", Path(PASSWORD_FILE).parent).stdout.split()
+        found = (root("stat", "--format", "%u:%g %a", PASSWORD_FILE).stdout.strip(), bool(re.fullmatch(r"[A-Za-z0-9+/]{43}=", self.made)), self.made in self.said, [name for name in folder if name.startswith(".")])
+        if found != ("999:999 600", True, False, [Path(PASSWORD_FILE).name]):
+            raise AssertionError(f"the password file isn't as it should be: {found}")
+        # A check says that it is missing, and makes none. With it there, it has nothing to say.
+        if (changes := self.role(self, VOLUME, "--check")):
+            raise AssertionError(f"a check would change something: {changes}")
+        root("mv", PASSWORD_FILE, "/opt/kept-password")
+        changes = [name for name, _ in self.role(self, VOLUME, "--check")]
+        if changes != ["postgres : Make the password file"] or there(PASSWORD_FILE):
+            raise AssertionError(f"a check without it would change {changes}, and made it: {there(PASSWORD_FILE)}")
+        root("mv", "/opt/kept-password", PASSWORD_FILE)
+
     # As the worker runs them, but for the connection.
-    def play(self, file, variables, check=True, **more):
+    def play(self, file, variables, check=True, flags=(), **more):
         inventory = self.dir / "hosts.json"
         inventory.write_text(json.dumps({group: {"hosts": {"here": {"ansible_connection": "local", "ansible_python_interpreter": "/usr/bin/python3"}}} for group in ("postgres", "backup_agent")}))
         env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_FILTER_PLUGINS=str(ANSIBLE / "filter_plugins"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2, **more)
         (self.dir / "ansible.cfg").write_text("")
         try:
-            done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), file, check=False, cwd=ANSIBLE, env=env, timeout=780)
+            done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), *flags, file, check=False, cwd=ANSIBLE, env=env, timeout=780)
         except subprocess.TimeoutExpired as late:
             stands = root("sh", "-c", f"cat {STATE}/journal.json {STATE}/progress.json | cut -c1-600; docker ps --all; ps -eo pid,etime,args | grep -v ']$' | tail -60; "
                                       f"journalctl --no-pager --lines 40 --unit {UNIT} --unit {BOOT}; docker logs --tail 20 postgres 2>&1", check=False).stdout
@@ -200,12 +224,13 @@ class RealMoveTest(unittest.TestCase):
             raise AssertionError(done.stdout[-6000:] + done.stderr[-3000:])
         return done
 
-    def role(self, volume):
+    def role(self, volume, *flags):
         """The postgres role with its data on the volume, or the system disk. Returns the tasks that changed something."""
         play = self.dir / "role.yml"
         play.write_text(PLAY)
         placed = {"postgres_data_volume": volume, "postgres_data_volume_path": PLACED} if volume else {"postgres_data_volume_path": SYSTEM}
-        done = RealMoveTest.play(self, play, {"postgres_app_user": "app", "postgres_app_databases": ["app"], "postgres_app_password": PASSWORD, **placed})
+        done = RealMoveTest.play(self, play, {"postgres_app_user": "app", "postgres_app_databases": ["app"], "postgres_app_password": PASSWORD, **placed}, flags=flags)
+        self.said = done.stdout
         return re.findall(r"^TASK \[(.+?)\] \**\n(?:(?!TASK|PLAY).*\n)*?changed: ((?:(?!TASK|PLAY).*\n)*)", done.stdout, re.M)
 
     def step(self, step, to=VOLUME, number=None, check=True, **more):

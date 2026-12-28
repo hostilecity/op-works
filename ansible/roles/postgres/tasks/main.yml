@@ -185,28 +185,32 @@
         quiet: true
       when: postgres_found_version_file.stat.exists
 
-    - name: Check if password file exists
-      ansible.builtin.stat:
-        path: /opt/postgres/.pgpass
-      register: postgres_pgpass_file
-
-    - name: Generate password
-      ansible.builtin.command: openssl rand -base64 32
-      register: postgres_generated_password
-      changed_when: false # writing it is the change
-      check_mode: false # only reads, so the next task has a value in check mode too (R116-7)
-      no_log: true
-      when: not postgres_pgpass_file.stat.exists
-
-    - name: Write password file
-      ansible.builtin.copy:
-        content: "{{ postgres_generated_password.stdout }}"
-        dest: /opt/postgres/.pgpass
-        owner: 999
-        group: 999
-        mode: '0600'
-      no_log: true
-      when: not postgres_pgpass_file.stat.exists
+    # The superuser's password is made here and stays here: nothing of it is returned, so it never reaches the worker, whose log
+    # could only hide a value it was given. Written beside its place, then moved there whole. One that exists is left as it is.
+    - name: Make the password file
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -euc
+          - |
+            umask 077
+            new=
+            trap '[ -z "$new" ] || rm -f "$new"' EXIT
+            trap 'exit 1' HUP INT TERM
+            new=$(mktemp "$1.XXXXXX")
+            value=$(openssl rand -base64 "$2")
+            [ -n "$value" ]
+            printf %s "$value" > "$new"
+            chown "$3" "$new"
+            chmod "$4" "$new"
+            sync "$new"
+            mv "$new" "$1"
+          - sh
+          - /opt/postgres/.pgpass
+          - '32'
+          - '999:999'
+          - '0600'
+        creates: /opt/postgres/.pgpass
 
     - name: Look for the Kamal network
       community.docker.docker_network_info:

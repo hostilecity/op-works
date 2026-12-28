@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Request instance, Services: what the tenant must reach</title><link href="service-reach.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<a class="skip" href="#main">Skip to content</a>
+<template><div class="field-error"><span><svg aria-hidden="true" height="18" viewbox="0 0 24 24" width="18"><circle cx="12" cy="12" fill="var(--color-fail)" r="10"></circle><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="2.4"></path></svg><span></span></span></div></template>
+<div class="flex min-h-screen flex-col">
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<form accept-charset="UTF-8" class="find-any" method="get" role="search">
+<label><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input aria-label="Search the console" autocomplete="off" id="find_q" maxlength="100" name="q" placeholder="Search" type="search"/></label>
+<div class="find-pop" hidden=""></div>
+<div class="sr-only" role="status"></div>
+</form> <div class="ml-auto flex items-center gap-1">
+<a aria-label="Search" class="find-open" href="#"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+<details class="bell">
+<summary aria-label="Needs you: 1 item">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+<span aria-hidden="true" class="bell-badge">1</span>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">1 item</span>
+<a href="activity-v3.html">All activity</a>
+</div>
+<section aria-labelledby="bell_instances" class="bell-group">
+<h3 id="bell_instances">Instances needing attention (1)</h3>
+<ul>
+<li>
+<a class="bell-item" href="#">
+<span class="bell-mark warn"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5M12 16h.01"></path></svg><span class="sr-only">Warning: </span></span>
+<span class="bell-text">
+<b>app-1's state isn't known</b>
+<span>fleet<span class="sr-only"> (Legacy)</span> <span aria-hidden="true" class="pill off">Legacy</span></span>
+</span>
+<span class="bell-go">Look into it</span>
+</a> </li>
+</ul>
+</section>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+Each item goes once it's dealt with.
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a aria-current="page" class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7" id="main" tabindex="-1">
+<div class="tl">
+<a class="back" href="#"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>payments</a>
+<div class="top hv">
+<span class="ico blu big"><svg aria-hidden="true" fill="none" height="27" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="27"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+<div>
+<h1>Request instance</h1>
+</div>
+</div>
+<form accept-charset="UTF-8" class="rs" id="request_step" method="post">
+<button aria-hidden="true" class="absolute -left-[9999px]" formnovalidate="" id="enter_continues" tabindex="-1" type="submit">Continue</button>
+<ol aria-label="Steps" class="rs-steps">
+<li class="done">
+<button class="s" formnovalidate="" id="go_instance" name="go" type="submit" value="instance"><span aria-hidden="true" class="n"><svg aria-hidden="true" fill="none" height="12" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="12"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span class="l">Instance<span class="sr-only">, done</span></span></button>
+</li>
+<li class="done">
+<button class="s" formnovalidate="" id="go_volumes" name="go" type="submit" value="volumes"><span aria-hidden="true" class="n"><svg aria-hidden="true" fill="none" height="12" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="12"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span class="l">Volumes<span class="sr-only">, done</span></span></button>
+</li>
+<li class="now">
+<span aria-current="step" class="s"><span aria-hidden="true" class="n"></span><span class="l">Services</span></span>
+</li>
+<li class="todo">
+<span class="s"><span aria-hidden="true" class="n"></span><span class="l">Review<span class="sr-only">, to do</span></span></span>
+</li>
+</ol>
+<section aria-labelledby="step_heading" class="rs-panel">
+<div class="rs-sec">
+<h2 id="step_heading">Services</h2>
+<div class="mk-top">
+<div class="mk-search">
+<svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+<label class="sr-only" for="services_step_q">Search services</label>
+<input autocomplete="off" id="services_step_q" placeholder="Search services" type="search"/>
+</div>
+<div aria-label="Category" class="mk-cats" role="group">
+<button aria-current="true" class="mk-cat cursor-pointer" type="button">All <span class="c">4</span></button>
+<button class="mk-cat cursor-pointer" type="button">Runtime <span class="c">1</span></button>
+<button class="mk-cat cursor-pointer" type="button">Databases <span class="c">1</span></button>
+<button class="mk-cat cursor-pointer" type="button">Monitoring <span class="c">1</span></button>
+<button class="mk-cat cursor-pointer" type="button">Agents <span class="c">1</span></button>
+</div>
+</div>
+<div class="pks">
+<div class="pk" id="card_docker">
+<label class="pk-top" for="vm_request_services_docker">
+<input checked="" id="vm_request_services_docker" name="vm_request[selected][docker]" type="checkbox" value="1"/>
+<span class="svc-ico svc-ico-container sm"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="18"><rect height="4" width="5" x="3" y="10"></rect><rect height="4" width="5" x="9" y="10"></rect><rect height="4" width="5" x="15" y="10"></rect><rect height="4" width="5" x="9" y="5"></rect><path d="M2 17c1.5 2.5 4.5 3.5 9 3.5 5.5 0 9-2.5 10.5-7"></path></svg></span>
+<span class="pk-t"><b>Docker</b><span>Runtime</span></span>
+<span class="svc-pill info" hidden="">Added</span>
+</label>
+<p class="pk-d">For apps you run in containers.</p>
+</div>
+<div class="pk" id="card_postgres">
+<label class="pk-top" for="vm_request_services_postgres">
+<input checked="" id="vm_request_services_postgres" name="vm_request[selected][postgres]" type="checkbox" value="1"/>
+<span class="svc-ico svc-ico-database sm"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="18"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"></ellipse><path d="M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13"></path><path d="M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8"></path></svg></span>
+<span class="pk-t"><b>PostgreSQL</b><span>Databases</span></span>
+<span class="svc-pill info" hidden="">Added</span>
+</label>
+<p class="pk-d">A PostgreSQL 17 database, with backups.</p>
+<div class="pk-x">
+<div class="rs-g2"><div class="svc-f">
+<label for="vm_request_inputs_postgres_app_user">Application user</label>
+<input autocapitalize="none" autocomplete="off" class="fld font-mono" id="vm_request_inputs_postgres_app_user" name="vm_request[inputs][postgres][app_user]" spellcheck="false" type="text" value="pay"/>
+</div>
+<div class="svc-f">
+<label for="vm_request_inputs_postgres_app_databases">Databases</label>
+<input aria-describedby="vm_request_inputs_postgres_app_databases_hint" autocapitalize="none" autocomplete="off" class="fld font-mono" id="vm_request_inputs_postgres_app_databases" name="vm_request[inputs][postgres][app_databases]" spellcheck="false" type="text" value="pay_production"/>
+<span class="sr-only" id="vm_request_inputs_postgres_app_databases_hint">Names separated by commas.</span>
+</div>
+<div class="svc-f wide">
+<label for="vm_request_inputs_postgres_app_password">Password (name of a saved secret)</label>
+<input autocapitalize="none" autocomplete="off" class="fld font-mono" id="vm_request_inputs_postgres_app_password" name="vm_request[inputs][postgres][app_password]" spellcheck="false" type="text" value="PAY_DB_PASSWORD"/>
+</div>
+</div>
+<div class="rs-g2" id="vm_request_backups">
+<div class="svc-f"><label for="vm_request_backups_choice">Backups</label><select class="fld" id="vm_request_backups_choice" name="vm_request[backups][choice]"><option selected="selected" value="pg_dump:weekly">Weekly</option>
+<option value="pg_dump:daily">Daily</option>
+<option value="pg_dump:monthly">Monthly</option>
+<option value="pgbackrest">Continuous (pgBackRest)</option>
+<option value="none">None</option></select></div>
+<div class="svc-f">
+<label for="vm_request_backups_at">At</label>
+<input aria-describedby="vm_request_backups_clocks" autocomplete="off" class="fld font-mono" id="vm_request_backups_at" name="vm_request[backups][at]" placeholder="HH:MM" type="text" value="03:00"/>
+<span class="h" id="vm_request_backups_clocks">Stays at 03:00 when the clocks change</span>
+</div>
+</div>
+<details>
+<summary class="cursor-pointer text-[13px] text-primary">Optional settings</summary>
+<div class="rs-g2 mt-2"><div class="svc-f">
+<label for="vm_request_inputs_postgres_kamal_network">Kamal network</label>
+<input aria-describedby="vm_request_inputs_postgres_kamal_network_hint" autocapitalize="none" autocomplete="off" class="fld font-mono" id="vm_request_inputs_postgres_kamal_network" name="vm_request[inputs][postgres][kamal_network]" spellcheck="false" type="text"/>
+<span class="sr-only" id="vm_request_inputs_postgres_kamal_network_hint">The Docker network a Kamal-deployed app runs on; PostgreSQL joins it. Set with its subnet.</span>
+</div>
+<div class="svc-f">
+<label for="vm_request_inputs_postgres_kamal_subnet">Kamal network's subnet</label>
+<input aria-describedby="vm_request_inputs_postgres_kamal_subnet_hint" autocapitalize="none" autocomplete="off" class="fld font-mono" id="vm_request_inputs_postgres_kamal_subnet" name="vm_request[inputs][postgres][kamal_subnet]" spellcheck="false" type="text"/>
+<span class="sr-only" id="vm_request_inputs_postgres_kamal_subnet_hint">A private /24, such as 172.30.5.0/24.</span>
+</div>
+</div>
+</details>
+</div>
+</div>
+<div class="pk" id="card_plausible">
+<label class="pk-top" for="vm_request_services_plausible">
+<input id="vm_request_services_plausible" name="vm_request[selected][plausible]" type="checkbox" value="1"/>
+<span class="svc-ico svc-ico-monitor sm"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="18"><rect height="12" rx="1.5" width="18" x="3" y="4"></rect><path d="M7 12l3-3 2 2 4-4M9 20h6M12 16v4"></path></svg></span>
+<span class="pk-t"><b>Plausible</b><span>Monitoring</span></span>
+<span class="svc-pill info" hidden="">Added</span>
+</label>
+<p class="pk-d">Web analytics for your sites. Needs 2 GB of memory.</p>
+<div class="pk-x">
+<div class="rs-g2"><div class="svc-f">
+<label for="vm_request_inputs_plausible_hostname">Public hostname</label>
+<input aria-describedby="vm_request_inputs_plausible_hostname_hint" autocapitalize="none" autocomplete="off" class="fld font-mono" id="vm_request_inputs_plausible_hostname" name="vm_request[inputs][plausible][hostname]" spellcheck="false" type="text"/>
+<span class="sr-only" id="vm_request_inputs_plausible_hostname_hint">Such as stats.example.com, routed to port 8000 here. Open it as soon as it's routed, as the first person there makes the first account.</span>
+</div>
+</div>
+</div>
+</div>
+<div class="pk" id="card_fleet_agent">
+<label class="pk-top" for="vm_request_services_fleet_agent">
+<input id="vm_request_services_fleet_agent" name="vm_request[selected][fleet_agent]" type="checkbox" value="1"/>
+<span class="svc-ico svc-ico-agent sm"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="18"><path d="M3 12h4l3-7 4 14 3-7h4"></path></svg></span>
+<span class="pk-t"><b>Fleet agent</b><span>Agents</span></span>
+<span class="svc-pill info" hidden="">Added</span>
+</label>
+<p class="pk-d">Reports this instance to fleet-cmdb.</p>
+<div class="pk-x">
+<div class="rs-g2"><div class="svc-f">
+<label for="vm_request_inputs_fleet_agent_version">Release</label>
+<select aria-describedby="vm_request_inputs_fleet_agent_version_hint" class="fld font-mono" disabled="disabled" id="vm_request_inputs_fleet_agent_version" name="vm_request[inputs][fleet_agent][version]"></select>
+<span class="sr-only" id="vm_request_inputs_fleet_agent_version_hint">The release to install, the latest by default. fleet-cmdb's rollouts upgrade and roll back an enrolled agent; a rerun never changes it.</span>
+</div>
+</div>
+</div>
+</div>
+</div><h3>What payments can't reach yet</h3><ul class="reach rc-card" id="reach"><li><input checked="" id="reach_apt" type="checkbox"/><label class="rc-n" for="reach_apt"><b>Docker's packages</b><small>To install Docker</small></label><span class="rc-a"><code>Docker_apt</code> 443</span></li><li><input checked="" id="reach_hub" type="checkbox"/><label class="rc-n" for="reach_hub"><b>Docker Hub</b><small>To find PostgreSQL's image</small></label><span class="rc-a"><code>Docker_Hub</code> 443</span></li><li><input checked="" id="reach_cdn" type="checkbox"/><label class="rc-n" for="reach_cdn"><b>Docker Hub's downloads</b><small>Also opens other sites on CloudFront</small></label><span class="rc-a"><code>CloudFront</code> 443</span></li><li><input checked="" id="reach_gcs" type="checkbox"/><label class="rc-n" for="reach_gcs"><b>Google storage</b><small>For backups</small></label><span class="rc-a"><code>Google_APIS</code> 443</span></li></ul><p class="rc-p">Allowed in this change, for every instance in payments. In place already: Debian.</p>
+</div>
+<div class="rs-foot">
+<button class="btn-outline" formnovalidate="" id="go_back" name="go" type="submit" value="volumes">Back</button>
+<span class="say"></span>
+<button class="btn" formnovalidate="" id="continue" type="submit">Continue</button>
+</div>
+</section>
+</form></div>
+</main>
+</div>
+</div>
+</body></html>
