@@ -48,11 +48,7 @@ module Integrations
       end
 
       def permissions(login, values)
-        granted = values["permissions"].split(",").to_h { _1.split(":", 2) }
-        needed = Integrations::GithubApp::PERMISSIONS.merge(values["type"] == "Organization" ? Integrations::GithubApp::ORG_PERMISSIONS : {})
-        needed.each do |permission, level|
-          next if Integrations::GithubApp.grants?(granted[permission], level)
-
+        Integrations::GithubApp.missing(values).each do |permission, level|
           failed("Missing #{Integrations::GithubApp::PERMISSION_LABELS.fetch(permission)} (#{level == 'write' ? 'read/write' : 'read'}) on #{login}")
         end
       end

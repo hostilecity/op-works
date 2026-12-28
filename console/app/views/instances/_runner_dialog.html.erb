@@ -1,6 +1,6 @@
 <%# Install the GitHub runner, or change its registration (RUNNER-REGISTRATION-SCOPE; mockups services-v3-runner-install.html,
     services-v3-runner-change.html): one target, an organization or one repository, from the accounts and repositories the
-    GitHub integration's last passing test found; a count of runners with shared labels; and at install, the runners'
+    GitHub integration's last passing test or a Refresh since found (_runner_repositories); a count of runners with shared labels; and at install, the runners'
     user, fixed after. Its button opens the change of the VM's services file. The runner-target controller shows the
     repository list only for One repository, and only that account's repositories; without script, the server checks
     the choice the same way. %>
@@ -16,15 +16,18 @@
 <% accounts = Integrations::GithubApp.accounts(integration) %>
 <% refusal = form.refusal || (ServiceMarketplace::RUNNER_NEEDS if accounts.empty?) %>
 <% target = RunnerTarget.parse(values["target"]) %>
-<% account = accounts.find { target && _1.login.casecmp?(target.account) } || accounts.first %>
-<% scope = target ? (target.org? ? "org" : "repo") : (account&.org? ? "org" : "repo") %>
+<% typed = params.dig(:services_request, :inputs, entry.name, :target) if refused %>
+<% typed = nil unless typed.is_a?(ActionController::Parameters) %>
+<% choice = RunnerChoice.new(accounts:, current: (RunnerTarget.parse(current["target"]) unless install), typed:) if accounts.any? %>
+<% account = choice&.account(typed ? typed[:account] : target&.account) || accounts.first %>
+<% scope = target ? (target.org? ? "org" : "repo") : (typed || !account&.org? ? "repo" : "org") %>
 <% name = "services_request[inputs][#{entry.name}]" %>
 <% labels = Array(values["labels"]).join(", ") %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="<%= install ? "install_#{entry.name}" : "edit_#{entry.name}" %>" data-action="cancel->drawer#cancel">
   <%= form_with url: install ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request,
-                data: { turbo: false, controller: [ "runner-target", ("reach" if reach&.rows.present?) ].compact.join(" "), reach_services_value: ([ entry.name ].to_json if reach&.rows.present?), runner_target_instance_value: instance.name, runner_target_repositories_value: accounts.to_h { [ _1.login, _1.repositories ] }.to_json, runner_target_target_value: current["target"].to_s,
+                data: { turbo: false, controller: [ "runner-target", ("reach" if reach&.rows.present?) ].compact.join(" "), reach_services_value: ([ entry.name ].to_json if reach&.rows.present?), runner_target_instance_value: instance.name, runner_target_target_value: current["target"].to_s,
                         runner_target_count_value: current["runners"].to_i, runner_target_labels_value: Array(current["labels"]).join(",") } do %>
     <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
     <div class="svc-dh">
@@ -43,9 +46,9 @@
       <% if accounts.any? %>
         <div class="svc-f">
           <label for="runner_account">Account</label>
-          <%= select_tag "#{name}[target][account]", options_for_select(accounts.map { [ "#{_1.login} · #{_1.org? ? 'Organization' : 'User'}", _1.login, { data: { type: _1.type } } ] }, account&.login),
+          <%= select_tag "#{name}[target][account]", options_for_select(choice.accounts.map { [ choice.account_label(_1), _1.login ] }, account.login),
                          id: "runner_account", class: "fld", data: { runner_target_target: "account", action: "runner-target#account" } %>
-          <span class="h" id="runner_account_hint">As of the last test, <%= local_time(integration.last_checked_at, :near) %></span>
+          <%= render "instances/runner_repositories", choice:, path: instance_path(instance, **(install ? { tab: "services", install: entry.name } : { tab: entry.name, edit: entry.name })) %>
         </div>
         <fieldset class="svc-f">
           <legend class="mb-1">Registered to</legend>
@@ -63,8 +66,9 @@
         <div class="svc-f" data-runner-target-target="repositoryField"<%= " hidden" unless scope == "repo" %>>
           <label for="runner_repository">Repository</label>
           <%= select_tag "#{name}[target][repository]",
-                         options_for_select(accounts.flat_map { |found| found.repositories.map { [ _1, _1, { data: { account: found.login } } ] } }, (target.name unless target.nil? || target.org?)),
-                         id: "runner_repository", class: "fld font-mono", data: { runner_target_target: "repository" } %>
+                         options_for_select([ [ "Choose a repository", "" ], *choice.accounts.flat_map { choice.repositories(_1) } ], (target.name unless target.nil? || target.org?)),
+                         id: "runner_repository", class: "fld font-mono", data: { runner_target_target: "repository", action: "runner-target#note" } %>
+          <span class="h"<%= " hidden" unless account.access_url %>>Don't see it? <a href="<%= account.access_url %>" target="_blank" rel="noopener" class="text-primary" data-runner-target-target="access">Give the app access</a></span>
         </div>
       <% end %>
       <div class="svc-grid2">
@@ -94,4 +98,5 @@
     </div>
   <% end %>
   <% if reach&.rows.present? %><%= render "shared/reach_sync", back: { instance_id: instance.id, install: entry.name } %><% end %>
+  <%= render "instances/runner_refresh", instance:, install: %>
 </dialog>
