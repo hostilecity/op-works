@@ -14,15 +14,15 @@ RSpec.describe ImageFamilies do
                   enabled: true, fleet_agent_since: "0.1.0", free_needed_gb: 8, baseline_gate: false } }
   end
 
-  it "reads the committed file: Debian 13 builds, Ubuntu 26.04 waits for its gates" do
+  it "reads the committed file: Debian 13 and Ubuntu 26.04, both on" do
     expect(described_class.keys).to eq(%w[debian13 ubuntu2604])
-    expect(described_class.enabled_keys).to eq(%w[debian13])
-    expect(described_class.buildable_keys).to eq(%w[debian13 ubuntu2604]) # Ubuntu only when asked
+    expect(described_class.enabled_keys).to eq(%w[debian13 ubuntu2604])
+    expect(described_class.buildable_keys).to eq(%w[debian13 ubuntu2604])
     debian = described_class.fetch("debian13")
     expect(debian).to have_attributes(label: "Debian 13", os: "debian", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31))
     expect(debian.to_s).to eq("Debian 13")
     ubuntu = described_class[:ubuntu2604]
-    expect(ubuntu).to have_attributes(enabled?: false, fleet_agent_since: "0.2.0", guest_id: "ubuntu64Guest")
+    expect(ubuntu).to have_attributes(enabled?: true, fleet_agent_since: "0.2.0", guest_id: "ubuntu64Guest")
     expect(described_class["nope"]).to be_nil
     expect { described_class.fetch("nope") }.to raise_error(ArgumentError, /unknown image family "nope"/)
     expect(described_class.by_guest_id).to eq("debian11_64Guest" => "debian13", "ubuntu64Guest" => "ubuntu2604")
@@ -85,6 +85,7 @@ RSpec.describe ImageFamilies do
     expect { described_class.check! }.to raise_error(ArgumentError, /ubuntu2604: ubuntu images can't be built yet, so it can't be enabled/)
     described_class.reset!
     allow(Rails.configuration.x).to receive(:image_families).and_call_original
+    stub_const("ImageFamilies::BUILDS", %w[debian ubuntu])
     Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", family: "debian12")
     expect { described_class.check! }.to raise_error(ArgumentError, /no longer has debian12, which images or instances still use/)
   end
