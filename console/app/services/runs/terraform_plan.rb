@@ -66,6 +66,9 @@ module Runs
     # no plan tells apart. One taken over from another tunnel is the root's own resource (Generated::TunnelFile), whose content in the configuration names its tunnel's module.
     TUNNEL_RECORD = /\Amodule\.tunnel_(?<vm>[a-z][a-z0-9-]{0,61}[a-z0-9])\.cloudflare_record\.route\["(?<host>[^"]{1,253})"\]\z/
 
+    # The hostname of a route's record, by its address, or nil for any other.
+    def self.record_hostname(address) = TUNNEL_RECORD.match(address.to_s)&.[](:host) || Generated::TunnelFile.hostname_at(address)
+
     def tunnel_records
       found = Hash.new { |hash, key| hash[key] = {} }
       Array(@plan.dig("prior_state", "values", "root_module", "child_modules")).flat_map { Array(_1["resources"]) }.each do |resource|
