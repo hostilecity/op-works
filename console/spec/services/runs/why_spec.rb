@@ -321,6 +321,19 @@ RSpec.describe Runs::Why do
     expect(ansible("docker : Get it", { "msg" => "E: Unable to fetch some archives" }).why).to have_attributes(sentence: "Docker stopped at “Get it”.", quote: "E: Unable to fetch some archives")
   end
 
+  it "knows a mirror that apt can't reach or find, though apt ends with what it did instead" do
+    ended = "Some index files failed to download. They have been ignored, or old ones used instead."
+    url = "https://download.docker.com/linux/debian/dists/trixie/InRelease"
+    { "Could not connect to download.docker.com:443 (192.0.2.7), connection timed out" => "queue-1 can't reach download.docker.com.", "Temporary failure resolving 'download.docker.com'" => "queue-1 can't find download.docker.com." }.each do |why, sentence|
+      [ { "msg" => "Failed to update apt cache: W:Failed to fetch #{url}  #{why}, W:#{ended}" }, { "msg" => "Failed to update apt cache: E:Failed to fetch #{url}  #{why}, E:#{ended}" },
+        *%w[E W].map { |mark| { "msg" => "non-zero return code", "stderr" => "#{mark}: Failed to fetch #{url}  #{why}\n#{mark}: #{ended}" } } ].each do |result|
+        found = ansible("docker : Update apt", result).why
+        expect(found).to have_attributes(sentence:, quote: include(why[/timed out|Temporary failure/])), result.to_s
+      end
+    end
+    expect(ansible("docker : Get it", { "msg" => "could not connect to a.example.org: Connection timed out. Please try again later." }).why.host).to eq("a.example.org")
+  end
+
   it "names no host of a link that is only advice" do
     { "See https://docs.example.org/help: could not connect to db.example.org" => "db.example.org", "could not connect to db.example.org, see https://docs.example.org/help" => "db.example.org", "See https://docs.example.org/help: connection timed out" => nil }.each do |msg, host|
       expect(ansible("docker : Get it", { "msg" => msg }).why.host).to eq(host), msg

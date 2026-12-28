@@ -41,11 +41,12 @@ module Runs
       # What Ansible says of a module's failure, around the module's own words.
       AROUND = /\A(?:\[ERROR\]: )?(?:Task failed: )?(?:Module failed: |Action failed: )?/
       NO_WORDS = /\A(?:non-zero return code|MODULE FAILURE.*|Unexpected failure.*)?\z/m
-      # A line of a program that goes on after it: neither it nor what came before it is a cause.
-      GOES_ON = /\bretr(?:y|ies|ying)\b|\btry(?:ing)? again\b|\bwill (?:re)?try\b|\battempt \d+|\bfalling back\b|\binstead\b/i
+      # A line of a program that goes on after it: neither it nor what came before it is a cause. Not what only advises one to
+      # ("Please try again later"), nor apt's "old ones used instead", which ends a failure.
+      GOES_ON = /\bretr(?:y|ies|ying)\b|\btrying again\b|\bwill (?:re)?try\b|\battempt \d+|\bfalling back\b|\busing \S+ instead\b/i
       WARNS = /\AW: |\bwarn(?:ing)?\b/i
       # What apt and dpkg end with, whatever was wrong: the line before says it.
-      SUMMARY = /unable to fetch some archives|returned an error code|errors were encountered while processing|no apport report written|killed by signal|\A\S+\.deb\z/i
+      SUMMARY = /unable to fetch some archives|some index files failed to download|returned an error code|errors were encountered while processing|no apport report written|killed by signal|\A\S+\.deb\z/i
       # What makes a line an error's.
       WRONG = /error|fail|denied|cannot|can't|could ?n[o']t|unable|time(?:d )?-?out|refused|no space|not enough|already|invalid|not found|no such|unreachable/i
       LAST = 5
@@ -100,15 +101,19 @@ module Runs
           lines.first((lines.index { !SUMMARY.match?(_1) } || lines.size) + 1)
         end
 
-        # An output's last lines, the last first, back to where it last went on after something. No warnings.
+        # An output's last lines, the last first, back to where it last went on after something. No warnings, unless nothing else is there
+        # that says what was wrong: apt warns of a mirror that it can't reach.
         def ended(text, most)
-          text.to_s.lines.map(&:strip).reject(&:empty?).last(most).map { _1.first(TEXT) }.reverse.take_while { !GOES_ON.match?(_1) }.reject { WARNS.match?(_1) }
+          text.to_s.lines.map(&:strip).reject(&:empty?).last(most).map { _1.first(TEXT) }.reverse.take_while { !GOES_ON.match?(_1) }.then do |lines|
+            errors = lines.reject { WARNS.match?(_1) }
+            errors.all? { SUMMARY.match?(_1) } ? lines : errors
+          end
         end
 
         # The one line of an output that says how it ended: of a program's last few, the last that is an error's. An earlier one may have
         # been got over. A module's own message (msg) is about its failure in any words.
         def picked(text, part)
-          part == "msg" ? said(text, part).last : ended(text, LAST).find { WRONG.match?(_1) }
+          part == "msg" ? said(text, part).last : ended(text, LAST).select { WRONG.match?(_1) }.then { |lines| lines.find { !SUMMARY.match?(_1) } || lines.first }
         end
       end
 
