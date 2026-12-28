@@ -335,7 +335,7 @@ RSpec.describe Runs::Why do
   end
 
   it "says which mirror a new instance's package lists couldn't come from, and that something else reads them" do
-    apt = "E: The repository 'http://deb.debian.org/debian trixie Release' does not have a Release file.\nFailed to fetch http://deb.debian.org/debian trixie Release  "
+    apt = "E: The repository 'http://deb.debian.org/... trixie Release' does not have a Release file.\nFailed to fetch http://deb.debian.org/... trixie Release  "
     { "Cannot initiate the connection to deb.debian.org:80 (192.0.2.7). - connect (101: Network is unreachable)" => "queue-1 can't reach deb.debian.org.",
       "404  Not Found [IP: 192.0.2.7 80]" => "deb.debian.org doesn't have what queue-1 asked for." }.each do |why, sentence|
       found = ansible("package_lists : Stop where a package list couldn't be read", { "msg" => apt + why }).why
