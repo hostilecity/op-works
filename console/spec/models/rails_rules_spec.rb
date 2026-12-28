@@ -139,6 +139,7 @@ RSpec.describe "Rules by rail" do
     retire.send(:leave_rules, operator)
     change = ChangeRequest.order(:id).last
     expect(change).to have_attributes(kind: "access", target_path: "tf-config/projects/network/access_tenant_shop.tf", files: [ { "delete" => "tf-config/projects/network/access_tenant_shop.tf" } ])
+    web.update_columns(ipv4: "10.27.192.2")
     expect(RailClosing.of(change)["pairs"].sole).to include("vm" => "web-1", "from" => shop.all_rails.first.cidr)
     Instance.where(name: "web-1").update_all(ipv4: nil)
     expect(RailClosing.of(change)).to eq("pairs" => [], "lasts" => true) # an address that isn't known: never said to be ended

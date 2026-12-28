@@ -55,7 +55,7 @@
           <% facts["effects"].each do |effect| %>
             <li><%= effect_mark(effect["level"]) %><span class="<%= { "bad" => "d", "note" => "q" }[effect["level"]] %>"><%= effect["text"] %></span></li>
           <% end %>
-          <% if closing %><li id="open_connections"><%= effect_mark(change.closing["clears"] && !change.closing["lasts"] ? "note" : "warn") %><span><%= closing %></span></li><% end %>
+          <% if closing %><li id="open_connections"><%= effect_mark(change.closing["clears"] && !change.closing["lasts"] ? "note" : "warn") %><span><%= closing.chomp(".") %></span></li><% end %>
           <% if change.moves_swap %><li id="moves_swap"><%= effect_mark("warn") %><span><%= SystemDisk::MOVES_SWAP %></span></li><% end %>
           <% if backup %><li id="rebuild_backup"><%= render "rebuild_backup", backup: %></li><% end %>
           <% if bounds %><li id="nothing_else"><%= effect_mark("note") %><span class="q"><%= bounds %></span></li><% end %>

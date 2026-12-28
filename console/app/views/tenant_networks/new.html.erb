@@ -76,7 +76,7 @@
     <div class="go">
       <% unless refusal %>
         <button type="submit" class="btn" data-posture-preview-target="chosen">Create tenant</button>
-        <span class="act-why self-center" data-posture-preview-target="none" hidden>Choose at least one</span>
+        <span class="act-why" data-posture-preview-target="none" hidden>Choose at least one</span>
       <% end %>
       <%= link_to "Cancel", tenants_path, class: "btn-outline" %>
       <% unless refusal %><span class="contents" data-posture-preview-target="chosen"><%= needs_approval %></span><% end %>

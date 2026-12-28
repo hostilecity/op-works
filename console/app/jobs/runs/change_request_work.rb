@@ -619,7 +619,7 @@ module Runs
       file = workspace.join("repo/tf-config/modules/tenant/main.tf")
       return if (%w[public private] - postures).any? || (file.file? && file.read.match?(WALL))
 
-      raise Runs::Failure.new("refused", "public can still reach private networks on main (RAILS-WALL): a tenant can't have both yet. Nothing was changed")
+      raise Runs::Failure.new("refused", "public networks can still reach private ones, so a tenant can't have both yet. Nothing was changed")
     end
 
     # A port that is exposed, or closed: its opening, with the aliases of the instance and the port, and nothing else, as the

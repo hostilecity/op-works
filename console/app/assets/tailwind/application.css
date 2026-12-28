@@ -695,8 +695,8 @@
   .tl .new-tenant { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "fields what" "go what"; grid-template-rows: auto 1fr; gap: 20px; align-items: start; }
   .tl .new-tenant .fields { grid-area: fields; }
   .tl .new-tenant .what { grid-area: what; }
-  .tl .new-tenant .go { grid-area: go; display: flex; gap: 10px; }
-  .tl .new-tenant .go > *, .tl .rs-foot .btn, .tl .rs-foot .btn-outline { height: 40px; border-radius: 8px; }
+  .tl .new-tenant .go { grid-area: go; display: flex; align-items: center; gap: 10px; }
+  .tl .new-tenant .go :is(.btn, .btn-outline), .tl .rs-foot .btn, .tl .rs-foot .btn-outline { height: 40px; border-radius: 8px; }
   .tl .what .kv { grid-template-columns: 110px minmax(0, 1fr); }
   .tl .how { margin-top: 16px; }
   .tl .how p { margin-bottom: 12px; }

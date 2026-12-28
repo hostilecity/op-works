@@ -61,7 +61,7 @@ RSpec.describe "Rails' jobs" do
 
     it "refuses public and private together until the wall between them is on main" do
       fake.join("files/tf-config/modules/tenant/main.tf").write("")
-      expect(propose(requested("public", "private"))).to have_attributes(state: "failed", failure: "public can still reach private networks on main (RAILS-WALL): a tenant can't have both yet. Nothing was changed")
+      expect(propose(requested("public", "private"))).to have_attributes(state: "failed", failure: "public networks can still reach private ones, so a tenant can't have both yet. Nothing was changed")
       expect(Tenant.exists?(key: "shop")).to be(false)
       expect(propose(requested("public", "protected")).state).to eq("waiting_for_approval")
     end

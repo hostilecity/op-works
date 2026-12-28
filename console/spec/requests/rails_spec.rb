@@ -140,7 +140,7 @@ RSpec.describe "Rails", :signed_in, type: :request do
       change = ChangeRequest.last
       change.update_columns(state: "waiting_for_approval", plan_hash: "x", plan_summary: { "plan_hash" => "x", "rows" => [], "effects" => [], "also" => [], "complete" => true }, closing: { "pairs" => [ {} ], "lasts" => false, "clears" => false })
       get change_request_path(change)
-      expect(words("#open_connections")).to eq([ "Connections that are open stay open until they end." ])
+      expect(words("#open_connections")).to eq([ "Connections that are open stay open until they end" ])
       get instance_path(web)
       expect(words("#port-https").sole).to include("Closing", "The public rail")
       change.update_columns(state: "applied", closing: { "pairs" => [ {} ], "clears" => true, "done" => false })

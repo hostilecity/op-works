@@ -16,7 +16,8 @@
     </ul>
   <% end %>
   <% found = tenant_connections %>
-  <% if found.out.any? || found.addresses.positive? %>
-    <p class="opens-out"><%= name %> can reach <%= safe_join([ *found.out.map { link_to(_1.name, _1.path, class: "lk") }, *(link_to(pluralize(found.addresses, "outside address"), tenant_page_path(tenant, tab: "access", anchor: "outbound_heading"), class: "lk", id: "outside_addresses") if found.addresses.positive?) ], ", ") %></p>
+  <% out = found.out.reject { _1.icon == :cloud } # the web is one rail's, not the tenant's %>
+  <% if out.any? || found.addresses.positive? %>
+    <p class="opens-out"><%= name %> can reach <%= safe_join([ *out.map { link_to(_1.name, _1.path, class: "lk") }, *(link_to(pluralize(found.addresses, "outside address"), tenant_page_path(tenant, tab: "access", anchor: "outbound_heading"), class: "lk", id: "outside_addresses") if found.addresses.positive?) ], ", ") %></p>
   <% end %>
 <% end %>
