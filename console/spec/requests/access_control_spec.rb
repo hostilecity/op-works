@@ -215,6 +215,14 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(page.at_css("a[href^='https://one.dash.cloudflare.com/#{account}']")).to be_present
       get tab_path(hostname: "app.shadetree.example.com")
       expect(page.text).to include("Changed outside the console", "None")
+      # What is on main and not applied yet was changed by nobody.
+      vm.update!(drift: vm.drift.map { _1.merge("kind" => "unapplied") })
+      get tab_path
+      expect(page.at_css("#access_hosts").text.squish).to include("Not as it should be 2 differences")
+      expect([ page.at_css("#access_tiles").text, page.at_css("#access_runs").text.squish ]).to match([ include("Not as it should be"), include("Not as it should be: 2 differences") ])
+      expect(page.text).not_to include("Changed outside the console")
+      get tab_path(hostname: "app.shadetree.example.com")
+      expect(page.text).to include("Not as it should be").and(satisfy { !_1.include?("Changed outside the console") })
       get tab_path(hostname: "nowhere.example.com")
       expect(page.at_css("#access_hosts")).to be_present # back to the list
 

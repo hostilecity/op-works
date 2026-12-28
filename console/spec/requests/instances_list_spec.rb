@@ -195,6 +195,9 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(status("drifted")).to eq([ "warn", "Changed outside the console 1 difference", instance_path(drifted, tab: "overview", anchor: "drift_heading") ])
     expect(%w[early fresh old orphan paused twin].map { status(_1).first(2) }).to eq([ [ "warn", "Not created yet" ], [ "idle", "Not read yet" ], [ "warn", "Last read 9 days ago" ], [ "warn", "No longer in git" ], [ "warn", "Suspended" ], %w[off Off] ])
     expect(names).to eq(%w[drifted early old orphan paused changing fresh twin])
+    drifted.update!(drift: drifted.drift.map { _1.merge("kind" => "unapplied") }) # on main, not applied yet: nobody changed it
+    get instances_path
+    expect(status("drifted").second).to eq("Not as it should be 1 difference")
   end
 
   it "shows the fleet agent only when something is wrong with it" do

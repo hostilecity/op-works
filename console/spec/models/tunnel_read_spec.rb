@@ -44,6 +44,7 @@ RSpec.describe TunnelRead do
       ] } } },
       "resource_drift" => [ { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["b.hostilecity.net"]' } ],
       "resource_changes" => [
+        { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["b.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "update" ] } }, # puts it back
         { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["c.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "update" ] } },
         { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["d.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "create" ] } },
         { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["a.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "no-op" ] } },
@@ -60,9 +61,9 @@ RSpec.describe TunnelRead do
       "resource_changes" => [ { "address" => "cloudflare_record.route_b_example_net", "mode" => "managed", "change" => { "actions" => [ "update" ], "importing" => { "id" => "z/r" } } },
                               { "address" => "cloudflare_record.route_d_example_net", "mode" => "managed", "change" => { "actions" => [ "update" ] } } ]
     )
-    expect(taken.tunnel_records).to eq("edge" => { "a.example.net" => "in_place", "b.example.net" => "pending", "c.example.net" => "drifted", "d.example.net" => "drifted" })
+    expect(taken.tunnel_records).to eq("edge" => { "a.example.net" => "in_place", "b.example.net" => "pending", "c.example.net" => "drifted", "d.example.net" => "pending" })
     records = plan.tunnel_records
-    expect(records).to eq("cloudflared" => { "a.hostilecity.net" => "in_place", "b.hostilecity.net" => "drifted", "c.hostilecity.net" => "drifted", "d.hostilecity.net" => "pending",
+    expect(records).to eq("cloudflared" => { "a.hostilecity.net" => "in_place", "b.hostilecity.net" => "drifted", "c.hostilecity.net" => "pending", "d.hostilecity.net" => "pending",
                                             "e.hostilecity.net" => "pending" }, "edge" => {})
     described_class.create!(tenant: "apps", name: "gone", dns: { "x.hostilecity.net" => "in_place" })
     described_class.record_dns!(tenant: "apps", records: records.merge("edge" => { "e.hostilecity.net" => "nonsense" }), run:, now:)

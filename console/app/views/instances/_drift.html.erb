@@ -5,7 +5,7 @@
 <%= render layout: "shared/card", locals: { title: "Configuration", id: "drift_heading", aside: aside.presence, css: "stack" } do %>
     <% if !instance.in_state %>
       <p><%= status(:warn, "Not created yet") %></p>
-      <p class="hint">Its change was approved but didn't finish.</p>
+      <p class="hint">Its file is in the repository. Nothing has been made from it yet.</p>
     <% elsif !instance.in_git %>
       <p><%= status(:warn, "Still on the host, but not the console's any more") %></p>
       <p class="hint">Its file was removed from the repository.<%= " It is protected, so nothing removes it." if instance.protected %></p>
