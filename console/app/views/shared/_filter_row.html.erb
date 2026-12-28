@@ -23,7 +23,11 @@
   <% end %>
   <% if selects.any? %><noscript><%= submit_tag "Filter", name: nil, class: "bo" %></noscript><% end %>
   <% if clear %><%= link_to "Clear", clear, class: "clear" %><% end %>
-  <% toggles.each do |toggle| %>
-    <%= link_to toggle[:path], class: "need", id: toggle[:id], "aria-current": ("true" if toggle[:on]) do %><span class="d <%= toggle[:dot] %>" aria-hidden="true"></span><%= toggle[:label] %><b><%= toggle[:count] %></b><% end %>
+  <% if toggles.any? %>
+    <div class="needs">
+      <% toggles.each do |toggle| %>
+        <%= link_to toggle[:path], class: "need", id: toggle[:id], "aria-current": ("true" if toggle[:on]) do %><span class="d <%= toggle[:dot] %>" aria-hidden="true"></span><%= toggle[:label] %><b><%= toggle[:count] %></b><% end %>
+      <% end %>
+    </div>
   <% end %>
 <% end %>

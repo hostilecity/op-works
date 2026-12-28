@@ -14,7 +14,7 @@
   </ol>
   <div class="flex flex-wrap gap-2">
     <button type="button" class="bo" data-controller="print" data-action="print#print">Print</button>
-    <%= link_to "I've saved them", account_path, class: "btn" %>
+    <%= link_to "I've saved them", @new_codes || @replaced || first_run.over? ? account_path : root_path, class: "btn" %>
   </div>
 </section>
   </div>

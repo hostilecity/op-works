@@ -150,7 +150,7 @@
   .tl .sel { position: relative; display: inline-flex; align-items: center; height: 40px; box-sizing: border-box; border: 1px solid #d3d9e0; border-radius: 8px; background: #fff; color: #3c4043; }
   .tl .sel select { font: inherit; color: inherit; background-color: transparent; border: 0; outline: 0; height: 100%; width: 100%; max-width: 190px; padding: 0 0 0 13px; border-radius: 8px; cursor: pointer; text-overflow: ellipsis; }
   .tl .need { background: #fff; border: 1px solid #d3d9e0; border-radius: 8px; height: 40px; }
-  .tl .tools > .need:not(.need ~ .need) { margin-left: auto; }
+  .tl .needs { display: flex; gap: 12px; margin-left: auto; } /* they go to a second line together */
   .tl .need .d { width: 8px; height: 8px; border-radius: 50%; background: #e37400; }
   .tl .need .d.off { background: #9aa5b1; }
   .tl .need[aria-current=true] { background: #e8f0fe; color: #174ea6; border-color: #1967d2; }
@@ -234,6 +234,8 @@
     .tl .ax .btn { flex: 1; justify-content: center; }
     .tl .top.one { flex-wrap: nowrap; align-items: center; gap: 16px; }
     .tl .top.one .ax { margin-left: auto; flex: none; }
+    /* Its menu opens to the left, so it stays at the right, also with no button beside it. */
+    .tl .top .ax .mr { margin-left: auto; }
     .tl .tabs { gap: 20px; }
     .tl .tools { gap: 10px; }
     .tl .find { flex-basis: 100%; max-width: none; }
@@ -241,8 +243,8 @@
     .tl .segs a { flex: 1 1 auto; justify-content: center; padding: 0 4px; gap: 5px; height: 32px; }
     .tl .sel { flex: 1 1 40%; }
     .tl .sel select { max-width: none; }
-    .tl .tools > .need:not(.need ~ .need) { margin: 0; }
-    .tl .sel ~ .need { flex: 1 1 40%; justify-content: center; }
+    .tl .needs { display: contents; }
+    .tl .sel ~ .needs .need { flex: 1 1 40%; justify-content: center; }
     .tl .cols { display: none; }
     .tl .list { background: none; border: 0; display: flex; flex-direction: column; gap: 10px; }
     .tl .tn { background: #fff; border: 1px solid #dde2e8 !important; border-radius: 12px !important; padding: 14px 15px; display: flex; flex-direction: column; align-items: stretch; gap: 9px; }
@@ -1626,6 +1628,11 @@
     .chg-tech .kv dd { @apply mb-2; }
     .chg-tech .runs { @apply gap-x-3; }
   }
+}
+
+/* An iPhone zooms in on a field whose words are smaller than 16 px, and stays there (UX-CONSISTENCY). Outside the layers, over each screen's own. */
+@media (width < 760px), (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], .code-field, .hn-name), select, textarea { font-size: 16px; }
 }
 
 /* A link inside text is underlined: its color alone doesn't tell it apart (QA-ACCESSIBILITY). Outside the layers, over each screen's own links. */

@@ -14,6 +14,8 @@ class FirstRun
 
   provider = ->(key, first, label: nil) { Integrations::Catalog.fetch(key).then { Step.new(key:, label: label || _1.label, purpose: _1.purpose, first: "Set up #{first} first") } }
   STEPS = [
+    # The person's own, first: saving any connection asks for its code (UX-CONSISTENCY).
+    Step.new(key: "authenticator", label: "Your authenticator app", purpose: "Its codes confirm what matters", first: "Set up your authenticator app first"),
     provider.("vsphere", "the ESXi host"), provider.("github_app", "GitHub"), provider.("state_bucket", "the state bucket"), provider.("cloudflare", "Cloudflare"),
     provider.("vm_access", "instance access", label: "Instance access"),
     Step.new(key: "totals", label: "Host totals", purpose: "How much room there is", first: "Set the host's totals first"),
@@ -28,7 +30,7 @@ class FirstRun
     refresh: Runs::TerraformWork::NEEDED,
     image: Runs::ImageBuildJob::NEEDED,
     tenant: Runs::TerraformWork::NEEDED | Runs::TerraformWork::NETWORK_NEEDED | Runs::TerraformWork::HOST_NEEDED,
-    instance: STEPS.map(&:key) - [ "instance" ]
+    instance: STEPS.map(&:key) - %w[authenticator instance]
   }.freeze
 
   def self.over? = Instance.where.not(first_in_state_at: nil).exists?
@@ -49,6 +51,7 @@ class FirstRun
 
   def done?(step)
     case step.key
+    when "authenticator" then authenticator?
     when "totals" then totals?
     when "image" then image?
     when "tenant" then tenants.any? { _1.ready? && _1.root_written? }
@@ -64,7 +67,7 @@ class FirstRun
 
   def read_now(step)
     case step.key
-    when "totals" then nil
+    when "authenticator", "totals" then nil
     when "image" then image_now
     when "tenant" then tenant_now
     when "instance" then instance_now
@@ -75,6 +78,8 @@ class FirstRun
   def integrations = (@integrations ||= Integration.all_providers.index_by(&:provider))
 
   def tenants = (@tenants ||= Tenant.current.networked.ordered.includes(:change_request, :assign_change_request).to_a)
+
+  def authenticator? = defined?(@authenticator) ? @authenticator : (@authenticator = SecondFactor.exists?(operator: Current.operator))
 
   def totals? = defined?(@totals) ? @totals : (@totals = HostCapacity.current.present?)
 

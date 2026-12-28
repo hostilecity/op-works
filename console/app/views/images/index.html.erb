@@ -19,7 +19,7 @@
         <% if family.enabled? %>
           <div><dt>Next build</dt><dd><%= local_time(@next_build_at, :day) %></dd></div>
         <% end %>
-        <div><dt>Instances</dt><dd><%= @instances[family.key].to_i %></dd></div>
+        <div><dt>Instances</dt><dd><%= @instances[family.key].to_i %><% if (older = @on_older[family.key]) %>, <%= link_to "#{older} on an older image", instances_path(os: family.key, image: "older") %><% end %></dd></div>
       </dl>
       <% if family.buildable? %>
         <div class="fa">

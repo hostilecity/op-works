@@ -25,6 +25,10 @@ RSpec.describe "A new console", :new_console, type: :system do
     expect(found).to eq([])
 
     visit root_path
+    find("#setup_authenticator a.btn").click
+    expect(page).to have_current_path(setup_second_factor_path) # before anything asks for its code (UX-CONSISTENCY)
+    enrol_second_factor(Operator.first)
+    visit root_path
     click_on "Open"
     expect(page).to have_current_path(edit_integration_path("github_app"))
     visit root_path
