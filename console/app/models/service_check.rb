@@ -1,4 +1,4 @@
-# What an Ansible check found on one instance (P4-INSTALL, FR-4.2, AC-4.2): ansible-playbook --check --diff, which
+# What an Ansible check found on one instance (P4-INSTALL, FR-4.2, AC-4.2): ansible-playbook --check, which
 # changes nothing. in_sync: no task would change. drifted: changed_tasks would. failed: the check didn't finish
 # (unreachable, a task failed, or the run stopped), so it says nothing of drift.
 class ServiceCheck < ApplicationRecord
