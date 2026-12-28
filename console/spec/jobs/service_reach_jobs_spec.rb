@@ -1,0 +1,342 @@
+require "rails_helper"
+
+# A service, or an instance with one, and the rules it needs in one change (SERVICE-REACH): both plans under one approval, the rules
+# applied first, and what is left when a part fails. Against stand-ins for git, terraform and Ansible.
+RSpec.describe "Changes that open what a service must reach" do
+  include_context "terraform stand-ins"
+
+  let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
+  let(:rules_file) { "tf-config/projects/network/access_tenant_shop.tf" }
+  let(:services_file) { "tf-config/tenants/shop/instance_queue-1.services.yml" }
+  let(:aliases) { %w[Debian Docker_apt Docker_Hub CloudFront] }
+
+  let!(:instance) do
+    new_tenant!("shop", posture: "protected", root_written: true, interface_identifier: "opt8")
+    Instance.create!(tenant: "shop", name: "queue-1", address: "module.queue-1", in_git: true, in_state: true, network: "tenant", dns_name: "queue-1.example.net", family: "debian13", observed_at: Time.current)
+  end
+
+  def opnsense_has(*names) = stub_request(:get, %r{\Ahttps://opnsense\.lan/api/firewall/alias/search_item}).to_return(status: 200, body: { rows: names.map { { name: _1, type: "host", content: "x" } } }.to_json)
+
+  def recap(changed: 0, failed: 0) = answer("recap", "queue-1.example.net : ok=9 changed=#{changed} unreachable=0 failed=#{failed} skipped=0")
+
+  # The network project's plan of a change's rules, as modules/tenant_access makes it, and anything else asked for.
+  def rules_plan(change, *other, only: change.reach_rules)
+    made = only.map do |rule|
+      { "address" => %(module.access_tenant_shop.opnsense_firewall_filter.egress["#{rule['id']}"]), "module_address" => "module.access_tenant_shop", "mode" => "managed", "type" => "opnsense_firewall_filter",
+        "change" => { "actions" => [ "create" ], "before" => nil, "after" => { "description" => "opw shop egress #{rule['id']} to #{rule['alias']}", "filter" => { "action" => "pass", "protocol" => rule["protocol"], "destination" => { "net" => rule["alias"], "port" => rule["ports"] } } } } }
+    end
+    { "format_version" => "1.2", "resource_changes" => made + other, "configuration" => { "root_module" => {} }, "prior_state" => { "values" => { "root_module" => { "child_modules" => [] } } } }
+  end
+
+  def network_plan(json) = answer("network.json", json.to_json)
+
+  def main_has(change)
+    change.file_operations.each { |_, file| FileUtils.mkdir_p(fake.join("files", File.dirname(file.path))) && fake.join("files", file.path).write(file.content) }
+  end
+
+  def install(ticked: %w[debian-80-tcp docker-s-packages-443-tcp docker-hub-443-tcp docker-hub-s-downloads-443-tcp])
+    ServicesRequest.install(instance:, service: "docker", reach: ticked.index_with { { "on" => "1" } }).submit!(actor: operator)
+  end
+
+  def perform(type, job) = Run.where(job_type: type).order(:id).last.tap { job.perform_now(_1.id) }.reload
+
+  def propose(change)
+    network_plan(rules_plan(change)) unless fake.join("network.json").exist?
+    perform("service_propose", Runs::ServiceProposeJob).tap { change.reload }
+  end
+
+  # Approved, and applied from main with it merged.
+  def apply(change)
+    main_has(change)
+    answer("head", change.head_sha) # the stand-in's ansible/ tree
+    expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+    perform("service_apply", Runs::ServiceApplyJob).tap { change.reload }
+  end
+
+  # Each tool that did something, in order: what was applied where.
+  def done = calls.filter_map { |call| if call["tool"] == "terraform" && call["args"].first == "apply" then call["dir"][%r{tf-config/.*}] elsif call["tool"] == "ansible-playbook" && call["args"].exclude?("--check") then "play" end }
+
+  before do
+    StoredCatalog.record!(catalog:, commit_sha: main_sha)
+    aliases.each { OpnsenseAlias.create!(name: _1, alias_type: "host", seen_at: Time.current) }
+    opnsense_has(*aliases)
+    Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
+    FileUtils.mkdir_p([ fake.join("files/ansible"), fake.join("files/tf-config/projects/network"), fake.join("files/tf-config/tenants/shop") ])
+    answer("inventory.json", { "_meta" => { "hostvars" => { "queue-1.example.net" => { "instance_tenant" => "shop", "instance_name" => "queue-1" } } } }.to_json)
+    recap
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    { "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(echo "PLAY RECAP ****"; cat "#{fake}/recap"; echo),
+      "terraform" => <<~SH }.each do |tool, body|
+        case "$PWD" in *projects/network) here=network ;; *) here=plan ;; esac
+        case "$1" in
+          init) echo "Terraform has been successfully initialized!" ;;
+          plan) echo "Plan of $here."; exit 2 ;;
+          show) cat "#{fake}/$here.json" ;;
+          apply) [ -f "#{fake}/$here.fails" ] && exit 1; echo "Apply complete!" ;;
+        esac
+      SH
+      fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")
+      fake.join(tool).chmod(0o755)
+    end
+    [ Runs::ServiceProposeJob, Runs::ServiceApplyJob ].each do |job|
+      { WORKSPACES: "", PLUGIN_CACHE: "plugins", PROVIDER_PACKAGES: "packages", KNOWN_HOSTS: "known_hosts" }.each { |name, dir| stub_const("#{job}::#{name}", -> { dir.empty? ? workspaces : workspaces.join(dir) }) }
+    end
+    stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+  end
+
+  describe "a service" do
+    it "is proposed with its rules in one pull request, checked and planned together, and applied after them" do
+      change = install
+      expect(change.recorded_paths).to eq([ services_file, rules_file ])
+      run = propose(change)
+      expect([ run.failure_said, change.state ]).to eq([ nil, "waiting_for_approval" ])
+      expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", services_file, rules_file ])
+      plan = tool_calls("terraform", "plan").sole
+      expect(plan["dir"]).to end_with("roots/network/repo/tf-config/projects/network")
+      expect(plan["env"]).to include("TF_VAR_opnsense_api_key").and(satisfy { _1.keys.grep(/vsphere|cloudflare/).empty? })
+      expect(a_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").with { JSON.parse(_1.body)["body"].include?("Also allows tenant `shop` to `Debian` on 80/TCP, tenant `shop` to `Docker_apt` on 443/TCP") }).to have_been_made
+      expect(change.plan_hash).not_to eq(Runs::ServicesPlan.for(change.files.first["services"]["content"], "a", nil).fingerprint)
+      stub_ci(ci_passed, branch: change.branch)
+      run = apply(change)
+      expect([ run.failure_said, change.state, change.reach_opened? ]).to eq([ nil, "applied", true ])
+      expect(done).to eq([ "tf-config/projects/network", "play" ])
+      expect(lines(run)).to include("Applied tf-config/projects/network: 4 rules added.")
+      expect(ServiceReach.new(tenant: Tenant.by_key("shop"), catalog:, services: { "docker" => {} }).open).to be_empty
+      expect(TenantAccessRequest.new(tenant: Tenant.by_key("shop")).refusal).to be_nil
+    end
+
+    it "records the rules as its first step", :records_steps do
+      change = install
+      propose(change)
+      stub_ci(ci_passed, branch: change.branch)
+      apply(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "allow_reach done", "update_services done" ])
+      expect(ChangeSteps.new(change).to_a.map(&:label)).to eq([ "Final checks", "Allow what it must reach", "Update queue-1's services" ])
+    end
+
+    it "installs without the rules that weren't ticked, as before, and asks for nothing of OPNsense then" do
+      change = install(ticked: [])
+      expect([ change.files.size, change.reach ]).to eq([ 1, nil ])
+      propose(change)
+      expect(change).to have_attributes(state: "waiting_for_approval", plan_hash: Runs::ServicesPlan.for(change.files.first["services"]["content"], File.read(fake.join("head")).strip, nil).fingerprint)
+      expect([ tool_calls("terraform"), a_request(:get, /opnsense/) ]).to match([ be_empty, satisfy { |asked| expect(asked).not_to have_been_made || true } ])
+    end
+
+    it "is refused when the network plan does anything that the approval doesn't list, or not all that it does" do
+      other = { "address" => %(module.access_tenant_other.opnsense_firewall_filter.egress["e00000a"]), "mode" => "managed", "type" => "opnsense_firewall_filter", "change" => { "actions" => [ "create" ], "after" => {} } }
+      refused = lambda do |&plan|
+        change = install
+        network_plan(plan.call(change))
+        propose(change)
+        change.failure.tap { change.update_columns(state: "rejected") }
+      end
+      expect(refused.() { rules_plan(_1, other) }).to start_with(%(the plan would also create module.access_tenant_other.opnsense_firewall_filter.egress["e00000a"], which this change doesn't list))
+      expect(refused.() { |change| rules_plan(change).tap { _1["resource_changes"].last["change"]["after"]["filter"]["destination"]["net"] = "any" } }).to include("which this change doesn't list")
+      expect(refused.() { |change| rules_plan(change).tap { _1["resource_changes"].first["change"]["after"]["filter"]["destination"]["port"] = "" } }).to include("which this change doesn't list")
+      expect(refused.() { |change| rules_plan(change).tap { _1["resource_changes"].first["change"]["actions"] = %w[delete create] } }).to include("the plan would also delete and create")
+      expect(refused.() { |change| rules_plan(change).merge("output_changes" => { "x" => { "actions" => [ "create" ] } }) }).to include("change the output x")
+      expect(refused.() { |change| rules_plan(change, only: change.reach_rules.drop(1)) }).to start_with("the plan doesn't add the rule to Debian: nothing was changed")
+    end
+
+    it "asks again when either plan isn't the one approved, with nothing applied, and can't be rejected once it is merged" do
+      change = install
+      propose(change)
+      stub_ci(ci_passed, branch: change.branch)
+      network_plan(rules_plan(change).tap { _1["resource_changes"].first["change"]["after"]["description"] = "other words" })
+      expect(apply(change).failure_reason).to eq("needs_approval")
+      expect(change).to have_attributes(state: "waiting_for_approval", merged?: true, reach_opened?: false)
+      expect(done).to be_empty
+      expect(change.reject!(actor: operator)).to be(false)
+      expect(ChangeRequest.pending_tenant_access("shop")).to eq(change)
+      apply(change)
+      expect(change.state).to eq("applied")
+    end
+
+    it "starts nothing else when the rules fail, and says so" do
+      change = install
+      propose(change)
+      stub_ci(ci_passed, branch: change.branch)
+      answer("network.fails", "")
+      apply(change)
+      expect(change).to have_attributes(state: "failed", reach_opened?: false, untouched?: false)
+      expect(done).to eq([ "tf-config/projects/network" ])
+      expect(ChangePage.new(change).notice.now).to eq("It failed partway, so the firewall may be partly changed.")
+
+      # Tried again, the ones that were made are there: only the rest is added.
+      fake.join("network.fails").delete
+      network_plan(rules_plan(change, only: change.reach_rules.drop(2)).tap do |json|
+        there = change.reach_rules.first(2).map { { "address" => %(module.access_tenant_shop.opnsense_firewall_filter.egress["#{_1['id']}"]), "mode" => "managed", "type" => "opnsense_firewall_filter", "values" => {} } }
+        json["prior_state"]["values"]["root_module"]["child_modules"] = [ { "address" => "module.access_tenant_shop", "resources" => there } ]
+      end)
+      expect(change.plan_again!(actor: operator)).to be(true)
+      propose(change)
+      apply(change)
+      expect(change).to have_attributes(state: "applied", reach_opened?: true)
+    end
+
+    it "keeps the rules when the service fails, and tries only it again" do
+      change = install
+      propose(change)
+      stub_ci(ci_passed, branch: change.branch)
+      recap(failed: 1)
+      apply(change)
+      expect(change).to have_attributes(state: "failed", reach_opened?: true, planned_roots: [ "shop" ])
+      expect(TenantAccessRequest.new(tenant: Tenant.by_key("shop")).refusal).to be_nil # the rules are settled: they can be changed
+      recap
+      expect(change.plan_again!(actor: operator)).to be(true)
+      fake.join("calls").delete
+      propose(change)
+      apply(change)
+      expect(change.state).to eq("applied")
+      expect(done).to eq([ "play" ])
+    end
+
+    it "is refused, naming the alias, when OPNsense doesn't have it any more: before the pull request, and before the merge" do
+      change = install
+      opnsense_has("Debian", "Docker_apt")
+      propose(change)
+      expect(change).to have_attributes(state: "failed", pr_number: nil, failure: "OPNsense has no aliases Docker_Hub and CloudFront any more: make them again first; nothing was pushed")
+      expect(OpnsenseAlias.present.pluck(:name)).to contain_exactly("Debian", "Docker_apt")
+
+      opnsense_has(*aliases)
+      aliases.each { OpnsenseAlias.find_by!(name: _1).update!(missing_since: nil) }
+      change = install
+      network_plan(rules_plan(change))
+      propose(change)
+      expect(change).to have_attributes(state: "waiting_for_approval", reach_refusal: nil)
+      stub_ci(ci_passed, branch: change.branch)
+      opnsense_has(*(aliases - [ "CloudFront" ]))
+      apply(change)
+      expect(change).to have_attributes(state: "waiting_for_approval", merged?: false, failure: "OPNsense has no alias CloudFront any more: make it again first; nothing was merged")
+      expect(done).to be_empty
+      expect(change.reach_refusal).to eq("OPNsense has no alias CloudFront any more. Make it again and sync, or reject this change.")
+      expect(ChangePage.new(change).blocked).to eq(change.reach_refusal)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false)
+      expect(change.reject!(actor: operator)).to be(true)
+      expect(ChangeRequest.tenant_access_state("shop")).to be_nil # no rule is left
+    end
+
+    it "says when OPNsense can't be asked or isn't set up" do
+      change = install
+      stub_request(:get, /opnsense/).to_timeout
+      propose(change)
+      expect(change.failure).to end_with("nothing was pushed")
+      Integration.for("opnsense").update_columns(credential_ciphertext: nil) if Integration.column_names.include?("credential_ciphertext")
+      allow_any_instance_of(Integration).to receive(:set_up?).and_wrap_original { |original| original.receiver.provider != "opnsense" && original.call }
+      change = install
+      propose(change)
+      expect(change.failure).to eq("OPNsense is not set up in Settings, Integrations: this change adds rules")
+    end
+
+    it "waits for a change of the network rules that was started before it, and one started later for it, until its rules are in" do
+      change = install
+      propose(change)
+      stub_ci(ci_passed, branch: change.branch)
+      access = ChangeRequest.new(root: "network", kind: "access", title: "Change tenant other's rules", state: "applying", approved_plan_hash: "a" * 64, files: [ { "delete" => "tf-config/projects/network/access_tenant_other.tf" } ], **ChangeRequest.requested_by(operator))
+      access.target_path = access.files.first["delete"]
+      access.save!(validate: false)
+      earlier = Run.create!(job_type: "apply", root: "network", state: "running", parameters: { "root" => "network", "change_request" => access.id }, started_at: Time.current, heartbeat_at: Time.current, **Run.starter_columns(operator))
+      run = apply(change)
+      expect(run).to have_attributes(state: "running", summary: "Waiting for #{earlier.title}, started earlier, to end first.")
+      job = Runs::ApplyJob.new
+      later = Run.create!(job_type: "apply", root: "network", state: "running", parameters: { "root" => "network", "change_request" => access.id }, **Run.starter_columns(operator))
+      earlier.update_columns(state: "succeeded")
+      expect(job.send(:earlier_apply, access, later)).to eq(run)
+      change.reach_opened!
+      expect(job.send(:earlier_apply, access, later)).to be_nil
+    end
+  end
+
+  # The rules, then the instance, then its services (Runs::ServiceInstallJob, in a run of its own).
+  describe "a request with a service" do
+    let(:write) { { "write" => { "name" => "web-1", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } }
+
+    def request_it
+      files, reach = ServiceReach.new(tenant: Tenant.by_key("shop"), catalog:, services: { "docker" => {} }, form: { "docker-hub-443-tcp" => { "on" => "1" }, "debian-80-tcp" => { "on" => "1" } }).change_parts
+      ChangeRequest.propose!(root: "shop", title: "Request web-1 in shop with docker", actor: operator, reach:, files: [ write, { "services" => { "name" => "web-1", "services" => { "docker" => {} } } }, *files ])
+    end
+
+    before do
+      plan_json(fleet_plan_with("web-1", "create"))
+      FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible/roles")) # its summary reads the catalog of what was planned
+      stub_const("Runs::ProposeJob::WORKSPACES", -> { workspaces })
+    end
+
+    def propose(change)
+      network_plan(rules_plan(change))
+      perform("propose", Runs::ProposeJob).tap { change.reload }
+    end
+
+    def apply(change)
+      main_has(change)
+      answer("head", "c" * 40)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      perform("apply", Runs::ApplyJob).tap { change.reload }
+    end
+
+    it "applies the rules, then the instance, then has its services installed, under one approval" do
+      change = request_it
+      run = propose(change)
+      expect([ run.failure_said, change.state ]).to eq([ nil, "waiting_for_approval" ])
+      expect(run.summary).to start_with("network: 2 to add").and include("shop: ")
+      expect(change.plan_facts["also"].map { _1["root"] }.uniq).not_to include("network") # the page says the rules by themselves
+      stub_ci(ci_passed, branch: change.branch)
+      run = apply(change)
+      expect([ run.failure_said, change.state, change.reach_opened? ]).to eq([ nil, "applied", true ])
+      expect(done).to eq(%w[tf-config/projects/network tf-config/tenants/shop])
+      expect(Run.where(job_type: "service_install").count).to eq(1)
+    end
+
+    it "makes no instance when the rules fail, and keeps them when the instance fails", :records_steps do
+      change = request_it
+      propose(change)
+      stub_ci(ci_passed, branch: change.branch)
+      answer("network.fails", "")
+      apply(change)
+      expect([ change.state, change.reach_opened?, done ]).to eq([ "failed", false, [ "tf-config/projects/network" ] ])
+      fake.join("network.fails").delete
+      change.plan_again!(actor: operator)
+      propose(change)
+      answer("plan.fails", "")
+      apply(change)
+      expect([ change.state, change.reach_opened? ]).to eq([ "failed", true ])
+      expect(steps_of(change).last(2)).to eq([ "allow_reach done", "create_instance running" ])
+      fake.join("plan.fails").delete
+      fake.join("calls").delete
+      change.plan_again!(actor: operator)
+      propose(change)
+      apply(change)
+      expect([ change.state, done ]).to eq([ "applied", [ "tf-config/tenants/shop" ] ])
+    end
+
+    it "isn't pushed when main has the rules by then, nor when another tenant's rules come with them" do
+      change = request_it
+      fake.join("files", rules_file).write(change.file_operations.last.last.content)
+      propose(change)
+      expect(change.failure).to eq("main already has these rules for tenant shop: make the change again. Nothing was pushed")
+      files, reach = ServiceReach.new(tenant: Tenant.by_key("shop"), catalog:, services: { "docker" => {} }, form: { "debian-80-tcp" => { "on" => "1" } }).change_parts
+      bad = ->(files, reach, kind: "request") { ChangeRequest.new(root: "shop", kind:, title: "x", files: [ write, *files ], reach:, **ChangeRequest.requested_by(operator)).tap(&:validate).errors[:reach] }
+      expect(bad.(files, reach)).to be_empty
+      expect(bad.(files, nil)).to eq([ "must be the rules its files add" ])
+      expect(bad.([], reach)).to eq([ "must be the rules its files add" ])
+      expect(bad.(files, { "rules" => reach["rules"].map { _1.merge("id" => "e123456") } })).to eq([ "must be the rules its files add" ])
+      expect(bad.(files, reach, kind: "resize")).to include("is for a service's change or a request")
+    end
+  end
+
+  # fleet-cmdb's API is on an instance in another tenant, which takes traffic from this one (owner, 2026-12-27).
+  describe "a rule in another tenant" do
+    let(:rule) { { "id" => "t00000a", "tenant" => "fleet", "to" => "fleet-cmdb", "from" => "shop", "vm" => "fleet-1", "port" => "https", "ports" => [ "443" ], "protocol" => "TCP" } }
+
+    def made(address, after, actions: %w[create]) = { "address" => "module.access_tenant_fleet.#{address}", "change" => { "actions" => actions, "after" => after } }
+
+    it "may only make its filter and the aliases of the instance and the port" do
+      own = Runs::ReachWork::ReachRule.new(rule)
+      pass = { "filter" => { "action" => "pass" } }
+      expect([ made('opnsense_firewall_filter.targets["t00000a"]', pass), made('opnsense_firewall_alias.hosts["fleet-1"]', { "content" => [ "fleet-1.example.net" ] }), made('opnsense_firewall_alias.ports["fleet-1/https"]', { "content" => [ "443" ] }) ]).to all(satisfy { own.makes?(_1) })
+      expect([ made('opnsense_firewall_filter.targets["t00000b"]', pass), made('opnsense_firewall_alias.ports["fleet-1/https"]', { "content" => %w[22 443] }), made('opnsense_firewall_alias.hosts["fleet-1"]', {}, actions: %w[update]),
+               made('opnsense_firewall_filter.egress["t00000a"]', pass), made('opnsense_firewall_filter.targets["t00000a"]', { "filter" => { "action" => "block" } }) ]).to all(satisfy { !own.makes?(_1) })
+    end
+  end
+end

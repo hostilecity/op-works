@@ -90,7 +90,7 @@ module Runs
             plan = bound.(plan)
             run.update_columns(summary: plan.summary)
             waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform:, services: services_facts(change, workspace, nil, [ recap ]))
-            raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
+            raise Runs::Failure.new("needs_approval", "main's services file#{', rules' if rules}#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
           open_reach!(change, log) # first: what is installed needs them
