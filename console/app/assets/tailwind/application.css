@@ -1272,6 +1272,7 @@
   .reach .rc-n .fld { @apply mt-2 w-full max-w-[260px]; }
   .reach .rc-n button { @apply cursor-pointer text-primary underline disabled:cursor-default disabled:no-underline; }
   .reach .rc-a { @apply font-mono text-xs whitespace-nowrap text-muted; }
+  .reach .rc-a.rc-ports { @apply max-w-32 text-right whitespace-normal sm:max-w-64; }
   .reach code, .chg-rows code { @apply font-mono text-xs; }
   .reach .rc-n .rc-off { @apply hidden text-warn-text; }
   .reach li.needed:has([type=checkbox]:not(:checked)) .rc-off { @apply block; }

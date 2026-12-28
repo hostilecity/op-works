@@ -32,7 +32,7 @@
               <% end %>
             <% end %>
           </span>
-          <span class="rc-a"><% if row.state == :missing %><code><%= row.target ? row.target["vm"] : row.alias_name %></code> <% end %><%= reach_port(row) %></span>
+          <span class="rc-a<%= " rc-ports" if row.target %>"><% if row.state == :missing %><code><%= row.target ? row.target["vm"] : row.alias_name %></code> <% end %><%= reach_port(row) %></span>
         </li>
       <% end %>
     </ul>
