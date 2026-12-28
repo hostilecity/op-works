@@ -40,6 +40,7 @@ class ChangeTitle
     when "tenant_root" then "Delete tenant #{Tenants::Roots.label(@change.root)}"
     when "move" then "Move #{@name} to #{@change.target_label}"
     when "rename" then @change.name_changes? ? "Rename #{@change.renamed_from} to #{@name}" : "Change #{@name}'s DNS name to #{@change.dns_to}"
+    when "rail_move" then "Move #{@name} to the #{@change.rail_to} rail"
     when "tidy" then "Tidy up after moving #{@name}"
     when "revert" then "Undo moving #{@name}"
     else stored

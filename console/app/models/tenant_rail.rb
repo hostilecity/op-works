@@ -87,6 +87,9 @@ class TenantRail < ApplicationRecord
 
   def ready? = state == "ready"
 
+  # An instance left it just now, and OPNsense may still take its old address for it: nothing new goes on it until then (RAILS-MOVE).
+  def held? = held_until&.future? || false
+
   # On its way out: nothing new goes onto it, and no rule is made from it (RailDrop).
   def dropping? = state == "deleting"
 

@@ -317,6 +317,7 @@ module Runs
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
+      return Runs::RailMoveCheck.new(change).check!(plan.plans) if change.moves_rail?
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)

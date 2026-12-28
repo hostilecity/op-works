@@ -30,6 +30,7 @@ module Runs
     include ChangeRequestWork
     include MainMoved
     include MoveWork
+    include RailMoveWork
     include VolumeSequence
     include RenameWork
     include DetachWork
@@ -55,6 +56,7 @@ module Runs
       change = change_request(run)
       return execute_move(change, run, log) if change.kind == "move"
       return execute_rename(change, run, log) if change.kind == "rename"
+      return execute_rail_move(change, run, log) if change.moves_rail?
       return execute_detach(change, run, log) if change.detach?
       return execute_root_deletion(change, run, log) if change.kind == "tenant_root"
 

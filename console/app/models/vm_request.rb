@@ -386,6 +386,7 @@ class VmRequest
   def self.rail_refusal(tenant, rail)
     return "is being dropped" if rail.dropping?
     return "isn't ready yet" unless rail.ready?
+    return "is free again at #{rail.held_until.utc.strftime('%H:%M')} UTC" if rail.held?
 
     "is full" if tenant.full?(rail)
   end
