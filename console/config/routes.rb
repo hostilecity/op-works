@@ -239,5 +239,8 @@ Rails.application.routes.draw do
     resources :instance_types, path: "sizes/types", only: %i[create update destroy]
     # Settings → Service secrets (P4-INSTALL, AC-4.3): values a service's secret inputs name, sealed to the worker.
     resources :service_secrets, path: "service-secrets", only: %i[index create destroy], param: :name, constraints: { name: /[A-Z][A-Z0-9_]{0,62}/ }
+    # Settings → SSH keys (SSH-KEYS): who can sign in to the instances.
+    get "ssh-keys" => "ssh_keys#index", as: :ssh_keys
+    post "ssh-keys/read" => "ssh_keys#read", as: :read_ssh_keys
   end
 end

@@ -161,7 +161,7 @@ class SshKeys(unittest.TestCase):
         for bad in ("", "# x", 'command="x" ' + KEY["laptop"], KEY["laptop"] + "\n" + KEY["friend"], "ssh-ed25519 !!!", "command"):
             self.assertEqual(self.one.put(bad)[2], "the list isn't one of plain public keys", bad)
         self.assertEqual(self.one.call("put", asked={"user": "engineer", "keys": []})[0], 1)
-        self.assertEqual(self.one.call("what")[2], "put, keep TOKEN or undo")
+        self.assertEqual(self.one.call("what")[2], "put, keep TOKEN, undo or read USER")
         self.one.file.parent.mkdir()
         self.one.file.symlink_to("/dev/null")
         self.assertIn("isn't a plain file", self.one.put("laptop")[2])
@@ -170,6 +170,14 @@ class SshKeys(unittest.TestCase):
         self.one.file.parent.write_text("")
         self.assertEqual(self.one.put("laptop")[0], 1)
         self.assertEqual(self.one.waits(), (False, False, False))
+
+    def test_reading_changes_nothing_and_leaves_nothing(self):
+        self.one.has(KEY["friend"])
+        code, said, _ = self.one.call("read", "engineer")
+        self.assertEqual((code, said["changed"], said["token"], [key["comment"] for key in said["keys"]]), (0, False, None, ["friend"]))
+        self.assertEqual((self.one.lines(), self.one.waits(), self.one.state.exists()), ([KEY["friend"]], (False, False, False), False))
+        self.one.put("laptop")
+        self.assertEqual(self.one.call("read", "engineer"), (1, "", "a change of its keys is waiting to be kept"))
 
     def test_reads_every_file_sshd_reads(self):
         self.one.has(KEY["laptop"])

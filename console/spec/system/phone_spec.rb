@@ -13,7 +13,7 @@ RSpec.describe "On a phone", type: :system do
   end
 
   it "has no field with words under 16 px, which an iPhone zooms in on" do
-    [ instances_path, disks_path, activity_path, "/activity/audit", sizes_path, service_secrets_path, edit_integration_path("cloudflare"), edit_integration_path("vm_access"), new_tenant_path, new_vm_request_path,
+    [ instances_path, disks_path, activity_path, "/activity/audit", sizes_path, service_secrets_path, ssh_keys_path, edit_integration_path("cloudflare"), edit_integration_path("vm_access"), new_tenant_path, new_vm_request_path,
       search_path(q: "db"), instance_path(db, tab: "settings", dialog: "rename") ].each do |path|
       visit path
       small = page.evaluate_script(<<~JS)

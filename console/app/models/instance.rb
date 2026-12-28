@@ -42,6 +42,9 @@ class Instance < ApplicationRecord
 
   def running? = power_state == "on"
 
+  # Whether the key with this fingerprint is known to sign in to it (SSH-KEYS).
+  def opened_by?(fingerprint) = Array(ssh_keys).any? { _1["fingerprint"] == fingerprint }
+
   def stopped_here? = power_state == "off" && stopped_at.present?
 
   # Those a scheduled check can reach: [tenant, name] of every current instance that wasn't stopped from the console.

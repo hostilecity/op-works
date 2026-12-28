@@ -449,8 +449,13 @@
   .tl .c-st { grid-template-columns: minmax(240px,1.5fr) minmax(150px,1fr) minmax(120px,.6fr) minmax(105px,.6fr) minmax(170px,1fr) 18px; }
   .tl .c-sz { grid-template-columns: minmax(180px,1.4fr) repeat(3, minmax(90px,.7fr)) 160px; }
   .tl .c-sc { grid-template-columns: minmax(220px,1.4fr) minmax(150px,1fr) minmax(220px,1.3fr) 84px; }
-  .tl :is(.tn.c-sz, .tn.c-sc):hover { background: none; }
-  .tl :is(.c-st, .c-sc) :is(.stt, .stt span, .ce) { min-width: 0; overflow-wrap: anywhere; }
+  .tl .c-key { grid-template-columns: minmax(200px,1fr) minmax(220px,1.2fr) 18px; }
+  .tl .keys-h { margin: 26px 0 10px; font-size: 16px; font-weight: 500; }
+  .tl .keys-h ~ .det { margin-top: 22px; }
+  .tl .keys-h ~ .det .hint { margin-top: 10px; }
+  .tl .keys-read { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+  .tl :is(.tn.c-sz, .tn.c-sc, .tn.c-key:not(:has(.hit))):hover { background: none; }
+  .tl :is(.c-st, .c-sc, .c-key) :is(.stt, .stt span, .ce) { min-width: 0; overflow-wrap: anywhere; }
   .tl .lead { margin: 0 0 16px; color: #5f6368; }
   .tl .c-sz .act, .tl .c-sc .act { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
   .tl .tn.ed { align-items: start; background: #f8fafd; }

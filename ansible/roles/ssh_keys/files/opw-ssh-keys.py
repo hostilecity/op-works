@@ -6,9 +6,10 @@ authorized_keys, and takes that back by itself unless the console signs in again
            as it is. Before it changes anything it keeps the old file and sets the undo: in 2 minutes, and at the next start.
     keep   the console signed in anew and names the change (its token): the undo is called off.
     undo   puts the old file back, when a change is still waiting to be kept. systemd runs it.
+    read   USER: only says every key the user can sign in with. It changes nothing, and needs nothing on the instance.
 
 One file says that a change waits: pending.json, written before the change and removed by keep or undo, whichever takes the
-lock first. The other then finds nothing to do. A key is told by its type and body, never by its comment. put and keep print
+lock first. The other then finds nothing to do. A key is told by its type and body, never by its comment. put, keep and read print
 one line, OP_WORKS_SSH_KEYS {...}: whether it changed, the change's token, and every key the user can sign in with.
 """
 import base64
@@ -281,6 +282,12 @@ def undo():
             print("The console didn't sign in again, so the keys are as they were.")
 
 
+def read(user):
+    if pending():
+        raise Stop("a change of its keys is waiting to be kept")
+    say(Account(user), False)
+
+
 def main(argv):
     try:
         if argv == ["put"]:
@@ -289,8 +296,10 @@ def main(argv):
             undo()
         elif len(argv) == 2 and argv[0] == "keep":
             keep(argv[1])
+        elif len(argv) == 2 and argv[0] == "read":
+            read(argv[1])
         else:
-            raise Stop("put, keep TOKEN or undo")
+            raise Stop("put, keep TOKEN, undo or read USER")
     except Stop as stop:
         print(stop, file=sys.stderr)
         return 1

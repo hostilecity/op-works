@@ -11,7 +11,7 @@ module Runs
   # main has that very key.
   class SshKeysJob < RunJob
     include TerraformWork
-    include AnsibleWork
+    include SshKeysReport
 
     job_type "ssh_keys"
     NEEDED = %w[github_app vm_access].freeze
@@ -21,7 +21,6 @@ module Runs
     parameter :change_request, :change_request, state: %w[applied], optional: true
     limits_concurrency to: 1, key: ->(run_id) { "ssh_keys:#{Run.find(run_id).parameters['tenant']}" }, duration: 4.hours
 
-    MARKER = "OP_WORKS_SSH_KEYS ".freeze
     TOKEN = /\A\h{32}\z/
     UNDONE = "The console couldn't sign in to %s again, so it puts its old keys back by itself within 2 minutes".freeze
     OFF = "It's off".freeze
@@ -67,7 +66,7 @@ module Runs
     def put(instance, wanted, key, log, workspace)
       name = instance.name
       host = ansible_host(log, workspace, instance.tenant, name)
-      found = play!(name, host, log, workspace, "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted)
+      found = play!(name, host, log, workspace, failed: "The keys weren't added to #{name}: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted)
       found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]
       record!(instance, found["keys"], key)
       true
@@ -81,40 +80,19 @@ module Runs
       raise Runs::Failure.new("error", "The play's report isn't the shape ssh_keys.yml prints") unless TOKEN.match?(token)
 
       @fresh_connection = true
-      play!(name, host, log, workspace, "ssh_keys_keep" => token)
+      play!(name, host, log, workspace, failed: nil, "ssh_keys_keep" => token)
     rescue Runs::Failure
       raise Runs::Failure.new("check_failed", format(UNDONE, name))
     ensure
       @fresh_connection = false
     end
 
-    def play!(name, host, log, workspace, **vars)
-      after = @run.log_lines.maximum(:position) || 0
-      recap = playbook(log, workspace, host, {}, check: false, file: "ssh_keys.yml", extra_vars: vars)
-      refuse_unreached!(name)
-      raise Runs::Failure.new("check_failed", "The keys weren't added to #{name}: read the log") unless recap&.finished?
-
-      report(after) or raise Runs::Failure.new("error", "The play's report isn't the shape ssh_keys.yml prints")
-    end
-
-    # This play's own report, never an earlier one's.
-    def report(after)
-      said = play_messages(@run, MARKER, after:).last or return
-      found = JSON.parse(said.delete_prefix(MARKER))
-      found if found.is_a?(Hash) && found["keys"].is_a?(Array) && found["keys"].all? { _1.is_a?(Hash) && _1["fingerprint"].is_a?(String) }
-    rescue JSON::ParserError
-      nil
-    end
-
     # Every key that opens the instance, as it was read there.
     def record!(instance, found, key)
-      keys = found.map do |one|
-        kind = { @console_fingerprint => "console", key.fingerprint => "deploy" }.fetch(one["fingerprint"], "personal")
-        { "name" => { "console" => "Console", "deploy" => key.name }.fetch(kind) { one["comment"].to_s.first(255).presence || "Unnamed" }, "fingerprint" => one["fingerprint"].first(64), "kind" => kind }
-      end
+      keys = named(found, console: @console_fingerprint, deploy: key)
       raise Runs::Failure.new("error", "#{instance.name} doesn't report the deploy key it was given") unless keys.any? { _1["kind"] == "deploy" }
 
-      instance.update_columns(ssh_keys: keys, ssh_keys_note: nil)
+      instance.update_columns(ssh_keys: keys, ssh_keys_note: nil, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
       SshKey.used!(keys)
     end
 

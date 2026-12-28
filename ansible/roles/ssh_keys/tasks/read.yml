@@ -1,0 +1,12 @@
+---
+# Which keys open the instance (SSH-KEYS): the script goes in by its standard input, so nothing is left there.
+- name: Read the keys
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -I, "-", read, "{{ ssh_keys_user }}"]
+    stdin: "{{ lookup('ansible.builtin.file', 'opw-ssh-keys.py') }}"
+  register: ssh_keys_read
+  changed_when: false
+
+- name: Report the keys
+  ansible.builtin.debug:
+    msg: "{{ ssh_keys_read.stdout }}"

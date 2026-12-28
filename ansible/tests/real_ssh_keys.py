@@ -101,6 +101,9 @@ def check(image):
             one.ready()
             wanted = [one.key["console"], one.key["laptop"]]
 
+            log, read = one.play(ssh_keys_only_read=True)
+            expect("Its keys are read, and nothing is left there", read is not None and not read["changed"] and len(read["keys"]) == 2
+                   and one.root("sh", "-c", "ls -d /var/lib/op-works/ssh-keys /usr/local/lib/op-works 2>/dev/null || true") == "" and one.lines() == by_hand, log)
             log, said = one.play(ssh_keys_wanted=wanted)
             expect("The laptop's key is put beside those that were there", said is not None and said["changed"] and one.lines() == [*by_hand, one.key["laptop"]] and one.waits(), log)
             expect("Every key lets its owner in", all(one.signs_in(who) for who in one.key))
