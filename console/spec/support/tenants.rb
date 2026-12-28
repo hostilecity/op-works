@@ -10,10 +10,34 @@ module TenantHelpers
   end
 
   def new_tenant!(name, posture: "protected", vlan_id: nil, subnet: nil, state: "ready", root_written: false, **attributes)
-    @tenant_sequence = (@tenant_sequence || 0) + 1
-    vlan_id ||= { "protected" => 2700, "public" => 2800, "private" => 2900 }.fetch(posture) + @tenant_sequence
+    base = { "protected" => 2700, "public" => 2800, "private" => 2900 }.fetch(posture)
+    loop { break unless TenantRail.exists?(vlan_id: base + (@tenant_sequence = (@tenant_sequence || 0) + 1)) }
+    vlan_id ||= base + @tenant_sequence
     subnet ||= "#{{ 'protected' => '10.27', 'public' => '10.28', 'private' => '10.29' }.fetch(posture)}.#{192 + (@tenant_sequence / 16)}.#{(@tenant_sequence % 16) * 16}/28"
     Tenant.new_tenant(name:, posture:, vlan_id:, subnet:, state:, root_written:, **attributes).tap(&:save!)
+  end
+
+  # A tenant with rails of its own (ADR 0026), as TenantRequest makes it and its two changes leave it: each ready, with the
+  # interfaces given ({ "public" => "opt21" }) or opt21 on; ready: only these.
+  def railed_tenant!(name, *postures, interfaces: {}, ready: postures, root_written: true)
+    Tenant.allocate_rails!(name:, postures:).tap do |tenant|
+      tenant.update!(root_written:)
+      @rail_interfaces ||= 20
+      tenant.all_rails.each { |rail| tenant.write_rail!(rail, interface_identifier: interfaces.fetch(rail.posture) { "opt#{@rail_interfaces += 1}" }, state: "ready") if ready.include?(rail.posture) }
+    end
+  end
+
+  # An instance of its on a rail, as a plan found it.
+  def on_rail!(tenant, name, posture, ipv4: nil, **attributes)
+    Instance.create!(tenant: tenant.key, name:, address: "module.#{name}", in_git: true, in_state: true, network: Generated::InstanceFile::TENANT, rail: posture, dns_name: "#{name}.example.net", ipv4:,
+                     power_state: "on", num_cpus: 2, memory_mb: 4096, disk_gb: 40, observed_at: Time.current, **attributes)
+  end
+
+  # The tenant's rules file as main has it, by a change that was applied.
+  def rules_on_main!(tenant, vms: {}, rules: [], egress: [], openings: [])
+    state = Generated::TenantAccessFile.new(tenant: tenant.key, state: { "tenant" => tenant.key, "vms" => vms, "rules" => rules, "egress" => egress, "openings" => openings }).state
+    ChangeRequest.create!(root: "network", kind: "access", title: "Rules", state: "applied", merge_sha: "d" * 40, merged_at: 1.hour.ago, files: [ { "tenant_access" => { "tenant" => tenant.key, "state" => state } } ],
+                          **ChangeRequest.requested_by(create(:operator)))
   end
 
   # A VM of a legacy tenant already on its mapped ADR 0021 tenant's port group (TENANT-RENAME): the one case in which its

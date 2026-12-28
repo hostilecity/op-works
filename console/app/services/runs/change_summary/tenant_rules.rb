@@ -30,7 +30,7 @@ module Runs
         row("Rails", postures.map { POSTURES.fetch(_1) }.to_sentence, note: "#{Tenants::VM_ADDRESSES} instances on each")
         row("Networks", tenant_entries.map { _1["subnet"] }.to_sentence)
         between = TenantRail.between(postures)
-        row("Between them", "Nothing yet", note: "#{between.map { |front, behind| "#{POSTURES.fetch(front)} reaches #{POSTURES.fetch(behind)}" }.to_sentence}, on ports you expose".upcase_first) if between.any?
+        row("Between them", "Nothing yet", note: "#{between.map { |front, behind| "#{POSTURES.fetch(front)} reaches #{POSTURES.fetch(behind)}" }.join(", and ")}, on ports you expose") if between.any?
         row("Between them", "Nothing") if between.empty?
       end
 
@@ -53,7 +53,7 @@ module Runs
         return port_group?(action) if action.address.start_with?("vsphere_host_port_group.")
 
         case action.type
-        when "opnsense_interfaces_vlan" then made_or_gone?(action) { tenant_row("Network", "VLAN #{say(action, :after, 'tag')}", note: "On #{say(action, :after, 'parent')}") }
+        when "opnsense_interfaces_vlan" then made_or_gone?(action) { tenant_row(tenant_entries.many? ? "VLAN" : "Network", "VLAN #{say(action, :after, 'tag')}", note: "On #{say(action, :after, 'parent')}") }
         when "opnsense_kea_subnet" then address_range?(action)
         when FirewallRules::ALIAS then made_or_gone?(action) { read_through(action, :after) }
         when FirewallRules::FILTER then (action.create? || removing?(action)) && firewall?(action) { |_, line, note, _| starting_rule(line, note) }

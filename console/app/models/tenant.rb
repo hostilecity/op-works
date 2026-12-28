@@ -378,7 +378,7 @@ class Tenant < ApplicationRecord
   end
 
   # The interfaces that main has rules on.
-  def main_interfaces = main_entries.filter_map { _1["interface"] }
+  def main_interfaces = main_entries.sort_by { Tenants::POSTURES.index(_1["posture"]).to_i }.filter_map { _1["interface"] }
 
   # The next step its deletion takes, by what main and OPNsense still hold: :drop while main sets its interface,
   # :unassign while OPNsense may still have it assigned, :remove while main holds it, then :clear. :retry while its own

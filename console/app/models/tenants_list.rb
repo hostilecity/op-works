@@ -10,7 +10,7 @@ class TenantsList
   # status: a RowStatus. Its target may be :changes, :assign, :delete or :root, of the tenant's own page.
   # volumes_gb: what its volumes take, or nil without one. networks: a legacy tenant's instances' legacy /24s. addresses: public hostnames, by name.
   Row = Data.define(:tenant, :instances, :volumes_gb, :places, :networks, :addresses, :status) do
-    delegate :name, :key, :legacy?, to: :tenant
+    delegate :name, :key, :legacy?, :postures, to: :tenant
 
     # The first of its rails', of a tenant with several.
     def posture = tenant.posture

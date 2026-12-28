@@ -149,7 +149,7 @@ module Generated
           module "placement" {
             source = "../../modules/placement"
 
-          #{(rails ? rails_body : one_body).gsub(/^(?!  )/, '  ').strip.then { "  #{_1}" }}
+          #{(rails ? rails_body : one_body).gsub(/^/, '  ').rstrip}
           }
         HCL
       end

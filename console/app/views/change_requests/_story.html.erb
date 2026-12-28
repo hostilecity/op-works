@@ -66,6 +66,7 @@
     <% else %>
       <p id="no_summary"><%= change.plan_run&.summary.presence || "The plan is in Technical details." %></p>
       <%= render "reach", change: %>
+      <% if (closing = RailClosing.new(change).words) %><p id="open_connections"><%= closing %></p><% end %>
       <% if waiting && change.moves_swap %><p id="moves_swap"><%= SystemDisk::MOVES_SWAP %>.</p><% end %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
       <% if (backup = change.rebuild_backup) %><p id="rebuild_backup" class="flex gap-2.5"><%= render "rebuild_backup", backup: %></p><% end %>

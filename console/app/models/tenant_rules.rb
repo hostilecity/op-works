@@ -188,7 +188,7 @@ class TenantRules
         targets_of(was, is, status_of(was, is), main, after).map do |t|
           status = t.mark == :add || !was ? :pending : (t.mark == :rm || !is ? :removing : :active)
           left = Array(is&.dig("targets")).reject { "#{_1['vm']}/#{_1['port']}" == t.key }.map { "#{_1['vm']}/#{_1['port']}" }
-          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "instance in tenant #{other.name}#{", from #{source.split("/").last}" if tenant.several_rails? && (source = rule["source"]).include?("/")}", ports: t.ports, service: t.port,
+          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "instance in tenant #{other.name}#{", from #{rule["source"].split("/").last}" if tenant.several_rails?}", ports: t.ports, service: t.port,
                        note: rule["reason"], status:, change: status == :active ? nil : held.change,
                        remove: [ other, { "operation" => "edit_rule", "id" => rule["id"], "targets" => left } ], rule:, tenant: other, warning: nil, note_change: nil)
         end

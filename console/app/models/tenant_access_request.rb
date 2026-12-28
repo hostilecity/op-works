@@ -409,7 +409,7 @@ class TenantAccessRequest
 
     rail = tenant.rail_of(vm) or raise ArgumentError, "the console doesn't know yet which rail #{vm.name} is on: refresh it first"
     refused = AccessPosture.new(tenant:, rail:).source_refusal(rule["from"], source_tenant: (TenantRail.by_key(rule["source"]) if rule["from"] == "tenant"))
-    raise ArgumentError, "#{vm.name} is on the #{rail.posture} rail. #{refused.delete_suffix(".")}" if refused
+    raise ArgumentError, "instance #{vm.name} is on the #{rail.posture} rail. #{refused.delete_suffix(".")}" if refused
   end
 
   # WAN ports forwarded by any access file on main or in an open change, but this tenant's own internet rules: { port =>

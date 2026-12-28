@@ -44,6 +44,7 @@ module Runs
           repo = workspace.join("repo")
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
+          refuse_unwalled!(change, workspace)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_lost_aliases!(change, log, nothing: "nothing was pushed")
           prepare_rename!(change, workspace, log)

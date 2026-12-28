@@ -340,7 +340,7 @@ class MoveRequest
   def blocked_by_rules
     tenant = placed? ? Tenant.by_key(instance.tenant)&.network_tenant : nil
     if tenant&.several_rails? && RailOpenings.of(tenant.key, instance.name).any?
-      return block("#{instance.name}'s exposed ports are open to another of #{tenant.name}'s rails: stop exposing them, then move it.", "Stop exposing its [ports] first", [ :network, instance ])
+      return block("#{instance.name}'s exposed ports are open to another of #{tenant.name}'s rails: stop exposing them, then move it.", "Stop exposing its [ports] first", :network)
     end
 
     rules = rules_on_it
@@ -366,7 +366,7 @@ class MoveRequest
     return if names.empty?
 
     block("#{instance.name} exposes #{names.to_sentence}, which #{target.name}'s #{front.posture} rail would reach: stop exposing #{names.one? ? 'it' : 'them'} first, and expose #{names.one? ? 'it' : 'them'} again once it has moved.",
-          "Stop exposing its [ports] first", [ :network, instance ])
+          "Stop exposing its [ports] first", :network)
   end
 
   # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,

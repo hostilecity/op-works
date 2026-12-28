@@ -610,6 +610,18 @@ module Runs
       raise Runs::Failure.new("refused", "a migration may only move its objects and update their descriptions, but the plan would #{wrong.first(3).to_sentence}: nothing was changed")
     end
 
+    # Public can't reach private only with the wall (RAILS-WALL) in modules/tenant: without it on main, no tenant has both.
+    WALL = /^resource "opnsense_firewall_filter" "wall"/
+    def refuse_unwalled!(change, workspace)
+      return unless change.kind == "tenant" && change.tenant_step == "create"
+
+      postures = change.files.first.dig("tenants", "entries").select { _1["tenant"] == change.tenant_key }.map { _1["posture"] }
+      file = workspace.join("repo/tf-config/modules/tenant/main.tf")
+      return if (%w[public private] - postures).any? || (file.file? && file.read.match?(WALL))
+
+      raise Runs::Failure.new("refused", "public can still reach private networks on main (RAILS-WALL): a tenant can't have both yet. Nothing was changed")
+    end
+
     # A port that is exposed, or closed: its opening, with the aliases of the instance and the port, and nothing else, as the
     # approval says it (Runs::ReachWork's comparison).
     def refuse_exposure_plan!(plan, change)

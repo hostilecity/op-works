@@ -988,7 +988,8 @@ class ChangeRequest < ApplicationRecord
   end
 
   def self.unprepared_tenant_accesses(key = nil)
-    touching_tenant_access(key).where(kind: "access", state: "failed", merge_sha: nil, approved_at: nil).order(:id).select(&:replan?)
+    # Not a port's that couldn't be exposed or closed: asking for it again is all there is to it.
+    touching_tenant_access(key).where(kind: "access", state: "failed", merge_sha: nil, approved_at: nil, exposure: nil).order(:id).select(&:replan?)
   end
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.

@@ -1,0 +1,144 @@
+require "rails_helper"
+
+# A tenant with several rails beside others (RAILS-CREATE, ADR 0026 section 6): one of its rails is a rule's source, and what
+# may reach it, what it reaches and where an instance moves to go by the rail.
+RSpec.describe "Rules by rail" do
+  let(:operator) { create(:operator) }
+  let(:shop) { railed_tenant!("shop", "public", "protected", "private") }
+  let(:web) { on_rail!(shop, "web-1", "protected") }
+  let(:db) { on_rail!(shop, "db-1", "private") }
+  let(:edge) { on_rail!(shop, "edge-1", "public") }
+
+  def port(instance, name = "https", ports = "443") = PortExposure.create!(instance:, name:, ports: [ ports ], protocol: "TCP")
+
+  def request(tenant, operation, **params) = TenantAccessRequest.new(tenant:, operation:, params:)
+
+  def problem(form) = form.valid? ? nil : form.errors.full_messages.to_sentence
+
+  describe TenantAccessRequest do
+    let!(:ci) { railed_tenant!("ci", "public", "protected") }
+
+    before { [ web, edge ].each { port(_1) } && port(db, "pg", "5432") }
+
+    it "takes one rail of another tenant for a source, and each target by its own rail" do
+      form = request(shop, "add_rule", source: "tenant:ci/protected", targets: %w[db-1/pg web-1/https])
+      expect(problem(form)).to be_nil
+      expect(form.file.state["rules"].sole).to include("source" => "ci/protected")
+      expect(form.file.state["vms"].transform_values { _1["rail"] }).to eq("db-1" => "shop/private", "web-1" => "shop/protected")
+      expect(form.submit!(actor: operator).title).to eq("Allow tenant ci, protected into shop")
+      expect(problem(request(shop, "add_rule", source: "tenant:ci/public", targets: %w[web-1/https db-1/pg]))).to eq("Instance db-1 is on the private rail. Public: private never takes traffic from public tenants")
+      expect(problem(request(shop, "add_rule", source: "tenant:ci", targets: %w[web-1/https]))).to eq("Ci isn't a ready tenant") # which of its rails
+      expect(problem(request(shop, "add_rule", source: "tenant:shop/public", targets: %w[web-1/https]))).to eq("Same tenant: already allowed")
+    end
+
+    it "opens the internet to its public rail alone" do
+      expect(problem(request(shop, "add_rule", source: "internet:", targets: %w[edge-1/https], wan_ports: { "edge-1/https" => "8443" }))).to be_nil
+      expect(problem(request(shop, "add_rule", source: "internet:", targets: %w[web-1/https], wan_ports: { "web-1/https" => "8443" }))).to start_with("Instance web-1 is on the protected rail. Protected never takes internet traffic")
+      inner = railed_tenant!("inner", "protected", "private")
+      port(on_rail!(inner, "app-1", "protected"))
+      expect(problem(request(inner, "add_rule", source: "internet:", targets: %w[app-1/https]))).to start_with("Protected never takes internet traffic")
+    end
+
+    it "asks which rail an outbound rule is from, and has each its own" do
+      OpnsenseAlias.record!([ { "name" => "Sentry", "type" => "host", "description" => "" } ])
+      expect(problem(request(shop, "egress", aliases: %w[Sentry], ports: "443", protocol: "TCP"))).to eq("Choose which rail it is from")
+      form = request(shop, "egress", aliases: %w[Sentry], ports: "443", protocol: "TCP", rail: "protected")
+      expect(problem(form)).to be_nil
+      expect(form.file.state["egress"].sole).to include("alias" => "Sentry", "rail" => "shop/protected")
+      rules_on_main!(shop, egress: form.file.state["egress"])
+      expect(problem(request(shop, "egress", aliases: %w[Sentry], ports: "443", protocol: "TCP", rail: "protected"))).to include("already reaches Sentry")
+      expect(problem(request(shop, "egress", aliases: %w[Sentry], ports: "443", protocol: "TCP", rail: "private"))).to be_nil
+      expect(TenantRules.new(tenant: shop).outbound.sole.detail).to eq("From protected")
+    end
+
+    it "keeps what its rails have open when a rule changes" do
+      vms = { "web-1" => { "host" => "web-1.example.net", "rail" => "shop/protected", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } }
+      rules_on_main!(shop, vms:, openings: [ { "id" => "o000001", "from" => "shop/public", "vm" => "web-1", "port" => "https" } ])
+      form = request(shop, "add_rule", source: "tenant:ci/protected", targets: %w[db-1/pg])
+      expect(problem(form)).to be_nil
+      expect(form.file.state["openings"].sole["id"]).to eq("o000001")
+      expect(form.file.state["vms"].keys).to eq(%w[db-1 web-1])
+    end
+
+    it "shows the rules from it in the other tenant, by its rail" do
+      rules_on_main!(ci, vms: { "ci-1" => { "host" => "ci-1.example.net", "rail" => "ci/protected", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
+                         rules: [ { "id" => "r000001", "from" => "tenant", "source" => "shop/public", "targets" => [ { "id" => "t000001", "vm" => "ci-1", "port" => "https" } ] } ])
+      expect(TenantRules.new(tenant: shop).outbound.sole).to have_attributes(label: "ci-1", detail: "instance in tenant ci, from public")
+      expect(TenantRules.new(tenant: ci).inbound.sole).to have_attributes(label: "Tenant shop, public", detail: start_with("public · 10.28."))
+      expect(NetworkMap.new(TenantsList.new(tenants: Tenant.networked.to_a, instance_rows: [], services: [])).reaches.map { [ _1.from, _1.to, _1.ports ] }).to eq([ [ "shop", "ci", [ "443" ] ] ])
+      Instance.where(tenant: "shop").update_all(removed_at: Time.current)
+      expect(TenantDeletion.new(tenant: shop).refusal).to include("tenant ci")
+    end
+  end
+
+  describe ServiceReach do
+    def reach(rail, to: nil)
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://#{to}", dashboard_url: "https://fleet.example.com" }, secret: "x" * 40, actor: operator) } if to
+      described_class.new(tenant: shop, rail: shop.rail_for(rail), catalog: ServiceCatalog.new(Rails.root.join("..")), family: "debian13", services: { "docker" => {}, "fleet_agent" => {} })
+    end
+
+    it "goes by the rail: the web is open from public, and a rule is one rail's" do
+      OpnsenseAlias.record!([ { "name" => "Docker_apt", "type" => "host", "description" => "" } ])
+      apt = ->(rail) { reach(rail).rows.find { _1.aliases.include?("Docker_apt") } }
+      expect(apt.("public").state).to eq(:in_place)
+      expect(apt.("protected").state).to eq(:missing)
+      row = apt.("protected")
+      rules_on_main!(shop, egress: [ { "id" => "e000001", "alias" => "Docker_apt", "ports" => row.port, "protocol" => row.protocol, "rail" => "shop/protected" } ])
+      expect([ apt.("protected").state, apt.("private").state ]).to eq(%i[in_place missing])
+    end
+
+    it "reaches another service of its own tenant on its rail, or behind it once the port is open" do
+      state = ->(rail, instance) { reach(rail, to: instance.dns_name).send(:another_service, ServiceDestination.allocate.tap { |found| allow(found).to receive(:instance).and_return("fleet_cmdb") }) }
+      expect(state.("protected", web)).to eq(state: :in_place, alias_name: "web-1")
+      expect(state.("public", web)).to eq(state: :by_hand, note: "web-1 doesn't expose port 443. Expose it first.")
+      expect(state.("private", web)[:note]).to eq("web-1 is on the protected rail, which private never reaches.")
+      expect(state.("public", db)[:note]).to eq("db-1 is on the private rail, which public never reaches.")
+      rules_on_main!(shop, vms: { "web-1" => { "host" => "web-1.example.net", "rail" => "shop/protected", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
+                           openings: [ { "id" => "o000001", "from" => "shop/public", "vm" => "web-1", "port" => "https" } ])
+      expect(state.("public", web)).to eq(state: :in_place, alias_name: "web-1")
+    end
+  end
+
+  describe MoveRequest do
+    let(:app) do
+      Instance.create!(tenant: "home", name: "app-1", address: "module.app-1", in_git: true, in_state: true, network: "tenant", dns_name: "app-1.example.net", ipv4: "10.27.193.2", power_state: "on", observed_at: Time.current,
+                       file_values: { "name" => "app-1", "network" => "tenant", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian12_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0" })
+    end
+
+    before { new_tenant!("home", vlan_id: 2790, subnet: "10.27.200.0/28", root_written: true, interface_identifier: "opt90") && shop }
+
+    it "goes onto one of a tenant's rails" do
+      expect(described_class.new(instance: app).targets.map { [ _1.key, _1.words ] }).to eq([ [ "shop/public", "shop · public · 13 addresses left" ], [ "shop/protected", "shop · protected · 13 addresses left" ], [ "shop/private", "shop · private · 13 addresses left" ] ])
+      expect(described_class.new(instance: app, target: "shop").target_refusal).to eq("Choose which of shop's rails app-1 goes onto.")
+      move = described_class.new(instance: app, target: "shop/private")
+      expect([ move.target_refusal, move.target_choice, move.target_values["rail"] ]).to eq([ nil, "shop/private", "private" ])
+      change = move.submit!(actor: operator)
+      expect(change).to have_attributes(root: "shop", target_rail: have_attributes(key: "shop/private"), move_choice: "shop/private")
+      expect(change.file_operations.first.last.content).to include("network_id = module.placement.rail_network_ids.private")
+    end
+
+    it "is refused onto a rail that isn't ready, is full, or would open what it exposes" do
+      half = railed_tenant!("half", "public", "protected", ready: %w[protected])
+      expect(described_class.new(instance: app, target: "half/public").target_refusal).to eq("app-1 can't move onto half's public rail: it isn't ready.")
+      13.times { |i| on_rail!(half, "full-#{i}", "protected") }
+      expect(described_class.new(instance: app, target: "half/protected").target_refusal).to include("is full")
+      expect([ half.reload.full?, half.full?(half.all_rails.first) ]).to eq([ true, false ])
+      port(app)
+      expect(described_class.new(instance: app, target: "shop/protected").target_refusal).to eq("app-1 exposes https, which shop's public rail would reach: stop exposing it first, and expose it again once it has moved.")
+      expect(described_class.new(instance: app, target: "shop/public").target_refusal).to be_nil
+    end
+  end
+
+  it "takes an instance's openings away with it when it retires, and gives them its new name in a rename" do
+    vms = { "web-1" => { "host" => "web-1.example.net", "rail" => "shop/protected", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } }
+    rules_on_main!(shop, vms:, openings: [ { "id" => "o000001", "from" => "shop/public", "vm" => "web-1", "port" => "https" } ])
+    renamed = RenameRequest.new(instance: web, name: "app-1").renamed_rules(ChangeRequest.tenant_access_state("shop"))
+    expect(renamed["openings"].sole["vm"]).to eq("app-1")
+    retire = RetireRequest.new(instance: web)
+    expect(retire.openings_losing.size).to eq(1)
+    retire.send(:leave_rules, operator)
+    change = ChangeRequest.order(:id).last
+    expect(change).to have_attributes(kind: "access", target_path: "tf-config/projects/network/access_tenant_shop.tf", files: [ { "delete" => "tf-config/projects/network/access_tenant_shop.tf" } ])
+    expect(RailClosing.of(change)["pairs"].sole).to include("vm" => "web-1", "from" => shop.all_rails.first.cidr)
+  end
+end
