@@ -102,6 +102,7 @@ class SshKey < ApplicationRecord
       raise Refused, "#{tenant.name}'s deploy key is another by now. Reload the page" unless row && row.fingerprint == replaces
       raise Refused, "#{tenant.name}'s deploy key is on an instance, so it can't be replaced here yet" if row.used_at
 
+      raise Refused, "#{tenant.name}'s deploy key is being added to instances now. Wait until that has ended" if row.adding
       open = row.carried_by and raise Refused, "Change ##{open.id} has this key. Finish or reject it first"
     end
 
@@ -114,6 +115,9 @@ class SshKey < ApplicationRecord
 
   # The open change that puts it on main, or nil.
   def carried_by = ChangeRequest.pending.where(root: tenant).where("files @> ?", [ { "deploy_key" => { "public_key" => public_key } } ].to_json).order(:id).first
+
+  # The run that is putting it on the tenant's instances, or is about to.
+  def adding = Run.where(job_type: "ssh_keys", root: tenant, state: %w[queued running]).last
 
   # The tenant's instances that aren't known to have it.
   def missing = spread(Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).to_a).last

@@ -149,6 +149,7 @@ One job type:
 > `ssh_keys` (tenant, change_request): Ansible limited to one of the tenant's instances after another. Adds the public keys that main lists, the console's own and the tenant's deploy key to the admin user's `authorized_keys`, on each instance that isn't known to have the deploy key. It takes nothing off. `change_request` is the change that approved it.
 
 - **Only a key approved for the instances that exist,** by the approval that names them or with a code in the tenant's Settings, and only while main has that very key.
-- **It undoes itself.** Each instance first sets an undo, for 2 minutes and for its next start. Only a sign-in by a new connection, with the console's key alone, calls that off.
+- **It undoes itself.** Each instance first sets an undo, for 2 minutes and for its next start. Only a sign-in by a new connection, with the console's key alone, calls that off. From a file that someone edited meanwhile, the undo only takes out what the console added.
+- **It asks before each instance whether the key is still that one,** and a key can't be replaced while the run is under way.
 - It restarts nothing, so the console's own instance is allowed.
 - The worker starts it itself after such an approval, once a day, and after a start from the console, for the instances that still wait.

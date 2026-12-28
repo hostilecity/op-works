@@ -74,8 +74,9 @@ class Instance:
         done = subprocess.run(["ansible-playbook", "ssh_keys.yml", "--limit", HOST, "--inventory", str(self.inventory), "--extra-vars", json.dumps(given)],
                               cwd=ANSIBLE, env={**os.environ, "ANSIBLE_CALLBACK_RESULT_FORMAT": "json"}, capture_output=True, text=True, check=False)
         log = done.stdout + done.stderr
-        said = re.search(r'"msg": "OP_WORKS_SSH_KEYS (.*)"$', log, re.M)
-        return log, json.loads(json.loads(f'"{said[1]}"')) if said and done.returncode == 0 else None
+        parts = [json.loads(json.loads(f'"{said}"')) for said in re.findall(r'"msg": "OP_WORKS_SSH_KEYS (.*)"$', log, re.M)]
+        whole = parts and done.returncode == 0 and len(parts) == parts[0]["parts"]
+        return log, {**parts[0], "keys": [key for part in parts for key in part["keys"]]} if whole else None
 
     def signs_in(self, who):
         return subprocess.run(["ssh", *self.options(fresh=True), "-o", "BatchMode=yes", "-i", str(self.folder / who), "-p", self.port, "engineer@127.0.0.1", "true"],

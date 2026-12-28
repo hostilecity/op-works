@@ -60,8 +60,15 @@ module Runs
         return if others.empty?
 
         off = others.select { _1.power_state == "off" }.map(&:name)
-        row(label, others.map(&:name).to_sentence, note: ("#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?))
+        later = "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?
+        row(label, others.map(&:name).to_sentence, note: [ later, with_it(others) ].compact.join(". "))
         @puts_key = { "puts_key_on" => others.map(&:name), "puts_key" => fingerprint }
+      end
+
+      # The run adds every key main lists, so one that is on every instance is said too, unless each is known to have it.
+      def with_it(others)
+        names = SshKey.personal.reject { |key| key.spread(others).last.empty? }.map(&:name)
+        "#{names.to_sentence} #{names.one? ? 'goes' : 'go'} on too, where #{names.one? ? "it's" : "they're"} missing" if names.any?
       end
 
       # A change that only adds the tenant's deploy key (SSH-KEYS). Its plan has nothing of its own.

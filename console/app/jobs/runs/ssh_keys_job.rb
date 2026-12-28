@@ -34,7 +34,10 @@ module Runs
         wanted = wanted_keys(tenant, workspace, key)
         off, on = key.missing.partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
-        done, failed = on.partition { |instance| put(instance, wanted, key, log, workspace) }
+        done, failed = on.partition do |instance|
+          still!(key)
+          put(instance, wanted, key, log, workspace)
+        end
         said = summary(done, off, failed)
         run.update_columns(summary: said)
         raise Runs::Failure.new("check_failed", said) if failed.any?
@@ -53,6 +56,13 @@ module Runs
       return key if main == key.public_key
 
       raise Runs::Failure.new("refused", "main has #{main ? "another deploy key for #{tenant} than the one approved here" : "no deploy key for #{tenant}"}: nothing was changed")
+    end
+
+    # Asked again before each instance: the run may be long, and the key another by now.
+    def still!(key)
+      return if SshKey.exists?(id: key.id, fingerprint: key.fingerprint, everywhere_at: key.everywhere_at)
+
+      raise Runs::Failure.new("refused", "#{key.tenant}'s deploy key was changed while it was being added: it went on no more instances")
     end
 
     # As a new instance's first boot has them: what main lists, then the console's own and the tenant's.
@@ -97,11 +107,12 @@ module Runs
       report(after) or raise Runs::Failure.new("error", "The play's report isn't the shape ssh_keys.yml prints")
     end
 
-    # This play's own report, never an earlier one's.
+    # This play's own report, never an earlier one's: every part of it, or nil. The log cuts a long line, so many keys come in several.
     def report(after)
-      said = play_messages(@run, MARKER, after:).last or return
-      found = JSON.parse(said.delete_prefix(MARKER))
-      found if found.is_a?(Hash) && found["keys"].is_a?(Array) && found["keys"].all? { _1.is_a?(Hash) && _1["fingerprint"].is_a?(String) }
+      parts = play_messages(@run, MARKER, after:).map { JSON.parse(_1.delete_prefix(MARKER)) }
+      return unless parts.any? && parts.all? { |part| part.is_a?(Hash) && part["keys"].is_a?(Array) && part["keys"].all? { _1.is_a?(Hash) && _1["fingerprint"].is_a?(String) } }
+
+      parts.first.merge("keys" => parts.flat_map { _1["keys"] }) if parts.map { _1["part"] } == [ *1..parts.first["parts"].to_i ]
     rescue JSON::ParserError
       nil
     end

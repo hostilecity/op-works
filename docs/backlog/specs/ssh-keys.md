@@ -124,7 +124,7 @@ A file of its own for our keys was the other way. It needs a change of sshd's se
 4. The console signs in with **a fresh connection and only the key that is tested**: `ControlPath=none`, `IdentitiesOnly=yes`, no agent. Ansible keeps a connection open for 60 seconds, and one that is open proves nothing.
 5. Over that connection it stops the undo, checks that it is stopped and hasn't run, and reads the file again. Only when the file is as written is it recorded as done.
 
-If any of it fails, the instance has its old keys back and is named.
+If any of it fails, the instance has its old keys back and is named. If someone edited the file meanwhile, only what the console added is taken out, and theirs stays.
 
 - **The console's key is always on the list.** The last personal key can't be removed, only rotated: without it nobody gets in when the console is down.
 - **One instance at a time.** One that fails doesn't stop the others. The change says which are left.

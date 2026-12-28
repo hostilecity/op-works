@@ -22,7 +22,7 @@
     <% if key && instances && !open %><%= render "tenants/deploy_key_missing", tenant:, key: %><% end %>
     <% if open %>
       <p class="hint text-[12.5px]"><%= link_to "Change ##{open.id}", change_request_path(open), class: "lk" %> adds it to <%= open.instance_name.presence || "the instances" %></p>
-    <% else %>
+    <% elsif !key&.adding %>
       <div class="dk-acts">
         <button type="button" class="btn-outline" data-deploy-key-target="make" data-action="deploy-key#make" hidden><%= key ? "Replace and download" : "Make and download" %></button>
         <% unless key || tenant.deploy_key_not_needed %><button type="submit" form="deploy_key_not_needed" class="chg-quiet">Not needed</button><% end %>

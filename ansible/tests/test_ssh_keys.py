@@ -68,7 +68,11 @@ class Instance:
               contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
             code = opw.main(list(argv))
         said = out.getvalue()
-        return code, json.loads(said.removeprefix(opw.MARKER)) if said.startswith(opw.MARKER) else said, err.getvalue().strip()
+        if said.startswith(opw.MARKER):
+            self.report = said.splitlines()
+            parts = [json.loads(line.removeprefix(opw.MARKER)) for line in self.report]
+            said = {**parts[0], "keys": [key for part in parts for key in part["keys"]]}
+        return code, said, err.getvalue().strip()
 
     def put(self, *names, user="engineer"):
         return self.call("put", asked={"user": user, "keys": [KEY.get(name, name) for name in names]})
@@ -127,11 +131,40 @@ class SshKeys(unittest.TestCase):
         self.one.has(KEY["friend"])
         token = self.one.put("laptop")[1]["token"]
         self.one.has(KEY["friend"], KEY["deploy"])
-        self.assertEqual(self.one.call("keep", token), (1, "", "authorized_keys isn't as it was written, so it is put back"))
+        self.assertEqual(self.one.call("keep", token), (1, "", "authorized_keys was changed since, so what was added is taken out again"))
         self.assertEqual(self.one.waits(), (True, True, True))
+
+    def test_the_undo_keeps_what_someone_added_since(self):
+        limited = 'from="10.0.0.1" ' + KEY["console"]
+        self.one.has(KEY["friend"], limited)
+        self.one.put("laptop", "console")
+        self.one.has(*self.one.lines(), KEY["deploy"], "# mine")
         self.one.call("undo")
-        self.assertEqual(self.one.lines(), [KEY["friend"]])
-        self.assertIn(KEY["deploy"], next(self.one.state.glob("replaced-*")).read_text())
+        self.assertEqual((self.one.lines(), self.one.waits()), ([KEY["friend"], KEY["deploy"], "# mine", limited], (False, False, False)))
+
+    def test_the_undo_keeps_what_someone_added_to_a_file_that_was_not_there(self):
+        self.one.put("laptop")
+        self.one.has(*self.one.lines(), KEY["deploy"])
+        self.one.call("undo")
+        self.assertEqual(self.one.lines(), [KEY["deploy"]])
+
+    def test_only_a_line_feed_ends_a_line(self):
+        odd = f"{KEY['friend']}\r\n{KEY['deploy']} one\u2028two\x0bthree\n".encode()
+        self.one.file.parent.mkdir()
+        self.one.file.write_bytes(odd)
+        _, said, _ = self.one.put("laptop")
+        self.assertEqual(self.one.file.read_bytes(), odd + f"{KEY['laptop']}\n".encode())
+        self.assertEqual(len(said["keys"]), 3)
+        self.one.call("undo")
+        self.assertEqual(self.one.file.read_bytes(), odd)
+
+    def test_many_keys_are_reported_in_lines_the_log_keeps_whole(self):
+        many = [f"ssh-ed25519 {opw.base64.b64encode(bytes([i]) * 51).decode()} {'\u00e9\\' * 60}" for i in range(90)]
+        self.one.has(*many)
+        _, said, _ = self.one.put("laptop")
+        self.assertEqual(len(said["keys"]), 91)
+        self.assertEqual([json.loads(line.removeprefix(opw.MARKER))["part"] for line in self.one.report], list(range(1, len(self.one.report) + 1)))
+        self.assertLess(max(len(json.dumps(line)) for line in self.one.report), 3500)
 
     def test_changes_nothing_without_an_undo(self):
         self.one.has(KEY["friend"])
