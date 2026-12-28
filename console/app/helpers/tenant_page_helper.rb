@@ -18,7 +18,8 @@ module TenantPageHelper
     end
 
     state = page.state.last
-    safe_join([ "#{tenant.posture.capitalize} network, #{tenant.cidr}", (tag.span(", #{state.downcase_first}", id: "tenant_state") unless state == "Ready") ].compact)
+    where = tenant.several_rails? ? "#{tenant.postures.to_sentence.capitalize} rails" : "#{tenant.posture.capitalize} network, #{tenant.cidr}"
+    safe_join([ where, (tag.span(", #{state.downcase_first}", id: "tenant_state") unless state == "Ready") ].compact)
   end
 
   # The banner: the most urgent thing here that needs the owner, as shared/_banner's locals, or nil. What the page's own
@@ -65,9 +66,28 @@ module TenantPageHelper
       into = reaches.select { _1.to == @tenant.key }.map { beside.(_1.from, _1.ports) }
       into.unshift(Neighbour.new(name: "The internet", css: :gry, icon: :internet, ports: internet, path: access)) if internet.any?
       out = reaches.select { _1.from == @tenant.key }.map { beside.(_1.to, _1.ports) }
-      out << Neighbour.new(name: "The web", css: :gry, icon: :cloud, ports: %w[80 443], path: access) if AccessPosture.web_egress?(@tenant.posture)
+      out << Neighbour.new(name: "The web", css: :gry, icon: :cloud, ports: %w[80 443], path: access) if @tenant.postures.any? { AccessPosture.web_egress?(_1) }
       Connections.new(into:, out:, addresses: overview_network.aliases(@tenant.key).size)
     end
+  end
+
+  # What a tenant with several rails has open (rails-tenant.html): [ from where to where, [[ an instance, its ports ]] ], between
+  # its own rails, then from and to other tenants, from the rules on main.
+  def tenant_openings
+    held = tenant_rules.held.main.to_h
+    ports = ->(targets) { targets.map { |t| [ t["vm"], Array(held.dig("vms", t["vm"], "ports", t["port"], "ports")).map { _1.tr(":", "-") }.join(", ") ] } }
+    own = TenantRail.between(@tenant.ready_rails.map(&:posture)).map do |front, behind|
+      [ "#{front.capitalize} to #{behind.capitalize}", ports.(Array(held["openings"]).select { _1["from"] == "#{@tenant.key}/#{front}" }) ]
+    end
+    own + Array(held["rules"]).flat_map do |rule|
+      rule["targets"].group_by { held.dig("vms", _1["vm"], "rail").to_s.split("/").last }.map { |rail, targets| [ "#{TenantAccessRequest.source_label(rule).delete_prefix("tenant ").upcase_first} to #{rail.to_s.capitalize}", ports.(targets) ] }
+    end
+  end
+
+  # Its instances' rows by rail, in the rails' order, then those whose rail no plan has read.
+  def rows_by_rail(rows)
+    found = rows.group_by { @tenant.rail_of(_1.instance) }
+    @tenant.all_rails.map { |rail| [ rail, found.fetch(rail, []) ] } + (found[nil] ? [ [ nil, found[nil] ] ] : [])
   end
 
   # The names of the services on an instance, in its row. services: its InstanceService, or nil.

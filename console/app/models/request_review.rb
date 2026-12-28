@@ -15,7 +15,7 @@ class RequestReview
   def fingerprint = Digest::SHA256.hexdigest([ facts, volumes.map(&:to_h), services.map { |service| service.to_h.merge(disks: service.disks.map(&:to_h)) }, *reach.presence ].to_json)
 
   def facts
-    @facts ||= { name: @request.name, hostname: @request.hostname, tenant: @request.tenant.present? ? Tenants::Roots.label(@request.tenant) : nil, size:, disk_gb: @request.resources[:disk_gb],
+    @facts ||= { name: @request.name, hostname: @request.hostname, tenant: @request.tenant.present? ? Tenants::Roots.label(@request.tenant) : nil, rail: (@request.rail_record&.label if @request.rail_choices.any?), size:, disk_gb: @request.resources[:disk_gb],
                  system: ImageFamilies[@request.family]&.label, image: image_label, wildcard: @request.wildcard }.compact
   end
 

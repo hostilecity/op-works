@@ -135,7 +135,7 @@ module Runs
     def apply_target(change, log, resume)
       steps.start(:connect)
       step_apply(change, change.root, log, resume, "target_applied")
-      log.console("Step 1 done: #{change.instance_name} and its DNS record are in #{change.target_label}'s state, and its card is on #{change.target_tenant&.interface_name}.")
+      log.console("Step 1 done: #{change.instance_name} and its DNS record are in #{change.target_label}'s state, and its card is on #{change.target_rail&.interface_name}.")
     rescue StandardError
       target_state!(change, log)
       raise
@@ -199,13 +199,13 @@ module Runs
     # after the restart), its address, then its record.
     def guest(change, log, _resume)
       name = change.instance_name
-      tenant = change.target_tenant
-      raise Runs::Failure.new("error", "tenant #{change.target_label} isn't ready any more: #{name}'s card moved, but nothing else was done") unless tenant&.ready?
+      rail = change.target_rail
+      raise Runs::Failure.new("error", "tenant #{change.target_label} isn't ready any more: #{name}'s card moved, but nothing else was done") unless rail&.ready?
 
       unless %w[addressed dns].include?(change.move_step)
         steps.start(change.move_step == "restarted" ? :new_address : :restart_instance)
         guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
-        address = moved_address(guest, name, tenant)
+        address = moved_address(guest, name, rail)
         if address.nil? && change.move_step == "network_applied"
           restart(guest, name, log)
           change.move_step!("restarted")
@@ -213,8 +213,8 @@ module Runs
           steps.done(note: :there_already)
         end
         steps.start(:new_address)
-        address ||= wait_for_address(guest, name, tenant, log)
-        log.console("#{name} has #{address} on tenant #{tenant.name}'s #{tenant.cidr}.")
+        address ||= wait_for_address(guest, name, rail, log)
+        log.console("#{name} has #{address} on tenant #{rail.tenant_name}'s #{rail.cidr}.")
         change.move_step!("addressed")
       end
       steps.start(:dns_name) unless change.move_step == "dns"
@@ -225,8 +225,8 @@ module Runs
     end
 
     # An address Kea hands out on the tenant's /28: never its network, gateway or broadcast address.
-    def moved_address(guest, name, tenant)
-      first, last = tenant.pool_range
+    def moved_address(guest, name, rail)
+      first, last = rail.pool_range
       guest.ipv4(name)&.then { (first.to_i..last.to_i).cover?(IPAddr.new(_1).to_i) ? _1 : nil }
     end
 
@@ -241,16 +241,16 @@ module Runs
       log.console("vSphere wouldn't restart #{name} (#{log.mask(e.message)}): restart it by hand now; the worker waits for its new address.")
     end
 
-    def wait_for_address(guest, name, tenant, log)
+    def wait_for_address(guest, name, rail, log)
       deadline = monotonic + MOVE_TIMEOUT.to_i
       loop do
         pause(MOVE_POLL)
-        found = moved_address(guest, name, tenant) and return found
+        found = moved_address(guest, name, rail) and return found
         next if monotonic < deadline
 
-        log.console("Still no address in #{tenant.cidr}: #{name} is in #{tenant.name}'s state alone, on #{tenant.interface_name}, with its egress rules moved.")
-        raise Runs::Failure.new("error", "#{name} has no address on #{tenant.cidr} after #{MOVE_TIMEOUT.in_minutes.to_i} minutes: check that its network uses " \
-                                         "DHCP, not a static address, that the uplink carries VLAN #{tenant.vlan_id} and that Kea serves #{tenant.interface_name}, then resume")
+        log.console("Still no address in #{rail.cidr}: #{name} is in #{rail.tenant_name}'s state alone, on #{rail.interface_name}, with its egress rules moved.")
+        raise Runs::Failure.new("error", "#{name} has no address on #{rail.cidr} after #{MOVE_TIMEOUT.in_minutes.to_i} minutes: check that its network uses " \
+                                         "DHCP, not a static address, that the uplink carries VLAN #{rail.vlan_id} and that Kea serves #{rail.interface_name}, then resume")
       end
     end
 

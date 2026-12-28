@@ -10,11 +10,20 @@
 <% aliases = outbound_alias_choices(rules) %>
 <% preset = AccessHelper::OUTBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::OUTBOUND_PRESETS.first %>
 <% ports = outbound_port_choices(rules) %>
-<%= render layout: "access/drawer", locals: { id: "add_outbound_drawer", title: "Add outbound rule", sub: "From tenant #{tenant.name} (#{tenant.posture}), for all its instances", close_url:, opener: "add_outbound" } do %>
+<%= render layout: "access/drawer", locals: { id: "add_outbound_drawer", title: "Add outbound rule", sub: tenant.several_rails? ? "From tenant #{tenant.name}" : "From tenant #{tenant.name} (#{tenant.posture}), for all its instances", close_url:, opener: "add_outbound" } do %>
   <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form", data: { turbo: false, controller: "tenant-rule alias-picker" } do |f| %>
     <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "outbound", id: nil %><%= f.hidden_field :operation, value: "outbound" %>
     <div class="drawer-body">
       <%= render "access/errors", attempt: (attempt if form == attempt || attempt&.operation == "allow_from") %>
+      <% if tenant.several_rails? %>
+        <fieldset>
+          <legend>From</legend>
+          <% asked = access_value("rail").presence || (tenant.ready_rails.find { _1.posture == "protected" } || tenant.ready_rails.first).posture %>
+          <div class="seg" role="radiogroup" aria-label="Rail">
+            <% tenant.ready_rails.each do |rail| %><label><%= f.radio_button :rail, rail.posture, checked: asked == rail.posture %><%= rail.label %></label><% end %>
+          </div>
+        </fieldset>
+      <% end %>
       <fieldset>
         <legend><span class="stepn">1</span>Destination</legend>
         <div class="seg" role="radiogroup" aria-label="Destination type">

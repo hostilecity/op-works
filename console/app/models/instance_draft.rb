@@ -20,7 +20,7 @@
 class InstanceDraft < ApplicationRecord
   STEPS = %w[instance volumes services review].freeze
   KEPT = 1.week
-  FIELDS = %w[family tenant name dns_zone size vcpus memory_gb disk_gb].freeze
+  FIELDS = %w[family tenant rail name dns_zone size vcpus memory_gb disk_gb].freeze
   MAX_TEXT = 1_000
   MAX_BYTES = 32.kilobytes
   MAX_REACH = 60 # rows of what services must reach: more than the catalog can have
@@ -79,7 +79,7 @@ class InstanceDraft < ApplicationRecord
     volumes = Array(asked["volumes"])
     kept = Volume.unattached.where(path: volumes.pluck("path")).index_by(&:path)
     added, gone = volumes.reject { kept.key?(_1["path"]) }.partition { _1["path"].to_s.start_with?("volumes/#{asked['name']}/") }
-    { "family" => Image.family_of(asked["image_ovf"]), "tenant" => change.root, "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
+    { "family" => Image.family_of(asked["image_ovf"]), "tenant" => change.root, "rail" => asked["rail"], "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
       "memory_gb" => (asked["memory_mb"] / 1024).to_s, "disk_gb" => asked["disk_gb"].to_s,
       "volumes" => added.each_with_index.to_h { |volume, i| [ i.to_s, { "name" => volume["name"], "size_gb" => volume["size_gb"].to_s } ] },
       "attach_ids" => volumes.filter_map { kept[_1["path"]]&.id&.to_s }, "gone" => gone.pluck("name"),

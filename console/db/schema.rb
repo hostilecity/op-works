@@ -712,17 +712,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
     t.index ["root_check_run_id"], name: "index_tenants_on_root_check_run_id"
     t.index ["subnet"], name: "index_tenants_on_subnet", unique: true
     t.index ["vlan_id"], name: "index_tenants_on_vlan_id", unique: true
-    t.check_constraint "\nCASE\n    WHEN legacy THEN posture IS NULL AND vlan_id IS NULL AND subnet IS NULL AND state IS NULL AND vlan_device IS NULL AND interface_identifier IS NULL\n    ELSE posture IS NOT NULL AND vlan_id IS NOT NULL AND subnet IS NOT NULL AND state IS NOT NULL\nEND", name: "tenants_network_only_new"
     t.check_constraint "deleted_at IS NULL OR legacy", name: "tenants_deleted_only_legacy"
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "tenants_drift_is_array"
     t.check_constraint "key::text =\nCASE\n    WHEN legacy THEN ('legacy/'::text || name::text)::character varying\n    ELSE name\nEND::text", name: "tenants_key_from_name"
     t.check_constraint "name::text ~ '^[a-z][a-z0-9-]{0,23}$'::text", name: "tenants_name_shape"
-    t.check_constraint "posture::text = ANY (ARRAY['public'::character varying, 'protected'::character varying, 'private'::character varying]::text[])", name: "tenants_posture_known"
+    t.check_constraint "\nCASE\n    WHEN legacy THEN posture IS NULL AND vlan_id IS NULL AND subnet IS NULL AND state IS NULL AND vlan_device IS NULL AND interface_identifier IS NULL\n    ELSE posture IS NOT NULL AND vlan_id IS NOT NULL AND subnet IS NOT NULL AND state IS NOT NULL\nEND", name: "tenants_network_only_new"
     t.check_constraint "root::text =\nCASE\n    WHEN legacy THEN 'tf-config/projects/'::text || name::text\n    ELSE 'tf-config/tenants/'::text || name::text\nEND AND state_prefix::text =\nCASE\n    WHEN legacy THEN 'projects/'::text || name::text\n    ELSE 'tenants/'::text || name::text\nEND", name: "tenants_root_from_name"
+    t.check_constraint "vlan_id >= 2 AND vlan_id <= 4094 AND masklen(subnet::inet) = 28", name: "tenants_vlan_and_28"
+    t.check_constraint "posture::text = ANY (ARRAY['public'::character varying, 'protected'::character varying, 'private'::character varying]::text[])", name: "tenants_posture_known"
     t.check_constraint "root_files IS NULL OR jsonb_typeof(root_files) = 'array'::text", name: "tenants_root_files_is_array"
     t.check_constraint "root_port_groups IS NULL OR jsonb_typeof(root_port_groups) = 'array'::text", name: "tenants_root_port_groups_is_array"
     t.check_constraint "state::text = ANY (ARRAY['creating'::character varying, 'awaiting_assignment'::character varying, 'ready'::character varying, 'deleting'::character varying]::text[])", name: "tenants_state_known"
-    t.check_constraint "vlan_id >= 2 AND vlan_id <= 4094 AND masklen(subnet::inet) = 28", name: "tenants_vlan_and_28"
   end
 
   create_table "tunnel_reads", force: :cascade do |t|

@@ -26,6 +26,7 @@ module Runs
     include InstanceRules
     include CloudflareRules
     include FirewallRules
+    include ExposureRules
     include MoveRules
     include RenameRules
     include TenantRules
@@ -95,7 +96,9 @@ module Runs
     # Whether a rule takes the action. That isn't enough for it to count as described: vouched? checks the rule's words.
     def by_rule?(action)
       @acting = action
-      marker?(action).present? || (RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true)
+      return true if marker?(action).present?
+
+      @change.exposure ? exposure?(action) == true : RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true
     ensure
       @acting = nil
     end

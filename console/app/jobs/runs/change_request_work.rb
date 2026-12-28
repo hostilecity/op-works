@@ -167,6 +167,7 @@ module Runs
       refuse_outside_access_apps!(plans, change)
       refuse_keyless!(log, plan)
       record_console_key(change, plan)
+      note_closing!(change)
       plan
     end
 
@@ -308,6 +309,8 @@ module Runs
     ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete], "volume_add" => %w[update], "volume_attach" => %w[update] }.freeze
 
     def refuse_unexpected_plan!(plan, change)
+      refuse_unlisted_openings!(plan, change)
+      return refuse_exposure_plan!(plan, change) if change.exposure
       return refuse_put_back_plan!(plan, change) if change.puts_back?
       return refuse_access_control_plan!(plan, change) if %w[access_control access_list].include?(change.kind)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
@@ -605,6 +608,54 @@ module Runs
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "a migration may only move its objects and update their descriptions, but the plan would #{wrong.first(3).to_sentence}: nothing was changed")
+    end
+
+    # A port that is exposed, or closed: its opening, with the aliases of the instance and the port, and nothing else, as the
+    # approval says it (Runs::ReachWork's comparison).
+    def refuse_exposure_plan!(plan, change)
+      raise Runs::Failure.new("refused", "#{plan.unfinished}: nothing was changed", plan_again: true) if plan.unfinished
+
+      rules = change.exposure_rules.map { ReachWork::ReachRule.new(_1, change.exposure_state) }
+      closes = change.exposure["operation"] == "remove"
+      refuse_beyond_rules!(plan, change, plan.managed_changes.reject { |planned| rules.any? { closes ? _1.ends?(planned) : _1.makes?(planned) } })
+      there = plan.resource_actions.keys + plan.state_resources
+      raise Runs::Failure.new("refused", "the plan doesn't open the port: nothing was changed", plan_again: true) if !closes && rules.any? { there.exclude?(_1.address) }
+    end
+
+    # Whatever the change is, no port is opened between a tenant's rails but those it lists: a port it exposes, or what a rail
+    # that becomes ready brings. A rename writes the instance's new name into those there are, which its own check holds it to.
+    OPENING = /\.opnsense_firewall_filter\.openings\["(?<id>[^"]+)"\]\z/
+    def refuse_unlisted_openings!(plan, change)
+      return if change.kind == "rename"
+
+      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans.values : [ plan ]
+      wrong = plans.flat_map { |one| one.resource_actions.to_a }.select { |address, actions| (id = address[OPENING, :id]) && (actions - %w[delete forget]).any? && change.opens.exclude?(id) }
+      raise Runs::Failure.new("refused", "the plan would open #{wrong.map(&:first).first(3).to_sentence}, which this change doesn't list: nothing was changed", plan_again: true) if wrong.any?
+    end
+
+    # What the change closes, and whether the key can end what is connected through it (RailClosing): asked before the approval
+    # says so.
+    def note_closing!(change)
+      return if change.merged? # main is as it leaves it: what was found before stays
+
+      found = RailClosing.of(change)
+      found &&= found.merge("clears" => found["pairs"].any? && open_connections.allowed?)
+      change.update_columns(closing: found) unless change.closing == found
+    end
+
+    def open_connections = Integrations::OpnsenseStates.new(settings: @integrations["opnsense"].settings, credential: @credentials["opnsense"], beat: -> { @run.beat! })
+
+    # Once its rules are applied. Best effort: they are gone either way, and the change's page says when this didn't work.
+    def end_connections(change, log)
+      return unless change.applied? && change.closing.to_h["clears"]
+
+      ended = change.closing["pairs"].select { _1["address"] }.sum { |pair| open_connections.end_between!(**pair.slice("address", "ports", "protocol", "from").symbolize_keys) }
+      change.update_columns(closing: change.closing.merge("done" => true))
+      log.console("Ended #{ended} open #{'connection'.pluralize(ended)} through what was closed.") if ended.positive?
+    rescue StandardError => e
+      change.update_columns(closing: change.closing.merge("done" => false))
+      log.console("Couldn't end what was connected (#{e.class.name.demodulize}): it may stay open until it ends by itself.")
+      Rails.error.report(e, handled: true, source: "runs")
     end
 
     # A tenant's port group (host root) and its objects in OPNsense (module.tenant) are removed only by deleting the

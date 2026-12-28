@@ -62,7 +62,12 @@ module InstancePageHelper
 
   # The network its tenant has, or the legacy /24 it is on.
   def instance_network_fact(instance)
-    return "#{Tenant.by_key(instance.tenant)&.posture.to_s.capitalize} network" if Tenant.placed?(instance)
+    if Tenant.placed?(instance)
+      tenant = Tenant.by_key(instance.tenant)
+      return "#{tenant&.posture.to_s.capitalize} network" unless tenant&.several_rails?
+
+      return tenant.rail_of(instance)&.then { "#{_1.label} rail" } || "Its rail isn't read yet"
+    end
 
     instance_network(instance, ChangeRequest.generated_values(instance))
   end

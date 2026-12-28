@@ -11,7 +11,7 @@
 #   allow_from   another tenant's outbound rule to one of this tenant's VM ports (source_tenant, target): its rule here
 #                takes the target, or a new one is made.
 #   note         a rule's or an outbound rule's note.
-#   egress       an outbound rule to each of the aliases (made in OPNsense by the owner), on one port, for every VM of the
+#   egress       (from the rail given, of a tenant with several) an outbound rule to each of the aliases (made in OPNsense by the owner), on one port, for every VM of the
 #                tenant. All or none. A rule's note is its alias's description (owner, 2026-12-23).
 #   unegress     removes one.
 #
@@ -53,7 +53,7 @@ class TenantAccessRequest
   # The words a rule's source shows as: lb, tenant fleet, the legacy public /24, the internet.
   def self.source_label(rule)
     case rule["from"]
-    when "tenant" then "tenant #{rule['source']}"
+    when "tenant" then "tenant #{TenantRail.label(rule['source'])}"
     when "network" then "the legacy #{rule['source']} /24"
     when "internet" then "the internet"
     else rule["source"].to_s
@@ -101,6 +101,8 @@ class TenantAccessRequest
   def pending_refusal
     return "Change ##{pending_change.id} moves #{tenant.name}'s rules into its own file: change them once it's applied." if pending_change.kind == "access_migrate"
 
+    return "Change ##{pending_change.id} #{pending_change.exposure["operation"] == "expose" ? "exposes" : "closes"} a port on #{pending_change.exposure["vm"]}: change #{tenant.name}'s rules once it's applied." if pending_change.exposure
+
     return "Change ##{pending_change.id} renames #{pending_change.renamed_from}, which #{tenant.name}'s rules name: change them once it's applied." if pending_change.kind == "rename"
 
     case pending_change.state
@@ -136,8 +138,8 @@ class TenantAccessRequest
     raise ArgumentError, why.delete_suffix(".") if why
 
     state = base.deep_dup.except("moved")
-    egress.group_by { _1.values_at("ports", "protocol") }.each do |(ports, protocol), rules|
-      with("aliases" => rules.map { _1["alias"] }, "ports" => ports, "protocol" => protocol) { state = after_egress(state) }
+    egress.group_by { _1.values_at("ports", "protocol", "rail") }.each do |(ports, protocol, rail), rules|
+      with("aliases" => rules.map { _1["alias"] }, "ports" => ports, "protocol" => protocol, "rail" => rail) { state = after_egress(state) }
     end
     targets.each { |target| with("source_tenant" => target["from"], "target" => "#{target['vm']}/#{target['port']}") { state = after_allow_from(state) } }
     state["vms"] = declared(state).deep_merge(state["vms"]) # what is in the file stays as it is there
@@ -147,9 +149,40 @@ class TenantAccessRequest
     Added.new(file: { "tenant_access" => { "tenant" => tenant.key, "state" => checked.state } }, ids:)
   end
 
+  # Its file with these openings (RailOpenings#opening), for a change that lists them. Nothing else in it is touched. The file's
+  # entry for the change, or ArgumentError with why it can't be written now.
+  def opening(asked)
+    why = own_rules_refusal and raise ArgumentError, why.delete_suffix(".")
+
+    state = base.deep_dup.except("moved")
+    asked.each do |one|
+      state["vms"] = state["vms"].deep_merge(one["vm"] => { "host" => one["host"], "rail" => one["rail"], "ports" => { one["port"] => one.slice("ports", "protocol") } })
+      state["openings"] = state["openings"].to_a + [ { "id" => Generated::TenantAccessFile.new_id("o"), **one.slice("from", "vm", "port") } ]
+    end
+    entry_of(state)
+  end
+
+  # The same without these, by id: a port nothing else uses goes with them.
+  def closing(ids)
+    why = own_rules_refusal and raise ArgumentError, why.delete_suffix(".")
+
+    state = base.deep_dup.except("moved")
+    state["openings"] = state["openings"].to_a.reject { ids.include?(_1["id"]) }
+    state["vms"] = declared(state)
+    entry_of(state)
+  end
+
+  # Why its file can't be written beside its open change, or at all.
+  def own_rules_refusal = pending_change ? pending_refusal : refusal
+
   def conflict_message = "Another change for #{tenant.name}'s rules was opened just now: open it from Activity, or try again."
 
   private
+
+  def entry_of(state)
+    file = Generated::TenantAccessFile.new(tenant: tenant.key, state:, posture: tenant.posture)
+    file.empty? ? { "delete" => file.path } : { "tenant_access" => { "tenant" => tenant.key, "state" => file.state } }
+  end
 
   def with(params)
     @params, @aliases = params, nil
@@ -193,7 +226,7 @@ class TenantAccessRequest
     when "add_rule" then "Allow #{source_words} into #{tenant.name}"
     when "edit_rule" then params["targets"].blank? ? "Remove #{rule_words(rule)} in #{tenant.name}" : "Edit #{rule_words(rule)} in #{tenant.name}"
     when "remove_rule" then "Remove #{rule_words(rule)} in #{tenant.name}"
-    when "allow_from" then "Allow tenant #{params['source_tenant']} to #{params['target'].to_s.tr('/', ' ')} in #{tenant.name}"
+    when "allow_from" then "Allow tenant #{TenantRail.label(params['source_tenant'])} to #{params['target'].to_s.tr('/', ' ')} in #{tenant.name}"
     when "note" then "Edit a note in #{tenant.name}'s rules"
     when "egress" then "Allow #{tenant.name} out to #{alias_words}"
     else "Stop #{tenant.name}'s outbound rule to an alias"
@@ -257,10 +290,10 @@ class TenantAccessRequest
   def after_allow_from(state)
     raise ArgumentError, "choose an instance's exposed port" if params["target"].blank?
 
-    source = "tenant:#{params['source_tenant']}"
-    rule = state["rules"].find { _1["from"] == "tenant" && _1["source"] == params["source_tenant"].to_s }
+    asked = source_rule("tenant:#{params['source_tenant']}")
+    rule = state["rules"].find { _1["from"] == "tenant" && _1["source"] == asked["source"] }
     unless rule
-      rule = source_rule(source).merge("targets" => [], "reason" => Generated::TenantAccessFile.note(params["reason"]))
+      rule = asked.merge("targets" => [], "reason" => Generated::TenantAccessFile.note(params["reason"]))
       state["rules"] << rule
     end
     key = params["target"].to_s
@@ -284,7 +317,9 @@ class TenantAccessRequest
     ports, protocol = params["ports"].to_s.strip.tr("-", ":"), params["protocol"].to_s
     raise ArgumentError, "the port must be a port or a range" unless Generated::TenantAccessFile.port?(ports)
 
-    reached = state["egress"].filter_map { _1["alias"] if _1.values_at("ports", "protocol") == [ ports, protocol ] }
+    rail = tenant.several_rails? ? tenant.ready_rails.find { _1.posture == params["rail"].to_s } || raise(ArgumentError, "choose which rail it is from") : tenant.rail
+    on = rail.long_key? ? { "rail" => rail.key } : {}
+    reached = state["egress"].filter_map { _1["alias"] if _1.values_at("ports", "protocol", "rail") == [ ports, protocol, on["rail"] ] }
     refused = aliases.filter_map do |name|
       if !found.key?(name) then "#{name} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"
       elsif reached.include?(name) then "tenant #{tenant.name} already reaches #{name} on #{ports.tr(':', '-')}/#{protocol.downcase}"
@@ -292,7 +327,7 @@ class TenantAccessRequest
     end
     raise ArgumentError, refused.join("; ") if refused.any?
 
-    aliases.each { |name| state["egress"] << { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => name, "ports" => ports, "protocol" => protocol, "reason" => found[name].note.to_s } }
+    aliases.each { |name| state["egress"] << { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => name, "ports" => ports, "protocol" => protocol, "reason" => found[name].note.to_s, **on } }
     state
   end
 
@@ -317,10 +352,12 @@ class TenantAccessRequest
   def source_rule(value)
     kind, name = value.split(":", 2)
     rule = { "id" => Generated::TenantAccessFile.new_id("r"), "from" => kind }
-    source_tenant = nil
+    source_tenant = nil # one of its rails, since a rule sits on one interface (ADR 0026)
     case kind
     when "tenant"
-      source_tenant = Tenant.current.networked.find_by(key: name.to_s, state: "ready") or raise ArgumentError, "#{name.presence || 'that'} isn't a ready tenant"
+      source_tenant = TenantRail.by_key(name.to_s) || Tenant.current.networked.find_by(key: name.to_s)&.then { _1.rail unless _1.several_rails? }
+      raise ArgumentError, "#{name.presence || 'that'} isn't a ready tenant" unless source_tenant&.ready?
+
       rule["source"] = source_tenant.key
     when "network"
       raise ArgumentError, "#{name.presence || 'that'} isn't a legacy /24" unless Generated::InstanceFile.networks.key?(name.to_s)
@@ -338,7 +375,7 @@ class TenantAccessRequest
     when "internet" then nil
     else raise ArgumentError, "choose a source"
     end
-    refused = AccessPosture.new(tenant:).source_refusal(kind, source_tenant:)
+    refused = AccessPosture.refusal(tenant, kind, source_tenant:)
     raise ArgumentError, refused.delete_suffix(".") if refused
 
     rule
@@ -351,7 +388,7 @@ class TenantAccessRequest
     keys.map do |key|
       vm, port = key.split("/", 2)
       target = had.find { _1["vm"] == vm && _1["port"] == port }&.dup || { "id" => Generated::TenantAccessFile.new_id("t"), "vm" => vm, "port" => port }
-      exposed!(vm, port) unless had.any? { _1["vm"] == vm && _1["port"] == port }
+      exposed!(vm, port, rule) unless had.any? { _1["vm"] == vm && _1["port"] == port }
       if rule["from"] == "internet"
         given = wan_ports[key].to_s.strip
         target["wan_port"] = Integer(given, 10, exception: false) || raise(ArgumentError, "give #{vm}'s #{port} a WAN port") if given.present? || target["wan_port"].nil?
@@ -364,10 +401,15 @@ class TenantAccessRequest
   end
 
   # A new target must be a current VM of the tenant, with a DNS record, exposing that port.
-  def exposed!(vm_name, port)
+  def exposed!(vm_name, port, rule)
     vm = vms.find { _1.name == vm_name } or raise ArgumentError, "#{vm_name.presence || 'that instance'} isn't an instance in tenant #{tenant.name}"
     raise ArgumentError, "#{vm.name} has no DNS record yet: add rules to it once main is applied" if vm.dns_name.blank? || !vm.in_state
     raise ArgumentError, "#{vm.name} doesn't expose #{port.presence || 'that port'}: expose it on its page first" unless vm.port_exposures.exists?(name: port.to_s)
+    return unless tenant.several_rails?
+
+    rail = tenant.rail_of(vm) or raise ArgumentError, "the console doesn't know yet which rail #{vm.name} is on: refresh it first"
+    refused = AccessPosture.new(tenant:, rail:).source_refusal(rule["from"], source_tenant: (TenantRail.by_key(rule["source"]) if rule["from"] == "tenant"))
+    raise ArgumentError, "#{vm.name} is on the #{rail.posture} rail. #{refused.delete_suffix(".")}" if refused
   end
 
   # WAN ports forwarded by any access file on main or in an open change, but this tenant's own internet rules: { port =>
@@ -387,16 +429,16 @@ class TenantAccessRequest
     end
   end
 
-  # The VMs and ports the rules target, as the file declares them: each VM's DNS name and each port's ports and protocol,
+  # The VMs and ports the rules and openings are to, as the file declares them: each VM's DNS name and each port's ports and protocol,
   # as the console has them now, or as the file had them for one it no longer finds.
   def declared(state)
-    state["rules"].flat_map { _1["targets"] }.group_by { _1["vm"] }.sort.to_h do |name, targets|
+    (state["rules"].flat_map { _1["targets"] } + state["openings"].to_a).group_by { _1["vm"] }.sort.to_h do |name, targets|
       vm = vms.find { _1.name == name }
       had = base.dig("vms", name) || {}
       ports = targets.map { _1["port"] }.uniq.sort.to_h do |port|
         [ port, vm&.port_exposures&.find_by(name: port)&.spec || had.dig("ports", port) || raise(ArgumentError, "#{name} doesn't expose #{port}") ]
       end
-      [ name, { "host" => vm&.dns_name.presence || had["host"], "ports" => ports } ]
+      [ name, { "host" => vm&.dns_name.presence || had["host"], "ports" => ports, "rail" => vm ? tenant.rail_of(vm)&.key : had["rail"] } ]
     end
   end
 end

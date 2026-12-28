@@ -97,6 +97,12 @@ module MoveChange
 
   def target_tenant = Tenant.by_key(root)
 
+  # Where it goes, as the form has it (MoveRequest).
+  def move_choice = [ root, rail ].compact.join("/")
+
+  # The rail it goes onto: of a tenant with several, the one its file names (ADR 0026).
+  def target_rail = target_tenant&.rail_for(rail)
+
   # The move's tidy change and revert, newest first.
   def follow_ups = ChangeRequest.where(move_change_request_id: id).order(id: :desc)
 

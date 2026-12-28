@@ -123,10 +123,7 @@ class Tenant < ApplicationRecord
       RequestLock.take
       raise ArgumentError, "tenant #{name} already exists" if exists?(key: name)
 
-      settings = Tenants.posture_for(posture)
-      vlan, subnet = free_in(settings)
-      vlan or raise ArgumentError, "every #{posture} VLAN ID (#{settings.vlans.first}-#{settings.vlans.last}) is taken"
-      subnet or raise ArgumentError, "#{settings.pool}/#{settings.pool.prefix} has no free /28"
+      vlan, subnet = take!(posture)
       new_tenant(name:, posture:, vlan_id: vlan, subnet: Tenants.cidr(subnet), state: "creating").tap(&:save!)
     end
   end
@@ -138,8 +135,7 @@ class Tenant < ApplicationRecord
       raise ArgumentError, "tenant #{name} already exists" if exists?(key: name)
 
       found = postures.sort_by { Tenants::POSTURES.index(_1) }.map do |posture|
-        vlan, subnet = next_free(posture)
-        subnet or raise ArgumentError, "#{posture} has no room for another tenant"
+        vlan, subnet = take!(posture)
         { key: "#{name}/#{posture}", posture:, vlan_id: vlan, subnet: Tenants.cidr(subnet), state: "creating" }
       end
       new_tenant(name:, railed: true, **found.first.except(:key)).tap do |tenant|
@@ -155,6 +151,15 @@ class Tenant < ApplicationRecord
     vlan, subnet = free_in(Tenants.posture_for(posture))
     [ vlan, subnet ] if vlan && subnet
   end
+
+  def self.take!(posture)
+    settings = Tenants.posture_for(posture)
+    vlan, subnet = free_in(settings)
+    vlan or raise ArgumentError, "every #{posture} VLAN ID (#{settings.vlans.first}-#{settings.vlans.last}) is taken"
+    subnet or raise ArgumentError, "#{settings.pool}/#{settings.pool.prefix} has no free /28"
+    [ vlan, subnet ]
+  end
+  private_class_method :take!
 
   def self.free_in(settings)
     vlan = (settings.vlans.to_a - where(vlan_id: settings.vlans).pluck(:vlan_id) - TenantRail.where(vlan_id: settings.vlans).pluck(:vlan_id)).first
@@ -324,7 +329,7 @@ class Tenant < ApplicationRecord
   # rail: the one to assign, or nil for each that waits.
   def assignable?(step = "assign", rail = nil)
     return false unless change_request&.applied? && !assigning?
-    return step == "verify" ? state == "awaiting_assignment" : %w[creating awaiting_assignment].include?(state) unless railed?
+    return step == "verify" ? state == "awaiting_assignment" : %w[creating awaiting_assignment].include?(state) unless several_rails?
 
     waiting = rail ? [ rail ] : waiting_rails
     (step == "verify" ? waiting.one? && waiting.first.state == "awaiting_assignment" : waiting.any? { %w[creating awaiting_assignment].include?(_1.state) }) && rules_refusal.nil?

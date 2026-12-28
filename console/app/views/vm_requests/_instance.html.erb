@@ -45,9 +45,25 @@
       <div class="rs-field">
         <%= label_tag :vm_request_tenant, "Tenant" %>
         <%= select_tag "vm_request[tenant]", options_for_select([ *([ [ "Choose a tenant", "" ] ] unless chosen), *choices.map { |key, reason| [ reason ? "#{key} (#{reason})" : key, key ] } ], disabled: closed, selected: chosen.to_s),
-                       id: "vm_request_tenant", class: "field-input", **request_field(on.(:tenant), "vm_request_tenant") %>
+                       id: "vm_request_tenant", class: "field-input", data: { action: "request-step#tenant" }, **request_field(on.(:tenant), "vm_request_tenant") %>
         <%= request_errors(on.(:tenant), id: "vm_request_tenant_error") %>
       </div>
+    <% end %>
+    <%# A tenant's rails, when it has several: those of the one chosen, which request-step shows as that changes. %>
+    <% railed = Tenant.current.networked.where(state: "ready", railed: true).includes(:rails).order(:key).select { _1.several_rails? && (!@draft.fixed? || _1.key == chosen) } %>
+    <% railed.each do |tenant| %>
+      <% mine = tenant.key == @request.tenant %>
+      <% asked = (@request.rail if mine).presence || (mine ? @request.default_rail : VmRequest.new(tenant: tenant.key).default_rail) %>
+      <fieldset class="rs-set" data-request-step-target="rails" data-tenant="<%= tenant.key %>"<%= tag.attributes("aria-describedby": "vm_request_rail_error") if mine && on.(:rail).any? %><%= " hidden disabled".html_safe unless mine %>>
+        <legend>Rail</legend>
+        <div class="rs-sizes">
+          <% tenant.all_rails.each do |rail| %>
+            <% why = VmRequest.rail_refusal(tenant, rail) %>
+            <label class="svc-opt"><%= radio_button_tag "vm_request[rail]", rail.posture, why.nil? && asked == rail.posture, id: "vm_request_rail_#{tenant.key}_#{rail.posture}", disabled: why.present? %><b><%= rail.label %></b><span><%= why&.upcase_first || TenantsHelper::RUNS_SHORT.fetch(rail.posture) %></span></label>
+          <% end %>
+        </div>
+        <%= request_errors(on.(:rail), id: "vm_request_rail_error") if mine %>
+      </fieldset>
     <% end %>
     <%= render "hostname", request: @request, name_errors: on.(:name), domain_errors: on.(:dns_zone) %>
     <% types = InstanceType.by_size.to_a %>

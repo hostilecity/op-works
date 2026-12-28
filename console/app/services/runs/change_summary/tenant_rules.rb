@@ -11,6 +11,8 @@ module Runs
         entry = tenant_entry
         case @change.tenant_step
         when "create"
+          return about_rails if tenant_entries.many?
+
           row("Name", @tenant)
           row("Posture", POSTURES.fetch(entry["posture"], entry["posture"])) if entry["posture"]
           row("Address range", entry["subnet"]) if entry["subnet"]
@@ -22,8 +24,22 @@ module Runs
         end
       end
 
-      # The tenant as the network project's plan took it, from the tenants file: its first network's entry.
-      def tenant_entry = @plans[Tenants::Roots::NETWORK]&.variable("tenants").to_h.find { |key, _| TenantRail.tenant_of(key) == @change.tenant_key }&.last.to_h
+      # A tenant made with several rails (ADR 0026), each network's own things in its line of one row.
+      def about_rails
+        postures = tenant_entries.map { _1["posture"] }
+        row("Rails", postures.map { POSTURES.fetch(_1) }.to_sentence, note: "#{Tenants::VM_ADDRESSES} instances on each")
+        row("Networks", tenant_entries.map { _1["subnet"] }.to_sentence)
+        between = TenantRail.between(postures)
+        row("Between them", "Nothing yet", note: "#{between.map { |front, behind| "#{POSTURES.fetch(front)} reaches #{POSTURES.fetch(behind)}" }.to_sentence}, on ports you expose".upcase_first) if between.any?
+        row("Between them", "Nothing") if between.empty?
+      end
+
+      # The tenant as the network project's plan took it, from the tenants file: each network's entry, in the rails' order.
+      def tenant_entries
+        @tenant_entries ||= @plans[Tenants::Roots::NETWORK]&.variable("tenants").to_h.select { |key, _| TenantRail.tenant_of(key) == @change.tenant_key }.values.map(&:to_h).sort_by { Tenants::POSTURES.index(_1["posture"]).to_i }
+      end
+
+      def tenant_entry = tenant_entries.first.to_h
 
       def about_tenant_root
         label = Tenants::Roots.label(@change.root)
@@ -32,11 +48,12 @@ module Runs
       end
 
       def tenant?(action)
+        return opened?(action) if own_access?(action)
         return false unless TenantRail.object_of?(@change.tenant_key, action.address)
         return port_group?(action) if action.address.start_with?("vsphere_host_port_group.")
 
         case action.type
-        when "opnsense_interfaces_vlan" then made_or_gone?(action) { row("Network", "VLAN #{say(action, :after, 'tag')}", note: "On #{say(action, :after, 'parent')}") }
+        when "opnsense_interfaces_vlan" then made_or_gone?(action) { tenant_row("Network", "VLAN #{say(action, :after, 'tag')}", note: "On #{say(action, :after, 'parent')}") }
         when "opnsense_kea_subnet" then address_range?(action)
         when FirewallRules::ALIAS then made_or_gone?(action) { read_through(action, :after) }
         when FirewallRules::FILTER then (action.create? || removing?(action)) && firewall?(action) { |_, line, note, _| starting_rule(line, note) }
@@ -45,7 +62,7 @@ module Runs
 
       def port_group?(action)
         made_or_gone?(action) do
-          row("Port group", say(action, :after, "name"), note: "VLAN #{say(action, :after, 'vlan_id')} on #{say(action, :after, 'virtual_switch_name')}")
+          tenant_row("Port group", say(action, :after, "name"), note: "VLAN #{say(action, :after, 'vlan_id')} on #{say(action, :after, 'virtual_switch_name')}")
         end
       end
 
@@ -53,8 +70,20 @@ module Runs
         return removing?(action) && gone("Address range", action.before("subnet")) if action.delete?
 
         made_or_gone?(action) do
-          row("Address range", say(action, :after, "subnet"), note: "Gives out #{say(action, :after, 'pools') { shown(_1) }}, #{told_clients(action)}")
+          tenant_row("Address range", say(action, :after, "subnet"), note: "Gives out #{say(action, :after, 'pools') { shown(_1) }}, #{told_clients(action)}")
         end
+      end
+
+      # One thing of each network: a row of its own, or a line of one row for a tenant with several.
+      def tenant_row(label, value, note:)
+        return row(label, value, note:) unless tenant_entries.many?
+
+        lines_of(label.pluralize, "#{value}, #{note.sub(/\A(?:On|Gives)/, &:downcase)}")
+      end
+
+      # The ports that a rail opens as it becomes ready beside others (RailOpenings): each listed, as nothing else says so.
+      def opened?(action)
+        firewall?(action) { |label, line, note, _| lines_of(label == "New rule" ? "Opens" : label, [ line, note ].compact_blank.join(", ")) }
       end
 
       # What the network tells its instances to use, with one address said once: "gateway, DNS and
@@ -81,15 +110,19 @@ module Runs
 
       # A tenant's own rules, one line each in one row.
       def starting_rule(line, note)
-        label = @change.tenant_step == "drop" ? "Rules removed" : "Starting rules"
+        lines_of(@change.tenant_step == "drop" ? "Rules removed" : "Starting rules", [ line, note ].compact_blank.join(", "), counted: "rule")
+      end
+
+      # Another line of the row with this label.
+      def lines_of(label, line, counted: nil)
         found = @rows.find { _1["label"] == label }
         unless found
           row(label, "", lines: [])
           found = @rows.last
         end
-        found["lines"] << [ line, note ].compact_blank.join(", ")
-        written(found["lines"].last)
-        found["value"] = "#{found['lines'].size} #{'rule'.pluralize(found['lines'].size)}"
+        found["lines"] << line
+        written(line)
+        found["value"] = counted ? "#{found['lines'].size} #{counted.pluralize(found['lines'].size)}" : found["lines"].size.to_s
       end
     end
   end

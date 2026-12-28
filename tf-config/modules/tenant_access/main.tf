@@ -12,6 +12,8 @@
 #     filter moves instead of being made again). A legacy VM source is a host alias of the target's own.
 #   - A target of a rule from the internet (a public tenant only, ADR 0024) is a port forward on WAN from its own WAN
 #     port to the VM and the port's first port, with its pass rule.
+#   - An opening is a pass rule between two of the tenant's own rails (ADR 0026), from the one in front to a port exposed
+#     on the one behind it.
 #   - Egress is a pass rule on the tenant's interface (of the network that its rail names, ADR 0026), from its /28's alias, to an alias the owner made in OPNsense
 #     (ACCESS-EGRESS); the console never creates or changes that alias.
 
@@ -121,6 +123,26 @@ resource "opnsense_firewall_filter" "internet" {
     destination = {
       net  = opnsense_firewall_alias.hosts[each.value.vm].name
       port = local.ports["${each.value.vm}/${each.value.port}"].ports[0]
+    }
+  }
+}
+
+# Between the tenant's own rails: on the interface of the one in front, from its alias, to the port that is exposed.
+resource "opnsense_firewall_filter" "openings" {
+  for_each = { for o in var.openings : o.id => o }
+
+  description = "${local.description} opening ${each.key} ${each.value.vm} ${each.value.port} to ${try(var.tenants[each.value.rail].posture, "")}"
+  sequence    = var.sequence
+  interface   = { interface = [try(var.tenants[each.value.rail].interface, "")] }
+  filter = {
+    quick     = true
+    action    = "pass"
+    direction = "in"
+    protocol  = local.ports["${each.value.vm}/${each.value.port}"].protocol
+    source    = { net = try(var.tenants[each.value.rail].alias, "") }
+    destination = {
+      net  = opnsense_firewall_alias.hosts[each.value.vm].name
+      port = opnsense_firewall_alias.ports["${each.value.vm}/${each.value.port}"].name
     }
   }
 }

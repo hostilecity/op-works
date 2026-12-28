@@ -67,24 +67,31 @@ module AccessHelper
   # The sources a rule into rules' tenant can come from, in the drawer's groups (mockup access-v4-add-inbound.html):
   # [[heading, [Choice]]]. One that has a rule points to its Edit (one rule per source); one the posture refuses says why.
   def inbound_source_groups(rules)
-    posture = rules.posture
     tenant = rules.tenant
     choice = lambda do |value, label, small, icon, refusal, data = {}|
       held = rules.rule_from(value)
       Choice.new(value:, label:, small:, meta: nil, icon:, refusal: held ? "has a rule" : refusal, edit: held && tenant_access_url(tenant, drawer: "edit", rule: held["id"]), data: { label:, **data })
     end
-    tenants = Tenant.current.networked.where(state: "ready").order(:key).map do |t|
-      choice.("tenant:#{t.key}", t.name, "#{t.posture} · #{t.subnet}/28", :tenants, t.key == tenant.key ? "same tenant" : posture.source_refusal("tenant", source_tenant: t)&.delete_suffix("."))
+    tenants = Tenant.current.networked.where(state: "ready").includes(:rails).order(:key).flat_map do |t|
+      t.ready_rails.map do |rail|
+        choice.("tenant:#{rail.key}", t.several_rails? ? "#{t.name}, #{rail.posture}" : t.name, "#{rail.posture} · #{rail.cidr}", :tenants, t.key == tenant.key ? "same tenant" : rules.source_refusal("tenant", source_tenant: rail)&.delete_suffix("."))
+      end
     end
     vms = Instance.current.where.not(dns_name: [ nil, "" ]).order(:name).to_a.then { _1 - Tenant.placed_among(_1) }.map do |vm|
       on = MoveRequest.network_of(vm)
-      choice.("instance:#{vm.name}", vm.name, on ? "#{on} /24" : "legacy /24 not known", :instances, posture.source_refusal("instance")&.delete_suffix("."))
+      choice.("instance:#{vm.name}", vm.name, on ? "#{on} /24" : "legacy /24 not known", :instances, rules.source_refusal("instance")&.delete_suffix("."))
     end
     networks = Generated::InstanceFile.networks.keys.map do |key|
-      choice.("network:#{key}", "Legacy #{key} /24", Tenants.legacy_subnet(key).to_s, :network, posture.source_refusal("network")&.delete_suffix("."))
+      choice.("network:#{key}", "Legacy #{key} /24", Tenants.legacy_subnet(key).to_s, :network, rules.source_refusal("network")&.delete_suffix("."))
     end
-    internet = choice.("internet:", "Internet", "port forwards from WAN", :internet, posture.source_refusal("internet") && "not for a #{tenant.posture} tenant", internet: true)
+    internet = choice.("internet:", "Internet", "port forwards from WAN", :internet, rules.source_refusal("internet") && "not for a #{tenant.postures.to_sentence} tenant", internet: true)
     [ [ "Tenants", tenants ], [ "Instances on a legacy /24", vms ], [ "Networks", networks + [ internet ] ] ]
+  end
+
+  # Why none of a tenant's rails may be a source of another's rules, or nil.
+  def from_any(target, tenant)
+    refusals = tenant.ready_rails.map { target.source_refusal("tenant", source_tenant: _1) }
+    refusals.first if refusals.all?
   end
 
   # The aliases the last sync found, with the ports the tenant reaches each on already (mockup access-v3-add-outbound.html).
@@ -103,10 +110,10 @@ module AccessHelper
     reached = rules.outbound.select { _1.kind == :instance && _1.status != :removing }.map(&:id)
     Tenant.current.networked.where(state: "ready").where.not(key: rules.tenant.key).order(:key).flat_map do |other|
       target = TenantRules.new(tenant: other)
-      refusal = (target.refusal && "#{other.name}'s rules can't change now") || target.posture.source_refusal("tenant", source_tenant: rules.tenant)&.delete_suffix(".")
-      rule = target.rule_from("tenant:#{rules.tenant.key}")
+      refusal = (target.refusal && "#{other.name}'s rules can't change now") || from_any(target, rules.tenant)&.delete_suffix(".")
+      rules_here = rules.tenant.all_rails.filter_map { target.rule_from("tenant:#{_1.key}") }
       target.exposed.map do |t|
-        held = rule && reached.include?("#{other.key}-#{rule['id']}-#{t.key}")
+        held = rules_here.count { reached.include?("#{other.key}-#{_1['id']}-#{t.key}") } >= rules.tenant.ready_rails.size
         Choice.new(value: "port:#{other.key}:#{t.key}", label: "#{t.vm} · #{t.port}", small: "#{t.ports} · tenant #{other.name}", meta: nil, icon: :instances,
                    refusal: held ? "reached already" : refusal, edit: nil, data: { label: "#{t.vm}'s #{t.port}", ports: t.ports })
       end

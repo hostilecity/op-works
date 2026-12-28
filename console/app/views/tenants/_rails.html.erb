@@ -1,0 +1,22 @@
+<%# What flows between a tenant's rails, and to and from other tenants (RAILS-CREATE; mockup rails-tenant.html): only ports that
+    are open now, each instance's. %>
+<%# locals: (page:, tenant:, name:) %>
+<% between = TenantRail.between(tenant.postures) %>
+<%= render layout: "shared/card", locals: { title: "Connections", id: "connections_heading", aside: link_to("Change access", tenant_page_path(tenant, tab: "access")) } do %>
+  <div class="rails" role="img" aria-label="<%= between.any? ? between.map { |front, behind| "#{front.capitalize} reaches #{behind.capitalize}" }.to_sentence : "Its rails don't reach each other" %>">
+    <% tenant.all_rails.each_with_index do |rail, i| %>
+      <% if i.positive? && between.include?([ tenant.postures[i - 1], rail.posture ]) %><span class="ar"><%= icon(:arrow, size: 20) %></span><% end %>
+      <div class="rl"><%= page_tile(posture_tile(rail.posture).last, posture_tile(rail.posture).first) %><strong><%= rail.label %></strong></div>
+    <% end %>
+  </div>
+  <% open = tenant_openings %>
+  <% if open.any? %>
+    <ul class="opens">
+      <% open.each do |way, ports| %><li><span><%= way %></span><span><% if ports.empty? %>Nothing yet<% else %><%= safe_join(ports.map { |vm, port| safe_join([ vm, " ", tag.code(port) ]) }, ", ") %><% end %></span></li><% end %>
+    </ul>
+  <% end %>
+  <% found = tenant_connections %>
+  <% if found.out.any? || found.addresses.positive? %>
+    <p class="opens-out"><%= name %> can reach <%= safe_join([ *found.out.map { link_to(_1.name, _1.path, class: "lk") }, *(link_to(pluralize(found.addresses, "outside address"), tenant_page_path(tenant, tab: "access", anchor: "outbound_heading"), class: "lk", id: "outside_addresses") if found.addresses.positive?) ], ", ") %></p>
+  <% end %>
+<% end %>

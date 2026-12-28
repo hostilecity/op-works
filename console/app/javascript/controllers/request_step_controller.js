@@ -5,10 +5,11 @@ import { Controller } from "@hotwired/stimulus"
 //   for the browser's Back;
 // - Services' button says Skip while nothing is ticked;
 // - the Instance step's other fields open once an operating system is chosen;
+// - a tenant with several rails shows its own as it is chosen;
 // - the step's red mark goes with the last problem on its page;
 // - a page the browser brings back whole from its memory is read again: another page may have saved since.
 export default class extends Controller {
-  static targets = ["forward", "later"]
+  static targets = ["forward", "later", "rails"]
 
   connect() {
     this.restored = (event) => { if (event.persisted) location.reload() }
@@ -28,6 +29,10 @@ export default class extends Controller {
   system() {
     this.laterTarget.disabled = false
     this.laterTarget.removeAttribute("aria-disabled")
+  }
+
+  tenant({ target }) {
+    this.railsTargets.forEach((rails) => { rails.disabled = rails.hidden = rails.dataset.tenant !== target.value })
   }
 
   cleared() {

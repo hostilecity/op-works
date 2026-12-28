@@ -19,7 +19,7 @@ module MakeAgainHelper
     path = case change.kind
     when "resize" then change.title.start_with?(ResizeRequest::GROW_TITLE) ? disks_tab_path(instance, dialog: "grow") : setting_dialog_path(instance, :resize)
     when "rename", "retire", "rebuild" then setting_dialog_path(instance, change.kind.to_sym)
-    when "move" then setting_dialog_path(instance, :move, move_target: change.root)
+    when "move" then setting_dialog_path(instance, :move, move_target: change.move_choice)
     when "volume_add" then disks_tab_path(instance, dialog: "add")
     when "volume_attach" then disks_tab_path(instance, dialog: "attach")
     when "services" then instance_path(instance, tab: "services")

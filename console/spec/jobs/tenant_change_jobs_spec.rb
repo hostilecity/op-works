@@ -16,8 +16,8 @@ RSpec.describe "Tenant change jobs" do
 
   def root_plan(*changes) = { "format_version" => "1.2", "resource_changes" => changes, "configuration" => { "root_module" => {} }, "prior_state" => { "values" => { "root_module" => { "child_modules" => [] } } } }
 
-  let(:host_plan) { root_plan(resource('vsphere_host_port_group.tenant["fleet"]', "vsphere_host_port_group", [ "create" ])) }
-  let(:network_plan) { root_plan(resource('module.tenant["fleet"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ])) }
+  let(:host_plan) { root_plan(resource('vsphere_host_port_group.tenant["fleet/protected"]', "vsphere_host_port_group", [ "create" ])) }
+  let(:network_plan) { root_plan(resource('module.tenant["fleet/protected"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ])) }
 
   # Each root's own plan, as terraform show gives it in that root's folder: the new tenant's root (tf-config/tenants/fleet)
   # plans no changes.
@@ -73,7 +73,7 @@ RSpec.describe "Tenant change jobs" do
   # Change 1 for a new tenant fleet, beside the legacy tenant fleet (ADR 0023 point 7), proposed and planned: waiting for
   # approval.
   def proposed
-    change = TenantRequest.new(name: "fleet", posture: "protected").submit!(actor: operator)
+    change = TenantRequest.new(name: "fleet", postures: %w[protected]).submit!(actor: operator)
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
     change.reload
   end
@@ -122,7 +122,7 @@ RSpec.describe "Tenant change jobs" do
       written = own["dir"].delete_suffix("/repo/tf-config/tenants/fleet")
       expect(Generated::TenantRoot.files(tenant: "fleet", bucket: "tf-state-example").map(&:path))
         .to eq(change.paths.drop(1))
-      expect(change.file_operations.drop(1).map { _1.last.content }.join).to include(%(prefix = "tenants/fleet"), %(bucket = "tf-state-example"), %(var.tenants["fleet"]))
+      expect(change.file_operations.drop(1).map { _1.last.content }.join).to include(%(prefix = "tenants/fleet"), %(bucket = "tf-state-example"), %(var.tenants["fleet/protected"]))
       expect(written).to end_with("/roots/fleet")
       # Each root in a directory of its own, so neither root's tree holds the other's saved plan.
       expect(host["dir"]).to end_with("/roots/host/repo/tf-config/projects/host")
@@ -172,7 +172,7 @@ RSpec.describe "Tenant change jobs" do
       expect(Runs::TerraformLock).to have_received(:hold).with("host").ordered
       expect(Runs::TerraformLock).to have_received(:hold).with("network").ordered
       log = lines(change.apply_run).join("\n")
-      expect(log).to include("Applied tf-config/projects/host.", "Applied tf-config/projects/network.", "Assigning t_fleet's interface in OPNsense in a run of its own.")
+      expect(log).to include("Applied tf-config/projects/host.", "Applied tf-config/projects/network.", "Assigning t_fleet_protected's interface in OPNsense in a run of its own.")
       assign = Run.find_by!(job_type: "tenant_assign")
       expect(assign).to have_attributes(root: "fleet", parameters: { "tenant" => "fleet", "step" => "assign" }, started_by_id: operator.id)
       expect(Run.where(job_type: "plan")).to be_empty # neither root has instances to refresh
@@ -207,7 +207,7 @@ RSpec.describe "Tenant change jobs" do
       change = proposed
       check_runs(change)
       answer("head", merge_sha)
-      moved = root_plan(resource('module.tenant["fleet"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ]),
+      moved = root_plan(resource('module.tenant["fleet/protected"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ]),
                         resource("opnsense_firewall_alias.extra", "opnsense_firewall_alias", [ "create" ]))
       plans(network: moved)
       change.approve!(actor: operator, plan_hash: change.plan_hash)
@@ -219,17 +219,17 @@ RSpec.describe "Tenant change jobs" do
     end
 
     it "refuses a first change whose host plan touches more than port groups, or that updates a tenant's objects" do
-      plans(host: root_plan(resource('vsphere_host_port_group.tenant["fleet"]', "vsphere_host_port_group", [ "create" ]),
+      plans(host: root_plan(resource('vsphere_host_port_group.tenant["fleet/protected"]', "vsphere_host_port_group", [ "create" ]),
                             resource("vsphere_host_virtual_switch.extra", "vsphere_host_virtual_switch", [ "create" ])))
       expect(proposed).to have_attributes(state: "failed", failure: start_with("the plan would change vsphere_host_virtual_switch.extra (host, create)"))
-      plans(network: root_plan(resource('module.tenant["fleet"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ]),
+      plans(network: root_plan(resource('module.tenant["fleet/protected"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ]),
                                resource('module.tenant["shadetree"].opnsense_firewall_filter.last[0]', "opnsense_firewall_filter", [ "update" ]),
                                resource('module.tenant["old"].opnsense_firewall_alias.net[0]', "opnsense_firewall_alias", [ "forget" ])))
       expect(proposed).to have_attributes(state: "failed", failure: %(the plan would change module.tenant["shadetree"].opnsense_firewall_filter.last[0] (network, update), which creating a tenant never does: nothing was changed))
     end
 
     it "refuses a plan that would remove a tenant's port group or OPNsense objects" do
-      plans(host: root_plan(resource('vsphere_host_port_group.tenant["fleet"]', "vsphere_host_port_group", [ "create" ]),
+      plans(host: root_plan(resource('vsphere_host_port_group.tenant["fleet/protected"]', "vsphere_host_port_group", [ "create" ]),
                             resource('vsphere_host_port_group.tenant["shadetree"]', "vsphere_host_port_group", %w[delete create])))
       change = proposed
       expect(change).to have_attributes(state: "failed", failure: %(the plan would remove vsphere_host_port_group.tenant["shadetree"] (host), which creating a tenant never does: nothing was changed))
@@ -316,7 +316,7 @@ RSpec.describe "Tenant change jobs" do
 
   describe "the assignment (Runs::TenantAssignJob)" do
     let(:tenant) { Tenant.find_by!(key: "fleet") }
-    let(:assigned) { { "identifier" => "opt9", "descr" => "t_fleet", "if" => "vlan05", "ipaddr" => "10.27.192.1/28", "lock" => "1" } }
+    let(:assigned) { { "identifier" => "opt9", "descr" => "t_fleet_protected", "if" => "vlan05", "ipaddr" => "10.27.192.1/28", "lock" => "1" } }
     let(:lan) { { "identifier" => "lan", "descr" => "PROTECTED", "if" => "igb1", "ipaddr" => "10.27.0.1/24", "lock" => "0" } }
 
     def rows(*rows) = { status: 200, body: { rows: }.to_json }
@@ -344,15 +344,15 @@ RSpec.describe "Tenant change jobs" do
       stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan), rows(lan, assigned), rows(lan, assigned))
       add = ok("interfaces/assignment/add_item", result: "saved", uuid: "opt9")
       run = assign
-      expect(run).to have_attributes(state: "succeeded", summary: start_with("Assigned t_fleet as opt9; change #"))
-      expect(add.with(body: { interface: { if: "vlan05", descr: "t_fleet", enable: "1", type4: "staticv4", ipaddr: "10.27.192.1/28" } }.to_json)).to have_been_made.once
+      expect(run).to have_attributes(state: "succeeded", summary: start_with("Assigned t_fleet_protected as opt9; change #"))
+      expect(add.with(body: { interface: { if: "vlan05", descr: "t_fleet_protected", enable: "1", type4: "staticv4", ipaddr: "10.27.192.1/28" } }.to_json)).to have_been_made.once
       expect(a_request(:post, "#{opnsense}/api/kea/dhcpv4/set").with(body: { dhcpv4: { general: { interfaces: "lan,opt9" } } }.to_json)).to have_been_made
       expect(tenant.reload).to have_attributes(state: "creating", vlan_device: "vlan05", interface_identifier: "opt9", note: nil)
       change = tenant.assign_change_request
       expect(change).to have_attributes(kind: "tenant", root: "network", tenant_step: "assign", roots: [ "network" ], state: "proposing", title: "Tenant fleet: rules on opt9")
-      expect(change.files.first.dig("tenants", "entries").sole).to include("tenant" => "fleet", "interface" => "opt9", "name" => "t_fleet", "vlan" => 2701)
+      expect(change.files.first.dig("tenants", "entries").sole).to include("tenant" => "fleet", "interface" => "opt9", "name" => "t_fleet_protected", "vlan" => 2701)
       expect(Run.where(job_type: "propose").order(:id).last.parameters).to eq("root" => "network", "change_request" => change.id)
-      expect(lines(run).join("\n")).to include("Found t_fleet's VLAN device: vlan05 on igb1, tag 2701.")
+      expect(lines(run).join("\n")).to include("Found t_fleet_protected's VLAN device: vlan05 on igb1, tag 2701.")
       expect(lines(run).join("\n")).not_to include(opnsense_secret)
     end
 
@@ -388,7 +388,7 @@ RSpec.describe "Tenant change jobs" do
       stub_request(:get, %r{/overview/interfaces_info}).to_return(status: 403, body: "{}")
       refused = assign
       expect(refused).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(lines(refused).last).to include("its user needs Interfaces: Assignments", "t_fleet waits to be assigned by hand")
+      expect(lines(refused).last).to include("its user needs Interfaces: Assignments", "t_fleet_protected waits to be assigned by hand")
       expect(tenant.reload).to have_attributes(state: "awaiting_assignment", vlan_device: "vlan05", interface_identifier: nil,
                                                note: "OPNsense refused the key for /api/interfaces/assignment/search_item (HTTP 403): its user needs Interfaces: Assignments")
       expect(tenant.assign_change_request).to be_nil
@@ -407,21 +407,21 @@ RSpec.describe "Tenant change jobs" do
       stub_request(:get, %r{/assignment/search_item}).to_return(status: 404, body: "")
       assign
       expect(tenant.reload.state).to eq("awaiting_assignment")
-      overview({ "identifier" => "opt9", "description" => "t_fleet", "ipv4" => [ { "ipaddr" => "10.27.192.2", "subnetbits" => 28 } ] })
+      overview({ "identifier" => "opt9", "description" => "t_fleet_protected", "ipv4" => [ { "ipaddr" => "10.27.192.2", "subnetbits" => 28 } ] })
       wrong = verify
       expect(wrong).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(tenant.reload).to have_attributes(state: "awaiting_assignment", note: "t_fleet isn't assigned as asked: opt9's address is 10.27.192.2/28, not 10.27.192.1/28.")
+      expect(tenant.reload).to have_attributes(state: "awaiting_assignment", note: "t_fleet_protected isn't assigned as asked: opt9's address is 10.27.192.2/28, not 10.27.192.1/28.")
       overview({ "identifier" => "opt8", "description" => "x" })
-      expect(lines(verify).last).to eq("Failed: t_fleet isn't assigned as asked: OPNsense lists no interface opt9")
-      overview({ "identifier" => "opt9", "description" => "t_fleet", "ipv4" => [ { "ipaddr" => "10.27.192.1", "subnetbits" => 28 } ] })
+      expect(lines(verify).last).to eq("Failed: t_fleet_protected isn't assigned as asked: OPNsense lists no interface opt9")
+      overview({ "identifier" => "opt9", "description" => "t_fleet_protected", "ipv4" => [ { "ipaddr" => "10.27.192.1", "subnetbits" => 28 } ] })
       expect(verify.state).to eq("succeeded")
       expect(tenant.reload).to have_attributes(state: "creating", interface_identifier: "opt9", note: nil)
 
-      tenant.update!(state: "awaiting_assignment", interface_identifier: nil)
+      tenant.write_rail!(tenant.rail, state: "awaiting_assignment", interface_identifier: nil)
       stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned.merge("ipaddr" => "10.27.192.2/28")))
-      expect(lines(verify("opt7")).last).to eq("Failed: t_fleet isn't assigned as asked: it's opt9, not opt7 and its address is 10.27.192.2/28, not 10.27.192.1/28")
+      expect(lines(verify("opt7")).last).to eq("Failed: t_fleet_protected isn't assigned as asked: it's opt9, not opt7 and its address is 10.27.192.2/28, not 10.27.192.1/28")
       stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan))
-      expect(lines(verify).last).to eq("Failed: t_fleet isn't assigned as asked: no interface is described t_fleet")
+      expect(lines(verify).last).to eq("Failed: t_fleet_protected isn't assigned as asked: no interface is described t_fleet_protected")
       stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned))
       expect(verify.state).to eq("succeeded")
       expect(a_request(:post, /opnsense\.lan/)).not_to have_been_made
@@ -443,7 +443,7 @@ RSpec.describe "Tenant change jobs" do
       stub_request(:get, "#{opnsense}/api/kea/dhcpv4/get").to_return(status: 403, body: "{}")
       run = assign
       expect(run).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(lines(run).last).to include("t_fleet is assigned as opt9, but isn't in Kea's interfaces yet: add it there by hand", "then confirm opt9")
+      expect(lines(run).last).to include("t_fleet_protected is assigned as opt9, but isn't in Kea's interfaces yet: add it there by hand", "then confirm opt9")
       expect(lines(run).last).not_to include("waits to be assigned by hand")
       expect(tenant.reload).to have_attributes(state: "awaiting_assignment", vlan_device: "vlan05", interface_identifier: nil, note: include("/api/kea/dhcpv4/get (HTTP 403)"))
     end
@@ -478,13 +478,13 @@ RSpec.describe "Tenant change jobs" do
       expect(tenant.start_assignment!(actor: operator)).to be_nil # one is queued
       run.update_columns(state: "cancelled")
       expect { tenant.start_assignment!(actor: operator, step: "unassign") }.to raise_error(ArgumentError)
-      tenant.update!(state: "awaiting_assignment")
+      tenant.write_rail!(tenant.rail, state: "awaiting_assignment")
       expect { tenant.start_assignment!(actor: operator, step: "verify", interface: "lan") }.to raise_error(Runs::Refused, /interface must be the identifier OPNsense gave/)
       expect { tenant.start_assignment!(actor: operator, step: "verify") }.to raise_error(Runs::Refused)
       tenant.change_request.update_columns(state: "applying")
       expect(tenant.start_assignment!(actor: operator)).to be_nil
       tenant.change_request.update_columns(state: "applied")
-      tenant.update!(state: "ready")
+      tenant.write_rail!(tenant.rail, state: "ready")
       expect(tenant.start_assignment!(actor: operator)).to be_nil
       expect { tenant.propose_assigned!(actor: operator) }.to raise_error(ArgumentError, "fleet's interface isn't assigned yet")
     end
@@ -496,7 +496,7 @@ RSpec.describe "Tenant change jobs" do
       check = Runs.start!(job_type: "tenant_assign", parameters: { tenant: "fleet", step: "verify", interface: "opt9" }, actor: operator)
       Runs::TenantAssignJob.perform_now(check.id)
       expect(lines(check.reload).last).to eq("Failed: fleet's interface isn't waiting for a check: OPNsense didn't refuse it")
-      tenant.update!(state: "deleting")
+      tenant.delete_rails!
       deleting = Runs.start!(job_type: "tenant_assign", parameters: { tenant: "fleet", step: "assign" }, actor: operator)
       Runs::TenantAssignJob.perform_now(deleting.id)
       expect(lines(deleting.reload).last).to eq("Failed: fleet has no tenant waiting for its interface")
@@ -525,13 +525,13 @@ RSpec.describe "Tenant change jobs" do
       change.update_columns(state: "applied")
       run = Run.where(job_type: "propose").order(:id).last
       step = -> { Runs::ApplyJob.new.send(:tenant_next, change.reload, run, RunLog.new(run)) }
-      tenant.update_columns(assign_change_request_id: nil)
+      tenant.rails.sole.update_columns(assign_change_request_id: nil)
       step.()
       expect(tenant.reload.state).to eq("creating")
-      tenant.update_columns(assign_change_request_id: change.id, interface_identifier: nil)
+      tenant.rails.sole.update_columns(assign_change_request_id: change.id, interface_identifier: nil)
       step.()
       expect(tenant.reload.state).to eq("creating")
-      tenant.update_columns(interface_identifier: "opt9")
+      tenant.rails.sole.update_columns(interface_identifier: "opt9")
       step.()
       expect(tenant.reload.state).to eq("ready")
     end

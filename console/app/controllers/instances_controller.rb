@@ -200,7 +200,7 @@ class InstancesController < ApplicationController
   end
 
   # Expose port and Remove (ACCESS-PORTS, FR-6.2; mockups access-v4-expose.html, access-v4-vm-states.html): saved at once
-  # in the console's database, audited, with no change; a refused one shows its dialog again on the Overview.
+  # in the console's database, audited, with no change, but where it opens the port to another rail, which is one (ExposeRequest); a refused one shows its dialog again on the Overview.
   def expose = exposure_change("expose", "Exposed %s on #{@instance.name}. It changes no rule: add it to a rule on #{@instance.name}'s tenant's Access tab.")
 
   def unexpose = exposure_change("remove", "%s is no longer exposed on #{@instance.name}.")
@@ -645,6 +645,9 @@ class InstancesController < ApplicationController
     form = params[:expose_request].is_a?(ActionController::Parameters) ? params[:expose_request] : ActionController::Parameters.new
     @expose_attempt = ExposeRequest.new(instance: @instance, operation:, params: form.permit(:name, :ports, :protocol).to_h)
     exposure = @expose_attempt.submit!(actor: Current.operator)
+    if exposure.is_a?(ChangeRequest)
+      return redirect_to(change_request_path(exposure), notice: "#{operation == "expose" ? "Exposing" : "Closing"} #{exposure.exposure["name"]} on #{@instance.name}. It needs your approval once it is ready.")
+    end
     return redirect_to(instance_path(@instance, anchor: "network_heading"), notice: format(said, exposure.name)) if exposure
 
     params[:tab] = "overview"
@@ -681,7 +684,7 @@ class InstancesController < ApplicationController
     picked = params[:move_target]
     return picked if picked.is_a?(String) && picked.present?
 
-    MoveRequest.new(instance: @instance).targets.find { _1.reason.nil? }&.tenant&.key
+    MoveRequest.new(instance: @instance).targets.find { _1.reason.nil? }&.key
   end
 
   # The resize form as it starts: the size it has, or the one a failed resize asked for (Retry), picked from the catalog

@@ -24,6 +24,9 @@ class TenantRail < ApplicationRecord
   # The posture whose rail reaches the exposed ports of one of this posture. Public has none in front.
   FRONT = { "protected" => "public", "private" => "protected" }.freeze
 
+  # [front, behind] for each pair of these postures between which exposed ports are open.
+  def self.between(postures) = FRONT.map { |behind, front| [ front, behind ] }.select { |pair| (pair - postures).empty? }
+
   belongs_to :tenant, inverse_of: false
   # The change that adds its rules (Tenant#propose_assigned!).
   belongs_to :assign_change_request, class_name: "ChangeRequest", optional: true

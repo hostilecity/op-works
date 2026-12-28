@@ -375,3 +375,89 @@ run "another_tenants_rail" {
   }
   expect_failures = [var.egress]
 }
+
+# Between a tenant's own rails (ADR 0026 section 4).
+run "openings" {
+  command = plan
+  variables {
+    tenants = {
+      "shadetree/public"    = { interface = "opt10", alias = "opw_shadetree_public_0a1b2c", posture = "public" }
+      "shadetree/protected" = { interface = "opt11", alias = "opw_shadetree_protected_1a2b3", posture = "protected" }
+      "shadetree/private"   = { interface = "opt12", alias = "opw_shadetree_private_2a3b4c", posture = "private" }
+    }
+    vms = {
+      "web" = { rail = "shadetree/protected", host = "web.example.net", host_alias = "opw_web_aaaaaa", ports = { https = { alias = "opw_web_https_aaaaaa", ports = ["443"], protocol = "TCP" } } }
+      "db"  = { rail = "shadetree/private", host = "db.example.net", host_alias = "opw_db_aaaaaa", ports = { postgres = { alias = "opw_db_postgres_aaaaaa", ports = ["5432"], protocol = "TCP" } } }
+    }
+    rules  = []
+    egress = []
+    openings = [
+      { id = "o1", rail = "shadetree/public", vm = "web", port = "https" },
+      { id = "o2", rail = "shadetree/protected", vm = "db", port = "postgres" },
+    ]
+  }
+
+  assert {
+    condition     = opnsense_firewall_filter.openings["o1"].interface.interface == toset(["opt10"]) && opnsense_firewall_filter.openings["o1"].filter.source.net == "opw_shadetree_public_0a1b2c"
+    error_message = "An opening is on the interface of the rail in front, from its alias."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.openings["o2"].filter.destination.net == "opw_db_aaaaaa" && opnsense_firewall_filter.openings["o2"].filter.destination.port == "opw_db_postgres_aaaaaa"
+    error_message = "An opening goes to the instance's alias, on its port's."
+  }
+  assert {
+    condition     = length(opnsense_firewall_filter.targets) == 0
+    error_message = "An opening is no rule of another tenant's."
+  }
+}
+
+run "public_never_opens_private" {
+  command = plan
+  variables {
+    tenants = {
+      "shadetree/public"  = { interface = "opt10", alias = "opw_shadetree_public_0a1b2c", posture = "public" }
+      "shadetree/private" = { interface = "opt12", alias = "opw_shadetree_private_2a3b4c", posture = "private" }
+    }
+    vms = {
+      "db" = { rail = "shadetree/private", host = "db.example.net", host_alias = "opw_db_aaaaaa", ports = { postgres = { alias = "opw_db_postgres_aaaaaa", ports = ["5432"], protocol = "TCP" } } }
+    }
+    rules    = []
+    egress   = []
+    openings = [{ id = "o1", rail = "shadetree/public", vm = "db", port = "postgres" }]
+  }
+  expect_failures = [var.openings]
+}
+
+run "nothing_opens_backwards" {
+  command = plan
+  variables {
+    tenants = {
+      "shadetree/public"    = { interface = "opt10", alias = "opw_shadetree_public_0a1b2c", posture = "public" }
+      "shadetree/protected" = { interface = "opt11", alias = "opw_shadetree_protected_1a2b3", posture = "protected" }
+    }
+    vms = {
+      "edge" = { rail = "shadetree/public", host = "edge.example.net", host_alias = "opw_edge_aaaaaa", ports = { https = { alias = "opw_edge_https_aaaaaa", ports = ["443"], protocol = "TCP" } } }
+    }
+    rules    = []
+    egress   = []
+    openings = [{ id = "o1", rail = "shadetree/protected", vm = "edge", port = "https" }]
+  }
+  expect_failures = [var.openings]
+}
+
+run "another_tenant_opens_nothing" {
+  command = plan
+  variables {
+    tenants = {
+      "shadetree/protected" = { interface = "opt11", alias = "opw_shadetree_protected_1a2b3", posture = "protected" }
+      "fleet/public"        = { interface = "opt9", alias = "opw_fleet_public_3a4b5c", posture = "public" }
+    }
+    vms = {
+      "web" = { rail = "shadetree/protected", host = "web.example.net", host_alias = "opw_web_aaaaaa", ports = { https = { alias = "opw_web_https_aaaaaa", ports = ["443"], protocol = "TCP" } } }
+    }
+    rules    = []
+    egress   = []
+    openings = [{ id = "o1", rail = "fleet/public", vm = "web", port = "https" }]
+  }
+  expect_failures = [var.openings]
+}

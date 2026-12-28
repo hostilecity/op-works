@@ -108,6 +108,7 @@ module Runs
             ChangeRequest.settle_renames!(rebuilt: [ change.root, change.instance_name ]) if change.kind == "rebuild" # it starts with its own name
             change.stopped_takeovers_retired.each { _1.superseded!(by: change, actor: run.starter) }
             list_saved(change, run, log)
+            ExposeRequest.exposure_applied!(change) if change.exposure
           end
           steps.done
           made_with_on_instance(change)
@@ -120,6 +121,7 @@ module Runs
       grow_system_disk(change, log)
       measure_disks(change, log)
       retire_fleet_host(change, run, log)
+      end_connections(change, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
       exposures_retired(change, log)

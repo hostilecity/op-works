@@ -14,7 +14,8 @@ variable "tenants" {
     condition = alltrue(concat(
       [for v in values(var.vms) : contains(keys(var.tenants), coalesce(v.rail, var.tenant))],
       [for e in var.egress : contains(keys(var.tenants), coalesce(e.rail, var.tenant))],
-      [for r in var.rules : contains(keys(var.tenants), coalesce(r.source, "-")) if r.from == "tenant"]
+      [for r in var.rules : contains(keys(var.tenants), coalesce(r.source, "-")) if r.from == "tenant"],
+      [for o in var.openings : contains(keys(var.tenants), o.rail)]
     ))
     error_message = "A tenant these rules use isn't ready: it has no interface in tf-config/generated/tenants.tfvars."
   }
@@ -120,6 +121,37 @@ variable "rules" {
   validation {
     condition     = alltrue(flatten([for r in var.rules : [for t in r.targets : can(regex("^[0-9]+$", try(var.vms[t.vm].ports[t.port].ports[0], "-"))) && length(try(var.vms[t.vm].ports[t.port].ports, [])) == 1] if r.from == "internet"]))
     error_message = "A target from the internet is a port of one port, not a range or a list."
+  }
+}
+
+# What the tenant's rails open to each other (ADR 0026 section 4), one way: Public to Protected to Private, and never from
+# Public to Private. The console refuses the same (Generated::TenantAccessFile).
+variable "openings" {
+  description = "Exposed ports that every instance of another of the tenant's rails reaches: the rail in front, by its key in tenants, and the VM and port behind it."
+  type = list(object({
+    id   = string
+    rail = string
+    vm   = string
+    port = string
+  }))
+  default = []
+  validation {
+    condition     = alltrue([for o in var.openings : o.rail == var.tenant || startswith(o.rail, "${var.tenant}/")])
+    error_message = "An opening is between two rails of one tenant."
+  }
+  validation {
+    condition     = alltrue([for o in var.openings : contains(keys(try(var.vms[o.vm].ports, {})), o.port)])
+    error_message = "Every opening is to a port the file declares on one of its VMs."
+  }
+  validation {
+    condition = alltrue([for o in var.openings : contains(["public>protected", "protected>private"], join(">", [
+      try(var.tenants[o.rail].posture, ""), try(var.tenants[coalesce(var.vms[o.vm].rail, var.tenant)].posture, "")
+    ]))])
+    error_message = "An opening goes from a public rail to a protected one, or from a protected one to a private one."
+  }
+  validation {
+    condition     = length(var.openings) == length(distinct([for o in var.openings : o.id]))
+    error_message = "An opening's id is used twice."
   }
 }
 

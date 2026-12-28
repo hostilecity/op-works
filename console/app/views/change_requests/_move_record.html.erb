@@ -2,7 +2,7 @@
     holds after a failed first step (TENANT-MOVE, ADR 0023 point 5). %>
 <%# locals: (change:, page:) %>
 <% name = page.name %>
-<% target = change.target_tenant %>
+<% target = change.target_rail %>
 <% current = change.move_step_number || 6 %>
 <% steps = [
      [ "Apply tenant #{change.target_label}'s root", [ "Imports #{Generated::MoveFiles.addresses(name).join(' and ')}", "Moves its card to #{target&.interface_name || "the tenant's port group"}, in the same apply" ] ],

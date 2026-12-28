@@ -66,10 +66,13 @@ module TenantsHelper
 
   def tenant_places(row)
     words = PLACES.filter_map { |state, (_, word)| "#{row.count(state)} #{word}" if row.count(state).positive? }
-    blocks = row.places.first(Tenants::VM_ADDRESSES).map { PLACES.fetch(_1.state).first }
-    count = row.legacy? ? pluralize(row.places.size, "instance") : "#{row.places.size} of #{Tenants::VM_ADDRESSES} places used"
+    blocks = row.places.first(row.room).map { PLACES.fetch(_1.state).first }
+    count = row.legacy? ? pluralize(row.places.size, "instance") : "#{row.places.size} of #{row.room} places used"
     tag.span(safe_join((blocks + [ nil ] * [ row.free, 0 ].max).map { tag.i(class: _1) }), class: "slots", role: "img", "aria-label": "#{count}#{": #{words.to_sentence}" if words.any?}")
   end
+
+  # One rail's places, for the tenant's own page.
+  def rail_places(places) = tag.span(safe_join((places.first(Tenants::VM_ADDRESSES).map { PLACES.fetch(_1.state).first } + [ nil ] * [ Tenants::VM_ADDRESSES - places.size, 0 ].max).map { tag.i(class: _1) }), class: "slots", "aria-hidden": "true")
 
   # Under the count: what isn't simply running, then the first names.
   def tenant_names(row)
@@ -95,12 +98,22 @@ module TenantsHelper
     case (target = row.status.target)
     when ChangeRequest then change_request_path(target)
     when :changes then tenant_page_path(row.tenant, tab: "activity")
-    when :assign then tenant_page_path(row.tenant, anchor: "assign")
+    when :assign then tenant_page_path(row.tenant, anchor: row.tenant.stuck_rails.first&.then { "rail_#{_1.posture}" } || (row.tenant.several_rails? ? "request_refused" : "assign"))
     when :delete then tenant_page_path(row.tenant, tab: "settings", anchor: "delete")
     when :root then tenant_page_path(row.tenant, anchor: "root_heading")
     when Array then target.last ? instance_signal_path(*target) : instance_path(target.first)
     end
   end
+
+  # A tenant's tile, for its page: its posture's, or a tenant's own for one with several rails.
+  def tenant_tile(tenant) = tenant.several_rails? ? page_tile(:tenants, :blu) : page_tile(*TENANT_TILES.fetch(tenant.posture, %i[old lines]).reverse)
+
+  # What will run in each, and who may reach it, as Create tenant asks (rails-create.html).
+  RUNS = { "public" => [ "Tunnels, runners and what faces the internet", "Reached by tenants you allow, and by the internet if you open a port." ],
+           "protected" => [ "Apps and services", "Reached by tenants you allow. From the internet only through a Cloudflare Tunnel." ],
+           "private" => [ "Databases", "Reached only by protected tenants you allow." ] }.freeze
+  # In a word or two, where a rail is chosen.
+  RUNS_SHORT = { "public" => "Tunnels, runners", "protected" => "Apps and services", "private" => "Databases" }.freeze
 
   # Create tenant's "What this creates" for each posture (mockup tenant-new.html): its next free VLAN and /28, or nil
   # when it has none left.

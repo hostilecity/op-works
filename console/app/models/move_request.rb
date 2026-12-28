@@ -24,20 +24,24 @@ class MoveRequest
   KEPT = %w[name num_cpus memory_mb disk_gb guest_id dns_zone dns_name fleet_agent disk_uuid mac_address].freeze
 
   # A tenant the select lists: its words, and why it can't be chosen (nil when it can).
-  Target = Data.define(:tenant, :left, :reason) do
-    def words = "#{tenant.name} · #{tenant.posture}#{reason ? " (#{reason})" : " · #{left} #{left == 1 ? 'address' : 'addresses'} left"}"
+  # rail: where it would go, one of several for a tenant that has them (ADR 0026).
+  Target = Data.define(:tenant, :rail, :left, :reason) do
+    def key = tenant.several_rails? ? rail.key : tenant.key
+
+    def words = "#{tenant.name} · #{rail.posture}#{reason ? " (#{reason})" : " · #{left} #{left == 1 ? 'address' : 'addresses'} left"}"
   end
 
   attr_reader :instance, :target_key
 
   validate :movable
 
-  # target: the target tenant's key, from the form's select (any string; only a current new tenant's is used). change:
+  # target: the target tenant's key, or of one with several rails that rail's, from the form's select (any string; only a current new tenant's is used). change:
   # the move itself, when it's checked again at approval, which its own open change and holds don't refuse. by_hand: the
   # console's own move, whose files ConsoleMove writes for the runbook: every refusal but the console's own applies.
   def initialize(instance:, target: nil, change: nil, by_hand: false)
     @instance = instance
     @target_key = target.presence&.to_s
+    @target_key, @posture = @target_key.split("/", 2) if @target_key && !Tenants::Roots.legacy?(@target_key) && TenantRail::KEY.match?(@target_key)
     @change = change
     @by_hand = by_hand
     super()
@@ -60,18 +64,27 @@ class MoveRequest
 
   # Every new tenant but its own, for the select: ready ones that have room can be chosen; legacy tenants never appear.
   def targets
-    @targets ||= Tenant.current.networked.where.not(key: instance.tenant).order(:name).map do |tenant|
-      left = Tenants::VM_ADDRESSES - tenant.vm_count
-      reason = if !tenant.ready? then tenant.state.humanize(capitalize: false)
-      elsif !tenant.root_written? then "not ready yet"
-      elsif left <= 0 then "full"
+    @targets ||= Tenant.current.networked.where.not(key: instance.tenant).order(:name).flat_map do |tenant|
+      held = tenant.held_by
+      tenant.all_rails.map do |rail|
+        left = Tenants::VM_ADDRESSES - (tenant.several_rails? ? held.fetch(rail.posture, []).size : held.values.sum(&:size))
+        reason = if !rail.ready? then rail.state.humanize(capitalize: false)
+        elsif !tenant.root_written? then "not ready yet"
+        elsif left <= 0 then "full"
+        end
+        Target.new(tenant:, rail:, left: [ left, 0 ].max, reason:)
       end
-      Target.new(tenant:, left: [ left, 0 ].max, reason:)
     end
   end
 
   # The tenant picked, when it's a current new tenant.
   def target = (@target ||= target_key && Tenant.current.networked.find_by(key: target_key))
+
+  # The rail of it: the one picked, of several.
+  def target_rail = (target.several_rails? ? target.all_rails.find { _1.posture == @posture } : target.rail if target)
+
+  # As the form's select has it.
+  def target_choice = target&.several_rails? ? target_rail&.key : target_key
 
   def generated_values
     return @generated_values if defined?(@generated_values)
@@ -114,18 +127,20 @@ class MoveRequest
     return block("#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no instances.", "A legacy tenant takes no instances") if tenant&.legacy?
     return block("#{name} can't move into #{target_key}: there's no such tenant.", "There is no such tenant") unless target
     return block("#{name} can't move into #{target.name}: it's already its tenant.", "It is in #{target.name} already") if target.key == instance.tenant
+    return block("Choose which of #{target.name}'s rails #{name} goes onto.", "Choose a rail") unless target_rail
+    return block("#{name} can't move onto #{target.name}'s #{target_rail.posture} rail: it isn't ready.", "[#{target.name}]'s #{target_rail.posture} rail isn't ready yet", [ :tenant, target.key ]) if target.ready? && !target_rail.ready?
     unless target.ready?
       return block("#{name} can't move into #{target.name}: its tenant is #{target.state.humanize(capitalize: false)}.", "[#{target.name}] isn't ready yet", [ :tenant, target.key ])
     end
     return block("#{name} can't move into #{target.name}: its root isn't written yet.", "[#{target.name}] isn't ready yet", [ :tenant, target.key ]) unless target.root_written?
-    if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
+    if (target.several_rails? ? target.held_by.fetch(target_rail.posture, []).size : target.vm_count) - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
       return block("#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} instances).", "#{target.name} is full")
     end
     if Instance.exists?(tenant: target.key, name:) || ChangeRequest.pending.where.not(id: @change&.id).exists?(target_path: Generated::Writer.path_for(target.key, name))
       return block("An instance named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there.", "#{target.name} already has an instance named #{name}")
     end
 
-    blocked_by_open([ target.key ]) || blocked_by_posture || blocked_by_target_rules
+    blocked_by_open([ target.key ]) || blocked_by_posture || blocked_by_target_rules || blocked_by_exposed
   end
 
   # Its own egress (its access file's), which becomes the target tenant's.
@@ -160,11 +175,11 @@ class MoveRequest
   # Grants from its current tenant on other VMs, which no longer cover it once it moves (a new tenant's VM only).
   def grants_from_source
     files = ChangeRequest.access_states.filter_map do |name, states|
-      name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == instance.tenant } }
+      name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "tenant" && TenantRail.tenant_of(_1["source"]) == instance.tenant } }
     end
     # And other tenants' rules from it (ACCESS-PORTS).
     files.sort + ChangeRequest.tenant_access_states.filter_map do |key, states|
-      "tenant #{key}'s rules" if key != instance.tenant && states.any? { |state| state["rules"].any? { _1["from"] == "tenant" && _1["source"] == instance.tenant } }
+      "tenant #{key}'s rules" if key != instance.tenant && states.any? { |state| state["rules"].any? { _1["from"] == "tenant" && TenantRail.tenant_of(_1["source"]) == instance.tenant } }
     end.sort
   end
 
@@ -191,10 +206,10 @@ class MoveRequest
   # Whether it loses HTTP and HTTPS out by moving (ADR 0024): the target is protected or private, which reach out by rule
   # only, and it isn't in such a tenant already. A warning, not a refusal: its outbound rules go first.
   def web_egress_warning
-    return nil if target.nil? || AccessPosture.web_egress?(target.posture)
-    return nil if placed? && !AccessPosture.web_egress?(Tenant.by_key(instance.tenant)&.network_tenant&.posture)
+    return nil if target_rail.nil? || AccessPosture.web_egress?(target_rail.posture)
+    return nil if placed? && !AccessPosture.web_egress?(Tenant.by_key(instance.tenant)&.network_tenant&.then { _1.rail_of(instance) || _1.rail }&.posture)
 
-    "#{target.name} is #{target.posture}: no HTTP/HTTPS out; add its outbound rules first."
+    "#{target.name} is #{target_rail.posture}: no HTTP/HTTPS out; add its outbound rules first."
   end
 
   # The VMs already in the target, which gain its egress.
@@ -219,7 +234,7 @@ class MoveRequest
 
   # The target's file, in the one shape: the source's values, without an image, on the tenant's port group, with the
   # import's disk label.
-  def target_values = generated_values.slice(*KEPT).merge("network" => Generated::InstanceFile::TENANT, "disk_label" => IMPORTED_DISK_LABEL)
+  def target_values = generated_values.slice(*KEPT).merge("network" => Generated::InstanceFile::TENANT, "disk_label" => IMPORTED_DISK_LABEL, **(target.railed? ? { "rail" => target_rail.posture } : {}))
 
   def files
     name = instance.name
@@ -323,6 +338,11 @@ class MoveRequest
 
   # Rules of its tenant that target it (rules_on_it), which would follow its old address.
   def blocked_by_rules
+    tenant = placed? ? Tenant.by_key(instance.tenant)&.network_tenant : nil
+    if tenant&.several_rails? && RailOpenings.of(tenant.key, instance.name).any?
+      return block("#{instance.name}'s exposed ports are open to another of #{tenant.name}'s rails: stop exposing them, then move it.", "Stop exposing its [ports] first", [ :network, instance ])
+    end
+
     rules = rules_on_it
     return nil if rules.empty?
 
@@ -333,21 +353,31 @@ class MoveRequest
   # A VM with its own access file moving into a tenant whose rules are in the tenant's file (ACCESS-PORTS): the move
   # would write an access file of its own there. Its rules go into the tenant's by hand first (a later step converts them).
   def blocked_by_target_rules
-    return nil unless access_before && (ChangeRequest.tenant_access_state(target.key) || ChangeRequest.pending_tenant_access(target.key))
+    return nil unless access_before && (target.railed? || ChangeRequest.tenant_access_state(target.key) || ChangeRequest.pending_tenant_access(target.key))
 
     message = "#{instance.name} has an access file of its own, which a move into tenant #{target.name}, whose rules are in the tenant's file, can't carry yet."
     block(message, "#{target.name} can't take its access rules yet")
   end
 
+  # A port that it exposes would open to the rail in front the moment it is there, with nothing that lists it (RailOpenings).
+  def blocked_by_exposed
+    front = RailOpenings.new(target).front_of(target_rail)
+    names = front ? instance.port_exposures.order(:name).pluck(:name) : []
+    return if names.empty?
+
+    block("#{instance.name} exposes #{names.to_sentence}, which #{target.name}'s #{front.posture} rail would reach: stop exposing #{names.one? ? 'it' : 'them'} first, and expose #{names.one? ? 'it' : 'them'} again once it has moved.",
+          "Stop exposing its [ports] first", [ :network, instance ])
+  end
+
   # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,
   # a private one only grants from protected tenants).
   def blocked_by_posture
-    refused = AccessPosture.refused(target.posture, access_before&.fetch("grants", nil).to_a)
+    refused = AccessPosture.refused(target_rail.posture, access_before&.fetch("grants", nil).to_a)
     return nil if refused.empty?
 
     named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-    message = "Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first."
-    block(message, "#{target.name} is #{target.posture}: remove [access to #{named.to_sentence}] first", [ :access, instance.tenant ])
+    message = "Tenant #{target.name} is #{target_rail.posture}, which #{AccessPosture.limit(target_rail.posture)}: revoke #{named.to_sentence} on the Access tab first."
+    block(message, "#{target.name} is #{target_rail.posture}: remove [access to #{named.to_sentence}] first", [ :access, instance.tenant ])
   end
 
   def reset_checks
