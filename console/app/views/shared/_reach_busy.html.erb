@@ -1,0 +1,8 @@
+<%# In place of a form's button while the rules its services need can't be added (mockup reach-busy.html). Always drawn when a row
+    could need it, for reach_controller.js to show. %>
+<%# locals: (reach:) %>
+<% held = reach.rows.filter_map { reach.busy_for(_1) if _1.state == :missing }.first %>
+<% if held %>
+  <span class="rc-why" id="reach_busy" role="status" data-reach-target="busy"<%= " hidden" unless reach.busy %>>
+    <% if held.change %><%= link_to "Another change", change_request_path(held.change), target: "_blank", rel: "noopener", class: "text-primary" %> to <%= held.tenant.name %>'s rules isn't done yet.<% else %><%= held.words %><% end %></span>
+<% end %>

@@ -27,4 +27,5 @@
   <% end %>
   <%= render @step %>
 <% end %>
+<% if @step == "services" %><%= render "shared/reach_sync", back: { draft_id: @draft.id } %><% end %>
 </div>

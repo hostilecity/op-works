@@ -10,13 +10,13 @@
 class ServiceReach
   # needs: the destinations of the catalog it stands for: [[role, ServiceDestination]]. alias_name: the alias a rule would be to.
   # target: for another service of the homelab, where it is: { "tenant", "vm", "port", "ports", "protocol" }.
-  # state: :in_place, :missing, :no_alias (OPNsense has none of its aliases) or :by_hand (note says what to do instead).
+  # state: :in_place (alias_name: by which rule, or nil by the tenant's posture), :missing, :no_alias (OPNsense has none of its aliases) or :by_hand (note says what to do instead).
   Row = Data.define(:key, :to, :hosts, :port, :protocol, :aliases, :needs, :state, :alias_name, :target, :note)
 
   # Why nothing can be added now: the tenant, its open change if that is why, and the words.
   Busy = Data.define(:tenant, :change, :words)
 
-  attr_reader :tenant, :services
+  attr_reader :tenant, :services, :family
 
   def initialize(tenant:, catalog:, family: nil, services: {}, candidates: services.keys, form: nil, unseen: nil)
     @tenant = tenant
@@ -26,6 +26,18 @@ class ServiceReach
     @candidates = candidates
     @form = form&.to_h&.deep_stringify_keys
     @unseen = unseen
+  end
+
+  # The outbound rule for a host of the catalog, as Add outbound rule's form has it, or nil: none is known, or it is in place.
+  def self.rule_for(tenant, host)
+    catalog = StoredCatalog.catalog or return
+    found = catalog.entries.values.flat_map(&:reach).find { |destination| destination.hosts.values.flatten.include?(host.downcase) } or return
+    has = OpnsenseAlias.present.pluck(:name).index_by(&:downcase)
+    name = found.aliases.values.flatten.filter_map { has[_1.downcase] }.first or return
+    reached = Array(ChangeRequest.tenant_access_state(tenant.key)&.fetch("egress", nil)).any? { _1.values_at("alias", "ports", "protocol") == [ name, found.port, found.protocol ] }
+    { aliases: [ name ], ports: found.port, protocol: found.protocol } unless reached
+  rescue ServiceCatalog::Invalid
+    nil
   end
 
   # Its rows, each destination once, however many services need it. None for a legacy tenant, whose rules aren't the console's.
@@ -50,10 +62,10 @@ class ServiceReach
 
   # Whether its rule is to be added: ticked, or before the form was sent whatever the install needs.
   def ticked?(row)
-    return false if row.state != :missing || busy_for(row)
+    return false if row.state != :missing
     return @form.dig(row.key, "on") == "1" if @form && (@form.key?(row.key) || @unseen != :ticked)
 
-    needs_of(row).any? ? required?(row) : row.needs.any? { !_2.optional }
+    !busy_for(row) && (needs_of(row).any? ? required?(row) : row.needs.any? { !_2.optional })
   end
 
   # The alias chosen for a row that has none of its own.
@@ -115,7 +127,7 @@ class ServiceReach
     return build.(**another_service(first)) if first.instance
 
     has = names.filter_map { present[_1.downcase]&.name }
-    return build.(state: :in_place, alias_name: in_place_by(names, port, protocol) || has.first || names.first) if web?(port, protocol) || in_place_by(names, port, protocol)
+    return build.(state: :in_place, alias_name: in_place_by(names, port, protocol)) if web?(port, protocol) || in_place_by(names, port, protocol)
 
     build.(state: has.any? ? :missing : :no_alias, alias_name: has.first || names.first)
   end

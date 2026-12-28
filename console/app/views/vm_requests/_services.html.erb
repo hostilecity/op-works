@@ -4,8 +4,8 @@
 <% cards = @request.service_cards %>
 <% locked = @request.locked %>
 <% access = Integration.for("vm_access").set_up? %>
-<% closed = %w[protected private].include?(@request.tenant_record&.posture) %>
-<section class="rs-panel" aria-labelledby="step_heading" data-controller="service-picker">
+<% reach = @request.reach if cards.any? && access %>
+<section class="rs-panel" aria-labelledby="step_heading" data-controller="service-picker<%= " reach" if reach&.rows.present? %>">
   <div class="rs-sec">
     <h2 id="step_heading">Services</h2>
     <% if (dropped = @request.dropped).any? %>
@@ -36,10 +36,11 @@
       </div>
       <div class="pks">
         <% cards.each do |entry| %>
-          <%= render "service_card", entry:, needed_by: locked[entry.name], closed: %>
+          <%= render "service_card", entry:, needed_by: locked[entry.name] %>
         <% end %>
       </div>
+      <% if reach.rows.any? %><%= render "shared/reach", reach:, scope: "vm_request[reach]", path: vm_request_step_path(@draft, "services"), boxed: true %><% end %>
     <% end %>
   </div>
-  <%= render "foot", back: "volumes", forward: (cards.empty? || !access ? "Skip" : "Continue"), skip: cards.any? && access %>
+  <%= render "foot", back: "volumes", forward: (cards.empty? || !access ? "Skip" : "Continue"), skip: cards.any? && access, reach: %>
 </section>

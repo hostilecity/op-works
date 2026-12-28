@@ -45,6 +45,7 @@ module Runs
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
           read_source!(change, workspace, log) if change.kind == "move"
+          refuse_lost_aliases!(change, log, nothing: "nothing was pushed")
           prepare_rename!(change, workspace, log)
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
@@ -672,6 +673,7 @@ module Runs
       return if operation == :write && target.is_a?(Generated::Moved::Dropped) # read from main just now
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
+      return refuse_unexpected_rules!(target, result) if operation == :write && target.is_a?(Generated::TenantAccessFile) && change.reach_rules.any?
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.
@@ -695,6 +697,13 @@ module Runs
         "volume_detach" => result == :unchanged ? "main already has #{change.volume_path} off #{name}: nothing to detach" : "#{path} isn't on main: #{name} was retired or never created",
         "volume_delete" => result == :unchanged ? "main no longer declares #{change.volume_path}: nothing to delete" : "#{path} isn't on main: the volume is gone"
       }.fetch(change.kind))
+    end
+
+    # The tenants' rules beside a service or an instance (SERVICE-REACH).
+    def refuse_unexpected_rules!(target, result)
+      return if %i[created updated].include?(result)
+
+      raise Runs::Failure.new("refused", "main already has these rules for tenant #{target.tenant}: make the change again. Nothing was pushed")
     end
 
     def refuse_unexpected_move!(change, operation, target, result)
@@ -747,6 +756,13 @@ module Runs
       end
     end
 
+    def reach_body(change)
+      return "" unless change.opens_reach?
+
+      rules = change.reach_rules.map { |rule| rule["alias"] ? "tenant `#{rule['tenant']}` to `#{rule['alias']}` on #{rule['ports']}/#{rule['protocol']}" : "tenant `#{rule['from']}` to `#{rule['vm']}`'s #{rule['port']} in tenant `#{rule['tenant']}`" }
+      "Also allows #{rules.to_sentence} (SERVICE-REACH), in the network project, applied first under the same approval.\n\n"
+    end
+
     def pull_merge_words(change)
       if change.kind == "services" && change.tunnel?
         "The console merges this pull request only after Terraform's plan and Ansible's check of it are approved with a second factor, and applies main with Terraform, " \
@@ -762,7 +778,7 @@ module Runs
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
         "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
-        "#{move_body(change)}#{rename_body(change)}" \
+        "#{move_body(change)}#{rename_body(change)}#{reach_body(change)}" \
         "#{pull_merge_words(change)}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

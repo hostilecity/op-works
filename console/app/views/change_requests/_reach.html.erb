@@ -1,0 +1,10 @@
+<%# What the change lets a tenant reach, or lets in (SERVICE-REACH; mockup reach-approve.html): each rule that it adds, and no other is
+    ever applied with it (Runs::ReachWork). %>
+<%# locals: (change:) %>
+<% if change.reach_rules.any? %>
+  <dl class="chg-rows" id="change_reach">
+    <% reach_lines(change).each do |label, words, small| %>
+      <div><dt><%= label %></dt><dd><%= words %><small><%= change.reach_opened? && !change.applied? ? "Allowed already" : small %></small></dd></div>
+    <% end %>
+  </dl>
+<% end %>

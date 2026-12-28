@@ -1,6 +1,5 @@
-<%# A service's card on the Services step. needed_by: the titles of the ticked services that need it, or nil. closed: the
-    tenant lets nothing out by itself. %>
-<%# locals: (entry:, needed_by:, closed:) %>
+<%# A service's card on the Services step. needed_by: the titles of the ticked services that need it, or nil. %>
+<%# locals: (entry:, needed_by:) %>
 <% gated = @request.gated(entry) %>
 <% id = "vm_request_services_#{entry.name}" %>
 <% on = ->(input) { request_problems(:services, **{ service: entry.name, input: }.compact) } %>
@@ -18,13 +17,9 @@
   <% if gated %><p class="pk-h"><%= gated %>.</p><% end %>
   <% backups = @request.catalog.parts_of(entry.name).any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
   <% asked = entry.placements.keys.select { @request.asks_disk?(entry.name, _1) } %>
-  <% egress = closed && entry.egress.any? %>
-  <% if !gated && (entry.settings.any? || backups || asked.any? || egress) %>
+  <% if !gated && (entry.settings.any? || backups || asked.any?) %>
     <div class="pk-x">
       <%= request_errors(on.(nil), id: "#{id}_error") %>
-      <% if egress %>
-        <div class="rs-callout"><%= status(:warn, "") %><div>Needs outbound access to <%= entry.egress.to_sentence %>. Allow it on <%= link_to safe_join([ tenant_label(@request.tenant), "’s Access tab" ]), tenant_page_path(@request.tenant, tab: "access"), target: "_blank", rel: "noopener", class: "underline" %> before you approve.</div></div>
-      <% end %>
       <% required, optional = entry.settings.partition { |_, spec| spec["required"] || spec["type"] == "release" } %>
       <% if required.any? %>
         <div class="rs-g2"><% required.each do |input, spec| %><%= render "service_input", entry:, input:, spec:, errors: on.(input) %><% end %></div>

@@ -175,6 +175,9 @@ class ServicesRequest
     @reach = ServiceReach.new(tenant: Tenant.by_key(instance.tenant), family: instance.family, catalog:, services: services.slice(*(added - current.keys)), candidates: added - current.keys, form: reach_form)
   end
 
+  # Those its install adds, whatever else its dialog says: ServiceReach's services, and the parts that are chosen there.
+  def reach_roles = added_dependencies + [ service ]
+
   # A change's title for the operation, or nil for a change of the whole file.
   def operation_title
     return nil unless operation && entry

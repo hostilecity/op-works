@@ -399,7 +399,7 @@ class ChangeSteps
 
   # Every step of the change's kind, in the order its job takes them (the spec's table).
   def plan
-    @plan ||= [ [ "final_checks" ], *kind_plan.map { Array(_1) } ].map { |name, subject| [ name, subject ] }
+    @plan ||= [ [ "final_checks" ], *([ "allow_reach" ] if @change.opens_reach? || rows.key?([ "allow_reach", nil ])), *kind_plan.map { Array(_1) } ].map { |name, subject| [ name, subject ] }
   end
 
   PLANS = {
@@ -519,6 +519,7 @@ class ChangeSteps
   WORDS = {
     "copy_changes" => [ "Copy the last changes" ],
     "rename_rules" => [ "Update access rules" ],
+    "allow_reach" => [ "Allow what it must reach", "allow what it must reach" ],
     "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "grow_root" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "check_tunnel" => [ "Check that the tunnel is connected" ],
     "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
