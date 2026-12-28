@@ -1895,6 +1895,21 @@
   - "One change adds the missing outbound rules and then the service; if the service fails the rules stay and the page says so; a public tenant is shown only what its posture doesn't give."
   - "A destination whose alias OPNsense doesn't have names the alias to make, and another can be chosen; the console makes none."
 
+- key: ONLINE-ONE-CHANGE
+  title: "FR-6.8, FR-6.9: an app goes online in one change"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  covers: [FR-6.8, FR-6.9]
+  spec: specs/online-one-change.md
+  goal: "Put online, on an app's instance, asks for the hostname, port, tunnel and sign-in once, and does it all with one approval."
+  done:
+  - "One change makes the tunnel when there is none, allows what is missing, and adds the sign-in and the hostname; its page lists all of it."
+  - "The hostname never answers before its sign-in is in place, shown by a test and once on the homelab."
+  - "A failure partway says what is in place, and Try again does the rest."
+
 - key: MADE-PASSWORD
   title: "FR-4.3, FR-S.6: the console makes the database password"
   milestone: 7
