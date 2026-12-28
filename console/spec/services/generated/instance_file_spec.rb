@@ -81,6 +81,9 @@ RSpec.describe Generated::InstanceFile do
 
   it "joins the network console.yml offers, as modules/placement names it, else public or protected (#50)" do
     expect(sandbox(network: "private").body).to include("  network_id  = module.placement.network_ids.private\n")
+    expect(sandbox(network: "tenant", rail: "private").body).to include("  network_id  = module.placement.rail_network_ids.private\n") # RAILS-CREATE
+    expect { sandbox(network: "private", rail: "private") }.to raise_error(ArgumentError, /rail must be/)
+    expect { sandbox(network: "tenant", rail: "dmz") }.to raise_error(ArgumentError, /rail must be/)
     expect(sandbox.body).to include("module.placement.network_ids.public")
     expect(described_class.networks.keys).to eq(%w[public protected private])
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original

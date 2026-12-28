@@ -227,4 +227,34 @@ RSpec.describe "Request instance's steps", type: :system do
     go_on
     at "Volumes"
   end
+
+  it "shows the rails of the tenant chosen, with Protected chosen in each (RAILS-CREATE)" do
+    railed_tenant!("pay", "protected", "private")
+    railed_tenant!("media", "public", "protected")
+    visit new_vm_request_path
+    choose "Debian 13"
+    expect(page).to have_no_css("legend", text: "Rail")
+    select "pay", from: "Tenant"
+    expect(page).to have_checked_field("vm_request_rail_pay_protected")
+    choose "vm_request_rail_pay_private"
+    select "media", from: "Tenant"
+    expect(page).to have_no_field("vm_request_rail_pay_private")
+    expect(page).to have_checked_field("vm_request_rail_media_protected")
+    select "pay", from: "Tenant"
+    expect(page).to have_checked_field("vm_request_rail_pay_protected")
+    select "shop", from: "Tenant"
+    expect(page).to have_no_css("legend", text: "Rail")
+  end
+
+  it "shows what Create tenant would make as it is chosen, and asks for at least one (RAILS-CREATE)" do
+    state_bucket!(actor: operator)
+    visit new_tenant_path
+    expect(page).to have_css("#tenant_request_postures input:checked", count: 1).and have_button("Create tenant")
+    check "tenant_request_postures_private"
+    expect(page).to have_css(".what", text: "Protected reaches Private, on ports you expose")
+    uncheck "tenant_request_postures_private"
+    uncheck "tenant_request_postures_protected"
+    expect(page).to have_text("Choose at least one").and have_no_button("Create tenant")
+    expect(page).to have_css(".what", text: "Choose what will run here.")
+  end
 end

@@ -4,7 +4,7 @@
 # with the change (change_requests.closing):
 #
 #   { "pairs" => [{ "from" => the network it is closed to, or nil for anyone, "vm", "address", "ports", "protocol" }],
-#     "lasts" => whether something it closes can't be ended (an outbound rule: where it led isn't known here),
+#     "lasts" => whether something it closes can't be ended (an outbound rule, or an end whose address isn't known here),
 #     "clears" => whether the key can end the rest, "done" => true once it did, or false when it couldn't }
 class RailClosing
   # What the change takes away from the rules on main, or nil when it closes nothing. Before its merge only: main is it after.
@@ -15,7 +15,11 @@ class RailClosing
     change.tenant_access_entries.each do |key, after|
       before = ChangeRequest.tenant_access_state(key).to_h
       left = opened(after.to_h).map(&:first)
-      opened(before).each { |rule, from| pairs << pair(before, rule, from) unless left.include?(rule) }
+      opened(before).reject { |rule, _| left.include?(rule) }.each do |rule, from|
+        found = pair(before, rule, from)
+        # An end that isn't known is never taken for anyone: what is open to it lasts.
+        found["address"] && (from || rule.first == "internet") ? pairs << found : lasts = true
+      end
       lasts ||= (ids(before["egress"]) - ids(after.to_h["egress"])).any?
     end
     { "pairs" => pairs, "lasts" => lasts } if pairs.any? || lasts

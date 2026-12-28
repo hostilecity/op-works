@@ -33,6 +33,9 @@ export default class extends Controller {
 
   tenant({ target }) {
     this.railsTargets.forEach((rails) => { rails.disabled = rails.hidden = rails.dataset.tenant !== target.value })
+    const shown = this.railsTargets.find((rails) => !rails.hidden)
+    const first = shown?.querySelector("[data-first]")
+    if (first && !shown.querySelector("input:checked")) first.checked = true
   }
 
   cleared() {

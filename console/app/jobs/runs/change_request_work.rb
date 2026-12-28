@@ -661,11 +661,11 @@ module Runs
     def end_connections(change, log)
       return unless change.applied? && change.closing.to_h["clears"]
 
-      ended = change.closing["pairs"].select { _1["address"] }.sum { |pair| open_connections.end_between!(**pair.slice("address", "ports", "protocol", "from").symbolize_keys) }
+      change.update_columns(closing: change.closing.merge("done" => false)) # until it did: a worker can stop here
+      ended = change.closing["pairs"].sum { |pair| open_connections.end_between!(**pair.slice("address", "ports", "protocol", "from").symbolize_keys) }
       change.update_columns(closing: change.closing.merge("done" => true))
       log.console("Ended #{ended} open #{'connection'.pluralize(ended)} through what was closed.") if ended.positive?
     rescue StandardError => e
-      change.update_columns(closing: change.closing.merge("done" => false))
       log.console("Couldn't end what was connected (#{e.class.name.demodulize}): it may stay open until it ends by itself.")
       Rails.error.report(e, handled: true, source: "runs")
     end
