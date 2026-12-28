@@ -126,6 +126,20 @@ RSpec.describe "Adding and dropping a rail" do
     expect(ChangeRequest.where(kind: "tenant").order(:id).last.files.first.dig("tenants", "entries").map { [ _1["name"], _1["interface"] ] }).to eq([ [ "t_payments", "opt8" ], [ "t_payments_public", "opt31" ] ])
   end
 
+  it "ends its change when a rail that didn't get made goes, so it can't be planned again" do
+    change = add!
+    change.update_columns(state: "failed", failure: "it stopped", pr_number: 42, replan_head_sha: "a" * 40)
+    expect(change).to be_plan_again
+    expect(drop!).to eq(:cleared)
+    expect(change.reload).to have_attributes(state: "superseded", plan_again?: false, passed_on?: true)
+  end
+
+  it "waits for a change that may have been merged before it is dropped" do
+    change = add!
+    change.update_columns(state: "failed", pr_number: 42, approved_at: Time.current, approved_plan_hash: "x", approved_head_sha: "a" * 40)
+    expect(RailDrop.new(tenant: payments, rail:).blocked).to have_attributes(what: "Change ##{change.id} comes first", change:)
+  end
+
   it "refuses a first change that would do anything in the tenant's own root" do
     plans(network: root_plan(laid.first), host: root_plan(laid.last), payments: root_plan(resource("module.web-1.vsphere_virtual_machine.this", "update")))
     expect(propose(add!)).to have_attributes(state: "failed", failure: include("tenant payments's own root must plan no changes, but its plan would change module.web-1.vsphere_virtual_machine.this"))
@@ -202,6 +216,80 @@ RSpec.describe "Adding and dropping a rail" do
       on_rail!(payments, "edge-1", "public") # made by hand meanwhile
       Runs::ApplyJob.perform_now(first.apply_run_id)
       expect(first.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "payments's public rail can't be dropped now. Move or retire edge-1 first. Nothing was merged")
+    end
+
+    it "looks in main's own files before each merge, and at the first plan" do
+      file = on_main("tf-config/tenants/payments/instance_edge-1.tf")
+      says = ->(network) { file.write(%(module "edge-1" {\n  source = "../../modules/vm"\n  network_id = #{network}\n}\n)) }
+      says.("module.placement.rail_network_ids.public")
+      first = drop!
+      plans(network: root_plan(*rules_gone(first)))
+      expect(propose(first)).to have_attributes(state: "failed", failure: "payments's public rail can't be dropped now. On main, instance_edge-1.tf has an instance on it: nothing was changed")
+      says.("module.placement.tenant_network_id")
+      first = drop!
+      approve(propose(first))
+      says.("var.somewhere")
+      Runs::ApplyJob.perform_now(first.apply_run_id)
+      expect(first.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "payments's public rail can't be dropped now. On main, instance_edge-1.tf doesn't say which rail its instance is on. Nothing was merged")
+      file.delete
+      apply(first)
+      unassigned!
+      last = rail.drop_change_request
+      plans(network: root_plan(resource(laid.first["address"], "delete")), host: root_plan(resource(laid.last["address"], "delete")))
+      approve(propose(last))
+      says.('module.placement.rail_network_ids["public"]')
+      Runs::ApplyJob.perform_now(last.apply_run_id)
+      expect(last.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: include("instance_edge-1.tf has an instance on it"))
+    end
+
+    # One whose plan was refused for something outside it, so that it can be planned again.
+    def stopped!(change)
+      change.update_columns(state: "failed", failure: "it stopped", pr_number: 42, replan_head_sha: "a" * 40)
+      expect(change.reload).to be_plan_again
+      change
+    end
+
+    it "ends a drop that stopped when it is dropped again, so the first can't go on once the second is rejected" do
+      first = stopped!(drop!)
+      second = drop!
+      expect(first.reload).to have_attributes(state: "superseded", plan_again?: false)
+      expect(Run.where(job_type: "pull_close").last.parameters["change_request"]).to eq(first.id)
+      second.update_columns(state: "waiting_for_approval")
+      second.reject!(actor: operator)
+      expect(rail).to be_ready
+      first.update_columns(state: "failed", replan_head_sha: "a" * 40)
+      expect([ first.plan_again?, first.plan_again!(actor: operator) ]).to eq([ false, false ])
+      first.update_columns(state: "proposing", replan_head_sha: "a" * 40)
+      run = Runs.start!(job_type: "propose", parameters: { root: "network", change_request: first.id }, actor: operator)
+      Runs::ProposeJob.perform_now(run.id)
+      expect(first.reload).to have_attributes(state: "failed", plan_again?: false, failure: "the rail has moved on since this was asked for, so it can't go on. Nothing was changed")
+      expect(rail).to be_ready
+    end
+
+    it "looks in main's own files when it is planned again too" do
+      first = stopped!(drop!)
+      on_main("tf-config/tenants/payments/instance_edge-1.tf").write(%(module "edge-1" {\n  source = "../../modules/vm"\n  network_id = module.placement.rail_network_ids.public\n}\n))
+      allow_any_instance_of(Runs::ProposeJob).to receive(:refuse_gone_pull!) # rubocop:disable RSpec/AnyInstance
+      expect(first.plan_again!(actor: operator)).to be(true)
+      expect(propose(first)).to have_attributes(state: "failed", failure: include("instance_edge-1.tf has an instance on it: nothing was changed"))
+    end
+
+    it "isn't merged once its rail points to another change" do
+      first = drop!
+      plans(network: root_plan(*rules_gone(first)))
+      approve(propose(first))
+      payments.write_rail!(rail, drop_change_request_id: nil, state: "ready")
+      Runs::ApplyJob.perform_now(first.apply_run_id)
+      expect(first.reload).to have_attributes(state: "failed", merge_sha: nil, approved_at: nil, failure: include("the rail has moved on"))
+      expect(rail).to be_ready
+    end
+
+    it "refuses an earlier request for the rail, planned again once it is being dropped" do
+      drop!
+      asked = ChangeRequest.create!(root: "payments", kind: "request", title: "x", state: "proposing", pr_number: 43, replan_head_sha: "a" * 40, **ChangeRequest.requested_by(operator),
+                                    files: [ { "write" => { "name" => "edge-1", "network" => "tenant", "rail" => "public", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian12_64Guest", "dns_zone" => "example.net", "image_ovf" => "/rails/storage/images/debian12.ova", "disk_label" => "disk0" } } ])
+      Runs::ProposeJob.perform_now(Runs.start!(job_type: "propose", parameters: { root: "payments", change_request: asked.id }, actor: operator).id)
+      expect(asked.reload).to have_attributes(state: "failed", failure: "the rail it goes on is being dropped: nothing was changed")
     end
 
     it "waits for the owner when OPNsense won't unassign it, and goes on once he has" do

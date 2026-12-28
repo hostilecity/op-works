@@ -34,6 +34,7 @@ module Runs
         when "create"
           row("Rail", POSTURES.fetch(posture), note: "#{Tenants::VM_ADDRESSES} instances")
           row("Address range", entry["subnet"]) if entry["subnet"]
+          row("Opens", "Nothing yet", note: "Its rules need a second approval")
         when "drop" then gone("Rail", POSTURES.fetch(posture))
         when "remove"
           gone("Rail", POSTURES.fetch(posture))

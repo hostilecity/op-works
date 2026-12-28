@@ -74,7 +74,7 @@ RSpec.describe "Rails", :signed_in, type: :request do
       expect(words("h3.rail-h")).to eq([ "Public 10.28.192.0/28", "Protected 10.27.192.0/28", "Private 10.29.192.0/28", "Rail not read yet" ])
       expect(page.at_css("ul[aria-label=Protected]").text).to include("web-1")
       get tenant_path("shop", tab: "settings")
-      expect(words(".rail-set li")).to eq([ "Public 10.28.192.0/28 · No instances Drop", "Protected 10.27.192.0/28 · 1 instance Move or retire web-1 first", "Private 10.29.192.0/28 · No instances Drop" ])
+      expect(words(".rail-set li")).to eq([ "Public 10.28.192.0/28 · No instances Refresh its instances first: lost-1 may be on it", "Protected 10.27.192.0/28 · 1 instance Move or retire web-1 first", "Private 10.29.192.0/28 · No instances Refresh its instances first: lost-1 may be on it" ])
       expect(text).to include("t_shop_private")
       get tenant_path("shop", tab: "access")
       expect(response).to have_http_status(:ok)

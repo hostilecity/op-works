@@ -90,7 +90,7 @@ RSpec.describe Runs::ChangeSummary do
       vlan = planned(%(module.tenant["#{rail.key}"].opnsense_interfaces_vlan.this), "create", { "tag" => rail.vlan_id, "parent" => "igb3", "description" => "opw", "priority" => 0 })
       group = planned(%(vsphere_host_port_group.tenant["#{rail.key}"]), "create", { "name" => rail.interface_name, "vlan_id" => rail.vlan_id, "virtual_switch_name" => "vSwitch2", "allow_promiscuous" => false, "allow_mac_changes" => false, "allow_forged_transmits" => false })
       facts = described_class.new(change("create"), Runs::CombinedPlan.new("host" => plan(group), "network" => plan(vlan))).to_h
-      expect(rows(facts)).to eq([ [ "Rail", "Private", "13 instances" ], [ "Address range", rail.cidr ], [ "Port group", "t_shop_private", "VLAN 2901 on vSwitch2" ], [ "Network", "VLAN 2901", "On igb3" ] ])
+      expect(rows(facts)).to eq([ [ "Rail", "Private", "13 instances" ], [ "Address range", rail.cidr ], [ "Opens", "Nothing yet", "Its rules need a second approval" ], [ "Port group", "t_shop_private", "VLAN 2901 on vSwitch2" ], [ "Network", "VLAN 2901", "On igb3" ] ])
       expect(facts).to include("complete" => true, "also" => [])
     end
 

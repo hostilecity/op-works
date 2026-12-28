@@ -49,6 +49,7 @@ class ChangeRequest < ApplicationRecord
   include MoveChange
   include RenameChange
   include RailMoveChange
+  include TenantChange
   include DetachChange
   include ChangeReach
 
@@ -1019,6 +1020,7 @@ class ChangeRequest < ApplicationRecord
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
   def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save? || unfinished_put_back? || replan?) && !(%w[move rail_move].include?(kind) && merged?)
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save? || unfinished_put_back? || replan?) && !(kind == "move" && merged?) && !passed_on?
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.

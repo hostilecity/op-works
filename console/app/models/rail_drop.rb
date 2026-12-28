@@ -38,6 +38,9 @@ class RailDrop
   def in_use
     names = tenant.held_by.fetch(rail.posture, []).sort
     return Blocked.new(what: "Move or retire #{names.size > 3 ? "its #{names.size} instances" : TenantRail.words(names)} first") if names.any?
+
+    unread = tenant.unread_instances
+    return Blocked.new(what: "Refresh its instances first: #{TenantRail.words(unread)} may be on it") if unread.any?
     return Blocked.new(what: "It's the only rail that's ready") if tenant.ready_rails.none? { _1.key != rail.key }
 
     from = rules_from_it
@@ -74,6 +77,7 @@ class RailDrop
         Audit.record(actor:, action: Audit::Actions::RAIL_DROPPING, target: tenant, changes: { "rail" => rail.key })
         tenant.write_rail!(rail, state: "deleting")
       end
+      own_changes.each { _1.ended!("The #{rail.posture} rail is being dropped.", actor:) }
       advance!(actor:)
     end
   end
@@ -130,11 +134,14 @@ class RailDrop
 
   # Main has nothing of it: its changes' pull requests still open are closed, and it goes.
   def clear!(actor:)
-    [ rail.change_request, rail.assign_change_request, rail.drop_change_request ].compact.uniq.each { _1.close_pull!(actor:) if _1.tenant_rail == rail.key }
+    own_changes.each { _1.failed? && _1.plan_again? ? _1.ended!("The #{rail.posture} rail was dropped.", actor:) : (_1.close_pull!(actor:) if _1.tenant_rail == rail.key) }
     Audit.record(actor:, action: Audit::Actions::RAIL_DROPPED, target: tenant, changes: { "rail" => rail.key, "vlan" => rail.vlan_id, "subnet" => rail.cidr })
     tenant.forget_rail!(rail)
     :cleared
   end
+
+  # Those that it points to.
+  def own_changes = [ rail.change_request, rail.assign_change_request, rail.drop_change_request ].compact.uniq
 
   # Whose rules it is the source of, on main or in an open change.
   def rules_from_it
@@ -146,6 +153,7 @@ class RailDrop
   # What it waits for, once nothing is on it.
   def waits
     open = ChangeRequest.pending.find_by(target_path: Generated::TenantsFile::PATH) || (ChangeRequest.pending_tenant_access(tenant.key) if next_step == :drop)
+    open ||= own_changes.find(&:merge_unknown?)
     return Blocked.new(what: "Change ##{open.id} comes first", change: open) if open
 
     Blocked.new(what: "Wait for OPNsense's run to end") if tenant.assigning? || tenant.unassigning?

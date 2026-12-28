@@ -178,13 +178,16 @@ module Runs
     # as it is now (ChangeRequestWork#check_tenant_removable!), since the tenant's root may have changed by hand since.
     # Refused, nothing is merged and the change waits again, to be rejected or approved once the root is empty.
     def recheck_removable!(change, run, log)
-      return refuse_used_rail!(change) if change.tenant_rail && !change.merged?
-      return unless change.kind == "tenant" && change.tenant_step == "remove" && !change.merged?
+      refuse_passed_on!(change)
+      return unless change.kind == "tenant" && !change.merged? && (change.tenant_rail ? %w[drop remove].include?(change.tenant_step) : change.tenant_step == "remove")
 
       in_workspace(run) do |workspace|
         clone(log, workspace)
+        refuse_used_rail!(change, workspace)
         check_tenant_removable!(change, workspace, log)
       end
+    rescue Runs::Final
+      raise
     rescue Runs::Failure => e
       refuse_unmerged!(change, e.message)
     end

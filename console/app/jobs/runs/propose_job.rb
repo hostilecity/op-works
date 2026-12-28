@@ -25,6 +25,7 @@ module Runs
       change = change_request(run)
       failing_change(change, from: "proposing") do
         restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
+        refuse_passed_on!(change)
         next plan_main(change, run, log) if change.of_main? # an allow list's save, or Put it back: main as it is (ADR 0025, APPLY-MAIN)
         adopt_rename!(change, log)
         next detach_again(change, run, log) if change.detach? && change.pr_number
@@ -45,7 +46,7 @@ module Runs
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
           refuse_unwalled!(change, workspace)
-          refuse_used_rail!(change)
+          refuse_used_rail!(change, workspace)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_lost_aliases!(change, log, nothing: "nothing was pushed")
           prepare_rename!(change, workspace, log)
@@ -157,6 +158,7 @@ module Runs
           raise Runs::Final.new("refused", "main changed after this was approved, so it can't go on: the console closes pull request ##{change.pr_number}. If the volume is still there, delete it again")
         end
 
+        refuse_used_rail!(change, workspace)
         repo = workspace.join("repo")
         before = main_file(change, repo)
         remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo.to_s)

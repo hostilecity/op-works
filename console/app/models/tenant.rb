@@ -339,6 +339,18 @@ class Tenant < ApplicationRecord
     coming.merge(placed).group_by(&:last).transform_values { |all| all.map(&:first) }
   end
 
+  # Those of its instances that may be on any of its rails, by name: their network or their rail isn't read, or they came with a
+  # request or a move merged since the last plan of its root began, which is when the console lists them.
+  def unread_instances
+    here = Instance.current.where(tenant: key).to_a
+    lost = here.select { _1.network.blank? } + self.class.placed_among(Instance.current.where(tenant: placement_keys)).select { rail_of(_1).nil? }
+    read = Run.where(job_type: "plan", root: key, state: "succeeded").maximum(:started_at)
+    since = ChangeRequest.merged_newest_first.where(root: key, kind: %w[request move retire])
+    since = since.where(merged_at: read..) if read
+    new = since.to_a.uniq(&:instance_name).reject { |change| change.kind == "retire" || change.pending? || here.any? { _1.name == change.instance_name && _1.observed_at&.after?(change.merged_at) && _1.network.present? } }
+    (lost.map(&:name) + new.map(&:instance_name)).uniq.sort
+  end
+
   # Whether nothing more fits: on this rail, or on any that is ready.
   def full?(rail = nil)
     return vm_count >= Tenants::VM_ADDRESSES unless several_rails?
@@ -396,7 +408,8 @@ class Tenant < ApplicationRecord
 
   # What a rail's rules wait for, once others are ready: the change of the tenants file, or of its own rules, that is open.
   def rules_refusal
-    open = ChangeRequest.pending.find_by(target_path: Generated::TenantsFile::PATH) || (ChangeRequest.pending_tenant_access(key) if ready_rails.any?)
+    open = ChangeRequest.pending.find_by(target_path: Generated::TenantsFile::PATH) || (ChangeRequest.pending_tenant_access(key) if ready_rails.any?) ||
+           all_rails.filter_map { _1.assign_change_request unless _1.ready? }.find { _1.failed? && _1.plan_again? && (_1.merged? || _1.merge_unknown?) }
     "Change ##{open.id} comes first." if open
   end
 
@@ -519,6 +532,7 @@ class Tenant < ApplicationRecord
       adding = made.reject { |rail| rail.assign_change_request&.then { _1.pending? || _1.applied? } }
       next made.last.assign_change_request if adding.empty?
 
+      adding.filter_map(&:assign_change_request).uniq.each { _1.ended!("Another change took its place.", actor:) unless _1.merged? || _1.merge_unknown? }
       opened = RailOpenings.new(self).for_rails(adding)
       interfaces = adding.map(&:interface_identifier).to_sentence
       one = { "rail" => adding.first.key } if adding.one? && adding.first.change_request_id # added to a tenant that was there
@@ -567,7 +581,7 @@ class Tenant < ApplicationRecord
 
   # Nothing of it left on main: its changes' pull requests still open on GitHub are closed, and the row goes.
   def clear!(actor:)
-    [ change_request, assign_change_request, delete_change_request, root_change_request ].compact.uniq.each { _1.close_pull!(actor:) }
+    [ change_request, assign_change_request, delete_change_request, root_change_request ].compact.uniq.each { _1.failed? && _1.plan_again? ? _1.ended!("Tenant #{name} is deleted.", actor:) : _1.close_pull!(actor:) }
     Audit.record(actor:, action: Audit::Actions::TENANT_DELETED, target: self, changes: { "vlan" => all_rails.map(&:vlan_id).then { _1.one? ? _1.first : _1.to_sentence }, "subnet" => all_rails.map(&:cidr).to_sentence })
     destroy!
     :cleared
