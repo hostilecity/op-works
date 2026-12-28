@@ -35,6 +35,7 @@ class ServicesRequest
   BACKUP_ROLE = "backup_agent".freeze
 
   attr_reader :instance, :services, :operation, :service, :backups
+  attr_reader :made_password # the one submit! made (MadePassword), for this request's answer alone
   attr_accessor :reach_form # what was ticked of what the tenant can't reach yet (ServiceReach)
 
   validate :changeable
@@ -274,6 +275,7 @@ class ServicesRequest
       names = services.keys
       title ||= operation_title
       title ||= names.empty? ? "Remove #{instance.name}'s services in #{instance.tenant_label}" : "Services on #{instance.name} in #{instance.tenant_label}: #{names.join(', ')}"
+      make_password!(actor)
       file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence, "runner_before" => runner_before,
                "runner_change" => (true if services[ServiceCatalog::RUNNER] != current[ServiceCatalog::RUNNER]) }.compact
       replaced = stopped_takeover&.lock!
@@ -288,6 +290,9 @@ class ServicesRequest
                    .tap { replaced&.superseded!(by: _1, actor:) }
     end
   end
+
+  # Whether its install makes PostgreSQL's password (MADE-PASSWORD), in place of naming a saved one.
+  def makes_password? = @makes_password == true
 
   # The GitHub runner's inputs on main when this change replaces or removes them, or nil: its apply mints the removal
   # tokens for the target they name.
@@ -393,6 +398,7 @@ class ServicesRequest
   def self.parse_inputs(catalog, service, inputs)
     typed = inputs.to_h.fetch(service, {})
     typed = {} unless typed.is_a?(Hash)
+    typed = MadePassword.typed(service, typed)
     spec = catalog&.entries&.dig(service)&.inputs || {}
     typed.each_with_object({}) do |(input, text), values|
       if spec.dig(input.to_s, "type") == "runner_target"
@@ -461,6 +467,9 @@ class ServicesRequest
   def install_services
     added = (added_dependencies + [ service ]).index_with { self.class.with_defaults(catalog.fetch(_1), self.class.parse_inputs(catalog, _1, @inputs)) }
     added[service] = agent_inputs(added[service]) if entry.agent?
+    # The name its password would get, which submit! takes under the lock.
+    @makes_password = MadePassword.asked?(added)
+    added = MadePassword.named(added, MadePassword.next_name(added)) if makes_password?
     found = current.merge(added)
     return found unless backup_part?
 
@@ -473,6 +482,13 @@ class ServicesRequest
   def agent_inputs(inputs)
     latest = agent_releases.latest
     inputs["version"].blank? && latest ? inputs.merge("version" => latest) : inputs
+  end
+
+  def make_password!(actor)
+    return unless makes_password?
+
+    @made_password = MadePassword.make!(services, actor:)
+    @services = MadePassword.named(services, made_password.secret_name)
   end
 
   # Whether the service's backups are part of it (the backup role's part_of), so its install sets them.
@@ -625,7 +641,7 @@ class ServicesRequest
 
   # A secret input names a service secret that is set, and not one the worker's own settings use (review R152-7).
   def secrets_named_well
-    problem = self.class.secret_problem(services)
+    problem = self.class.secret_problem(makes_password? ? services.except(MadePassword::ROLE) : services)
     errors.add(:base, problem) if problem
   end
 

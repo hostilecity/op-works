@@ -31,6 +31,16 @@ class ServiceSecret < ApplicationRecord
     end
   end
 
+  # Saves one the console made (MadePassword), audited by name only: whether it could, false when the name is taken, also by
+  # one saved at the same moment, which is never replaced.
+  def self.add(name:, value:, actor:, now: Time.current)
+    row = insert({ name:, box: CredentialBox.seal(value, context: context(name)), set_by_label: actor.email, set_at: now }, unique_by: :name, returning: :id)
+    return false if row.empty?
+
+    Audit.record(actor:, action: Audit::Actions::SERVICE_SECRET_SET, target: find(row.first["id"]), changes: { "name" => name, "replaced" => false, "made" => true })
+    true
+  end
+
   def remove!(actor:)
     transaction do
       destroy!

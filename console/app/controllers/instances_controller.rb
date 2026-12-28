@@ -5,6 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
   include RefusesUnknownTenant
   include ShowsTenantPage
+  include ShowsMadePassword
 
   before_action -> { refuse_unknown_tenant(instances_path) }
   before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
@@ -35,6 +36,11 @@ class InstancesController < ApplicationController
   before_action :refuse_stopped_maintenance, only: :maintenance
   require_second_factor "change_maintenance", only: :maintenance, words: -> { @maintenance.change? ? "change what visitors to #{@maintenance.name} get" : "turn #{@maintenance.turn} maintenance for #{@maintenance.name}" },
                         button: -> { @maintenance.change? ? "Change" : "Turn #{@maintenance.turn}" }, back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: [ :tab, :turn, :app, :change, { maintenance: %i[answer code json] } ]
+
+  # An install that makes PostgreSQL's password saves a secret (MADE-PASSWORD), which asks for a code as Settings does. Not one
+  # that is refused anyway.
+  require_second_factor ShowsMadePassword::PURPOSE, only: :install_service, if: -> { requested_install.makes_password? && requested_install.valid? }, words: -> { "make a password for PostgreSQL" },
+                        button: "Install", back: -> { instance_path(@instance, tab: "services") }, carry: [ services_request: {} ]
 
   # The list (NEW-LOOK, mockup instances-v3.html): the most pressing status first, then name, unless a head sorts it. The
   # filters are query parameters, so a filtered list can be linked.
@@ -83,10 +89,7 @@ class InstancesController < ApplicationController
   # Install, Edit and Remove on the Services tab and a service's tab (SERVICES-MARKETPLACE, P4-INSTALL, FR-4.2): each opens
   # a change that writes the instance's services file, checked by Ansible before approval and applied by Ansible after the
   # merge. A refused one shows its dialog again, with the reason.
-  def install_service
-    form = service_form
-    submit_service(ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups], reach: form[:reach]), tab: "services", dialog: :install)
-  end
+  def install_service = submit_service(requested_install, tab: "services", dialog: :install)
 
   def edit_service
     form = service_form
@@ -626,8 +629,13 @@ class InstancesController < ApplicationController
       reach: form[:reach].is_a?(ActionController::Parameters) ? form[:reach].to_unsafe_h.transform_values { _1.is_a?(Hash) ? _1.slice("on", "alias").select { |_, value| value.is_a?(String) } : {} } : {} }
   end
 
+  def requested_install
+    @requested_install ||= service_form.then { |form| ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups], reach: form[:reach]) }
+  end
+
   def submit_service(request, tab:, dialog:)
     change = request.submit!(actor: Current.operator)
+    return show_made_password(change, request.made_password) if change && request.made_password
     return redirect_to(change_request_path(change), notice: "#{request.operation_title}. It needs your approval once it is ready.") if change
 
     show_service_dialog(request, tab:, dialog:)

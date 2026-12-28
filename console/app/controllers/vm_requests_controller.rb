@@ -6,7 +6,13 @@
 # Every page posts the revision of the draft it was drawn from. If another tab has changed the draft since, and what the
 # page holds differs, nothing is saved: the same page answers, with what was typed (409), and its next press saves that.
 class VmRequestsController < ApplicationController
+  include ShowsMadePassword
+
   before_action -> { response.headers["Cache-Control"] = "no-store" }
+  # Sending a request that makes PostgreSQL's password saves a secret (MADE-PASSWORD), which asks for a code as Settings does.
+  # Not one that is refused, or was sent already.
+  require_second_factor ShowsMadePassword::PURPOSE, only: :update, if: :sends_password?, words: -> { "make a password for PostgreSQL" }, button: "Request instance",
+                        back: -> { vm_request_step_path(params[:id], "review") }, carry: %i[revision seen]
 
   # tenant: the link's that opened the form (a tenant's page, or a list filtered to one tenant).
   # On a new console it says what to set up first (FIRST-RUN).
@@ -130,10 +136,19 @@ class VmRequestsController < ApplicationController
     redirect_to vm_request_step_path(@draft, step)
   end
 
+  def sends_password?
+    return false unless params[:step] == "review" && params[:go].blank?
+
+    draft = InstanceDraft.open(id: params[:id], operator: current_operator)
+    request = draft.request
+    !draft.change_request && request.makes_password? && request.valid? && request.review.fingerprint == params[:seen].to_s
+  end
+
   def send_request
     request = @draft.request
     change = request.submit!(actor: current_operator, draft: @draft, seen: params[:seen].to_s)
-    if change
+    if change && request.made_password then show_made_password(change, request.made_password)
+    elsif change
       redirect_to change_request_path(change), notice: "Creating #{request.name}. It needs your approval once it is ready.#{' Its services are installed once it is created.' if request.services.any?}"
     else
       # What Review finds by itself it says again; what only the lock found is carried there.
