@@ -133,7 +133,7 @@ RSpec.describe ServiceCatalog do
       expect(entry.reach).to all(satisfy { |to| to.instance || (to.hosts.keys.sort == entry.platforms.sort && to.aliases.keys.sort == entry.platforms.sort) })
     end
     expect(catalog.entries.reject { |_, entry| entry.reach.any? }).to be_empty
-    images = catalog.entries.keys.select { |role| repo.join("ansible/roles", role).glob("templates/*").any? { |file| file.read.match?(/^\s+image: / ) } }
+    images = catalog.entries.keys.select { |role| repo.join("ansible/roles", role).glob("templates/*").any? { |file| file.read.match?(/^\s+image: /) } }
     expect(images - %w[backup_agent]).to all(satisfy { |role| catalog.fetch(role).reach.map { _1.to_for("debian13") }.include?("Docker Hub's downloads") }) # pgBackRest's is built from PostgreSQL's
   end
 
