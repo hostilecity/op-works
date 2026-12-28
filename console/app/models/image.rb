@@ -148,8 +148,12 @@ class Image < ApplicationRecord
 
   def retired? = retired_at.present?
 
-  # Built, not retired, not the default, of a family that is on: what an operator may promote.
-  def candidate? = built? && !retired? && promoted_at.nil? && offered?
+  # Built, not retired, not the default, of a family that is on, with every check its family has: what an operator may promote.
+  def candidate? = built? && !retired? && promoted_at.nil? && offered? && !unchecked?
+
+  # Built before its family had the baseline gate, so nobody knows whether it would pass (UBI-GATES): it is built again
+  # instead of promoted. One in use already stays in use.
+  def unchecked? = built? && promoted_at.nil? && !gates.key?("baseline") && (ImageFamilies[family]&.baseline_gate? || false)
 
   # Whether its family is on, so that instances may be made from it.
   def offered? = ImageFamilies[family]&.enabled? || false
@@ -176,9 +180,9 @@ class Image < ApplicationRecord
   def hardened? = built? && %w[auditd nftables].all? { |name| package_list.any? { _1.start_with?("#{name} ") } }
 
   # The gates it is held to, by their names on the page. The baseline gate is only for a family that has it on, and stays on
-  # the page of an image it was recorded on.
+  # the page of an image it was recorded on. An unchecked image's page has it too, to say that it is missing.
   def gate_labels
-    held = gates.key?("baseline") || (gates.empty? && ImageFamilies[family]&.baseline_gate?)
+    held = gates.key?("baseline") || unchecked? || (gates.empty? && ImageFamilies[family]&.baseline_gate?)
     held ? Runs::ImageBuildJob::GATES : Runs::ImageBuildJob::GATES.except("baseline")
   end
 

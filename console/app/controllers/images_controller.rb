@@ -31,6 +31,7 @@ class ImagesController < ApplicationController
       redirect_to image_path(image), notice: "#{image.version} is the default: new requests use it. Instances already made keep their image."
     else
       return redirect_to(image_path(image), alert: "#{image.version} can't be promoted: #{image.family_label} isn't offered for new instances.") unless image.offered?
+      return redirect_to(image_path(image), alert: "#{image.version} can't be promoted: it was made before the Baseline check. Build it again.") if image.unchecked?
 
       redirect_to image_path(image), alert: "#{image.version} can't be promoted: only a built image that isn't retired or promoted already."
     end
