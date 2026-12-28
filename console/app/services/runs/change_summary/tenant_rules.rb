@@ -32,9 +32,8 @@ module Runs
       end
 
       def tenant?(action)
-        key = TenantRail.key_pattern(@change.tenant_key.to_s)
-        return port_group?(action) if action.address.match?(/\Avsphere_host_port_group\.tenant\["#{key}"\]\z/)
-        return false unless action.address.match?(/\Amodule\.tenant\["#{key}"\]\./)
+        return false unless TenantRail.object_of?(@change.tenant_key, action.address)
+        return port_group?(action) if action.address.start_with?("vsphere_host_port_group.")
 
         case action.type
         when "opnsense_interfaces_vlan" then made_or_gone?(action) { row("Network", "VLAN #{say(action, :after, 'tag')}", note: "On #{say(action, :after, 'parent')}") }

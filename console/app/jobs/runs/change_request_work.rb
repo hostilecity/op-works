@@ -655,13 +655,11 @@ module Runs
     # deletion's (review of #232). Anything else, in either root, is refused: another tenant's objects and main's other
     # changes are never this change's to apply.
     def refuse_tenant_removal!(plan, change)
-      rail = TenantRail.key_pattern(change.tenant_key)
-      own = /\A(?:module\.tenant|vsphere_host_port_group\.tenant)\["#{rail}"\]/
-      device = /\Amodule\.tenant\["#{rail}"\]\.opnsense_interfaces_vlan\.this\z/
+      device = /\Amodule\.tenant\["[^"]+"\]\.opnsense_interfaces_vlan\.this\z/
       plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
       wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
-          allowed = own.match?(address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
+          allowed = TenantRail.object_of?(change.tenant_key, address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
           "#{address} (#{key}, #{actions.join(' and ')})" unless allowed
         end
       end

@@ -11,16 +11,17 @@
 class TenantRail < ApplicationRecord
   POSTURE = "(?:public|protected|private)".freeze
   KEY = %r{\A[a-z][a-z0-9-]{0,23}(?:/#{POSTURE})?\z}
+  OBJECT = /\A(?:module\.tenant|vsphere_host_port_group\.tenant)\["(?<key>[^"]+)"\]/ # its address in a plan
   # The tenant's own columns that say what its rail is.
   COLUMNS = %w[key posture vlan_id subnet state vlan_device interface_identifier].freeze
 
   belongs_to :tenant
 
-  # What matches the key of any rail of a tenant's.
-  def self.key_pattern(tenant) = %r{#{Regexp.escape(tenant)}(?:/#{POSTURE})?}
-
   # Every key that a tenant's rails may have.
   def self.keys_of(tenant) = [ tenant, *Tenants::POSTURES.map { "#{tenant}/#{_1}" } ]
+
+  # Whether an object of a plan, by its address, is one of the tenant's networks' own: the network project's or the host root's.
+  def self.object_of?(tenant, address) = keys_of(tenant.to_s).include?(address.to_s[OBJECT, :key])
 
   # And their interfaces' names (interface_name).
   def self.names_of(tenant) = keys_of(tenant).map { interface_name(_1) }
