@@ -1,0 +1,6 @@
+<%# The changes under way of an instance or a tenant, a line each (UX-UNDER-WAY). all: where the rest are. %>
+<%# locals: (changes:, all:) %>
+<% changes.first(UnderWayHelper::LINES).each do |change| %>
+  <%= render "shared/under_way_line", id: "change_#{change.change.id}_line", words: change.words, since: change.since, run: change.run, path: change_request_path(change.change) %>
+<% end %>
+<% if (more = changes.size - UnderWayHelper::LINES).positive? %><p class="more-under-way"><%= link_to "#{more} more under way", all, class: "lk" %></p><% end %>

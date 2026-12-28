@@ -2,7 +2,7 @@
 module PostgresHelper
   # The runs the tab lists under Recent runs: its own and its backups'.
   RECENT_JOB_TYPES = %w[backup_now restore_test restore postgres_maintenance postgres_upgrade].freeze
-  DIALOGS = %w[backup_started backup_busy restore restore_confirm restore_test backup_settings vacuum reindex terminate upgrade].freeze
+  DIALOGS = %w[restore restore_confirm restore_test backup_settings vacuum reindex terminate upgrade].freeze
 
   # "1.24 M", "642 k", "48": a row estimate.
   def pg_rows(count)

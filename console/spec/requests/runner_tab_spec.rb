@@ -189,10 +189,8 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(flash[:alert]).to eq("Set up Instance access and GitHub in Settings, Integrations first.")
     integrations!
     expect { post refresh_runner_instance_path(vm) }.to change(Run, :count).by(1)
-    expect(flash[:notice]).to eq("Reading runner's runner.")
     expect(Run.last).to have_attributes(job_type: "runner_read", parameters: { "tenant" => "runner", "instance" => "runner" }, started_by_type: "operator")
-    post refresh_runner_instance_path(vm)
-    expect(flash[:notice]).to eq("A read of runner's runner is already on its way.")
+    expect { post refresh_runner_instance_path(vm) }.not_to change(Run, :count)
 
     get instance_path(vm, tab: "github_runner", restart: "runner")
     dump("runner-restart")

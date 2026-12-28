@@ -31,10 +31,8 @@ class IntegrationsController < ApplicationController
   def test
     return redirect_to(edit_integration_path(@integration), alert: "Save #{@integration.label}'s settings and credential first.") unless @integration.set_up?
     # One test at a time: repeated presses would queue runs, and repeated wrong sign-ins can lock an account (R73-9).
-    return redirect_to(edit_integration_path(@integration), notice: "A test of #{@integration.label} is already running.") if @integration.status == :checking
-
-    start_check!
-    redirect_to edit_integration_path(@integration), notice: "Testing #{@integration.label}."
+    start_check! unless @integration.status == :checking
+    redirect_to edit_integration_path(@integration)
   end
 
   private

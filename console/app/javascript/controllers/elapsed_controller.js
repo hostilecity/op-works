@@ -1,9 +1,9 @@
 import { Controller } from "@hotwired/stimulus"
 
 // How long a running step has taken (CHANGE-STEPS), counted on from what the server said, so the reader's clock doesn't
-// matter. A live refresh brings a new count.
+// matter. A live refresh brings a new count. words: as a sentence has it, in minutes (UnderWayHelper#elapsed_words).
 export default class extends Controller {
-  static values = { seconds: Number }
+  static values = { seconds: Number, words: Boolean }
 
   connect() {
     this.timer = setInterval(() => this.show(), 1000)
@@ -20,6 +20,14 @@ export default class extends Controller {
 
   show() {
     const seconds = this.secondsValue + Math.floor((performance.now() - this.since) / 1000)
-    this.element.textContent = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+    const text = this.wordsValue ? this.words(seconds) : seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+    if (this.element.textContent !== text) this.element.textContent = text
+  }
+
+  words(seconds) {
+    if (seconds < 60) return `${seconds} s`
+    const minutes = Math.floor(seconds / 60)
+    const hours = Math.floor(minutes / 60)
+    return [hours && `${hours} h`, (minutes % 60 || !hours) && `${minutes % 60} min`].filter(Boolean).join(" ")
   }
 }

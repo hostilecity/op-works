@@ -5,6 +5,20 @@ module ChangeRequestsHelper
     tag.span(words, class: [ "chg-pill", kind.presence ])
   end
 
+  # What a change is about, for its links: [ its name, its page where the change shows ], or nil once it is gone, and for one
+  # that is about nothing with a page of its own.
+  def change_about(page)
+    change = page.change
+    return if change.legacy?
+
+    if change.kind != "tenant" && (instance = Instance.current.find_by(name: page.steps.name_now))
+      kind = ChangeList.type_of(change)
+      return [ instance.name, instance_path(instance, tab: (kind if kind.in?(%w[disks services]))) ]
+    end
+    tenant = Tenant.current.find_by(key: page.tenant) if change.kind.in?(%w[tenant access])
+    [ tenant.name, tenant_page_path(tenant, tab: ("access" if change.kind == "access")) ] if tenant
+  end
+
   # Where a change is, in a list: its tenant, or both of a move's.
   def change_place(page)
     change = page.change

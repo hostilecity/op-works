@@ -280,7 +280,7 @@ class RebuildRequest
     case change.state
     when "proposing", "waiting_for_approval" then Status.new(state: :waiting, change:, run: nil, message: nil)
     when "applying" then Status.new(state: :rebuilding, change:, run: change.apply_run, message: nil)
-    when "failed" then Status.new(state: :failed, change:, run: change.latest_run, message: change.failure)
+    when "failed" then (Status.new(state: :failed, change:, run: change.latest_run, message: change.failure) unless change.dismissed?)
     when "applied"
       after = change.after_runs.order(:id).last
       if after && %w[queued running].include?(after.state) then Status.new(state: :rebuilding, change:, run: after, message: nil)

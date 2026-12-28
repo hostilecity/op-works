@@ -78,7 +78,8 @@
         </div>
       <% end %>
       <% if @integration.set_up? %>
-        <%= button_to "Test the saved settings", test_integration_path(@integration), class: "btn-outline self-start", form_class: "self-start" %>
+        <%# Fetched again with the card beside it, when the test ends (Runs::IntegrationCheckJob). %>
+        <%= live_part dom_id(@integration, :test_frame), edit_integration_path(@integration.provider) do %><%= work_button "Test the saved settings", "Testing", test_integration_path(@integration), running: @integration.status == :checking, class: "btn-outline self-start", form_class: "self-start" %><% end %>
       <% end %>
     </section>
     <% unless catalog.compact %>

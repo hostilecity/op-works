@@ -1103,6 +1103,30 @@ class ChangeRequest < ApplicationRecord
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
   scope :plan_again, -> { where(state: "failed").where.not(kind: LEGACY_KINDS).where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL) OR (kind = 'put_back' AND touched_at IS NOT NULL) OR (joined_from IS NOT NULL AND approved_at IS NULL)") }
 
+  # Failed with nothing of it left to try again: nothing happened, and it is over once it is made again or dismissed
+  # (UX-UNDER-WAY). ChangePage#unanswered? says whether it still can be made.
+  scope :unanswered, -> { where(state: "failed", dismissed_at: nil).where.not(kind: LEGACY_KINDS).where.not(id: plan_again.select(:id)) }
+
+  def unanswered? = stopped_for_good? && dismissed_at.nil?
+
+  # Read, and nothing more to do. The mark says nothing of a change that goes on again, or that can.
+  def dismissed? = stopped_for_good? && dismissed_at.present?
+
+  # Nothing was done, and its instance's power isn't to be confirmed: nobody has anything to look after.
+  def left_nothing? = untouched? && volume_powered_off_at.nil?
+
+  # Read, and not to be made again (ChangePage#dismissable?). It changes nothing else.
+  def dismiss!(actor:)
+    self.class.transaction do
+      lock!
+      next false unless ChangePage.new(self).dismissable?
+
+      update_columns(dismissed_at: Time.current, dismissed_by_label: actor.email) # one from before a rule its files break now, too
+      Audit.record(actor:, action: Audit::Actions::CHANGE_DISMISSED, target: self)
+      true
+    end
+  end
+
   def plan_again!(actor:)
     self.class.transaction do
       RequestLock.take if replan? # no request takes its names in between
@@ -1116,7 +1140,7 @@ class ChangeRequest < ApplicationRecord
       next false if replan? && HostnameUse.refusal(self)
 
       rules = replan? && joined_from.nil? && self.class.tenant_access.exists?(id:, kind: "access")
-      update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}),
+      update!(state: "proposing", failure: nil, dismissed_at: nil, dismissed_by_label: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}),
               **(rules ? { joined_from: { "operations" => [] }, head_sha: replan_head_sha } : {})) # more rules may join it meanwhile (joinable?)
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       true
@@ -1192,7 +1216,7 @@ class ChangeRequest < ApplicationRecord
   def failed!(from:, message:, final: false, put_back_root: nil)
     return end_rename!(message) if from == "applying" && rename_applied?
 
-    values = { state: "failed", failure: message.to_s.first(1000), put_back_root:, updated_at: Time.current }
+    values = { state: "failed", failure: message.to_s.first(1000), put_back_root:, dismissed_at: nil, dismissed_by_label: nil, updated_at: Time.current }
     values.merge!(APPROVAL_CLEARED) if final && !merged?
     failed = self.class.where(id:, state: from).update_all(values).positive?
     if failed && !reload.plan_again?
@@ -1206,6 +1230,9 @@ class ChangeRequest < ApplicationRecord
   end
 
   private
+
+  # Failed, with nothing of it left to try again.
+  def stopped_for_good? = failed? && !legacy? && !plan_again? && !resume?
 
   def recorded_path(file)
     kind, values = file.find { |key, _| key != "tenant" && key != "moved_from" }

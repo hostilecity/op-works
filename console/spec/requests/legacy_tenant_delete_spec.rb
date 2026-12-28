@@ -62,7 +62,9 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       expect(card.at_css("#legacy_delete_check").text.squish).to eq("Not read yet. Check again")
       running = Run.create!(job_type: "plan", parameters: { "root" => "legacy/homealert" }, root: "legacy/homealert", state: "running", **Run.starter_columns(Audit::SYSTEM))
       get legacy_tenant_path("homealert", tab: "settings")
-      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}.")
+      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}. Checking…")
+      expect(card.at_css("turbo-cable-stream-source")["signed-stream-name"]).to eq(Turbo::StreamsChannel.signed_stream_name([ running, :state ])) # and follows it
+      expect { running.finish!("succeeded") }.to have_broadcasted_to(Turbo::StreamsChannel.signed_stream_name([ running, :state ]).then { Turbo::StreamsChannel.verified_stream_name(_1) }).with(a_string_including('target="legacy_delete_refused_frame"'))
     end
 
     it "is ready once the tenant is empty: what was checked, and its name typed to confirm" do
@@ -79,7 +81,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       running = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "queued", **Run.starter_columns(Audit::SYSTEM))
       get legacy_tenant_path("fleet", tab: "settings")
       expect(card.at_css("#legacy_delete_ready").text.squish).not_to include("Check again")
-      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}.")
+      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}. Checking…")
     end
   end
 
@@ -123,9 +125,8 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
     post check_legacy_tenant_path("fleet")
     run = Run.find_by!(job_type: "plan", root: "legacy/fleet")
     expect(response).to redirect_to(legacy_tenant_path("fleet", tab: "settings", anchor: "delete"))
-    expect(flash[:notice]).to eq("Checking fleet (Legacy): plan ##{run.id} reads its root and its state.")
-    post check_legacy_tenant_path("fleet")
-    expect(flash[:notice]).to eq("A plan of fleet (Legacy) is already queued or running: its card updates when it ends.")
+    expect(run.state).to eq("queued")
+    expect { post check_legacy_tenant_path("fleet") }.not_to change(Run, :count)
   end
 
   describe "the change" do

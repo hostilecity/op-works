@@ -208,23 +208,23 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       run = switch!("on", state: "running")
       show(tab: "settings")
       dump("turning-on")
-      expect([ header, line ]).to eq([ [ nil, nil, nil ], [ "Turning on maintenance…", [ "Details" ] ] ])
+      expect([ header, line ]).to eq([ [ nil, nil, nil ], [ "Turning on maintenance, 1 min", [ "Details" ] ] ])
       expect(page.at_css("#maintenance_line .end a")["href"]).to eq(run_path(run))
       run.update_columns(state: "queued")
       change = Run.create!(job_type: "services_restart", state: "running", root: "edge", parameters: { "tenant" => "edge", "instance" => "tunnel-1" }, **Run.starter_columns(operator))
       show(tab: "settings")
       dump("waiting")
-      expect(line.first).to eq("Maintenance turns on after tunnel-1's running change")
+      expect(line.first).to start_with("Maintenance turns on after tunnel-1's running change, 1 min")
       change.update_columns(state: "succeeded")
       Run.create!(job_type: "reboot", state: "running", root: "edge", parameters: { "tenant" => "edge", "instance" => "tunnel-1" }, **Run.starter_columns(operator))
       show
-      expect(line.first).to eq("Maintenance turns on after tunnel-1's running reboot")
+      expect(line.first).to start_with("Maintenance turns on after tunnel-1's running reboot, 1 min")
       run.destroy!
       on!
       switch!("off", state: "running")
       show(tab: "settings")
       dump("turning-off")
-      expect([ header, line ]).to eq([ [ nil, nil, "Maintenance" ], [ "Turning off maintenance…", [ "Details" ] ] ])
+      expect([ header, line ]).to eq([ [ nil, nil, "Maintenance" ], [ "Turning off maintenance, 1 min", [ "Details" ] ] ])
     end
 
     it "is on, with who and since when, until it is off, which it says for 10 minutes" do

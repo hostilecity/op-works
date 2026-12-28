@@ -23,9 +23,9 @@ RSpec.describe "Instances", :signed_in, type: :request do
     Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(operator))
     expect { post refresh_instances_path }.to change(Run, :count).by(3)
     expect(Run.where(state: "queued").pluck(:root)).to contain_exactly("legacy/homealert", "legacy/shadetree", "legacy/platform")
-    expect(flash[:notice]).to eq("Planning homealert (Legacy), platform (Legacy), and shadetree (Legacy). This page reloads when each plan ends.")
+    follow_redirect!
+    expect(page.at_css("#refresh_instances")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Reading…", true ] } # the button says it
     expect { post refresh_instances_path(tenant: "legacy/shadetree") }.not_to change(Run, :count)
-    expect(flash[:notice]).to eq("Each root is already planning.")
     expect(response).to redirect_to(instances_path(tenant: "legacy/shadetree"))
     expect { post refresh_instances_path(tenant: "web") }.not_to change(Run, :count)
   end

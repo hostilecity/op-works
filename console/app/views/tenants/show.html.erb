@@ -11,10 +11,19 @@
 <% content_for :title, name %>
 <% content_for :page_title, tenant.label %>
 <% content_for :own_header, "1" %>
+<% setup = !tenant.legacy? && page.refusal && !page.only_full? %>
+<%# Its setup's own card says how that change stands. %>
+<% changing = tenant_changes_under_way(tenant).reject { setup && _1.change == page.current_change } %>
+<% if changing.any? && request.get? && tab.in?(%w[vms activity]) %>
+  <%# Only where nothing is typed outside a dialog: a refresh would put it back. %>
+  <% turbo_refreshes_with method: :morph, scroll: :preserve %>
+  <div hidden><%= turbo_stream_from :runs %></div>
+<% end %>
 <div class="tl">
   <%= render "tenants/header", page:, tenant:, name: %>
+  <% if changing.any? %><div class="under-way"><%= render "shared/changes_under_way", changes: changing, all: activity_path(tenant: tenant.key, status: "in_progress") %></div><% end %>
   <% if (banner = tenant_banner) %><%= render "shared/banner", id: "needs_you_banner", **banner %><% end %>
-  <% if !tenant.legacy? && page.refusal && !page.only_full? %><%= render "tenants/setup", tenant:, name:, change: page.current_change, page: %><% end %>
+  <% if setup %><%= render "tenants/setup", tenant:, name:, change: page.current_change, page: %><% end %>
   <% if page.made? %>
     <%# On a phone the other tabs open with their content in sight, unless this says why the header's button is off. %>
     <div class="sum<%= " first" if tab != "vms" && !(tenant.legacy? ? tenant_move_refusal(page) : page.only_full?) %>">

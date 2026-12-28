@@ -19,6 +19,17 @@ class ChangeHistory
 
   def tenant?(key) = tenants.include?(key)
 
+  # Whether the instance is there now.
+  def instance?(tenant, name) = there.include?([ tenant, name ])
+
+  # Whether the change's volume is there, for a Detach still on an instance.
+  def volume_left?(change) = volumes.key?(change.volume_path) && (change.kind != "volume_detach" || volumes[change.volume_path].present?)
+
+  # Whether a later change is for the same: of its kind and file, about the same tenant or allow list.
+  def made_again?(change)
+    alike.fetch([ change.kind, change.target_path ], []).any? { _1.id > change.id && about(_1) == about(change) }
+  end
+
   # The instance's services as main has them, in the first of these tenants that has any.
   def services(tenants, name) = tenants.filter_map { recorded_services[[ _1, name ]] }.first
 
@@ -77,6 +88,14 @@ class ChangeHistory
   end
 
   def current = (@current ||= Instance.current.where(name: names).to_a)
+
+  def there = (@there ||= Instance.current.pluck(:tenant, :name).to_set)
+
+  def volumes = (@volumes ||= Volume.current.where(path: @changes.filter_map(&:volume_path)).pluck(:path, :instance_name).to_h)
+
+  def alike = (@alike ||= ChangeRequest.where(kind: @changes.map(&:kind).uniq - ChangeRequest::SUPERSEDABLE_KINDS, target_path: @changes.map(&:target_path).uniq).to_a.group_by { [ _1.kind, _1.target_path ] })
+
+  def about(change) = [ change.tenant_key, change.access_list&.fetch("name") ]
 
   def removed = (@removed ||= Instance.where(name: names).where.not(removed_at: nil).pluck(:tenant, :name, :removed_at).to_h { |tenant, name, at| [ [ tenant, name ], at ] })
 

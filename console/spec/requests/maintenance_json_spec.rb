@@ -17,7 +17,7 @@ RSpec.describe "Maintenance with JSON", :signed_in, type: :request do
 
   def turn(turn, **maintenance) = post(maintenance_instance_path(web), params: { turn:, maintenance: })
 
-  def line = [ text("#maintenance_line .msg"), page.css("#maintenance_line .end a").map(&:text) ]
+  def line = [ text("#maintenance_line .msg").to_s.sub(/, \d s\b/, ", moments"), page.css("#maintenance_line .end a").map(&:text) ]
 
   # What the form has: the choice, the code and the JSON.
   def form = [ page.at_css("input[name='maintenance[answer]'][checked]")["value"], page.at_css("#maintenance_code")["value"], page.at_css("#maintenance_json").text.delete_prefix("\n") ]
@@ -100,11 +100,15 @@ RSpec.describe "Maintenance with JSON", :signed_in, type: :request do
     turn("on", answer: "json", code: "200", json: "[]")
     expect(switches.last.maintenance).to include("change" => true, "before" => "on", "sent" => digest, "answer" => { "code" => 200, "body" => "[]" })
     show
-    expect([ line, page.at_css(".top #maintenance_open") ]).to eq([ [ "Changing what visitors get…", [ "Details" ] ], nil ])
+    expect([ line, page.at_css(".top #maintenance_open") ]).to eq([ [ "Waiting to change what visitors get, moments", [ "Details" ] ], nil ])
     Run.create!(job_type: "service_apply", root: "edge", state: "running", parameters: { "tenant" => "edge", "instance" => "tunnel-1" }, heartbeat_at: Time.current, started_at: Time.current, **Run.starter_columns(operator))
     allow_any_instance_of(MaintenanceBoard).to receive(:busy).and_return("change")
     show
-    expect(line.first).to eq("What visitors get changes after tunnel-1's running change")
+    expect(line.first).to eq("What visitors get changes after tunnel-1's running change, moments")
+    switches.last.update!(state: "running", started_at: 2.minutes.ago)
+    allow_any_instance_of(MaintenanceBoard).to receive(:busy).and_call_original
+    show
+    expect(line.first).to eq("Changing what visitors get, 2 min")
   end
 
   # A form left open while someone else turned it off.

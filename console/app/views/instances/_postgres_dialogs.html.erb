@@ -12,20 +12,6 @@
 <% body = nil %>
 <% foot = nil %>
 <% case dialog %>
-<% when "backup_started" %>
-  <% title = "Backup started" %>
-  <% body = capture do %>
-    <p>Started <span class="font-mono"><%= Runs::BackupNowJob::UNITS.fetch(inputs&.dig("method").to_s, "the backup unit") %></span> on <%= instance.name %>: see <%= link_to "run ##{run&.id}", run ? run_path(run) : activity_path, class: "text-primary" %>. The schedule is unchanged.</p>
-    <p class="pg-small">Its size and duration show on this tab after the backup check the run starts when the unit ends.</p>
-  <% end %>
-  <% foot = link_to("Close", back, class: "btn", data: { action: "drawer#close" }) %>
-<% when "backup_busy" %>
-  <% busy = Run.where(job_type: "backup_now", state: %w[queued running], root: instance.tenant).where("parameters->>'instance' = ?", instance.name).last %>
-  <% title = "A backup is already running" %>
-  <% body = capture do %>
-    <div class="pg-callout"><%= status(:warn, "") %><div>Back up now is already on its way<%= ": run ##{busy.id}, started #{time_ago_in_words(busy.created_at)} ago" if busy %>. Wait for it to end, then back up again if you still need to.</div></div>
-  <% end %>
-  <% foot = link_to("OK", back, class: "btn", data: { action: "drawer#close" }) %>
 <% when "restore_test" %>
   <% test = BackupCheck.latest(instance.tenant, instance.name, "restore_test") %>
   <% title = test&.state == "ok" ? "Test restore passed" : (test ? "Test restore failed" : "No restore test yet") %>

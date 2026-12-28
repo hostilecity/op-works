@@ -45,6 +45,30 @@ RSpec.describe "Parts of a page that change on the worker", type: :system do
     expect(field.value).to eq("https://typed.example.com")
   end
 
+  it "let a legacy tenant's root be checked again once it was read, and keep the name typed under it" do
+    state_bucket!(actor: operator)
+    tenant = Tenant.find_by!(key: "legacy/fleet")
+    plan = ->(state) { Run.create!(job_type: "plan", root: tenant.key, parameters: { "root" => tenant.key }, state:, summary: "No changes.", heartbeat_at: Time.current, **Run.starter_columns(operator)) }
+    tenant.update!(root_resources: 0, root_checked_at: 1.hour.ago, root_check_run: plan.("succeeded"), root_files: %w[backend.tf providers.tf variables.tf], root_port_groups: [])
+    run = plan.("running")
+    visit legacy_tenant_path("fleet", tab: "settings")
+    connected
+    expect(page).to have_button("Checking…", disabled: true)
+    find("#confirm_legacy_tenant_name").fill_in with: "fle"
+    tenant.update!(root_check_run: run, root_checked_at: Time.current)
+    run.finish!("succeeded")
+    expect(page).to have_button("Check again").and have_no_button("Checking…", disabled: :all)
+    expect(find("#confirm_legacy_tenant_name").value).to eq("fle")
+
+    run = plan.("running")
+    visit legacy_tenant_path("fleet", tab: "settings")
+    connected
+    tenant.update!(root_resources: 2) # it can't be deleted after all: the whole card says so
+    run.finish!("succeeded")
+    expect(page).to have_css("#legacy_delete_refused").and have_button("Check again")
+    expect(page).to have_no_css("#confirm_legacy_tenant_name")
+  end
+
   it "lead to the sign-in once the session has ended" do
     run = Run.create!(job_type: "plan", root: "legacy/fleet", parameters: { "root" => "legacy/fleet" }, **Run.starter_columns(operator))
     visit run_path(run)

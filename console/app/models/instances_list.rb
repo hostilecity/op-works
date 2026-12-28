@@ -22,6 +22,14 @@ class InstancesList
 
   def rows = (@rows ||= @signals.map { Row.new(signals: _1, status: status(_1)) })
 
+  # The changes that go on, by the instance they are about, newest first.
+  def self.changes_under_way = by_instance(ChangePage.for(ChangePage.in_group("in_progress").order(id: :desc).to_a))
+
+  # A change is an instance's when it is about the one of that name in a tenant it is about. One being renamed has either name.
+  def self.by_instance(pages)
+    pages.each_with_object({}) { |page, all| page.tenants.product([ page.change.instance_name, page.change.renamed_from ].compact.uniq).each { |key| (all[key] ||= []) << page } }
+  end
+
   private
 
   def status(row)
@@ -64,14 +72,9 @@ class InstancesList
     row.stopped? ? RowStatus.new(kind: :off, label: "Off") : RowStatus.new(kind: :ok, label: "Healthy")
   end
 
-  def stopped_changes = (@stopped_changes ||= by_instance(ChangePage.needing_attention))
+  def stopped_changes = (@stopped_changes ||= self.class.by_instance(ChangePage.needing_attention))
 
-  def waiting_changes = (@waiting_changes ||= by_instance(ChangeRequest.waiting.order(:id).map { ChangePage.new(_1) }))
+  def waiting_changes = (@waiting_changes ||= self.class.by_instance(ChangeRequest.waiting.order(:id).map { ChangePage.new(_1) }))
 
-  def changes_under_way = (@changes_under_way ||= by_instance(ChangePage.for(ChangePage.in_group("in_progress").order(id: :desc).to_a)))
-
-  # A change is an instance's when it is about the one of that name in a tenant it is about. One being renamed has either name.
-  def by_instance(pages)
-    pages.each_with_object({}) { |page, all| page.tenants.product([ page.change.instance_name, page.change.renamed_from ].compact.uniq).each { |key| (all[key] ||= []) << page } }
-  end
+  def changes_under_way = (@changes_under_way ||= self.class.changes_under_way)
 end

@@ -182,10 +182,10 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(Run.count).to eq(0)
     save
     expect { post test_integration_path("cloudflare") }.not_to change(Run, :count) # the save's test is still queued (R73-9)
-    expect(flash[:notice]).to eq("A test of Cloudflare is already running.")
+    get edit_integration_path("cloudflare")
+    expect(page.at_css("form[action='#{test_integration_path('cloudflare')}'] button")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Testing…", true ] }
     Run.update_all(state: "succeeded", finished_at: Time.current)
     expect { post test_integration_path("cloudflare") }.to change(Run, :count).by(1)
-    expect(flash[:notice]).to eq("Testing Cloudflare.")
   end
 
   it "makes the credential be typed again when its destination changes, so it's never sent elsewhere (R73-1)" do

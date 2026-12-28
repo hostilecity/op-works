@@ -13,7 +13,7 @@ module Runs
       super
     ensure
       integration = @integration || (@run && Integration.find_by(provider: @run.parameters["integration"]))
-      LivePart.reload(integration, :check, ActionView::RecordIdentifier.dom_id(integration, :check_frame)) if integration
+      LivePart.reload(integration, :check, *%i[check_frame test_frame].map { ActionView::RecordIdentifier.dom_id(integration, _1) }) if integration
     end
 
     def secrets_for(run)

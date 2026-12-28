@@ -2,5 +2,5 @@
 <%# locals: (id:, url:, button_id:, reading: false, params: {}) %>
 <div class="asof" id="<%= id %>">
   <span><%= yield %></span>
-  <%= button_to url, params:, id: button_id, class: "bs", disabled: reading do %><%= icon(:refresh, size: 15) %><%= reading ? "Reading…" : "Refresh" %><% end %>
+  <%= work_button "Refresh", "Reading", url, running: reading, icon: :refresh, params:, id: button_id, class: "bs" %>
 </div>

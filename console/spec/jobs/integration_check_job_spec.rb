@@ -32,7 +32,7 @@ RSpec.describe Runs::IntegrationCheckJob do
     stub_request(:get, hosts).to_return(status: 200, body: "[]")
     run = start
     expect { described_class.perform_now(run.id) }
-      .to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ integration, :check ]))
+      .to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ integration, :check ])).twice # its card, and the button
     expect(run.reload.state).to eq("succeeded")
     expect(integration.reload).to have_attributes(last_check_run: run, last_check_state: "passed", status: :passed,
                                                   check_results: passed.map { { "ok" => true, "text" => _1 } })
@@ -112,7 +112,7 @@ RSpec.describe Runs::IntegrationCheckJob do
   it "makes no request when the run was already claimed, and still tells the page" do
     run = start
     run.update_columns(state: "cancelled", finished_at: Time.current)
-    expect { described_class.perform_now(run.id) }.to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ integration, :check ]))
+    expect { described_class.perform_now(run.id) }.to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ integration, :check ])).twice
     expect(a_request(:any, //)).not_to have_been_made
   end
 
