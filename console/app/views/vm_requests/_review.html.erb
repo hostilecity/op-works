@@ -10,7 +10,7 @@
   <%= request_errors(@request.problems_on(step), id: "review_#{step}_error") %>
 <% end %>
 <% unset = tag.span("Not chosen", class: "hint") %>
-<%= request_errors(@request.problems_on("review"), id: "review_error") %>
+<%= request_errors(@request.problems_on("review").reject { _1.attribute == :deploy_key }, id: "review_error") %>
 <div class="rs-panel">
   <section class="rs-sec<%= " bad" if wrong.include?("instance") %>" id="review_instance" aria-label="Instance">
     <% head.("instance") %>
@@ -59,7 +59,9 @@
       <% end %>
     <% end %>
   </section>
+  <%= render "ssh_keys" %>
   <% steps = bad - [ "review" ] %>
-  <% say = steps.any? ? capture { %>Fix <%= safe_join(steps.map { |step| tag.button(VmRequestsHelper::STEP_WORDS.fetch(step), type: "submit", name: "go", value: step, class: "rs-link", formnovalidate: true) }, " and ") %> to send this<% } : "Nothing is created until you approve it." %>
-  <%= render "foot", back: "services", forward: ("Request instance" if steps.empty?), say: %>
+  <% waits = @request.needs_deploy_key? %>
+  <% say = steps.any? ? capture { %>Fix <%= safe_join(steps.map { |step| tag.button(VmRequestsHelper::STEP_WORDS.fetch(step), type: "submit", name: "go", value: step, class: "rs-link", formnovalidate: true) }, " and ") %> to send this<% } : capture { %><% if waits %><span data-needs-key>Download the deploy key first</span><% end %><span data-has-key<%= " hidden" if waits %>>Nothing is created until you approve it.</span><% } %>
+  <%= render "foot", back: "services", forward: ("Request instance" if steps.empty?), say:, off: waits %>
 </div>

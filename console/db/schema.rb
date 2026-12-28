@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -146,6 +146,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.datetime "dismissed_at"
     t.string "dismissed_by_label", limit: 254
     t.jsonb "reach"
+    t.jsonb "ssh_keys"
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -349,6 +350,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.datetime "power_seen_at"
     t.bigint "stop_owed_for"
     t.boolean "family_by_hand", default: false, null: false
+    t.jsonb "ssh_keys"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
@@ -566,7 +568,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text, 'rejected'::character varying::text, 'not_rebooted'::character varying::text, 'still_running'::character varying::text, 'no_sign_in'::character varying::text, 'not_known'::character varying::text, 'not_back'::character varying::text, 'lost'::character varying::text, 'not_switched'::character varying::text, 'switch_not_known'::character varying::text, 'tunnel_down'::character varying::text, 'not_stopped'::character varying::text, 'still_on'::character varying::text, 'not_started'::character varying::text, 'not_up'::character varying::text, 'power_not_known'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying, 'tunnel_read'::character varying, 'volumes'::character varying, 'reboot'::character varying, 'maintenance'::character varying, 'docker_read'::character varying, 'docker_prune'::character varying, 'container_logs'::character varying, 'system_disk'::character varying, 'old_copy'::character varying, 'power'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying, 'tunnel_read'::character varying, 'volumes'::character varying, 'reboot'::character varying, 'maintenance'::character varying, 'docker_read'::character varying, 'docker_prune'::character varying, 'container_logs'::character varying, 'system_disk'::character varying, 'old_copy'::character varying, 'power'::character varying, 'repository_read'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -645,6 +647,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
   end
 
+  create_table "ssh_keys", force: :cascade do |t|
+    t.string "kind", limit: 16, null: false
+    t.string "tenant", limit: 64
+    t.string "name", limit: 255, null: false
+    t.string "public_key", limit: 2048, null: false
+    t.string "fingerprint", limit: 64, null: false
+    t.string "made_by_label"
+    t.datetime "made_at"
+    t.datetime "main_at"
+    t.datetime "used_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["fingerprint"], name: "index_ssh_keys_personal", unique: true, where: "((kind)::text = 'personal'::text)"
+    t.index ["tenant"], name: "index_ssh_keys_one_deploy_key", unique: true, where: "((kind)::text = 'deploy'::text)"
+    t.check_constraint "(kind::text = ANY (ARRAY['personal'::character varying, 'deploy'::character varying]::text[])) AND (kind::text = 'deploy'::text) = (tenant IS NOT NULL)", name: "ssh_keys_kind"
+  end
+
   create_table "tenant_rails", force: :cascade do |t|
     t.bigint "tenant_id", null: false
     t.string "key", limit: 63, null: false
@@ -695,6 +714,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
     t.jsonb "root_port_groups"
     t.bigint "root_check_run_id"
     t.jsonb "drift", default: [], null: false
+    t.boolean "deploy_key_not_needed", default: false, null: false
     t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["delete_change_request_id"], name: "index_tenants_on_delete_change_request_id"

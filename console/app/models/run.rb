@@ -192,8 +192,8 @@ class Run < ApplicationRecord
   def failed_because = why&.sentence || failure_said || failure_text
 
   # The run's header and its change's card on open pages (runs/_header, runs/_change), and what a plan reads for a legacy
-  # tenant's Delete (tenants/_legacy_delete) or a sync's aliases (shared/_reach), which each page fetches again: only it knows whose time zone its times are in.
-  PARTS = { "plan" => %w[legacy_delete_refused_frame legacy_delete_ready_frame], "alias_sync" => %w[reach_frame] }.freeze
+  # tenant's Delete (tenants/_legacy_delete) or a sync's aliases (shared/_reach) or a read's repositories (instances/_runner_repositories), which each page fetches again: only it knows whose time zone its times are in.
+  PARTS = { "plan" => %w[legacy_delete_refused_frame legacy_delete_ready_frame], "alias_sync" => %w[reach_frame], "repository_read" => %w[repositories_frame] }.freeze
 
   def broadcast_state
     ActiveRecord.after_all_transactions_commit { LivePart.reload(self, :state, "run_#{id}_header_frame", "run_#{id}_change_frame", *PARTS[job_type]) }

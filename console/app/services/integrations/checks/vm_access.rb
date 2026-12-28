@@ -39,6 +39,9 @@ module Integrations
         "A #{bits}-bit RSA key is too weak: use Ed25519, or RSA of #{MIN_RSA_BITS} bits or more"
       end
 
+      # The strings and numbers of a body that is a key of that type, or nil.
+      def self.fields_of(type, body) = wire_fields(body)&.then { _1 if _1.first == type && _1.size > 1 && (type != "ssh-ed25519" || _1.map(&:bytesize) == [ 11, 32 ]) }
+
       # The strings and numbers of a public key's wire format, each after its length; nil when it isn't one.
       def self.wire_fields(body)
         rest = Base64.strict_decode64(body.to_s)

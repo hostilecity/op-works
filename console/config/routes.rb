@@ -126,6 +126,7 @@ Rails.application.routes.draw do
     end
     # The GitHub runner tab (SERVICE-TABS-RUNNER): Refresh reads it; Restart runner restarts it once its job ends.
     post :refresh_runner, on: :member
+    post :refresh_repositories, on: :member
     post :restart_runner, on: :member
     # The Docker tab (MOVE-RESTARTS-SERVICES, SERVICE-TABS-DOCKER): Docker and its long-lived containers restarted, or one of
     # them; its unused images removed; what it has read again; and a container's logs, in the answer alone.
@@ -156,6 +157,9 @@ Rails.application.routes.draw do
   # Put it back (APPLY-MAIN), for a whole tenant.
   post "tenants/legacy/:name/put-back" => "put_back#tenant", as: :put_back_legacy_tenant, defaults: { legacy: "1" }, constraints: { name: /#{tenant_name}/ }
   post "tenants/:name/put-back" => "put_back#tenant", as: :put_back_tenant, constraints: { name: /#{tenant_name}/ }
+  # Its deploy key (SSH-KEYS): the public half, made in the browser or pasted.
+  post "tenants/:name/deploy-key" => "deploy_keys#create", as: :tenant_deploy_key, constraints: { name: /#{tenant_name}/ }
+  post "tenants/:name/deploy-key/not-needed" => "deploy_keys#not_needed", as: :tenant_deploy_key_not_needed, constraints: { name: /#{tenant_name}/ }
   get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
   # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section
   # 5's fallback: the owner's identifier checked, or Try again), and its deletion (Delete, Cancel, Clear or Continue).

@@ -1,6 +1,6 @@
 # ADR 0013: The console may write one generated settings file: the fleet agent version
 
-- Status: Proposed; amended by FLEET-AGENT-SERVICE (2026-12-17, for the owner's approval): the version is the one the fleet_agent role installs; superseded by the owner (2026-12-17, below): no version file, the release is chosen at install
+- Status: Proposed; amended by FLEET-AGENT-SERVICE (2026-12-17, for the owner's approval): the version is the one the fleet_agent role installs; superseded by the owner (2026-12-17, below): no version file, the release is chosen at install; amended by SSH-KEYS (2026-12-28, below): a tenant's deploy key
 - Decision issue: #104 (FR-1.5)
 - Requirements: `FR-1.5`, `FR-S.1`
 - Amends: ADR 0004 and the AGENTS.md rule "The console writes only files it generated, named `instance_*`"
@@ -37,3 +37,10 @@ The owner decided: "Version for new instances could just be configurable by the 
 - `tf-config/generated/fleet_agent.tfvars` is deleted, and nothing passes it: not the worker, not `tf-config/bin/tf`. Settings, Fleet agent and the plan runs' reading of the file go with it. Its `agent_version` changes stay, read-only, for their history: no new one is made, and their pages show the version they set (`runs.agent_version` stays too, no longer written). The roots' `fleet_agent_version` variable stays declared, unused and null, so no root changes.
 - The release is chosen when the agent is installed, the latest fleet-cmdb serves by default, and recorded as the fleet agent service's `version` input (ADR 0008 as amended). The image build reads the latest fleet-cmdb serves when it starts, and its test boot verifies that release; the build records it as before. When the releases can't be read, the build skips the agent check, says so in its log, and records no version.
 - **The rule.** The console writes only generated files: `instance_*` files and the other files the ADRs name. Under `tf-config/generated/` that is now `tenants.tfvars` alone (ADR 0021).
+
+## Amendment: a tenant's deploy key (SSH-KEYS, #693; approved by the owner with #690, 2026-12-28)
+
+- **One file per new tenant that has a deploy key,** `tf-config/generated/ssh_keys/<tenant>.tfvars`: the key's public half, with the generated-file header and checksum. A public key is no secret. Its private half is made in the owner's browser and is never sent to the console.
+- **Written by the change that makes or rebuilds an instance** in the tenant, while main hasn't got the key, so the approval of that instance covers it. Deleted with the tenant.
+- **No root declares the variable,** `deploy_ssh_public_keys`, and Terraform isn't given the file. The worker and `tf-config/bin/tf` read it and add the key to `admin_ssh_public_keys` for that tenant's root. An instance file that exists stays as it is, byte for byte, and so does every root.
+- **The rule.** Under `tf-config/generated/` the console writes `tenants.tfvars` (ADR 0021) and the files in `ssh_keys/`.

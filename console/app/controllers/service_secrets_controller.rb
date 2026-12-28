@@ -36,8 +36,6 @@ class ServiceSecretsController < ApplicationController
 
   def load_page
     @secrets = ServiceSecret.order(:name)
-    @named = InstanceService.where.not(services: {}).each_with_object(Hash.new { |h, k| h[k] = [] }) do |row, named|
-      row.secret_names.each { named[_1] << row.name }
-    end
+    @named = ServiceSecret.users
   end
 end

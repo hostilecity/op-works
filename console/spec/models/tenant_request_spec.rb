@@ -155,9 +155,9 @@ RSpec.describe TenantRequest do
       expect(change([ tenants("remove") ]).errors[:files]).to eq([ "must leave out the tenant it removes" ])
       deletes = Generated::TenantRoot.paths("fleet").map { { "delete" => _1 } }
       expect(change([ tenants("remove", []), *deletes ])).to have_attributes(errors: be_empty, roots: %w[network host])
-      expect(change([ tenants("remove", []), *deletes.first(2) ]).errors[:files]).to eq([ "can delete only fleet's root files, all four, when removing it" ])
+      expect(change([ tenants("remove", []), *deletes.first(2) ]).errors[:files]).to eq([ "can delete only fleet's root files, all four, and its deploy key when removing it" ])
       expect(change([ tenants("remove", []), { "delete" => "tf-config/tenants/fleet/instance_web.tf" }, *deletes.drop(1) ]).errors[:files])
-        .to eq([ "can delete only fleet's root files, all four, when removing it" ])
+        .to eq([ "can delete only fleet's root files, all four, and its deploy key when removing it" ])
     end
   end
 end

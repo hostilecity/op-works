@@ -69,7 +69,7 @@ class VmRequest
 
   # Where a problem's attribute is put right. RequestLock's own refusals are on base.
   STEP_OF = { family: "instance", tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
-              accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", accept_volumes: "volumes", services: "services", base: "review" }.freeze
+              accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", accept_volumes: "volumes", services: "services", deploy_key: "review", base: "review" }.freeze
 
   # What Review showed isn't what would be requested now: another tab's save, a new image, a changed size.
   class Changed < StandardError; end
@@ -91,6 +91,7 @@ class VmRequest
   end
   validate :volumes_fit, :kept_volumes_are_taken, :fits_with_volumes, if: -> { checking?("volumes") }
   validate :services_fit, if: -> { checking?("services") }
+  validate :deploy_key_ready, if: -> { checking?("review") }
 
   def self.step_of(error) = STEP_OF.fetch(error.attribute)
 
@@ -200,11 +201,18 @@ class VmRequest
   # An input's value as typed, for the step's fields.
   def typed(service, input) = @service_inputs.to_h.dig(service, input)
 
-  # { role => inputs } for the services file: the services ticked with what they need, and PostgreSQL's backups.
+  attr_reader :made_password # the one submit! made (MadePassword), for this request's answer alone
+
+  # Whether PostgreSQL's password is to be made (MADE-PASSWORD), in place of naming a saved one.
+  def makes_password? = service_names.include?(MadePassword::ROLE) && typed(MadePassword::ROLE, MadePassword::INPUT) == MadePassword::MAKE
+
+  # { role => inputs } for the services file: the services ticked with what they need, and PostgreSQL's backups. A password to make has
+  # the name it would get, until submit! has made it.
   def services
     return {} if chosen.empty?
 
     found = service_names.index_with { |name| ServicesRequest.parse_inputs(catalog, name, @service_inputs).except(*catalog.fetch(name).placements.keys).merge(placed_inputs(name)) }
+    found = MadePassword.named(found, made_password&.secret_name || (@next_password_name ||= MadePassword.next_name(found))) if makes_password?
     agent = found[ServiceCatalog::FLEET_AGENT]
     found[ServiceCatalog::FLEET_AGENT] = agent.merge("version" => agent_releases.latest) if agent && agent["version"].blank? && agent_releases.latest
     found.keys.each do |name|
@@ -332,6 +340,12 @@ class VmRequest
 
   def accept_volumes = volumes_accepted_for.present? && volumes_accepted_for == volumes_key
 
+  # The tenant's deploy key, which the instance gets, or nil (SSH-KEYS).
+  def deploy_key = (@deploy_key ||= SshKey.deploy_of(tenant))
+
+  # The tenant has no deploy key, and nobody said that it needs none.
+  def needs_deploy_key? = tenant_record.present? && deploy_key.nil? && !tenant_record.deploy_key_not_needed
+
   # What Review shows, and its fingerprint.
   def review = RequestReview.new(self)
 
@@ -339,15 +353,20 @@ class VmRequest
   # the form has errors. draft: the InstanceDraft it came from, which gets the change; one that has it already (Request
   # instance pressed twice) answers with it, asked before the first check, again when that fails, since the first press may
   # just have taken the name, and under the lock. seen: the fingerprint of the Review that was sent; Changed when what
-  # would be requested isn't that.
-  def submit!(actor:, draft:, seen:)
+  # would be requested isn't that. deploy_key_seen: the fingerprint of the deploy key it showed, blank for none, by itself since
+  # it can be made on that page. code_passed: whether this very request's check of a code passed. Without it no password
+  # is made, whatever led here, and nothing is opened.
+  def submit!(actor:, draft:, seen:, deploy_key_seen: nil, code_passed: false)
     return draft.change_request if draft.change_request
     return draft.reload.change_request unless valid?
+    return refuse_without_code if makes_password? && !code_passed
 
     RequestLock.hold(self, already: -> { draft.lock!.change_request }) do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       raise Changed unless review.fingerprint == seen && draft.request.review.fingerprint == seen
+      raise Changed unless deploy_key_seen.nil? || deploy_key_seen == deploy_key&.fingerprint.to_s
 
+      @made_password = MadePassword.make!(services, actor:) if makes_password?
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(family).guest_id, "dns_zone" => chosen_zone, "dns_name" => name, "image_ovf" => image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
@@ -360,6 +379,7 @@ class VmRequest
       files.concat(left_volumes_files)
       rules, opens = reach.change_parts
       files.concat(rules)
+      files.concat(SshKey.files_for(tenant)) # the tenant's deploy key, until main has it (SSH-KEYS)
       title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}#{" and volumes #{volume_values.map { _1['name'] }.join(', ')}" if volume_values.any?}"
       ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:, reach: opens).tap { draft.update!(change_request: _1) }
     end
@@ -414,6 +434,11 @@ class VmRequest
 
   private
 
+  def refuse_without_code
+    errors.add(:base, MadePassword::NO_CODE)
+    nil
+  end
+
   def ticked
     return [] unless catalog
 
@@ -438,12 +463,14 @@ class VmRequest
   def reset_checks
     super if defined?(super)
     @tenant_record = nil
+    @deploy_key = nil
     @image = nil
     @name_holder = nil
     @zones = nil
     @volumes_of = nil
     @volumes_result = nil
     @reach = nil
+    @next_password_name = nil
   end
 
   # The Volumes step, checked as Add and Attach are on Disks (VolumeRequest): names of 1 to 12 characters, none twice,
@@ -489,6 +516,9 @@ class VmRequest
     kept = kept_here
     errors.add(:volumes, "#{name} had volumes before. Attach them, or choose another name", kept: kept.map(&:name)) if kept.any?
   end
+
+  # Review asks for it before it can be sent: the browser downloads the private half there, once.
+  def deploy_key_ready = needs_deploy_key? && errors.add(:deploy_key, "Download the deploy key first")
 
   def tenant_has_room
     return unless Tenants::Roots.tenants.include?(tenant)
@@ -614,6 +644,7 @@ class VmRequest
 
   def secrets_fit(role, inputs)
     inputs.each do |input, value|
+      next if makes_password? && MadePassword.input?(role, input)
       next unless value.is_a?(Hash) && ServiceCatalog::ENV_NAME.match?(value["secret"].to_s)
 
       problem = ServicesRequest.secret_problem(role => { input => value }) or next

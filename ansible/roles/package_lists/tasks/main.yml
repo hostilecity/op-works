@@ -1,0 +1,19 @@
+---
+# An instance that never read its package lists reads them, before any service is installed or checked (FR-4.2): the image
+# ships none (images/scripts/generalize.sh), and until the instance's own daily timer has run, apt knows no package at all
+# ("No package matching 'acl' is available"). In a check too: it installs nothing, and without the lists no first check could
+# finish. Once they are there this does nothing, so a repository's broken entry stops nothing here.
+- name: Look for the instance's package lists
+  become: true
+  ansible.builtin.find:
+    paths: /var/lib/apt/lists
+    patterns: '*_Packages*'
+  register: package_lists_found
+
+- name: Read the package lists for the first time
+  become: true
+  ansible.builtin.apt:
+    update_cache: true
+  check_mode: false
+  changed_when: false
+  when: package_lists_found.matched == 0
