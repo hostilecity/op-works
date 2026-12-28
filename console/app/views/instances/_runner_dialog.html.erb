@@ -8,6 +8,7 @@
 <% install = operation == "install" %>
 <% refused = @services_request if @services_request&.operation == operation && @services_request.service == entry.name %>
 <% form = refused || ServicesRequest.new(instance:) %>
+<% reach = (refused || ServicesRequest.install(instance:, service: entry.name)).reach if install %>
 <% back = install ? instance_path(instance, tab: "services", q: params[:q].presence, show: params[:show].presence, category: params[:category].presence) : instance_path(instance, tab: entry.name) %>
 <% current = marketplace.current[entry.name].to_h %>
 <% values = refused ? refused.services[entry.name].to_h : current %>
@@ -23,7 +24,7 @@
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="<%= install ? "install_#{entry.name}" : "edit_#{entry.name}" %>" data-action="cancel->drawer#cancel">
   <%= form_with url: install ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request,
-                data: { turbo: false, controller: "runner-target", runner_target_instance_value: instance.name, runner_target_target_value: current["target"].to_s,
+                data: { turbo: false, controller: [ "runner-target", ("reach" if reach&.rows.present?) ].compact.join(" "), reach_services_value: ([ entry.name ].to_json if reach&.rows.present?), runner_target_instance_value: instance.name, runner_target_target_value: current["target"].to_s,
                         runner_target_count_value: current["runners"].to_i, runner_target_labels_value: Array(current["labels"]).join(",") } do %>
     <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
     <div class="svc-dh">
@@ -83,11 +84,14 @@
       <% else %>
         <p class="text-[12.5px] text-muted" data-runner-target-target="words" aria-live="polite"></p>
       <% end %>
+      <% if reach&.rows.present? %><%= render "shared/reach", reach:, scope: "services_request[reach]", path: instance_path(instance, tab: "services", install: entry.name) %><% end %>
     </div>
     <div class="svc-df">
       <%= needs_approval %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <button type="submit" class="btn"<%= " disabled" if refusal %>><%= install ? "Install" : "Save" %></button>
+      <% if reach && refusal.nil? %><%= render "shared/reach_busy", reach: %><% end %>
+      <button type="submit" class="btn" data-reach-target="send"<%= " hidden" if reach&.busy && refusal.nil? %><%= " disabled" if refusal %>><%= install ? "Install" : "Save" %></button>
     </div>
   <% end %>
+  <% if reach&.rows.present? %><%= render "shared/reach_sync", back: { instance_id: instance.id, install: entry.name } %><% end %>
 </dialog>
