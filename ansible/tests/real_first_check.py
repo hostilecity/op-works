@@ -111,8 +111,17 @@ def check(image):
             for services, inputs, reports in new:
                 fine.append(finishes(instance, "On a new instance", services, inputs, reports))
 
+            if available("github_runner", platform):
+                unit = "/etc/systemd/system/actions.runner.web-1.service"
+                instance.root("sh", "-c", f"printf '[Service]\\nExecStart=/bin/true\\n' > {unit} && systemctl daemon-reload")
+                log, recap = instance.play(["github_runner"], RUNNER, "--check")
+                shown = re.findall(r"^TASK \[github_runner : Start the runner\] \**\n(\w+): ", log, re.M)
+                fine.append(expect(f"A stopped runner shows as drift, one not there yet is skipped: {recap}, {shown}", recap is not None and recap[1:] == (0, 0) and shown == ["changed", "skipping"], log))
+                instance.root("sh", "-c", f"rm {unit} && systemctl daemon-reload")
+
             log, recap = instance.play(["docker"], {})
             fine.append(expect(f"Docker applied: {recap}", recap is not None and recap[1:] == (0, 0) and instance.root("systemctl", "is-active", "docker") == "active", log))
+            instance.root("test", "-f", "/usr/lib/python3/dist-packages/debian/deb822.py")  # where cloudflare_tunnel looks for it
             log, recap = instance.play(["docker"], {}, "--check")
             fine.append(expect(f"Docker checked again: {recap}", recap == (0, 0, 0), log))
             for services, inputs, _ in new:
