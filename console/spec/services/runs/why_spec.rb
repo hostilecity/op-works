@@ -146,6 +146,27 @@ RSpec.describe Runs::Why do
       expect(ansible("postgres : Wait for the port", { "msg" => "Timeout when waiting for 127.0.0.1:5432", "elapsed" => 120 }).why).to have_attributes(sentence: "PostgreSQL took too long at “Wait for the port”.")
     end
 
+    it "names each kind of thing that Terraform makes" do
+      { "module.web-3.vsphere_virtual_disk.data" => "a volume", "module.web-3.cloudflare_record.this[0]" => "web-3's DNS record", "cloudflare_record.apex" => "a DNS record", "module.tunnel.cloudflare_zero_trust_tunnel_cloudflared.this" => "the tunnel",
+        "cloudflare_zero_trust_access_application.shop" => "its sign-in page", "module.access_tenant_shop.opnsense_firewall_filter.out[\"e1a2b3c\"]" => "a firewall rule", "vsphere_host_port_group.shop" => "the tenant's network" }.each do |address, what|
+        expect(terraform("Error: something new\n\n  with #{address},\n  on x.tf line 1").why.sentence).to eq("It stopped at #{what}."), address
+      end
+      expect(terraform("Error: something new\n\n  with random_id.x,\n").why.sentence).to eq("It stopped on an error.")
+    end
+
+    it "says what a playbook that never got to a task complained of" do
+      run = failed("$ ansible-playbook playbook.yml --limit queue-1.example.net\n[ERROR]: Failed to parse inventory: write failed: No space left on device\nOrigin: x\nExited with status 4.", message: "ansible-playbook exited with status 4")
+      expect(run.why).to have_attributes(sentence: "The console's disk is full.", quote: "Failed to parse inventory: write failed: No space left on device")
+      run = failed("$ ansible-playbook playbook.yml --limit queue-1.example.net\n[ERROR]: something new\nExited with status 4.", message: "ansible-playbook exited with status 4")
+      expect(run.why).to have_attributes(sentence: "It stopped on an error.", quote: "something new")
+    end
+
+    it "names a step without its service when the catalog doesn't have it, or can't be read" do
+      expect(ansible("hostname : Set it", { "msg" => "something new" }).why.sentence).to eq("It stopped at “Set it”.")
+      allow(StoredCatalog).to receive(:catalog).and_raise(ServiceCatalog::Invalid)
+      expect(ansible("docker : Set it", { "msg" => "something new" }).why.sentence).to eq("It stopped at “Set it”.")
+    end
+
     it "reads the item that failed in a loop, a result on several lines, and one that was cut" do
       items = "fatal"
       lines = <<~LOG
