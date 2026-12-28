@@ -10,6 +10,7 @@ class ChangeStepsController < ApplicationController
     lines = @step.run.log_lines.where(position: @step.lines)
     @lines = lines.reorder(position: :desc).limit(RunsController::LOG_TAIL).to_a.reverse
     @hidden_lines = @lines.any? ? @lines.first.position - @step.lines.begin : 0
+    @line = @step.run.why&.line&.then { |at| at if @lines.any? { _1.position == at } } # opens where it says why it failed
     @later_lines = steps.lines_after(@step)
   end
 end

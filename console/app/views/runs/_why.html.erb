@@ -1,0 +1,13 @@
+<%# Why a run failed (FAILURE-WHY): in one sentence, what was and wasn't done, and the tool's own line. The next step is its
+    change's, on that page, when it has one. said: what the run said itself. %>
+<%# locals: (run:, why:, change:, said:) %>
+<% page = ChangePage.new(change) if change %>
+<% told = page.notice if page&.cause&.run == run %>
+<div class="ask bad" id="run_failure">
+  <span class="q" aria-hidden="true"><%= icon(ListsHelper::STATUS_ICONS.fetch(:bad), size: 17) %></span>
+  <span><strong><%= why.sentence %></strong>
+    <% rest = safe_join([ told ? with_local_times(told.now.delete_suffix(" Make the change again.")) : why.rest(said)&.then { with_local_times(_1) }, (why_next(why) unless change) ].compact_blank, " ") %>
+    <% if rest.present? %><small><%= rest %></small><% end %>
+    <%= why_said(why, :small) %>
+  </span>
+</div>

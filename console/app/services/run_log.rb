@@ -25,6 +25,10 @@ class RunLog
   # The text as it would be written: every secret masked. For anything shown elsewhere (a connection test's results).
   def mask(text) = @masker.call(text.to_s)
 
+  # Whether a secret the run was given is in the text whatever is between its characters: a tool that wraps its lines leaves one in
+  # two of them, which the lines' own masking can't see and which joining them would put together again (FAILURE-WHY).
+  def holds_secret?(text) = @masker.within?(text.to_s)
+
   # Replaces every secret value with [NAME], and the forms tools print them in: URL-encoded, base64 and JSON-escaped
   # (review R71-5): as Rails escapes it, with < > & as \u003c and so on, as most tools do, with those as they are, and as
   # Python does (Ansible), with nothing but ASCII. Matches are found in every form first and overlapping ones are masked together, so two secrets that
@@ -48,6 +52,13 @@ class RunLog
 
     # The length of the longest form it looks for.
     def longest = @pieces.map { |piece, _| piece.length }.max.to_i
+
+    # Spaces, line breaks and the frame that Terraform draws.
+    BETWEEN = /[\s│╷╵|]+/
+    def within?(text)
+      joined = text.gsub(BETWEEN, "")
+      @pieces.any? { |piece, _| (bare = piece.gsub(BETWEEN, "")).present? && joined.include?(bare) }
+    end
 
     def call(text)
       return text if @pieces.empty?

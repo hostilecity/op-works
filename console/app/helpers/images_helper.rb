@@ -10,7 +10,7 @@ module ImagesHelper
   def image_row_status(image, default:)
     case image.state
     when "building" then return [ :run, "Being built", nil ]
-    when "failed" then return [ :bad, "Failed", cut_sentence(image.failure, 120).upcase_first ]
+    when "failed" then return [ :bad, "Failed", cut_sentence(image.failed_because, 120).upcase_first ]
     end
     return [ :ok, "In use for new instances", nil ] if default&.id == image.id
     return [ :off, "Retired", nil ] if image.retired?

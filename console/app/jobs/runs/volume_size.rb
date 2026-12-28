@@ -21,14 +21,14 @@ module Runs
     def real_volume_gb(change, guest = volume_guest, vm: (change.instance_name if change.attached_volume?))
       vm ? guest.attached_disk_gb(vm, change.volume_path) : guest.file_disk_gb(change.volume_path)
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "couldn't read #{change.volume_path}'s size from vSphere (#{e.message.first(200)}): nothing was changed")
+      raise Runs::Failure.new("error", "couldn't read #{change.volume_path}'s size from vSphere (#{masked(e.message).first(200)}): nothing was changed")
     end
 
     # Whether the datastore has the volume's file.
     def volume_file?(path)
       volume_guest.file?(path)
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "couldn't look for #{path} on the datastore (#{e.message.first(200)}): nothing was changed", plan_again: true)
+      raise Runs::Failure.new("error", "couldn't look for #{path} on the datastore (#{masked(e.message).first(200)}): nothing was changed", plan_again: true)
     end
 
     # A Grow, before anything is pushed or applied: the size asked must be more than the size vSphere has.
@@ -73,7 +73,7 @@ module Runs
       end
       change.update_columns(volume_powered_off_at: nil)
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{vm} may be powered off: an earlier run powered it off for this #{power_purpose(change)}, and powering it on failed (#{e.message.first(200)}). " \
+      raise Runs::Failure.new("error", "#{vm} may be powered off: an earlier run powered it off for this #{power_purpose(change)}, and powering it on failed (#{masked(e.message).first(200)}). " \
                                        "Power it on in ESXi's host client, then try again")
     end
   end

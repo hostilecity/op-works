@@ -152,6 +152,15 @@ module ServicesHelper
       return "Nothing was installed: its services changed after its request was approved. #{service_check_fix(marketplace, settings)}."
     end
 
+    if (why = card.run.why)
+      again = if marketplace.retry_install? then "press Retry"
+      elsif marketplace.check_and_approve? then "check and approve"
+      elsif card.run.job_type == "service_apply" && !marketplace.check_change then "try again on its change"
+      else "review its change"
+      end
+      return safe_join([ why.sentence, why_next(why, again:) ].compact, " ")
+    end
+
     stopped = card.task ? "It stopped at \"#{card.task}\"" : "It didn't finish"
     fix = if marketplace.retry_install?
       settings ? "If a setting is wrong (an expired token, say), change it with Edit settings; otherwise Retry" : "Retry runs it again"

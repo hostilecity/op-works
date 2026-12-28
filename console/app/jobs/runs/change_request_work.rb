@@ -254,7 +254,7 @@ module Runs
     rescue Runs::Parked
       raise # waiting, not failing: the change stays as it is
     rescue Runs::Failure, StandardError => e
-      message = e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})"
+      message = e.is_a?(Runs::Failure) ? masked(e.message) : "the worker hit an error (#{e.class.name.demodulize})"
       change.failed!(from:, message: change.reload.with_power_note(message), final: e.is_a?(Runs::Final), put_back_root: (e.put_back if e.is_a?(Runs::Failure)))
       raise
     end

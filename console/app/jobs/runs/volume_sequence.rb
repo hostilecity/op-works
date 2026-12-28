@@ -87,7 +87,7 @@ module Runs
     rescue StandardError => e
       raise unless @volume_unmounted && !change.reload.merged?
 
-      message = "#{e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})"} #{remount!(change, log)}"
+      message = "#{e.is_a?(Runs::Failure) ? masked(e.message) : "the worker hit an error (#{e.class.name.demodulize})"} #{remount!(change, log)}"
       change.update_columns(failure: message.first(1000)) if change.waiting_for_approval? # refused unmerged: it waits again
       raise e.is_a?(Runs::Failure) ? e.exception(message) : Runs::Failure.new("error", message)
     end
@@ -177,7 +177,7 @@ module Runs
     rescue ServiceCatalog::Invalid, Psych::Exception => e
       raise Runs::Failure.new("refused", "#{change.instance_name}'s services file on main doesn't check, so whether a service uses /srv/#{volume_name(change)} isn't known") if change.detach?
 
-      raise Runs::Failure.new("refused", "#{change.instance_name}'s services file on main doesn't check (#{e.message.first(200)}), so whether a service uses " \
+      raise Runs::Failure.new("refused", "#{change.instance_name}'s services file on main doesn't check (#{masked(e.message).first(200)}), so whether a service uses " \
                                          "/srv/#{volume_name(change)} isn't known; #{unmount_next(merged)}")
     end
 
@@ -195,7 +195,7 @@ module Runs
       end
       steps.start(:start_instance)
       begin
-        powered_on!(change, guest, vm, log, failure ? "the apply didn't finish (#{(failure.message.presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but")
+        powered_on!(change, guest, vm, log, failure ? "the apply didn't finish (#{(masked(failure.message).presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but")
       rescue Runs::Failure
         # Grown, but left off: its filesystem waits as for an instance that was off (review of #358).
         filesystem_ungrown!(change) unless failure
@@ -268,7 +268,7 @@ module Runs
     # created and didn't boot). One it destroyed without creating the new one has nothing to power on: said loudly, even
     # when it was off before. off: whether this run shut it down.
     def rebuild_failed!(change, guest, vm, log, failure, off)
-      why = (failure.message.presence || failure.class.name.demodulize).first(200)
+      why = (masked(failure.message).presence || failure.class.name.demodulize).first(200)
       state = guest.power_state(vm)
       if state.nil?
         change.update_columns(volume_powered_off_at: nil, host_key_retrust_at: Time.current)
@@ -282,7 +282,7 @@ module Runs
       powered_on!(change, guest, vm, log, "the apply didn't finish (#{why}), and")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       change.update_columns(host_key_retrust_at: Time.current) # which VM it is now can't be read: only the rebuild's own run may trust a key
-      raise Runs::Failure.new("error", "#{vm} may be powered off: the apply didn't finish (#{why}), and its power state can't be read (#{e.message.first(200)}). " \
+      raise Runs::Failure.new("error", "#{vm} may be powered off: the apply didn't finish (#{why}), and its power state can't be read (#{masked(e.message).first(200)}). " \
                                        "Power it on in ESXi's host client now")
     end
 
@@ -302,7 +302,7 @@ module Runs
       state = begin
         guest.power_state(vm)
       rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-        return log.console("#{vm} was rebuilt, but its power state couldn't be read (#{e.message.first(200)}): look at it in ESXi's host client.")
+        return log.console("#{vm} was rebuilt, but its power state couldn't be read (#{masked(e.message).first(200)}): look at it in ESXi's host client.")
       end
       if state == "poweredOn"
         change.update_columns(volume_powered_off_at: nil)
@@ -354,7 +354,7 @@ module Runs
         guest.shutdown_guest(vm)
         off = wait_until(SHUTDOWN_WAIT) { guest.power_state(vm) == "poweredOff" }
       rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-        shutdown_failed!(change, guest, vm, log, "asking it to shut down failed (#{e.message.first(200)})")
+        shutdown_failed!(change, guest, vm, log, "asking it to shut down failed (#{masked(e.message).first(200)})")
       end
       shutdown_failed!(change, guest, vm, log, "it didn't shut down within #{SHUTDOWN_WAIT.inspect}") unless off
       log.console("#{vm} is powered off.")
@@ -364,7 +364,7 @@ module Runs
     def power_state!(guest, vm)
       guest.power_state(vm) or raise Runs::Failure.new("refused", "vSphere has no VM called #{vm}: nothing was applied")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "couldn't read #{vm}'s power state (#{e.message.first(200)}): nothing was applied")
+      raise Runs::Failure.new("error", "couldn't read #{vm}'s power state (#{masked(e.message).first(200)}): nothing was applied")
     end
 
     def console_vm?(change, vm) = MoveRequest.console_named?(change.root, vm)
@@ -380,7 +380,7 @@ module Runs
       raise Runs::Failure.new("error", "#{vm}: #{why}. Nothing was applied, and #{vm} may still power off, as its guest was asked to shut down. Look at it in " \
                                        "ESXi's host client; this change's next run powers it on if it is off")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{vm}: #{why}, and its power state can't be read (#{e.message.first(200)}). Nothing was applied, and #{vm} may be powered " \
+      raise Runs::Failure.new("error", "#{vm}: #{why}, and its power state can't be read (#{masked(e.message).first(200)}). Nothing was applied, and #{vm} may be powered " \
                                        "off: power it on in ESXi's host client if it is; this change's next run does if it can")
     end
 
@@ -394,7 +394,7 @@ module Runs
       change.update_columns(volume_powered_off_at: nil)
       log.console("Powered #{vm} on.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{vm} is powered off: #{outcome} powering it on failed (#{e.message.first(200)}). Power it on in ESXi's host client now")
+      raise Runs::Failure.new("error", "#{vm} is powered off: #{outcome} powering it on failed (#{masked(e.message).first(200)}). Power it on in ESXi's host client now")
     end
 
     # The grow is applied and the instance is on: a guest slow to boot is said, not a failure; the volumes step that
@@ -405,7 +405,7 @@ module Runs
       log.console("#{vm} was powered on, but its guest tools didn't start within #{BOOT_WAIT.inspect}: look at its console in ESXi's host client. " \
                   "If the volumes step fails meanwhile, Retry it once #{vm} is up.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      log.console("#{vm} was powered on, but whether it booted couldn't be read (#{e.message.first(200)}).")
+      log.console("#{vm} was powered on, but whether it booted couldn't be read (#{masked(e.message).first(200)}).")
     end
 
     # After the apply: the size vSphere reports is the size asked, never state's word for it (VOLUMES-SPIKE quirk 1).
@@ -413,7 +413,7 @@ module Runs
       real = begin
         vm ? guest.attached_disk_gb(vm, change.volume_path) : guest.file_disk_gb(change.volume_path)
       rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-        return log.console("The apply finished, but #{change.volume_path}'s size couldn't be read from vSphere afterwards (#{e.message.first(200)}): " \
+        return log.console("The apply finished, but #{change.volume_path}'s size couldn't be read from vSphere afterwards (#{masked(e.message).first(200)}): " \
                            "Disks shows it after the next plan.")
       end
       return log.console("vSphere has #{change.volume_path} at #{real} GB now.") if real == change.grown_to

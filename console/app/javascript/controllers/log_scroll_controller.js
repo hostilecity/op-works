@@ -5,12 +5,15 @@ import { Controller } from "@hotwired/stimulus"
 // choice outlives a live refresh's morph and nothing else: each page load starts ticked.
 export default class extends Controller {
   static targets = [ "box", "toggle", "label" ]
-  static values = { live: { type: Boolean, default: true } }
+  // at: the id of the line to open at, when it opens at one: then nothing follows the end until the reader goes there.
+  static values = { live: { type: Boolean, default: true }, at: String }
 
   connect() {
-    this.following = true
+    const at = this.atValue && document.getElementById(this.atValue)
+    this.following = !at
     this.show()
-    this.toEnd()
+    if (at) this.toLine(at)
+    else this.toEnd()
     this.lines = new MutationObserver(() => this.follow())
     this.lines.observe(this.boxTarget, { childList: true })
     this.size = new ResizeObserver(() => this.follow()) // lines wrap anew in a narrower box
@@ -69,6 +72,13 @@ export default class extends Controller {
 
   toEnd() {
     this.boxTarget.scrollTop = this.boxTarget.scrollHeight
+    this.top = this.boxTarget.scrollTop
+    this.end = this.boxTarget.scrollHeight - this.boxTarget.clientHeight
+  }
+
+  // In the middle of the box. The page's own scroll is the browser's, by the address.
+  toLine(line) {
+    this.boxTarget.scrollTop = line.offsetTop - this.boxTarget.offsetTop - (this.boxTarget.clientHeight - line.offsetHeight) / 2
     this.top = this.boxTarget.scrollTop
     this.end = this.boxTarget.scrollHeight - this.boxTarget.clientHeight
   }

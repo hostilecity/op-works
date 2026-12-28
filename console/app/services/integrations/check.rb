@@ -80,7 +80,7 @@ module Integrations
     # The provider's own words for a refusal, short.
     def said(response, *path)
       message = path.any? ? response.json.dig(*path) : nil
-      [ "HTTP #{response.status}", message.presence&.to_s&.first(200) ].compact.join(": ")
+      [ "HTTP #{response.status}", (@log.mask(message.to_s).first(200) if message.present?) ].compact.join(": ")
     rescue Http::Unreachable, TypeError
       "HTTP #{response.status}"
     end

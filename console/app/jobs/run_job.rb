@@ -58,6 +58,7 @@ class RunJob < ApplicationJob
       retry_job(wait: e.wait) if @run.park!(e.wait) # back after wait, off any worker thread meanwhile
     rescue Runs::Failure => e
       (log || RunLog.new(@run)).console("Failed: #{e.message}")
+      Runs::Why.record!(@run, e.message, log:) # from the log, before anything shows the run as failed
       @run.finish!("failed", reason: e.reason, exit_status: e.exit_status)
     rescue StandardError => e
       (log || RunLog.new(@run)).console("Failed: #{e.class}")
@@ -75,6 +76,9 @@ class RunJob < ApplicationJob
   def secrets_for(_run) = {}
 
   private
+
+  # A failure's words as they may be kept outside the log: with every secret the run was given masked, as in it.
+  def masked(message) = @run_log ? @run_log.mask(message) : message.to_s
 
   # A tool runner for this run: it sends the run's heartbeat while the tool runs (Runs.recover_interrupted!) and stops the
   # tool if the run is ended elsewhere. Work that takes long outside a command must call @run.beat! itself.

@@ -109,7 +109,7 @@ module Runs
       read = volumes.count do |volume|
         volume.update!(real_gb: guest.attached_disk_gb(volume.attached_to, volume.path))
       rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-        log.console("Couldn't read #{volume.path}'s size from vSphere (#{e.message.first(200)}).")
+        log.console("Couldn't read #{volume.path}'s size from vSphere (#{masked(e.message).first(200)}).")
         false
       end
       log.console("Read #{read} attached #{read == 1 ? "volume's size" : "volumes' sizes"} from vSphere.")
@@ -121,9 +121,9 @@ module Runs
       read = volumes.reject { found[_1.path].is_a?(VsphereGuestinfo::Error) }
       read.each { _1.update!(real_gb: found[_1.path]) }
       log.console("Read #{read.size} unattached #{read.one? ? "volume's size" : "volumes' sizes"} from the datastore.")
-      (volumes - read).each { log.console("Couldn't read #{_1.path}'s size from vSphere (#{found[_1.path].message.first(200)}).") }
+      (volumes - read).each { log.console("Couldn't read #{_1.path}'s size from vSphere (#{masked(found[_1.path].message).first(200)}).") }
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      log.console("Couldn't read unattached volumes' sizes from vSphere (#{e.message.first(200)}): check that the vSphere account has Datastore > Browse datastore.")
+      log.console("Couldn't read unattached volumes' sizes from vSphere (#{masked(e.message).first(200)}): check that the vSphere account has Datastore > Browse datastore.")
     end
 
     # What a legacy tenant's Delete card needs (LEGACY-TENANT-DELETE), since the web app has no checkout: its state's

@@ -34,7 +34,7 @@ module DockerHelper
     elsif run.succeeded? then docker_done(run)
     elsif docker_unknown?(run)
       Line.new(level: :fail, words: "The console can't tell whether #{run.parameters['container'] ? "#{run.parameters['container']} is" : 'they are all'} back.", run:, refresh: true) unless docker_read&.found_at&.>(run.finished_at)
-    else Line.new(level: :fail, words: docker_sentence(run.summary || run.failure_text), run:, again:)
+    else Line.new(level: :fail, words: docker_sentence(run.why&.sentence || run.summary || run.failure_text), run:, again:)
     end
   end
 
@@ -42,7 +42,7 @@ module DockerHelper
     run = docker_run("docker_prune") or return
     return if !run.finished?
 
-    run.succeeded? ? docker_done(run) : Line.new(level: :fail, words: docker_sentence(run.summary || run.failure_text), run:, again: { dialog: "images" })
+    run.succeeded? ? docker_done(run) : Line.new(level: :fail, words: docker_sentence(run.why&.sentence || run.summary || run.failure_text), run:, again: { dialog: "images" })
   end
 
   # What the last read says when it isn't Docker's state now.

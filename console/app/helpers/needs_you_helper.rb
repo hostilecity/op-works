@@ -126,8 +126,8 @@ module NeedsYouHelper
   def needs_you_changes
     ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && (_1.stopped || _1.unanswered?) }.map do |page|
       change = page.change
-      detail, action = if change.failed? then [ cut_sentence(change.failure, 160), change.resume? ? "Resume" : page.unanswered? ? "Look into it" : "Try again" ] else [ page.trouble, "Look into it" ] end
-      needs_you_change_item(change, page:, level: :fail, detail: with_times("%s: %s", local_time(page.troubled_at), with_local_times(detail)), action:, brief: [ page.trouble, change_place(page), "Look into it" ])
+      detail, action = if change.failed? then [ cut_sentence(page.because, 160), change.resume? ? "Resume" : page.unanswered? ? "Look into it" : "Try again" ] else [ page.trouble, "Look into it" ] end
+      needs_you_change_item(change, page:, level: :fail, detail: with_times("%s: %s", local_time(page.troubled_at), with_local_times(detail)), action:, brief: [ page.trouble, page.cause&.sentence&.delete_suffix(".") || change_place(page), "Look into it" ])
     end
   end
 
@@ -162,9 +162,9 @@ module NeedsYouHelper
       words = Power.new(run).words
       return Item.new(level: :fail, title:, tenant: run.root, detail: words, href: instance_path(instance), action: "Look into it", brief: [ title, words, "Look into it" ])
     end
-    why = run.job_type == "alias_sync" ? OpnsenseAlias.why_failed(run) : run.failure_text
+    why = run.job_type == "alias_sync" ? OpnsenseAlias.why_failed(run) : run.why&.sentence&.delete_suffix(".") || run.failure_text
     # OPNsense's own name keeps its capitals.
-    Item.new(level: :fail, title:, tenant: run.root, detail: with_times("%s, %s; not run again since", with_local_times(why.start_with?("OPNsense") ? why : why.downcase_first), local_time(run.finished_at || run.updated_at)), href: run_path(run), action: "Look into it",
+    Item.new(level: :fail, title:, tenant: run.root, detail: with_times("%s, %s; not run again since", with_local_times(run.why || why.start_with?("OPNsense") ? why : why.downcase_first), local_time(run.finished_at || run.updated_at)), href: run_path(run), action: "Look into it",
              brief: [ title, why.upcase_first, "Look into it" ])
   end
 

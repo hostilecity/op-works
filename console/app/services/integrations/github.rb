@@ -349,7 +349,7 @@ module Integrations
     # The status and GitHub's own short message, never a header or the token.
     def answer(response)
       said = begin
-        response.json["message"].to_s.first(200).presence
+        Said.short(response.json["message"], @bearer, @token)
       rescue Http::Unreachable
         nil
       end

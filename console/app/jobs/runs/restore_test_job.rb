@@ -41,7 +41,7 @@ module Runs
     rescue Runs::Ended
       raise # cancelled or recovered: not a failed restore test (review R158-8)
     rescue StandardError => e
-      record!(run, "failed", nil, summary: e.is_a?(Runs::Failure) ? e.message.upcase_first : "The restore test stopped on an error.")
+      record!(run, "failed", nil, summary: e.is_a?(Runs::Failure) ? masked(e.message).upcase_first : "The restore test stopped on an error.")
       raise
     end
 

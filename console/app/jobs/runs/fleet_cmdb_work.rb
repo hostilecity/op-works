@@ -53,7 +53,7 @@ module Runs
       change.fleet_failed!(message)
       raise Runs::Failure.new("refused", message)
     rescue Runs::Failure, StandardError => e
-      change.fleet_failed!(e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})")
+      change.fleet_failed!(e.is_a?(Runs::Failure) ? masked(e.message) : "the worker hit an error (#{e.class.name.demodulize})")
       raise
     end
 

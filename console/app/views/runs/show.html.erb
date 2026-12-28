@@ -14,7 +14,8 @@
   <% retry_volumes = volumes_retry(@run) %>
   <% retry_disk = system_disk_retry(@run) %>
   <% exact = @run.job_type == "restore" %>
-  <% said = @run.summary.presence unless @run.failed? && @run.summary == title.failure %>
+  <% said = @run.summary.presence unless @run.failed? && [ title.failure, title.said ].include?(@run.summary) %>
+  <% said = @run.why.rest(said) if said && @run.why %>
   <% if said || retry_instance || retry_volumes || retry_disk %>
     <section class="card run-result" id="run_result" aria-labelledby="result_heading">
       <% if said %>
@@ -43,7 +44,7 @@
     </section>
   <% end %>
   <section class="card run-log" aria-labelledby="log_heading">
-    <%= render "runs/log", id: "run_#{@run.id}_log", lines: @lines, hidden: @hidden_lines %>
+    <%= render "runs/log", id: "run_#{@run.id}_log", lines: @lines, hidden: @hidden_lines, line: @line, later: @later_lines %>
     <% if @lines.empty? %><p class="none"><%= @run.queued? ? "The log starts when the worker picks this run up." : "Nothing was logged." %></p><% end %>
   </section>
   <div class="card">
@@ -58,7 +59,7 @@
                  "time" => -> { exact_moment(WrittenTimes.parse("#{value} UTC")) } }.fetch(name, -> { value }).call %></dd>
         <% end %>
         <% if @run.secret_names.any? %><dt>Secrets, by name</dt><dd><%= safe_join(@run.secret_names.map { |n| tag.span(n, class: "chip") }, " ") %></dd><% end %>
-        <% if @run.failed? %><dt>Failed with</dt><dd><%= with_local_times(@run.failure_text) %><%= " (exit status #{@run.exit_status})" if @run.exit_status %></dd><% end %>
+        <% if @run.failed? %><dt>Failed with</dt><dd><%= with_local_times((title.said if @run.why) || @run.failure_text) %><%= " (exit status #{@run.exit_status})" if @run.exit_status %></dd><% end %>
         <dt>Commit</dt><dd class="mono"><%= @run.commit_sha&.first(12) || "—" %></dd>
         <dt>Queued</dt><dd><%= local_time(@run.created_at) %></dd>
         <% if @run.finished_at %><dt>Finished</dt><dd><%= local_time(@run.finished_at) %></dd><% end %>

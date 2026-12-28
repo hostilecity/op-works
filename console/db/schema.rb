@@ -558,6 +558,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_020000) do
     t.string "turn_roots", array: true
     t.jsonb "maintenance"
     t.jsonb "power"
+    t.jsonb "cause"
     t.index ["job_type", "id"], name: "index_runs_failed_by_job_type", where: "((state)::text = 'failed'::text)"
     t.index ["created_at", "id"], name: "index_runs_newest_first", order: :desc
     t.index ["job_type", "created_at"], name: "index_runs_on_job_type_and_created_at"

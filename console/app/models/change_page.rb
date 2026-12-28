@@ -2,8 +2,11 @@
 # something needs saying, one sentence with the reason under it. The spec's table of states is this class; the change's
 # own states and what each allows stay ChangeRequest's.
 class ChangePage
-  # tone: "bad", "warn" or "info". now: the sentence. why: the failure's own words, whole.
-  Notice = Data.define(:tone, :now, :why)
+  # tone: "bad", "warn" or "info". now: the sentence. why: the failure's own words, whole. cause: why the run failed, when those
+  # say only how its tool ended (FAILURE-WHY; Runs::Why). It leads, unless the state something was left in matters more.
+  Notice = Data.define(:tone, :now, :why, :cause, :leads) do
+    def initialize(tone:, now:, why:, cause: nil, leads: true) = super
+  end
 
   # How long the worker starts an instance it shut down again by itself (Runs::VolumeSize).
   RESTORES = Runs::VolumeSize::POWER_RESTORE_WITHIN
@@ -198,17 +201,24 @@ class ChangePage
 
   # What to say before anything else on the page, or nil.
   def notice
-    return if change.legacy?
+    said = said_notice or return
+    return said unless cause && !put_back_first && !past?
 
-    if change.waiting_for_approval? then waiting_notice
-    elsif change.failed? then failed_notice
-    elsif data_move&.down? then Notice.new(tone: "warn", now: "#{data_move.service} is stopped for the last changes.", why: nil)
-    elsif detach&.file_gone then Notice.new(tone: "warn", now: detach.file_gone, why: nil)
-    elsif past? then past_notice
-    elsif stopped then stopped_notice
-    elsif power_off_at && !change.applying? then power_notice
-    end
+    # What the console said is whole in one of the two, without how the tool ended.
+    now = Runs::Why.wordless?(said.now) ? cause.rest(said.now) : said.now
+    said.with(cause:, now: now.to_s, why: cause.rest(said.why), leads: power_off_at.nil? && !instance_gone? && !change.resume?)
   end
+
+  # Why the run that stopped the change failed, or nil when the change has its own words for it, or an older run's.
+  def cause
+    return @cause if defined?(@cause)
+
+    why = (stopped ? stopped.run : (@history.last_run(change) if change.failure.present?))&.why
+    @cause = (why if why && (stopped || change.failure.downcase.include?(why.message.downcase)))
+  end
+
+  # Why it stopped, in one sentence, for a list.
+  def because = cause&.sentence || change.failure
 
   # Why Approve can't go ahead now, checked again when it's pressed.
   def blocked
@@ -240,7 +250,7 @@ class ChangePage
   end
 
   # Where to read how to let the console in, when that is what stopped it.
-  def guide = Runs::Reach.guide(unreached || (change.failure if change.failed?))
+  def guide = cause&.guide || Runs::Reach.guide(unreached || (change.failure if change.failed?))
 
   # Whether a moved rebuild's instance still has the SSH key that no run has trusted: only its own volumes run could have,
   # so the old one is to be forgotten by hand before the worker connects again. Nothing records that it was.
@@ -351,6 +361,20 @@ class ChangePage
   }.freeze
 
   private
+
+  # What the page says of the state it is in, before why (notice).
+  def said_notice
+    return if change.legacy?
+
+    if change.waiting_for_approval? then waiting_notice
+    elsif change.failed? then failed_notice
+    elsif data_move&.down? then Notice.new(tone: "warn", now: "#{data_move.service} is stopped for the last changes.", why: nil)
+    elsif detach&.file_gone then Notice.new(tone: "warn", now: detach.file_gone, why: nil)
+    elsif past? then past_notice
+    elsif stopped then stopped_notice
+    elsif power_off_at && !change.applying? then power_notice
+    end
+  end
 
   # Put it back found everything as it should be: what was asked for is so (Runs::ChangeRequestWork).
   def needless? = change.puts_back? && change.failure.to_s.downcase.start_with?("there is nothing to put back")

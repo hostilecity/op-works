@@ -807,7 +807,7 @@ module Runs
     # this run's), so the owner knows what to wait for before approving again.
     def refuse_unmerged!(change, message)
       change.update!(state: "waiting_for_approval", approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil,
-                     failure: message.to_s.first(1000))
+                     failure: masked(message.to_s).first(1000))
       raise Runs::Failure.new("refused", message)
     end
 

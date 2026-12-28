@@ -9,5 +9,6 @@
         facts: safe_join([ run_started(run, title), ("took #{run_duration(run)}" if run.finished_at && run.started_at), (usually(run) unless run.finished?), run_place(run) ].compact, " · ") } do %>
     <%= list_status kind, run_row_status(run).second %>
   <% end %>
-  <% if run.failed? %><%= render "shared/banner", kind: :bad, title: with_local_times(title.failure, exact: run.job_type == "restore"), id: "run_failure" %><% end %>
+  <% if (why = run.why) %><%= render "runs/why", run:, why:, change:, said: title.said %>
+  <% elsif run.failed? %><%= render "shared/banner", kind: :bad, title: with_local_times(title.failure, exact: run.job_type == "restore"), id: "run_failure" %><% end %>
 </header>

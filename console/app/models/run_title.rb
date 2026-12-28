@@ -55,7 +55,10 @@ class RunTitle
     run.summary.to_s.lines.first.to_s.strip.split(/(?<=\.) /).first.to_s.delete_suffix(".").presence
   end
 
-  def failure = @failure || run.failure_text
+  def failure = run.why&.sentence || @failure || run.failure_text
+
+  # What the run said itself about its failure, in its log.
+  def said = @failure
 
   # "Schedule", "Automatic", or who started it.
   def starter
