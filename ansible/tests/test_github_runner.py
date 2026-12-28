@@ -407,6 +407,22 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse({"Unpack the release for the runner", "Stop the runner after its job", "Deregister the runner", "Register the runner",
                           "Check the runner's registration token is set", "Clear the runner's old registration"} & ran)
 
+    def test_checking_a_new_host_needs_nothing_an_apply_makes_first(self):
+        """A runner added to an instance that never had one is checked before it is applied: no folder of root's to download
+        into, no runners' user to become, no clean-up timer to restart."""
+        release = tasks()["Download the release"]
+        new = {"github_runner_registered": [], "github_runner_names": ["runner-2"]}
+        self.assertFalse(runs(release, self.runner("register", check=True, **new)))
+        self.assertTrue(runs(release, self.runner("register", **new)))
+        self.assertFalse(runs(release, self.runner("keep", github_runner_registered=["runner-2"], github_runner_names=["runner-2"])))
+        ran = self.ran("register", check=True, ours=False)
+        become = {name for name, task in tasks("runner.yml").items() if task.get("become_user")}
+        self.assertFalse(become & ran)
+        self.assertIn("Run the clean-up after every job", self.ran("register", ours=False) & self.ran("keep", check=True))
+        handlers = {handler["name"]: handler for handler in yaml.safe_load((ROLE / "handlers/main.yml").read_text())}
+        self.assertFalse(runs(handlers["Restart the clean-up timer"], self.runner("register", check=True)))
+        self.assertTrue(runs(handlers["Restart the clean-up timer"], self.runner("register")))
+
     def test_tokens_only_on_stdin_and_never_logged(self):
         """The play's environment goes into the remote command line, which ps shows: tokens go in on stdin, read into
         config.sh's own environment by the shell that runs it."""

@@ -143,6 +143,7 @@
 
 # As the runners' user: .env is in the runner's folder, and root writing there would follow whatever a job left in its
 # place. A running listener keeps the hook it read at its start, so a changed line takes a restart (below).
+# In --check on a new host that user isn't there yet.
 - name: Run the clean-up after every job
   become: true
   become_user: "{{ github_runner_user }}"
@@ -153,6 +154,7 @@
     create: true
     mode: '0644'
   register: github_runner_hook
+  when: github_runner_action != 'register' or not ansible_check_mode
 
 # Root's own unit, as svc.sh would write it but without running svc.sh, which is in the runner's folder: its program
 # runs as the runners' user, never as root.
