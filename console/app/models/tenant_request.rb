@@ -113,6 +113,7 @@ class TenantRequest
     return errors.add(:base, reason) if reason
     return errors.add(:name, NAME_RULE) unless Tenants::Roots::NAME.match?(name)
     return errors.add(:name, reserved_message) if Tenant.reserved?(name)
+    return errors.add(:name, "#{name} is reserved: names ending in -public, -protected or -private are kept for tenants' networks.") if Tenant.like_a_rail?(name)
     if (taken = Tenant.find_by(key: name))
       return errors.add(:name, "#{name} is a tenant already (#{taken.state.humanize(capitalize: false)}). A new name can match a legacy tenant's, never another new tenant's.")
     end

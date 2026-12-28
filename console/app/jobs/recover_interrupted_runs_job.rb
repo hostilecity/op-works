@@ -8,5 +8,6 @@ class RecoverInterruptedRunsJob < ApplicationJob
     Heartbeat.beat!("worker")
     Runs.recover_interrupted!
     Runs.start_owed_stops! # a worker killed during a change's apply started none (INSTANCE-POWER)
+    TenantRail.fill_in! # what a console of the version before wrote of a tenant while a deploy replaced it (ADR 0026)
   end
 end

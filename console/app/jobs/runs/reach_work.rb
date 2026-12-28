@@ -156,8 +156,8 @@ module Runs
 
       def port_alias = Generated::TenantAccessFile.port_alias(@rule["vm"], @rule["port"])
 
-      # From the tenant whose instances it lets out, or in to another's: on that one's interface, from its own addresses.
-      def from = Tenant.by_key(outbound? ? @rule["tenant"] : @rule["from"])
+      # From the network of the tenant whose instances it lets out, or in to another's: on its interface, from its addresses.
+      def from = @from ||= Tenant.by_key(outbound? ? @rule["tenant"] : @rule["from"])&.rail
 
       def destination = outbound? ? [ @rule["alias"], @rule["ports"].tr(":", "-") ] : [ host_alias, port_alias ]
 
@@ -166,7 +166,7 @@ module Runs
         source, to = filter.values_at("source", "destination").map(&:to_h)
         said = [ on["interface"], *filter.values_at("action", "direction", "protocol"), source["net"], *to.values_at("net", "port") ]
         left = [ on["invert"], source["invert"], to["invert"], source["port"].presence ]
-        said.all?(&:present?) && said == [ [ from&.interface_identifier ], "pass", "in", @rule["protocol"], "opw_#{from&.interface_name}", *destination ] &&
+        said.all?(&:present?) && said == [ [ from&.interface_identifier ], "pass", "in", @rule["protocol"], from&.alias_name, *destination ] &&
           left.none? && LEFT.none? { unknown.dig(*_1) }
       end
 

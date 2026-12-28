@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -645,6 +645,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_020000) do
     t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
   end
 
+  create_table "tenant_rails", force: :cascade do |t|
+    t.bigint "tenant_id", null: false
+    t.string "key", limit: 63, null: false
+    t.string "posture", limit: 16, null: false
+    t.integer "vlan_id", null: false
+    t.cidr "subnet", null: false
+    t.string "state", limit: 24, null: false
+    t.string "vlan_device", limit: 16
+    t.string "interface_identifier", limit: 16
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key"], name: "index_tenant_rails_on_key", unique: true
+    t.index ["subnet"], name: "index_tenant_rails_on_subnet", unique: true
+    t.index ["tenant_id", "posture"], name: "index_tenant_rails_on_tenant_id_and_posture", unique: true
+    t.index ["vlan_id"], name: "index_tenant_rails_on_vlan_id", unique: true
+    t.check_constraint "POSITION(('/'::text) IN (key)) = 0 OR split_part(key::text, '/'::text, 2) = posture::text", name: "tenant_rails_key_says_posture"
+    t.check_constraint "key::text ~ '^[a-z][a-z0-9-]{0,23}(/(public|protected|private))?$'::text", name: "tenant_rails_key_shape"
+    t.check_constraint "posture::text = ANY (ARRAY['public'::character varying, 'protected'::character varying, 'private'::character varying]::text[])", name: "tenant_rails_posture_known"
+    t.check_constraint "state::text = ANY (ARRAY['creating'::character varying, 'awaiting_assignment'::character varying, 'ready'::character varying, 'deleting'::character varying]::text[])", name: "tenant_rails_state_known"
+    t.check_constraint "vlan_id >= 2 AND vlan_id <= 4094 AND masklen(subnet::inet) = 28", name: "tenant_rails_vlan_and_28"
+  end
+
   create_table "tenants", force: :cascade do |t|
     t.string "key", limit: 63, null: false
     t.string "posture", limit: 16
@@ -760,6 +782,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_020000) do
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_checks", "runs"
   add_foreign_key "size_samples", "runs", on_delete: :nullify
+  add_foreign_key "tenant_rails", "tenants", on_delete: :cascade
   add_foreign_key "tenants", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "delete_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "root_change_request_id", on_delete: :nullify

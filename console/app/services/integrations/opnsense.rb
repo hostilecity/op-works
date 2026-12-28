@@ -11,7 +11,7 @@ module Integrations
   # A retried run converges: an interface already as asked, a removal already done or a Kea list already right is
   # applied again (reconfigure), since a run that died after the save may never have applied it.
   class Opnsense
-    NAME = /\At_[a-z][a-z0-9_]{0,23}\z/
+    NAME = /\At_[a-z][a-z0-9_]{0,33}\z/ # with a rail's posture (TenantRail)
     IDENTIFIER = /\Aopt\d{1,3}\z/
     DEVICE = /\Avlan\d{1,4}(\.\d{1,4})?\z/
     CIDR = %r{\A(\d{1,3}\.){3}\d{1,3}/\d{1,2}\z}

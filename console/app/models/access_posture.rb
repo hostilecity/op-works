@@ -38,11 +38,11 @@ class AccessPosture
     from.to_s != "tenant" || TENANT_SOURCES.fetch(posture.to_s, [ source_posture.to_s ]).include?(source_posture.to_s)
   end
 
-  # The grants of an access file a VM in a tenant of this posture can't hold. A tenant source's posture is its row's; a
-  # source that is no current new tenant has none, so a private tenant refuses it.
+  # The grants of an access file a VM in a tenant of this posture can't hold. A tenant source is one of its rails (TenantRail), whose
+  # posture is what counts; one that is no current new tenant's has none, so a private tenant refuses it.
   def self.refused(posture, grants)
     sources = grants.filter_map { _1["source"].to_s if _1["from"] == "tenant" }
-    postures = sources.empty? ? {} : Tenant.current.networked.where(key: sources).pluck(:key, :posture).to_h
+    postures = TenantRail.postures(sources)
     grants.reject { takes?(posture, _1["from"], source_posture: postures[_1["source"].to_s]) }
   end
 

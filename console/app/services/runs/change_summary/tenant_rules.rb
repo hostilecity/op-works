@@ -22,8 +22,8 @@ module Runs
         end
       end
 
-      # The tenant as the network project's plan took it, from the tenants file.
-      def tenant_entry = @plans[Tenants::Roots::NETWORK]&.variable("tenants").to_h[@change.tenant_key].to_h
+      # The tenant as the network project's plan took it, from the tenants file: its first network's entry.
+      def tenant_entry = @plans[Tenants::Roots::NETWORK]&.variable("tenants").to_h.find { |key, _| TenantRail.tenant_of(key) == @change.tenant_key }&.last.to_h
 
       def about_tenant_root
         label = Tenants::Roots.label(@change.root)
@@ -32,7 +32,7 @@ module Runs
       end
 
       def tenant?(action)
-        key = Regexp.escape(@change.tenant_key.to_s)
+        key = TenantRail.key_pattern(@change.tenant_key.to_s)
         return port_group?(action) if action.address.match?(/\Avsphere_host_port_group\.tenant\["#{key}"\]\z/)
         return false unless action.address.match?(/\Amodule\.tenant\["#{key}"\]\./)
 

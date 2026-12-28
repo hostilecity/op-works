@@ -21,8 +21,11 @@ module Runs
     NO_PLAYS = %w[access access_control access_list access_migrate tenant tidy revert retire put_back].freeze
     SERVICES = "tf-config/**/*.services.yml".freeze
     INSTANCES = %w[tf-config/projects/*/instance_*.tf tf-config/tenants/*/instance_*.tf].freeze
-    # One entry of the tenants file, as Generated::TenantsFile writes it.
-    ENTRY = /^  "(?<tenant>[a-z][a-z0-9-]*)" = \{\n(?:    .*\n)*  \}\n/
+    # One entry of the tenants file, as Generated::TenantsFile writes it: a rail's, under its key (TenantRail), which starts
+    # with its tenant's name. What isn't one stays in what is compared, so that it counts as a change and never as none.
+    ENTRY = %r{^  "(?<tenant>[a-z][a-z0-9-]*)(?:/(?<posture>#{TenantRail::POSTURE}))?" = \{\n(?<fields>(?:    .*\n)*)  \}\n}
+    # The tenant that an entry says it is of, whichever its key says.
+    SAID = /^    tenant +=(?<tenant>.*)\n/
 
     private
 
@@ -73,7 +76,7 @@ module Runs
     end
 
     # Whether the tenants file says the same of each tenant whose root the change plans: only when all that such a root reads
-    # of it is its own entry, and all else in the file but the other tenants' is the same.
+    # of it is its own entries, one for each of its rails, and all else in the file but the other tenants' is the same.
     def same_tenants?(change, main, log, workspace)
       return false if change.planned_roots.any? { Tenants::Roots.system?(_1) }
 
@@ -86,7 +89,7 @@ module Runs
 
     def reads_only_its_own?(root, name)
       text = root.glob("**/*.tf").select(&:file?).map(&:read).join("\n")
-      text.scan(/var\.tenants\b(?:\["([^"]*)"\])?/).flatten.all? { _1 == name }
+      text.scan(/var\.tenants\b(?:\["([^"]*)"\])?/).flatten.all? { _1 && TenantRail::KEY.match?(_1) && TenantRail.tenant_of(_1) == name }
     end
 
     def tenants_at(commit, log, workspace)
@@ -95,9 +98,15 @@ module Runs
       out.read if status.zero?
     end
 
-    # The file without the other tenants' entries, its checksum and blank lines.
+    # The file without the other tenants' entries, its checksum and blank lines. Another's is one that says so by its key and,
+    # where it says its tenant too, by that.
     def entries_of(own, text)
-      text.gsub(ENTRY) { own.include?($~[:tenant]) ? $~[0] : "" }.lines.reject { _1.strip.empty? || _1.start_with?("# checksum: ") }.join
+      text.gsub(ENTRY) { |entry| others_entry?(own, $~) ? "" : entry }.lines.reject { _1.strip.empty? || _1.start_with?("# checksum: ") }.join
+    end
+
+    def others_entry?(own, entry)
+      said = entry[:fields].scan(SAID).flatten
+      own.exclude?(entry[:tenant]) && (entry[:posture] ? said == [ " #{entry[:tenant].to_json}" ] : said.empty?)
     end
   end
 end

@@ -250,7 +250,7 @@ module Runs
       return true if @change.puts_back? # everything in its root
 
       own = [ *own_access_modules.map { "module.#{_1}." }, "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_", *(@change.takes_over.keys | @change.leaves_records.keys).map { Generated::TunnelFile.record_address(_1) } ]
-      own << %(module.tenant["#{@change.tenant_key}"].) << %(vsphere_host_port_group.tenant["#{@change.tenant_key}"]) if @change.kind == "tenant"
+      own += TenantRail.keys_of(@change.tenant_key).flat_map { [ %(module.tenant["#{_1}"].), %(vsphere_host_port_group.tenant["#{_1}"]) ] } if @change.kind == "tenant"
       own.any? { address.start_with?(_1) } || nil
     end
 
