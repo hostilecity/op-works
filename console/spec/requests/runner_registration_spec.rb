@@ -63,15 +63,13 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     get instance_path(vm, tab: "services", install: "github_runner")
     dump("runner-install")
     expect(dialog.at_css("#service_dialog_title").text).to eq("Install GitHub Actions runner on runner")
-    expect(dialog.css("#runner_account option").map { [ _1.text, _1["value"], _1["data-type"] ] }).to eq([ [ "example-org · Organization", "example-org", "Organization" ],
-                                                                                                         [ "jane-doe · User", "jane-doe", "User" ] ])
-    expect(dialog.at_css("#runner_account_hint").text).to eq("As of the last test, today #{Integration.for('github_app').last_checked_at.utc.strftime('%H:%M UTC')}")
+    expect(dialog.css("#runner_account option").map { [ _1.text, _1["value"] ] }).to eq([ [ "example-org · Organization", "example-org" ], [ "jane-doe · User", "jane-doe" ] ])
+    expect(dialog.at_css("#repositories_read").text.squish).to eq("As of today #{Integration.for('github_app').last_checked_at.utc.strftime('%H:%M UTC')}. Refresh")
     expect(dialog.at_css("#runner_scope_org")["checked"]).to eq("checked")
     expect(dialog.at_css("[data-runner-target-target=orgWords]").text).to eq("Any of example-org's repositories can use it.")
     expect(dialog.at_css("[data-runner-target-target=repositoryField]").key?("hidden")).to be(true)
-    expect(dialog.css("#runner_repository option").map { [ _1["value"], _1["data-account"] ] }).to eq([
-      %w[example-org/api example-org], %w[example-org/infra example-org], %w[example-org/web-app example-org], %w[jane-doe/dotfiles jane-doe], %w[jane-doe/side-project jane-doe]
-    ])
+    expect(dialog.css("#runner_repository option").map { _1["value"] }).to eq([ "", *%w[example-org/api example-org/infra example-org/web-app jane-doe/dotfiles jane-doe/side-project] ])
+    expect(dialog.css("#runner_repository option[selected]")).to be_empty # the person chooses it
     expect(dialog.at_css("#runner_runners")).to have_attributes(attributes: include("value" => have_attributes(value: "1"), "max" => have_attributes(value: "20")))
     expect([ dialog.at_css("#runner_labels_hint").text, dialog.at_css("#runner_user")["value"], dialog.at_css("#runner_user_hint").text ])
       .to eq([ "Added to self-hosted, Linux, X64", "runner", "Fixed after install" ])
@@ -104,9 +102,11 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
 
     {
       form(account: "jane-doe", scope: "org") => "jane-doe is a user account: register its runners to one repository.",
-      form(account: "other-org") => "The GitHub App isn't installed on other-org, as of its last test.",
-      form(scope: "repo", repository: "example-org/secret") => "The GitHub App can't see example-org/secret, as of its last test.",
-      form(scope: "repo", repository: "") => "Github_runner.target isn't a valid runner_target",
+      form(account: "other-org") => "The GitHub App isn't installed on other-org: install it there on GitHub, then refresh the list.",
+      form(scope: "repo", repository: "example-org/secret") => "The GitHub App can't see example-org/secret: give it access on GitHub, then refresh the list.",
+      form(scope: "repo", repository: "") => "Choose a repository.",
+      form(account: "jane-doe", scope: "repo", repository: "example-org/api") => "example-org/api isn't one of jane-doe's repositories: choose one of its own.",
+      form(account: "", scope: "repo", repository: "example-org/api") => "example-org/api isn't one of that account's repositories: choose one of its own.",
       form(runners: "21") => "Github_runner.runners isn't a valid count",
       form(runners: "") => "Github_runner.runners is required",
       form(user: "root") => "Github_runner.user isn't a valid unix_user",
@@ -161,6 +161,56 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     github_app!(actor: operator, accounts: { "jane-doe" => [ "User", %w[jane-doe/side-project] ] })
     edit(runners: "4")
     expect(ChangeRequest.last.files.sole.dig("services", "services", "github_runner", "runners")).to eq(4)
+  end
+
+  it "keeps a repository that was renamed since chosen, beside its new name, and an account that is gone" do
+    github_app!(actor: operator)
+    record("github_runner" => installed.merge("target" => "repo:jane-doe/old-name"))
+    show = -> { get instance_path(vm, tab: "github_runner", edit: "github_runner") }
+    show.()
+    dump("runner-renamed")
+    expect(dialog.at_css("#runner_repository option[selected]").then { [ _1.text, _1["value"] ] }).to eq([ "jane-doe/old-name · not found", "jane-doe/old-name" ])
+    edit(account: "jane-doe", scope: "repo", repository: "jane-doe/old-name", runners: "4")
+    expect(ChangeRequest.last.files.sole.dig("services", "services", "github_runner")).to include("target" => "repo:jane-doe/old-name", "runners" => 4)
+    ChangeRequest.last.update!(state: "rejected")
+    edit(account: "jane-doe", scope: "repo", repository: "")
+    expect(refusal).to eq("Nothing was opened. Choose a repository.")
+    expect([ dialog.at_css("#runner_account option[selected]")["value"], dialog.at_css("#runner_scope_repo")["checked"] ]).to eq(%w[jane-doe checked])
+
+    InstanceService.update_all(services: { "github_runner" => installed.merge("target" => "org:gone-org") })
+    show.()
+    expect(dialog.at_css("#runner_account option[selected]").then { [ _1.text, _1["value"] ] }).to eq([ "gone-org · not found", "gone-org" ])
+    expect(dialog.at_css("#runner_scope_org")["checked"]).to eq("checked")
+    expect(dialog.at_css("span:has(> [data-runner-target-target=access])").key?("hidden")).to be(true)
+  end
+
+  it "refreshes the repositories in the dialog, says so when that failed, and links to where the app gets access" do
+    github_app!(actor: operator, at: 2.days.ago)
+    Integration.for("github_app").update_columns(credential_set_at: 3.days.ago)
+    record({})
+    dialog_path = instance_path(vm, tab: "services", install: "github_runner")
+    get dialog_path
+    expect(page.at_css("#repositories_frame")["data-src"]).to eq(dialog_path)
+    expect(dialog.at_css("[data-runner-target-target=access]")["href"]).to eq("https://github.com/organizations/example-org/settings/installations/5001")
+    expect(JSON.parse(dialog.at_css("[data-accounts]")["data-accounts"]).last).to eq("login" => "jane-doe", "label" => "jane-doe · User", "org" => false, "access" => "https://github.com/settings/installations/5002",
+                                                                                    "repositories" => [ %w[jane-doe/dotfiles jane-doe/dotfiles], %w[jane-doe/side-project jane-doe/side-project] ])
+    2.times { post refresh_repositories_instance_path(vm) }
+    expect(response).to redirect_to(dialog_path)
+    run = Run.find_by!(job_type: "repository_read")
+    expect(run).to have_attributes(state: "queued", started_by_id: operator.id)
+    get dialog_path
+    expect(dialog.at_css("#repositories_read button").then { [ _1.text, _1.key?("disabled") ] }).to eq([ "Refreshing…", true ])
+    expect(dialog.at_css("#repositories_frame turbo-cable-stream-source")["signed-stream-name"]).to eq(Turbo::StreamsChannel.signed_stream_name([ run, :state ]))
+    expect(Run::PARTS["repository_read"]).to eq([ dialog.at_css("turbo-frame:has([data-accounts])")["id"] ])
+    run.update_columns(state: "failed", failure_reason: "error")
+    get dialog_path
+    expect(dialog.at_css("#repositories_unread").text).to start_with("The last refresh failed: ")
+
+    post refresh_repositories_instance_path(vm), params: { edit: "1" }
+    expect(response).to redirect_to(instance_path(vm, tab: "github_runner", edit: "github_runner"))
+    Integration.for("github_app").update_columns(last_check_state: "failed")
+    Run.delete_all
+    expect { post refresh_repositories_instance_path(vm) }.not_to change(Run, :count)
   end
 
   it "removes every runner without asking for the instance's name, the change recording the runner's uninstall" do

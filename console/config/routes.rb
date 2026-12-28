@@ -126,6 +126,7 @@ Rails.application.routes.draw do
     end
     # The GitHub runner tab (SERVICE-TABS-RUNNER): Refresh reads it; Restart runner restarts it once its job ends.
     post :refresh_runner, on: :member
+    post :refresh_repositories, on: :member
     post :restart_runner, on: :member
     # The Docker tab (MOVE-RESTARTS-SERVICES, SERVICE-TABS-DOCKER): Docker and its long-lived containers restarted, or one of
     # them; its unused images removed; what it has read again; and a container's logs, in the answer alone.
