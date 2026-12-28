@@ -6,7 +6,7 @@ Before=cloudflared.service
 [Service]
 Type=exec
 DynamicUser=yes
-ExecStart=/usr/bin/python3 -I {{ cloudflare_tunnel_page_server }} {{ cloudflare_tunnel_page }}
+ExecStart=/usr/bin/python3 -I {{ cloudflare_tunnel_page_server }} {{ cloudflare_tunnel_page }} {{ cloudflare_tunnel_answers }}
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

@@ -3,6 +3,9 @@
 # began (saved before the play), outcome with why, and settled, what a later read found when the run itself couldn't say.
 # gone: the tunnel was removed since, so it says nothing of one installed there later.
 #
+# Of what visitors get (MAINTENANCE-JSON): answer, the JSON it switches to, as it was at the press, or none for the page;
+# change, when it was on already and only that changes; and sent, what was sent before, as MaintenanceStatus::Side has it.
+#
 # Whatever changes a run and a name's copy locks the run first and the name after it (Maintenance.deciding), as Run#finish! does.
 class MaintenanceSwitch
   SWITCHED = "switched".freeze
@@ -64,6 +67,13 @@ class MaintenanceSwitch
 
   def before = facts["before"]&.to_sym
 
+  def answer = MaintenanceAnswer.load(facts["answer"])
+
+  def change? = facts["change"] == true
+
+  # A digest, nil for the page, or :other.
+  def sent = facts["sent"] == "other" ? :other : facts["sent"]
+
   def under_way? = !run.finished?
 
   # How it ended, or nil while it goes on. A run that ended without saying (its worker stopped) changed nothing when its play
@@ -86,7 +96,9 @@ class MaintenanceSwitch
 
   # One sentence, as the page, the run and its log say it.
   def words(outcome = self.outcome)
-    now = turn == "on" ? "Visitors still get the app." : "Visitors still see the maintenance page."
+    return change_words(outcome) if change? && [ SWITCHED, *NOT_SWITCHED ].include?(outcome)
+
+    now = turn == "on" ? "Visitors still get the app." : "Visitors still #{sent ? 'get the maintenance JSON' : 'see the maintenance page'}."
     case outcome
     when SWITCHED then turn == "on" ? "#{app} is in maintenance on #{tunnel}'s tunnel." : "#{app} is out of maintenance on #{tunnel}'s tunnel."
     when "unreachable" then "Maintenance didn't turn #{turn}: #{tunnel} can't be reached."
@@ -99,10 +111,23 @@ class MaintenanceSwitch
     end
   end
 
-  # Who turned it, once it is so.
+  # What it sends from now on, in a few words.
+  def sends = answer ? "JSON with code #{answer.code}" : "the maintenance page"
+
+  # Who turned it, or changed it, once it is so.
   def audit!
-    action = turn == "on" ? Audit::Actions::MAINTENANCE_TURNED_ON : Audit::Actions::MAINTENANCE_TURNED_OFF
+    turned = turn == "on" ? Audit::Actions::MAINTENANCE_TURNED_ON : Audit::Actions::MAINTENANCE_TURNED_OFF
+    action = change? ? Audit::Actions::MAINTENANCE_CHANGED : turned
     instance = Maintenance.instance_of(app)
-    Audit.record(actor: run.starter, action:, target: instance, target_label: (app unless instance), changes: { "tunnel" => tunnel, "hostnames" => hostnames, "run" => run.id })
+    Audit.record(actor: run.starter, action:, target: instance, target_label: (app unless instance), changes: { "tunnel" => tunnel, "hostnames" => hostnames, **({ "sends" => sends, "json" => answer&.body }.compact if turn == "on").to_h, "run" => run.id })
+  end
+
+  private
+
+  def change_words(outcome)
+    return "Visitors to #{app} get #{sends} now." if outcome == SWITCHED
+
+    why = { "unreachable" => ": #{tunnel} can't be reached", "no_route" => ": its route isn't live yet", "unreadable" => ": #{tunnel}'s own record of it can't be read", TOO_LATE => ": it waited too long" }[outcome]
+    "What visitors get didn't change#{why}."
   end
 end

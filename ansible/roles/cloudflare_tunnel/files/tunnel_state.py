@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Cloudflare Tunnel's configuration and who is in maintenance (INSTANCE-MAINTENANCE, CLOUDFLARE-TUNNEL-SERVICE).
+"""Cloudflare Tunnel's configuration and who is in maintenance (INSTANCE-MAINTENANCE, MAINTENANCE-JSON, CLOUDFLARE-TUNNEL-SERVICE).
 
 Run as root on the tunnel's instance by the role, maintenance.yml and tunnel_read.yml. It prints one JSON object.
 
 /etc/cloudflared/op-works.json is the truth about what visitors get: the tunnel's ID, the routes the role last applied,
 each with its instance's name, and the names in maintenance. cloudflared's config.yml is always rendered from it, so a
 route of an instance in maintenance goes to the maintenance page on this instance, and any other to its own.
+
+A name in maintenance may have an answer of its own, {"code", "body"}, JSON sent in the page's place. The file is version 2
+while any has one, so that a role from before there were answers stops at it: it would drop them. The page's server is
+given them by hostname, in /etc/op-works-maintenance/answers.json, written from this file and never read back into it.
 
     tunnel_state.py plan  <json>    what apply would do, changing nothing
     tunnel_state.py apply <json>    a services run: main's routes, the names kept
@@ -14,20 +18,25 @@ route of an instance in maintenance goes to the maintenance page on this instanc
     tunnel_state.py read            what is so now, changing nothing
     tunnel_state.py serves <json>   whether cloudflared serves these hostnames and is connected, changing nothing
 
-plan and apply take {"tunnel", "routes", "copy", "renamed"}. copy: the names the console has in maintenance, or null from
+plan and apply take {"tunnel", "routes", "copy", "answers", "renamed"}. copy: the names the console has in maintenance, or null from
 a laptop. It is used only for an instance that had no route here before, and when there is no file (a rebuilt instance).
 Nothing else a services run is given adds or removes a name: neither a restored console nor a run without it switches
-anything.
+anything. answers: {name: {"code", "body"}} for the names in copy that have one, used as copy is. A body is given in base64: the
+playbook's templates never see it, and nothing here puts it anywhere but in those two files.
 
 renamed: the console's renames of instances, oldest first, [{"at", "from", "to"}], or null from a laptop. The names here are
 those of the last run, and one may be another instance's since: the file keeps the time of the last rename it has taken
 in, and every run that writes it takes in those after that, in order, before anything else.
 
-look and turn take {"app", "turn", "renamed"}. turn never looks at main: the routes are the file's.
+look and turn take {"app", "turn", "answer", "renamed"}. answer: what app sends from now on, or null for the page. turn never
+looks at main: the routes are the file's. With only the answer changed, cloudflared isn't restarted.
 
 A switch counts once cloudflared started after its configuration was written: a run cut off between the two leaves the
 old one loaded, and any restart would load the new one. Both times are whole seconds, and the same second counts as before.
 """
+import base64
+import binascii
+import hashlib
 import json
 import os
 import subprocess
@@ -38,12 +47,17 @@ import urllib.request
 
 DIR = "/etc/cloudflared"
 PAGE = "/usr/local/share/op-works/maintenance.html"
+ANSWERS = "/etc/op-works-maintenance/answers.json"
 PAGE_URL = "http://127.0.0.1:20250"
 READY_URL = "http://127.0.0.1:20241/ready"
 UNIT = "cloudflared.service"
 READY_WAIT = 60
 PAGE_WAIT = 10
 VERSION = 1
+WITH_ANSWERS = 2
+# The codes an answer can have (app/models/maintenance_answer.rb): Cloudflare puts its own page in place of the others.
+CODES = {200, *range(400, 600)} - {502, 504, *range(520, 531)}
+BODY = 4096
 
 
 class Stop(Exception):
@@ -62,6 +76,37 @@ def config_path():
     return os.path.join(DIR, "config.yml")
 
 
+def no_number(name):
+    raise ValueError(name)
+
+
+def answer_of(found):
+    """An answer as the file has it, or ValueError: its code is one that can be sent, and its body is JSON, as it was typed."""
+    if not (isinstance(found, dict) and set(found) == {"code", "body"} and type(found["code"]) is int and found["code"] in CODES
+            and isinstance(found["body"], str) and len(found["body"].encode()) <= BODY):
+        raise ValueError("an answer needs a code that can be sent and a body")
+    try:
+        json.loads(found["body"], parse_constant=no_number)
+    except RecursionError as error:
+        raise ValueError("nested too deep") from error
+    return found
+
+
+def answer_given(given):
+    """The same, from the playbook, which has the body in base64. None: the page."""
+    if given is None:
+        return None
+    try:
+        return answer_of({"code": given["code"], "body": base64.b64decode(given["body"], validate=True).decode()})
+    except (KeyError, TypeError, ValueError, binascii.Error) as error:
+        raise Stop("put_back", "the answer isn't JSON with a code that can be sent: nothing was changed") from error
+
+
+def digest(answer):
+    """What stands for an answer where it isn't shown (MaintenanceAnswer#digest)."""
+    return hashlib.sha256(f"{answer['code']}\n{answer['body']}".encode()).hexdigest()
+
+
 def load():
     """The file, or None when there is none. One that can't be read stops everything: it is never taken for empty."""
     try:
@@ -71,12 +116,18 @@ def load():
         return None
     except (OSError, ValueError) as error:
         raise Stop("unreadable", f"{state_path()} can't be read ({type(error).__name__}): put it right, or remove it and apply the services again") from error
-    if not (isinstance(found, dict) and found.get("version") == VERSION and isinstance(found.get("tunnel"), str)
+    if not (isinstance(found, dict) and found.get("version") in (VERSION, WITH_ANSWERS) and isinstance(found.get("tunnel"), str)
             and isinstance(found.get("routes"), list) and all(isinstance(r, dict) and {"hostname", "vm", "port", "scheme", "origin"} <= set(r) for r in found["routes"])
             and isinstance(found.get("maintenance"), list) and all(isinstance(name, str) for name in found["maintenance"])
             and isinstance(found.get("renamed"), str)):
         raise Stop("unreadable", f"{state_path()} isn't as this role writes it: put it right, or remove it and apply the services again")
-    return found
+    try:
+        answers = {name: answer_of(answer) for name, answer in found.get("answers", {}).items()}
+        if set(answers) - set(found["maintenance"]) or bool(answers) != (found["version"] == WITH_ANSWERS):
+            raise ValueError("answers of names that aren't in maintenance")
+    except (AttributeError, ValueError) as error:
+        raise Stop("unreadable", f"{state_path()} has answers this role can't send: put it right, or remove it and apply the services again") from error
+    return {**found, "answers": answers}
 
 
 def read_config():
@@ -116,43 +167,86 @@ def on_the_page(config):
 def with_renames(state, renamed):
     """The file with the renames since it was last written taken in: the names, and the routes' instances."""
     names, vms, last = set(state["maintenance"]), [route["vm"] for route in state["routes"]], state["renamed"]
+    answers = state["answers"]
     for rename in renamed or []:
         if rename["at"] <= last:
             continue
         last = rename["at"]
         names = {rename["to"] if name == rename["from"] else name for name in names}
+        answers = {rename["to"] if name == rename["from"] else name: answer for name, answer in answers.items()}
         vms = [rename["to"] if vm == rename["from"] else vm for vm in vms]
-    return {**state, "maintenance": sorted(names), "routes": [{**route, "vm": vm} for route, vm in zip(state["routes"], vms)], "renamed": last}
+    return {**state, "maintenance": sorted(names), "answers": answers, "routes": [{**route, "vm": vm} for route, vm in zip(state["routes"], vms)], "renamed": last}
 
 
 def differs(old, new):
     """Whether the file must be written: not only for a rename of an instance that this tunnel has nothing of."""
-    return old is None or {**old, "renamed": ""} != {**new, "renamed": ""}
+    return old is None or {**old, "renamed": "", "version": 0} != {**new, "renamed": "", "version": 0}
 
 
 def newly_on_the_page(config, text):
-    """Whether text sends a hostname to the page that config doesn't. Only that needs a page that answers: with the page
-    down, an instance can still be taken off it, and a services run can still change everything else."""
-    return bool(on_the_page(text) - on_the_page(config))
+    """The hostnames that text sends to the page and config doesn't. Only they need one that answers: with the page down, an
+    instance can still be taken off it, and a services run can still change everything else."""
+    return on_the_page(text) - on_the_page(config)
+
+
+def by_hostname(state):
+    """What each hostname in maintenance gets: its instance's answer, or None for the page."""
+    return {route["hostname"]: state["answers"].get(route["vm"]) for route in state["routes"] if route["vm"] in state["maintenance"]}
+
+
+def read_answers():
+    """What the page's server has: a file that isn't there, or isn't right, is none."""
+    try:
+        with open(ANSWERS, encoding="utf-8") as file:
+            found = json.load(file)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def answers_differ(state):
+    """Whether the server has something else for a hostname in maintenance. What it has for others is never asked for."""
+    found = read_answers()
+    return any(found.get(hostname) != answer for hostname, answer in by_hostname(state).items())
+
+
+def put_answers(state, until=None):
+    """The server's file from state, at once. until: the state that cloudflared still has loaded, whose hostnames keep their
+    answers until it lets go of them: none gets the page in between."""
+    wanted = by_hostname(state)
+    kept = {hostname: answer for hostname, answer in {**(by_hostname(until) if until else {}), **wanted}.items() if answer}
+    if kept == read_answers():
+        return
+    if kept:
+        os.makedirs(os.path.dirname(ANSWERS), mode=0o755, exist_ok=True)
+        os.chmod(os.path.dirname(ANSWERS), 0o755)
+        replace(ANSWERS, json.dumps(kept, indent=2, sort_keys=True) + "\n", 0o644)
+    elif os.path.exists(ANSWERS):
+        os.remove(ANSWERS)
 
 
 def applied(old, given, config):
     """The file as a services run leaves it: main's routes, and the names as they were."""
     routes = [{key: route[key] for key in ("hostname", "vm", "port", "scheme", "origin")} for route in given["routes"]]
     copy = set(given.get("copy") or [])
+    copied = {name: answer_given(answer) for name, answer in (given.get("answers") or {}).items() if name in copy}
     if old is None:
         # No file: the console's copy, and whatever the configuration has on the page already, which stays there.
         kept = on_the_page(config)
         names = {r["vm"] for r in routes if r["vm"] in copy or r["hostname"] in kept}
         last = max([rename["at"] for rename in given.get("renamed") or []], default="")
+        answers = copied
     else:
         old = with_renames(old, given.get("renamed"))
         names, last = set(old["maintenance"]), old["renamed"]
         routed = {r["vm"] for r in old["routes"]}
         if given.get("renamed") is None:
             refuse_unknown_rename(old, routes)
-        names |= {r["vm"] for r in routes if r["vm"] not in routed and r["vm"] in copy}
-    return {"version": VERSION, "tunnel": given["tunnel"], "routes": routes, "maintenance": sorted(names), "renamed": last}
+        first = {r["vm"] for r in routes if r["vm"] not in routed and r["vm"] in copy} - names
+        names |= first
+        answers = {**old["answers"], **{name: answer for name, answer in copied.items() if name in first}}
+    return {"version": VERSION, "tunnel": given["tunnel"], "routes": routes, "maintenance": sorted(names), "renamed": last,
+            "answers": {name: answer for name, answer in answers.items() if name in names}}
 
 
 def refuse_unknown_rename(old, routes):
@@ -184,7 +278,8 @@ def replace(path, text, mode, group=None):
 
 
 def write_state(state):
-    replace(state_path(), json.dumps(state, indent=2, sort_keys=True) + "\n", 0o600)
+    found = {**state, "version": WITH_ANSWERS} if state["answers"] else {**{key: value for key, value in state.items() if key != "answers"}, "version": VERSION}
+    replace(state_path(), json.dumps(found, indent=2, sort_keys=True) + "\n", 0o600)
 
 
 def next_second():
@@ -222,13 +317,15 @@ def loaded():
         return False
 
 
-def fetch(url):
-    """(status, body) from this instance itself, never through a proxy, or None without an answer."""
+def fetch(url, hostname=None):
+    """(status, body, type) from this instance itself, never through a proxy, or None without an answer. hostname: whose
+    visitor it asks as."""
+    asked = urllib.request.Request(url, headers={"Host": hostname} if hostname else {})
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=5) as answer:
-            return answer.status, answer.read()
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(asked, timeout=5) as answer:
+            return answer.status, answer.read(), answer.headers.get("Content-Type")
     except urllib.error.HTTPError as error:
-        return error.code, error.read()
+        return error.code, error.read(), error.headers.get("Content-Type")
     except (OSError, ValueError):
         return None
 
@@ -238,13 +335,25 @@ def ready():
     return answer is not None and answer[0] == 200
 
 
-def page_answers():
+def page_answers(hostname=None):
     """Whether the page's own content comes back, with a 503: not just anything on that port."""
     try:
         with open(PAGE, "rb") as file:
-            return fetch(PAGE_URL + "/") == (503, file.read())
+            return fetch(PAGE_URL + "/", hostname) == (503, file.read(), "text/html; charset=utf-8")
     except OSError:
         return False
+
+
+def sends(hostname, answer):
+    """Whether a visitor of hostname gets exactly this answer, or the page for None, from the page's server."""
+    if answer is None:
+        return page_answers(hostname)
+    return fetch(PAGE_URL + "/", hostname) == (answer["code"], answer["body"].encode(), "application/json")
+
+
+def all_send(state, hostnames):
+    """The same for each of these hostnames that is in maintenance."""
+    return all(sends(hostname, answer) for hostname, answer in by_hostname(state).items() if hostname in hostnames)
 
 
 def wait_for(check, seconds):
@@ -278,31 +387,38 @@ def plan(given):
     new = applied(old, given, config)
     # A rename alone isn't drift: the record takes it in at its next write.
     known = old and with_renames(old, given.get("renamed"))
-    return {"changed": differs(known, new) or config != render(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
+    return {"changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
 
 
 def apply(given):
-    """The file first, then the configuration. The role restarts cloudflared after it, when stale says so."""
+    """The answers, the file, then the configuration. The role restarts cloudflared after it, when stale says so."""
     config = read_config()
     old = load()
     new = applied(old, given, config)
-    if newly_on_the_page(config, render(new)) and not wait_for(page_answers, PAGE_WAIT):
+    changed = differs(old, new) or config != render(new) or answers_differ(new)
+    newly = newly_on_the_page(config, render(new))
+    put_answers(new, until=old)
+    if newly and not wait_for(lambda: all_send(new, newly), PAGE_WAIT):
+        if old:
+            put_answers(old)
         raise Stop("no_page", "the maintenance page doesn't answer, so no route was changed")
     if differs(old, new):
         write_state(new)
     if config != render(new):
         write_config(render(new))
-    return {"changed": differs(old, new) or config != render(new), "maintenance": new["maintenance"]}
+    return {"changed": changed, "maintenance": new["maintenance"]}
 
 
-def turned(state, app, turn):
+def turned(state, app, turn, answer=None):
     names = set(state["maintenance"])
     names = names | {app} if turn == "on" else names - {app}
-    return {**state, "maintenance": sorted(names)}
+    answers = {name: found for name, found in state["answers"].items() if name != app}
+    return {**state, "maintenance": sorted(names), "answers": {**answers, app: answer} if turn == "on" and answer else answers}
 
 
 def look(given):
     """Whether a switch can be made, and whether the page must run for what is there after it."""
+    answer_given(given.get("answer"))
     state = load()
     if state is None:
         if given["turn"] == "off" and not on_the_page(read_config()):
@@ -319,36 +435,42 @@ def turn(given):
     if found.get("outcome"):
         return {**found, "maintenance": []}
     old, config = load(), read_config()
-    new = turned(with_renames(old, given["renamed"]), given["app"], given["turn"])
+    new = turned(with_renames(old, given["renamed"]), given["app"], given["turn"], answer_given(given.get("answer")))
     text = render(new)
-    if (given["turn"] == "on" or newly_on_the_page(config, text)) and not wait_for(page_answers, PAGE_WAIT):
-        raise Stop("put_back", "the maintenance page doesn't answer: nothing was changed")
     if config != text:
         wrong = validate(text)
         if wrong:
             raise Stop("put_back", f"cloudflared refuses the new configuration: nothing was changed ({wrong})")
+    put_answers(new, until=old)
+    needed = newly_on_the_page(config, text) | ({r["hostname"] for r in new["routes"] if r["vm"] == given["app"]} if given["turn"] == "on" else set())
+    if needed and not wait_for(lambda: all_send(new, needed), PAGE_WAIT):
+        put_answers(old)
+        raise Stop("put_back", "the maintenance page doesn't answer as it should: nothing was changed")
     if differs(old, new):
         write_state(new)
     if config != text:
         write_config(text)
-    if loaded() and wait_for(ready, READY_WAIT):
+    if (loaded() and wait_for(ready, READY_WAIT)) or (restart() and loaded()):
+        put_answers(new)
         return {"outcome": "switched", "maintenance": new["maintenance"]}
-    if restart() and loaded():
-        return {"outcome": "switched", "maintenance": new["maintenance"]}
-    return put_back(old, config)
+    return put_back(old, new, config)
 
 
-def put_back(old, config):
-    """The old file and configuration, and cloudflared on them. A configuration edited by hand isn't put back: the file's is."""
+def put_back(old, new, config):
+    """The old file, answers and configuration, and cloudflared on them. A configuration edited by hand isn't put back: the
+    file's is."""
     write_state(old)
+    put_answers(old, until=new)
     write_config(render(old))
     if restart() and loaded():
+        put_answers(old)
         return {"outcome": "put_back", "why": "the tunnel didn't connect with the new configuration", "maintenance": old["maintenance"], "by_hand": config != render(old)}
     return {"outcome": "tunnel_down", "why": "the tunnel didn't connect again", "maintenance": old["maintenance"]}
 
 
 def read():
-    """What tunnel_read.yml reports: the names, and each thing that makes a switch count. None of the file's routes."""
+    """What tunnel_read.yml reports: the names, and each thing that makes a switch count. None of the file's routes, and of an
+    answer only its digest. wrong: the names whose visitors get something else than the file says from the page's server."""
     config = read_config()
     try:
         state = load()
@@ -356,7 +478,11 @@ def read():
         return {"file": "unreadable", "names": [], "matches": False, "loaded": loaded(), "ready": ready(), "page": page_answers()}
     if state is None:
         return {"file": "none", "names": [], "matches": not on_the_page(config), "loaded": loaded(), "ready": ready(), "page": page_answers()}
-    return {"file": "there", "names": state["maintenance"], "renamed": state["renamed"], "matches": config == render(state), "loaded": loaded(), "ready": ready(), "page": page_answers()}
+    page = page_answers()
+    vms = {route["hostname"]: route["vm"] for route in state["routes"]}
+    return {"file": "there", "names": state["maintenance"], "renamed": state["renamed"], "matches": config == render(state), "loaded": loaded(), "ready": ready(), "page": page,
+            "answers": {name: digest(answer) for name, answer in state["answers"].items()},
+            "wrong": sorted({vms[hostname] for hostname, answer in by_hostname(state).items() if not sends(hostname, answer)}) if page else []}
 
 
 def serves(given):

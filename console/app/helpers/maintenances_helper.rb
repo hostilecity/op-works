@@ -16,7 +16,7 @@ module MaintenancesHelper
   def maintenance_offered
     case instance_maintenance.state
     when nil, :off then "on"
-    when :on, :partly then "off"
+    when :on, :partly, :change_failed then "off"
     end
   end
 
@@ -38,16 +38,21 @@ module MaintenancesHelper
 
   def maintenance_progress(status)
     tunnel, what = status.waits_for
+    return tunnel ? "What visitors get changes after #{tunnel}'s running #{what}" : "Changing what visitors get…" if status.state == :changing
+
     tunnel ? "Maintenance turns #{status.turn} after #{tunnel}'s running #{what}" : "Turning #{status.turn} maintenance…"
   end
 
   # The turn that Retry asks for, or nil.
-  def maintenance_retry(status) = { on_failed: "on", partly: "on", off_failed: "off" }[status.state]
+  def maintenance_retry(status) = { on_failed: "on", partly: "on", change_failed: "on", off_failed: "off" }[status.state]
 
   # Whether a route's instance shows the page on this tunnel, or may.
   def route_in_maintenance(tunnel_instance, vm)
     maintenance_board.status(vm).sides.find { _1.tunnel.instance == tunnel_instance && _1.actual != :off }
   end
+
+  # What visitors to these instances get in maintenance, as a word: page, JSON, or both (MAINTENANCE-JSON).
+  def maintenance_sent(*names) = names.map { maintenance_board.status(_1).json? ? "JSON" : "page" }.uniq.sort.reverse.join(" and ")
 
   # What a reboot takes from visitors with maintenance on (INSTANCE-REBOOT's dialog): the hostnames that keep the page, as
   # their tunnel is elsewhere; those of its own that lose it with its own tunnel; and the other instances whose page is there.
@@ -74,16 +79,17 @@ module MaintenancesHelper
     when :on then maintenance_on_words(status)
     when :off then "Maintenance is off. Visitors get the app again."
     when :partly then partly_words(status)
-    when :silent then "The maintenance page isn't answering. Visitors get an error."
+    when :silent then "The maintenance #{status.answer ? 'JSON' : 'page'} isn't answering. Visitors get an error."
+    when :other then "Visitors don't get what is set here for maintenance. Change it, or turn maintenance off."
     when :tunnel_down then "#{status.down.name}'s tunnel is down, and every site on it."
-    when :differ then status.there? ? "The maintenance page is up, but the console has maintenance off. Which is right?" : "Visitors get the app, but the console has maintenance on. Which is right?"
+    when :differ then status.there? ? "The maintenance #{status.json? ? 'JSON' : 'page'} is up, but the console has maintenance off. Which is right?" : "Visitors get the app, but the console has maintenance on. Which is right?"
     when :unknown then "The console can't tell what visitors see now."
     else status.failing.words
     end
   end
 
   def maintenance_on_words(status)
-    shown = status.hostnames.any? ? safe_join([ "Visitors to ", hostname_list(status.hostnames), " see the maintenance page." ]) : "Maintenance is on, but no tunnel sends a hostname here now."
+    shown = status.hostnames.any? ? safe_join([ "Visitors to ", hostname_list(status.hostnames), status.answer ? " get JSON with code #{status.answer.code}." : " see the maintenance page." ]) : "Maintenance is on, but no tunnel sends a hostname here now."
     safe_join([ shown, (with_times(" On since %s, by %s.", local_time(status.since), status.by) if status.since) ].compact)
   end
 
