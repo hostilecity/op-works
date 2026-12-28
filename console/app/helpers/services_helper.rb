@@ -155,7 +155,7 @@ module ServicesHelper
     if (why = card.run.why)
       again = if marketplace.retry_install? then "press Retry"
       elsif marketplace.check_and_approve? then "check and approve"
-      elsif card.run.job_type == "service_apply" && !marketplace.check_change then "open the change to try again"
+      elsif card.run.job_type == "service_apply" && !marketplace.check_change then "try again on its change"
       else "review its change"
       end
       return safe_join([ why.sentence, why_next(why, again:) ].compact, " ")

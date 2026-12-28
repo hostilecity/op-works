@@ -48,7 +48,7 @@ class Image < ApplicationRecord
   # Why it failed: in plain words where its build said only how a tool ended (FAILURE-WHY), else what the build said.
   def failed_because
     why = (build_run&.why if Runs::Why.wordless?(failure)) or return failure
-    [ why.sentence, why.rest(failure)&.upcase_first ].compact.join(" ")
+    [ why.sentence, why.rest(failure) ].compact.join(" ")
   end
 
   # A family's last build that reached its test boot (R108-8), or nil.

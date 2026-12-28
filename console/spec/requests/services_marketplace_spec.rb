@@ -445,6 +445,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("#service_docker form")["action"]).to eq(check_approve_services_instance_path(fleet))
     get change_request_path(change)
     expect(page.text.squish).to include("Approved by #{operator.email},", "Needs attention", "Ansible didn't finish on fleet (1 unreachable, 0 failed)", "fleet's Services tab")
+    # With why (FAILURE-WHY), it says that, and how to go on by what the card offers.
+    Run.last.update_columns(cause: { "kind" => "blocked", "what" => "download.docker.com", "instance" => "fleet", "tool" => "ansible-playbook", "role" => "docker" })
+    get instance_path(fleet, tab: "services")
+    expect(card("Docker").last).to eq("fleet can't reach download.docker.com. Allow it on fleet, then check and approve.")
 
     # Applied, and a later check found drift: offered beside Check now, as nothing failed.
     change.update!(state: "applied")

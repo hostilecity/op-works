@@ -4,6 +4,7 @@ module Runs
   # a password it repeats. Where that can't be told for sure, there is no quote at all (nil), never most of one.
   module LogQuote
     MAX = 300
+    LONG = 160 # from here on it starts where it says why, when it is known where
     GONE = "…".freeze
 
     ANSI = /\e\[[0-9;?]*[ -\/]*[@-~]/
@@ -20,7 +21,7 @@ module Runs
 
     module_function
 
-    # One line of at most MAX characters, or nil. from: where in it to start, once it is clean, when it is longer than that.
+    # One line of at most MAX characters, or nil. from: where in it to start, once it is clean, when it is a LONG one.
     def clean(text, from: nil)
       line = text.to_s.scrub("").gsub(ANSI, "").gsub(/[[:cntrl:]]+/, " ").squish
       line = line.gsub(LINK) { "#{$1}#{$2}#{GONE if $3}" }
@@ -28,7 +29,7 @@ module Runs
       return if UNSURE.match?(line)
 
       line = line.gsub(/[^\s"'`,;()<>\[\]{}|=]+/) { random?(_1) ? GONE : _1 }
-      line = line[line.index(from)..] if from && line.length > MAX && line.index(from)
+      line = line[line.index(from)..] if from && line.length > LONG && line.index(from)
       line.truncate(MAX, omission: GONE, separator: " ").presence
     end
 

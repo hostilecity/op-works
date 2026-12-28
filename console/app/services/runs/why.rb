@@ -44,9 +44,12 @@ module Runs
 
       # What it says besides that, or nil.
       def rest(message)
-        said = message.to_s.gsub(/ ?\(#{ENDED}\)/, "").gsub(/(?::|;)? ?#{ENDED}/, "").gsub(TAIL, "").squish
+        said = message.to_s.gsub(/ ?\(#{ENDED}\)/, "").gsub(/(?::|;)? ?#{ENDED}/, "").gsub(TAIL, "").sub(/\A[\s:;,.]+/, "").squish
         said unless NOTHING_MORE.match?(said)
       end
+
+      # As a sentence of its own: a name that has a digit or a dash keeps its first letter.
+      def whole(text) = text.sub(/\A[a-z']+(?=\s)/) { _1.upcase_first }.sub(/(?<![.!?])\z/, ".")
 
       # Works out why the run failed and keeps it. The run ends the same without it, so nothing here may stop that.
       def record!(run, message)
@@ -84,7 +87,7 @@ module Runs
     def integration = @cause["integration"]
 
     # What the failure said besides how its tool ended, unless that is the sentence.
-    def rest(message) = (self.class.rest(message) unless kind == "other")
+    def rest(message) = (self.class.rest(message)&.then { self.class.whole(_1) } unless kind == "other")
 
     # Where to read how to let the console in, when that is it.
     def guide = (Runs::Reach.guide(sentence) if kind == "reach")

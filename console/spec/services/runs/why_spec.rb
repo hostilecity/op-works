@@ -77,7 +77,7 @@ RSpec.describe Runs::Why do
       why = ansible("postgres : Stack deploy", output).why
       expect(why).to have_attributes(kind: "blocked", sentence: "queue-1 can't reach production.cloudfront.docker.com.", host: "production.cloudfront.docker.com", role: "postgres", instance: "queue-1")
       expect(why.next_step.to_h).to eq(before: "", link: "Allow it on payments", after: ", then try again.")
-      expect(why.quote).to eq('failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://production.cloudfront.docker.com/registry-v2/blobs/data…": dial tcp 192.0.2.7:443: i/o timeout')
+      expect(why.quote).to eq('Get "https://production.cloudfront.docker.com/registry-v2/blobs/data…": dial tcp 192.0.2.7:443: i/o timeout')
       why = ansible("postgres : Stack deploy", output, root: "shop").why
       expect(why).to have_attributes(kind: "unreachable", sentence: "queue-1 can't reach production.cloudfront.docker.com.")
       expect(why.next_step.to_s).to eq("Try again in a few minutes.")

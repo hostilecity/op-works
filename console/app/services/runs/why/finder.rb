@@ -29,6 +29,9 @@ module Runs
       PATTERNS = { "unreachable" => NETWORK, "blocked" => NETWORK, "dns" => DNS, "disk" => DISK, "console_disk" => DISK, "datastore" => DATASTORE, "locked" => LOCKED, "held" => LOCKED,
                    "updating" => UPDATING, "record_taken" => RECORD, "a_record_taken" => RECORD, "name_taken" => TAKEN, "slow" => SLOW, "slow_step" => SLOW }.freeze
 
+      # Where a long line is cut to: from the address that was asked, when it is right before.
+      STARTS = %w[unreachable blocked].index_with(%r{(?:(?:Get|Head|Post|Put) "[^"]*": (?:net/http: )?)?(?:#{NETWORK.source})}i).freeze
+
       FATAL = /\Afatal: \[(?<host>[^\s\]]+)(?: -> (?<to>[^\]]+))?\]: /
       TASK = /\A(?:TASK|RUNNING HANDLER) \[(?:(?<role>[a-z_][a-z0-9_]*) : )?(?<task>[^\]]+)\]/
       ITEMS = /\A(?:One or more items failed|All items completed)/
@@ -45,7 +48,7 @@ module Runs
           rows = run.log_lines.where(position: cause["from"]..cause["to"]).limit(ROWS).pluck(:text)
           text = cause["tool"] == "terraform" ? plain(rows) : ansible_part(rows, cause["part"]) || rows.join(" ")
           text = text[SAFE] if cause["part"] == "safe"
-          LogQuote.clean(picked(text, cause["kind"]), from: PATTERNS[cause["kind"]]) if text.present?
+          LogQuote.clean(picked(text, cause["kind"]), from: STARTS.fetch(cause["kind"], PATTERNS[cause["kind"]])) if text.present?
         end
 
         # Terraform's own block without its frame and wrapping: a paragraph a sentence.
@@ -131,7 +134,7 @@ module Runs
 
       def unknown_thing(address) = thing(address)&.then { { "kind" => "thing", "what" => _1 } } || unknown
 
-      def unknown = { "kind" => "other", "said" => Why.rest(@message)&.upcase_first }
+      def unknown = { "kind" => "other", "said" => Why.rest(@message)&.then { Why.whole(_1) } }
 
       def thing(address)
         name, type = address
@@ -188,7 +191,7 @@ module Runs
         said = at ? message_rows(rows, at) : []
         safe = said.map(&:last).join(" ")[SAFE]
         kind = if safe && DISK.match?(safe) then instance ? "disk" : "console_disk" else step["step"] ? "step" : "other" end
-        { "kind" => kind, "instance" => (instance if kind == "disk"), "said" => (Why.rest(@message)&.upcase_first if kind == "other"), **(safe ? { "part" => "safe" } : { "hidden" => true }), **lines(said.presence || [ rows.last ]) }
+        { "kind" => kind, "instance" => (instance if kind == "disk"), "said" => (unknown["said"] if kind == "other"), **(safe ? { "part" => "safe" } : { "hidden" => true }), **lines(said.presence || [ rows.last ]) }
       end
 
       # The step, as its page names it: the service by its title, and the task by its name.

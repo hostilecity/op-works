@@ -124,4 +124,16 @@ RSpec.describe "A run's log, live", type: :system do
     visit run_path(run)
     expect(page).to have_checked_field("Auto-scroll")
   end
+
+  it "opens at the line that says why it failed, and follows nothing until the reader goes to the end" do
+    run.update_columns(state: "failed", failure_reason: "exit_status", cause: { "kind" => "other", "from" => 90, "to" => 90, "tool" => "terraform" })
+    visit run_path(run, line: 90, anchor: "log_line_90")
+    settled
+    expect(page).to have_unchecked_field("Auto-scroll")
+    middle = box("(line => line.getBoundingClientRect().top - box.getBoundingClientRect().top)(document.getElementById('log_line_90'))")
+    expect(middle).to be_between(0, box("box.clientHeight"))
+    at = box("box.scrollTop")
+    arrives([ 201 ])
+    expect(box("box.scrollTop")).to eq(at)
+  end
 end
