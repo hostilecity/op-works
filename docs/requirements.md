@@ -350,7 +350,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - [ ] **AC-4.1** Installing PostgreSQL on a new VM from the form produces the same databases and user as the current `shadetree_staging` setup
 - [ ] **AC-4.2** A Check run on a host whose container was changed by hand shows it drifted, and changes nothing
-- [ ] **AC-4.3** A service input marked secret never appears in git, the run log or the browser after saving
+- [ ] **AC-4.3** A service input marked secret never appears in git, the run log or the browser after saving. A password that the console makes is shown once, in the answer to the request that saves it, and never again (owner, 2026-12-28, with #661)
 
 ## 10. Phase 5 — Backups and offsite copies
 
