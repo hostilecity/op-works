@@ -28,6 +28,7 @@
     <%= render layout: "shared/card", locals: { title: "Deploy key", id: "deploy_key" } do %>
       <%= render "tenants/deploy_key", tenant:, key:, instances: page.instances %>
       <%= render "tenants/deploy_key_forms", tenant:, key:, draft: nil unless key&.used_at %>
+      <% if key %><%= render "tenants/deploy_key_elsewhere", tenant:, key: key %><% end %>
     <% end %>
   <% end %>
   <%= render tenant.legacy? ? "tenants/legacy_delete" : "tenants/delete", tenant:, deletion: @deletion %>

@@ -35,7 +35,7 @@
 - name: Put the keys there
   ansible.builtin.command:
     argv: [/usr/bin/python3, -I, /usr/local/lib/op-works/opw-ssh-keys.py, put]
-    stdin: "{{ {'user': ssh_keys_user, 'keys': ssh_keys_wanted} | to_json }}"
+    stdin: "{{ {'user': ssh_keys_user, 'keys': ssh_keys_wanted, 'removed': ssh_keys_removed | default([])} | to_json }}"
   register: ssh_keys_put
   changed_when: "'\"changed\": true' in ssh_keys_put.stdout"
 

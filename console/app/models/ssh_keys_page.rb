@@ -23,7 +23,7 @@ class SshKeysPage
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
-  def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: elsewhere(key)) }
+  def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: key.elsewhere) }
 
   # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
   # says nothing of a line added since.
@@ -55,6 +55,4 @@ class SshKeysPage
   def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
 
   def belongs?(fingerprint, instance) = common.include?(fingerprint) || deploy_keys.any? { _1.tenant == instance.tenant && _1.fingerprint == fingerprint }
-
-  def elsewhere(key) = instances.select { _1.tenant != key.tenant && _1.opened_by?(key.fingerprint) }
 end

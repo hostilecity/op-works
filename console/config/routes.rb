@@ -165,6 +165,8 @@ Rails.application.routes.draw do
     post "instances", action: :put, as: :put_tenant_deploy_key
     post "propose", action: :propose, as: :propose_tenant_deploy_key
     post "try-again", action: :try_again, as: :try_tenant_deploy_key_again
+    post "take-off", action: :take_off, as: :take_off_tenant_deploy_key
+    post "take-off/again", action: :take_off_again, as: :take_off_tenant_deploy_key_again
   end
   get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
   # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section

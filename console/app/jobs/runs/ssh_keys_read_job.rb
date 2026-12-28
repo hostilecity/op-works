@@ -10,9 +10,7 @@ module Runs
     READS_REPORTS = true
     ANSIBLE_TIMEOUT = 10.minutes
     parameter :tenant, :tenant
-    limits_concurrency to: 1, key: ->(run_id) { "ssh_keys:#{Run.find(run_id).parameters['tenant']}" }, duration: 4.hours
-
-    OFF = "It's off".freeze
+    limits_concurrency to: 1, key: ->(run_id) { "ssh_keys:#{Run.find(run_id).parameters['tenant']}" }, group: "ssh_keys", duration: 4.hours
 
     def execute(run, log)
       tenant = run.parameters.fetch("tenant")

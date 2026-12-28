@@ -1,0 +1,25 @@
+<%# A deploy key that instances of other tenants kept when they moved (SSH-KEYS): Remove, with a code, or how that goes. %>
+<%# locals: (tenant:, key:) %>
+<% there = key.elsewhere %>
+<% if there.any? %>
+  <% asked = SshKeyRemoval.pending.where(instance: there, fingerprint: key.fingerprint).index_by(&:instance_id) %>
+  <% waiting, others = there.partition { asked[_1.id] } %>
+  <% run = Run.where(job_type: "ssh_keys_remove", root: waiting.map(&:tenant), state: %w[queued running]).last if waiting.any? %>
+  <div class="dk-else" id="deploy_key_elsewhere">
+    <% if run %><p><%= list_status :run, "Removing it from #{waiting.map(&:name).to_sentence}", path: run_path(run) %></p>
+    <% elsif waiting.any? %>
+      <ul class="dk-missing">
+        <% waiting.each do |instance| %>
+          <% off = instance.power_state == "off" %>
+          <li><%= list_status off ? :off : :warn, "Still on #{instance.name}", detail: off ? "It's off. The key goes once it's back" : asked[instance.id].note || "Not tried yet" %></li>
+        <% end %>
+      </ul>
+      <% if waiting.any? { _1.power_state != "off" } %><%= button_to "Try again", take_off_tenant_deploy_key_again_path(tenant.name), class: "btn-outline", form: { data: { turbo: false } } %><% end %>
+    <% end %>
+    <% if others.any? %>
+      <p><%= list_status :warn, "Also on #{others.map(&:name).to_sentence}", detail: "Not #{tenant.name}'s" %></p>
+      <%= form_with url: take_off_tenant_deploy_key_path(tenant.name), class: "dk-acts", data: { turbo: false, second_factor: true } do %><%= hidden_field_tag :seen, key.elsewhere_as, id: nil %><button type="submit" class="btn-outline">Remove from <%= there.map(&:name).to_sentence %></button><% end %>
+      <p class="hint text-[12.5px]">Sessions that are open stay open.</p>
+    <% end %>
+  </div>
+<% end %>

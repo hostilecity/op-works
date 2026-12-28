@@ -6,6 +6,9 @@ module Runs
     include AnsibleWork
 
     MARKER = "OP_WORKS_SSH_KEYS ".freeze
+    TOKEN = /\A\h{32}\z/
+    UNDONE = "The console couldn't sign in to %s again, so it puts its old keys back by itself within 2 minutes".freeze
+    OFF = "It's off".freeze
 
     private
 
@@ -19,6 +22,18 @@ module Runs
       report(after) or raise Runs::Failure.new("error", "The play's report isn't the shape ssh_keys.yml prints")
     end
 
+    # The second play of a change: by a connection of its own, it calls the instance's undo off.
+    def keep!(name, host, log, workspace, token)
+      raise Runs::Failure.new("error", "The play's report isn't the shape ssh_keys.yml prints") unless TOKEN.match?(token)
+
+      @fresh_connection = true
+      play!(name, host, log, workspace, failed: nil, "ssh_keys_keep" => token)
+    rescue Runs::Failure
+      raise Runs::Failure.new("check_failed", format(UNDONE, name))
+    ensure
+      @fresh_connection = false
+    end
+
     # This play's own report, never an earlier one's.
     def report(after)
       said = play_messages(@run, MARKER, after:).last or return
@@ -27,6 +42,15 @@ module Runs
     rescue JSON::ParserError
       nil
     end
+
+    # The console's own public key, as the worker derives it from the one it signs in with.
+    def console_public_key = Integrations::Checks::VmAccess.public_key(@credentials.fetch("vm_access")) || raise(Runs::Failure.new("refused", "the Instance access key can't be read: test it in Settings, Integrations"))
+
+    # The keys main lists for a tenant's instances.
+    def listed_keys(workspace, tenant) = ConsoleKey.listed(var_files(workspace, root_dir(workspace, tenant)).map { _1.delete_prefix("-var-file=") })
+
+    # A line for the console's own key.
+    def console_line(key) = "#{key.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}"
 
     # As Instance#ssh_keys keeps them. console: the console's own key's fingerprint; deploy: the tenant's deploy key, or nil.
     def named(found, console:, deploy:)

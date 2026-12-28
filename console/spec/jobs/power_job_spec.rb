@@ -195,7 +195,7 @@ RSpec.describe Runs::PowerJob do
       expect(key.missing).to eq([ web ])
       allow(Runs).to receive(:put_owed_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
       self.power = ->(t) { t < 5 ? "poweredOff" : "poweredOn" }
-      expect(lines(start)).to include("Couldn't start adding its deploy key (ConnectionTimeoutError): the daily run does.")
+      expect(lines(start)).to include("Couldn't start changing its SSH keys (ConnectionTimeoutError): the daily run does.")
     end
 
     it "says that it is on but doesn't answer, and isn't stopped any more" do

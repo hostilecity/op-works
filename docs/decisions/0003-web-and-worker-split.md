@@ -156,3 +156,11 @@ One job type:
 And one that only reads:
 
 > `ssh_keys_read` (tenant): read-only Ansible limited to one of the tenant's instances after another. Reads which public keys sign in to the admin user, by fingerprint and comment. Once a day, and from Settings, SSH keys. The script goes in by its standard input, so nothing is left on the instance.
+
+And one that takes keys off:
+
+> `ssh_keys_remove` (tenant): Ansible limited to one of the tenant's instances after another. Takes the keys that were asked to go, by fingerprint, off each file sshd reads for the admin user, with the same undo as `ssh_keys`. Every other line stays.
+
+- **Only a key that someone asked to remove, with a new code each time,** which names the key and the instances. What was asked is in the console's records (`ssh_key_removals`), not in the run's parameters, and stays until the instance was seen without the key.
+- **Never the console's own key, one main lists, or the tenant's own deploy key.** The worker checks that against main.
+- The worker starts it itself once a day, and after a start from the console, for the instances that still wait.

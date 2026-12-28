@@ -149,6 +149,41 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       expect(said).to include("shop has no deploy key.")
     end
 
+    it "removes it, with a new code each time, from an instance that kept it when it moved to another tenant" do
+      secret = enrol_second_factor(operator).first
+      key.update!(main_at: Time.current, used_at: Time.current)
+      new_tenant!("payments")
+      moved = Instance.create!(tenant: "payments", name: "pay-1", address: "module.pay-1", in_git: true, in_state: true, ssh_keys: [ { "fingerprint" => key.fingerprint } ])
+      there = lambda {
+        settings
+        page.at_css("#deploy_key_elsewhere")&.text&.squish
+      }
+      expect(there.()).to eq("Also on pay-1 Not shop's Remove from pay-1 Sessions that are open stay open.")
+      shown = page.at_css("#deploy_key_elsewhere input[name=seen]")["value"]
+      post take_off_tenant_deploy_key_path("shop"), params: { seen: "another", second_factor_code: totp_code(secret) }
+      expect(said).to include("The key or the instances are others by now. Check them again")
+      post take_off_tenant_deploy_key_path("shop"), params: { seen: shown }
+      expect(response).to have_http_status(:forbidden)
+      expect(page.text.squish).to include("remove shop's deploy key from pay-1")
+      expect(SshKeyRemoval.count).to eq(0)
+      travel 31.seconds
+      post take_off_tenant_deploy_key_path("shop"), params: { seen: shown, second_factor_code: totp_code(secret) }
+      run = Run.where(job_type: "ssh_keys_remove").sole
+      expect([ run.root, RunTitle.new(run).to_s, there.() ]).to eq([ "payments", "Remove SSH keys from instances in payments", "Removing it from pay-1" ])
+      expect(AuditEvent.where(action: Audit::Actions::DEPLOY_KEY_TAKEN_OFF).sole.changeset).to include("instances" => %w[pay-1])
+      run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
+      expect(there.()).to eq("Still on pay-1 Not tried yet Try again")
+      SshKeyRemoval.sole.update!(note: "Can't reach pay-1")
+      expect(there.()).to eq("Still on pay-1 Can't reach pay-1 Try again")
+      post take_off_tenant_deploy_key_again_path("shop")
+      expect(Run.where(job_type: "ssh_keys_remove", state: "queued").count).to eq(1)
+      Run.where(state: "queued").delete_all
+      moved.update!(power_state: "off")
+      expect(there.()).to eq("Still on pay-1 It's off. The key goes once it's back")
+      moved.update!(ssh_keys: [])
+      expect(there.()).to be_nil
+    end
+
     it "asks for a code for one that main has, for the key and the instances the page showed" do
       secret = enrol_second_factor(operator).first
       key.update!(main_at: Time.current, used_at: Time.current)

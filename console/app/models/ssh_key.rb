@@ -138,6 +138,12 @@ class SshKey < ApplicationRecord
     end
   end
 
+  # The instances of other tenants that are known to have it: one that moved kept it (SSH-KEYS).
+  def elsewhere = Instance.current.where.not(tenant:).where("ssh_keys @> ?", [ { fingerprint: } ].to_json).order(:name).to_a
+
+  # What a page showed of those.
+  def elsewhere_as = Digest::SHA256.hexdigest([ fingerprint, *elsewhere.map { [ _1.tenant, _1.name ] } ].to_json)
+
   # What a page showed of it: the key, and the instances without it.
   def seen_as = Digest::SHA256.hexdigest([ fingerprint, *missing.map(&:name) ].to_json)
 

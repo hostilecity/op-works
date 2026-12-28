@@ -208,4 +208,55 @@ RSpec.describe Runs::SshKeysJob do
       expect(Run.where(job_type: "ssh_keys_read")).to be_empty
     end
   end
+
+  describe Runs::SshKeysRemoveJob do
+    let(:kept) { SshKey.create!(kind: "deploy", tenant: "payments", name: "payments", public_key: other, fingerprint: Integrations::InstanceAccess.fingerprint(other), main_at: Time.current) }
+    let(:other) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "p" * 32 ].pack("Na*Na*") ].pack('m0')}" }
+    let!(:web) { moved!("web-1") }
+
+    before { new_tenant!("payments") }
+
+    def moved!(name, **) = instance!(name, ssh_keys: [ { "name" => "payments", "fingerprint" => kept.fingerprint, "kind" => "deploy" } ], **)
+
+    def ask! = SshKeyRemoval.ask!(key: kept, actor: operator, seen: kept.elsewhere_as)
+
+    def remove!
+      run = Run.where(job_type: "ssh_keys_remove", state: "queued").last || Runs.take_keys_off!(tenant: "shop", actor: operator)
+      described_class.perform_now(run.id)
+      run.reload
+    end
+
+    it "takes it off with the console's own key kept, by a connection of its own, and is done once the instance reports it gone" do
+      ask!
+      answer("web-1", "put", { changed: true, token:, keys: [] })
+      answer("web-1", "keep", { changed: true, token:, keys: listed("#{public_key} x", laptop) })
+      expect(remove!).to have_attributes(state: "succeeded", summary: "Removed payments from web-1.")
+      expect(plays.map { JSON.parse(_1[4]) }).to eq([ { "ssh_keys_user" => "engineer", "ssh_keys_wanted" => [ "#{public_key} homelab-console-worker" ], "ssh_keys_removed" => [ kept.fingerprint ] }, { "ssh_keys_keep" => token } ])
+      expect(web.reload.ssh_keys.map { _1["name"] }).to eq(%w[Console laptop])
+      expect([ SshKeyRemoval.sole.done_at.present?, kept.elsewhere, remove!.summary ]).to eq([ true, [], "No key was left to remove." ])
+    end
+
+    it "keeps asking of one that is off or can't be done, says why, and tries again daily and once it is on" do
+      moved!("old-1", power_state: "off")
+      ask!
+      answer("web-1", "put", { changed: false, token: nil, keys: listed("#{other} x") })
+      expect(remove!).to have_attributes(state: "failed", summary: "old-1 is off: payments goes once it's back. web-1 still reports payments.")
+      expect(SshKeyRemoval.pending.map(&:note)).to contain_exactly("It's off", "web-1 still reports payments")
+      expect(web.reload.ssh_keys.size).to eq(1)
+      OwedSshKeysJob.perform_now
+      OwedSshKeysJob.perform_now
+      expect(Run.where(job_type: "ssh_keys_remove", state: "queued").sole).to have_attributes(root: "shop", started_by_type: "system")
+      web.update!(power_state: "off")
+      expect(SshKeyRemoval.owed_tenants).to eq([])
+    end
+
+    it "never takes off a key that belongs there by now, nor the console's" do
+      ask!
+      SshKeyRemoval.create!(instance: web, fingerprint: console_key, key_name: "Console", asked_by_label: "x")
+      SshKeyRemoval.create!(instance: web, fingerprint: Integrations::InstanceAccess.fingerprint(laptop), key_name: "laptop", asked_by_label: "x")
+      on_main(Generated::DeployKeyFile.new(tenant: "shop", public_key: other).content)
+      expect(remove!.summary).to eq("No key was left to remove.")
+      expect([ SshKeyRemoval.count, plays ]).to eq([ 0, [] ])
+    end
+  end
 end

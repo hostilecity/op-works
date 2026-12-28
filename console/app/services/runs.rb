@@ -84,7 +84,7 @@ module Runs
       "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob,
       "docker_read" => Runs::DockerReadJob, "docker_prune" => Runs::DockerPruneJob, "container_logs" => Runs::ContainerLogsJob,
       "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob, "ssh_keys" => Runs::SshKeysJob,
-      "ssh_keys_read" => Runs::SshKeysReadJob
+      "ssh_keys_read" => Runs::SshKeysReadJob, "ssh_keys_remove" => Runs::SshKeysRemoveJob
     }
   end
 
@@ -241,6 +241,15 @@ module Runs
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.ssh_keys:#{tenant}" ]))
       busy = Run.where(job_type: "ssh_keys", state: %w[queued running], root: tenant).exists?
       busy ? nil : start!(job_type: "ssh_keys", parameters: { tenant:, change_request: change&.id }.compact, actor:)
+    end
+  end
+
+  # Takes the keys that were asked to go (SshKeyRemoval) off a tenant's instances, unless a run that will is waiting. Returns it, or nil.
+  def take_keys_off!(tenant:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.ssh_keys_remove:#{tenant}" ]))
+      waits = Run.where(job_type: "ssh_keys_remove", state: "queued", root: tenant).exists? # one that runs has read its list
+      waits ? nil : start!(job_type: "ssh_keys_remove", parameters: { tenant: }, actor:)
     end
   end
 

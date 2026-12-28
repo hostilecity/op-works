@@ -19,11 +19,7 @@ module Runs
     parameter :tenant, :tenant
     # The change that approved it, whose step this is.
     parameter :change_request, :change_request, state: %w[applied], optional: true
-    limits_concurrency to: 1, key: ->(run_id) { "ssh_keys:#{Run.find(run_id).parameters['tenant']}" }, duration: 4.hours
-
-    TOKEN = /\A\h{32}\z/
-    UNDONE = "The console couldn't sign in to %s again, so it puts its old keys back by itself within 2 minutes".freeze
-    OFF = "It's off".freeze
+    limits_concurrency to: 1, key: ->(run_id) { "ssh_keys:#{Run.find(run_id).parameters['tenant']}" }, group: "ssh_keys", duration: 4.hours
 
     def execute(run, log)
       tenant = run.parameters.fetch("tenant")
@@ -56,10 +52,9 @@ module Runs
 
     # As a new instance's first boot has them: what main lists, then the console's own and the tenant's.
     def wanted_keys(tenant, workspace, key)
-      console = Integrations::Checks::VmAccess.public_key(@credentials.fetch("vm_access")) or raise Runs::Failure.new("refused", "the Instance access key can't be read: test it in Settings, Integrations")
-      listed = ConsoleKey.listed(var_files(workspace, root_dir(workspace, tenant)).map { _1.delete_prefix("-var-file=") })
+      console = console_public_key
       @console_fingerprint = Integrations::InstanceAccess.fingerprint(console)
-      [ *listed, "#{console.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}", "#{key.public_key} #{key.file_name}" ].uniq { _1.split(" ").first(2) }
+      [ *listed_keys(workspace, tenant), console_line(console), "#{key.public_key} #{key.file_name}" ].uniq { _1.split(" ").first(2) }
     end
 
     # Whether the instance has them now.
@@ -74,17 +69,6 @@ module Runs
       log.console("#{name}: #{e.message}")
       instance.update_columns(ssh_keys_note: e.message.delete_suffix(".").first(300))
       false
-    end
-
-    def keep!(name, host, log, workspace, token)
-      raise Runs::Failure.new("error", "The play's report isn't the shape ssh_keys.yml prints") unless TOKEN.match?(token)
-
-      @fresh_connection = true
-      play!(name, host, log, workspace, failed: nil, "ssh_keys_keep" => token)
-    rescue Runs::Failure
-      raise Runs::Failure.new("check_failed", format(UNDONE, name))
-    ensure
-      @fresh_connection = false
     end
 
     # Every key that opens the instance, as it was read there.
