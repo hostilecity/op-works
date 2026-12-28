@@ -1,0 +1,90 @@
+# ONLINE-ONE-CHANGE: an app goes online in one change
+
+Implementation details for the GitHub issue with this key. Requirements: FR-6.8, FR-6.9, FR-6.5. Decisions it rests on: [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md), [ADR 0025](../../decisions/0025-cloudflare-access-allow-lists.md). Screens: [online-new.html](../../mockups/console/online-new.html) and the others beside it, **waiting for the owner's approval**. Nothing here is built.
+
+Today a tunnel installs with no hostname, and a sign-in with nothing to protect. Each needs a second change to do anything, and an app in another tenant than its tunnel needs a rule too: up to five changes (F11 of the UX audit, 2026-12-27).
+
+## Drawn
+
+| Page | What it shows |
+|---|---|
+| `online-start.html` | web-1's Overview: the internet has a row, with Put online |
+| `online-new.html` | No tunnel yet: one is made in the same change |
+| `online-existing.html` | Through a tunnel in another tenant, whose way to web-1 is allowed in the same change |
+| `online-open.html` | No sign-in |
+| `online-first-list.html` | A sign-in while there is no allow list |
+| `online-ubuntu.html` | web-1 runs Ubuntu, so the new tunnel goes on a Debian instance |
+| `online-no-access.html` | The token can't manage sign-ins |
+| `online-needs.html` | Cloudflare isn't ready: the reason is in the button's place |
+| `online-approve.html`, `online-approve-open.html` | Everything the change does, in one place |
+| `online-failed.html` | It stopped partway |
+| `online-done.html` | web-1's Overview afterwards |
+
+## Questions for the owner
+
+1. **Where does it start?** Pick: on the app's own instance. He thinks of the app first, and only there are the port, the sign-in and the tunnel all known.
+2. **No tunnel yet: where does the new one go?** Pick: on the app's own instance, with others to choose from. It needs no way in from another tenant. ADR 0024 put the owner's own tunnel in a tenant of its own, so the choice stays visible.
+3. **Is the sign-in on to begin with?** Pick: yes, by email. An app left open by mistake is worse than one sign-in too many.
+4. **The token can't manage sign-ins: may an app still go online without one?** Pick: yes, but None has to be chosen by hand. A public site needs no sign-in.
+
+The drawings show the picks.
+
+## The form
+
+- **Hostname:** a name in the tunnel's domain, which changes with the tunnel. The checks are Add route's and Protect a hostname's, both at once.
+- **Port and Origin:** as in Add route. 443 and HTTPS to begin with.
+- **Tunnel:** every tunnel that may reach the instance, one on the instance itself first, then one in its tenant. After them, a new one. With none, a new one is chosen.
+- **Sign-in:** By email, with an allow list and when it is asked again, or None. With no allow list yet, it asks for the first address, as installing Cloudflare Access does.
+- **What has to be allowed:** the list of [SERVICE-REACH](service-reach.md), with its rows, words and refusals. For a new tunnel, what its tenant can't reach yet. For a tunnel in another tenant, one row for the way to the instance. In the same tenant, or on the instance itself, no rule is needed.
+
+## One change
+
+It writes what today's separate changes write, by the same code and with the same checks:
+
+| Part | File | When |
+|---|---|---|
+| The rules | `access_tenant_<tenant>.tf`, in the network project | Something is missing |
+| The sign-in | `access_control_<instance>.tf`, in the app's tenant, and that root's `variables.tf` for its first | By email |
+| The tunnel and the hostname | `instance_<tunnel's instance>.tunnel.tf` and `.services.yml`, in the tunnel's tenant | Always |
+
+One pull request. One approval binds every plan and the services check. If any of them changed since, it asks again.
+
+**The order:** the rules, the sign-in, the tunnel, the hostname. **The hostname must never answer before its sign-in is in place.**
+
+- **In two roots,** the sign-in's is applied first.
+- **In one root** a single apply makes both, so the hostname's record has to depend on the sign-in. Neither module says so today. The build has to show it in a `terraform test`.
+- **A hostname that moves from another tunnel** keeps the order of [TUNNEL-ROUTE-TAKEOVER](tunnel-route-takeover.md), after the sign-in.
+
+**The port** is exposed with the change when a rule needs it and it isn't yet. An exposure is saved in the console and opens nothing by itself. Rejecting the change takes it away again, unless another rule uses it.
+
+## When it stops partway
+
+What is done stays, as for SERVICE-REACH. The page says that the hostname isn't online yet, what is in place, and why it stopped. **Try again** checks it all, asks for approval and does the rest. Before the merge, Reject leaves nothing behind.
+
+If it stops after the hostname's record was made, visitors get Cloudflare's error page, behind the sign-in when there is one.
+
+## When something is missing
+
+| What | What is shown |
+|---|---|
+| Cloudflare isn't set up or tested, or the token can't make tunnels | The reason in the button's place, linked to Settings |
+| The token can't manage sign-ins, or the account has no One-time PIN | By email is off, with the reason and a link. Nothing is chosen, so None is a choice made by hand |
+| The instance runs Ubuntu, and there is no tunnel | A new one goes on a Debian instance, and the form says why |
+| No Debian instance that could hold it | "A tunnel needs a Debian instance" in the button's place |
+| A private tenant's app, and a tunnel in a tenant that isn't protected | That tunnel isn't offered: a private tenant takes traffic from protected ones only (ADR 0024) |
+| An app in a legacy tenant | By email is off: Cloudflare Access needs a new tenant |
+| Another change is open on the tunnel, the sign-in or the rules | A link to it in the button's place |
+| OPNsense lacks an alias | As in SERVICE-REACH |
+
+## Stays as it is
+
+Install Cloudflare Tunnel, Add route, Install Cloudflare Access, Protect a hostname and Expose a port. Bypass paths are added afterwards, on the Access Control tab.
+
+## Tests
+
+- A change with each combination of tunnel (on the instance, in its tenant, in another, new) and sign-in (by email, none): its files, its roots and their order.
+- The hostname's record is never made before the sign-in, in one root and in two.
+- A failure at each part, what is left, and Try again after it.
+- Approval is refused once any of the plans changed.
+- Each row of "When something is missing".
+- On the homelab, before this is done: one app online with a sign-in through a new tunnel, and one through a tunnel in another tenant. Each is opened from outside while the change is applied, and is never seen without its sign-in.
