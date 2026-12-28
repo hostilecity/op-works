@@ -67,6 +67,8 @@ Anything else in it was there before: stop, and look at that first. Then:
 tf-config/bin/tf network apply /tmp/wall.tfplan; rm /tmp/wall.tfplan
 ```
 
+**If the apply stops partway,** what it did stays, and every step of it is safe to stop at: the gateway's time rules come before the others are narrowed. The saved plan can't be used again. Make a new one with the same two commands, `plan` and `apply`. It has **fewer than 27 to add and 18 to change, and still 0 to destroy**. Once nothing is left it says "No changes".
+
 **Between the merge and this,** a change of access rules is refused and says that the network rules have to be put back as main has them first. A new tenant is refused too. So apply it right after the merge, with no such change under way.
 
 **Changes that wait for approval** ask once more after this merge, as after any that touches `tf-config/modules/`: what their plan was made from has changed.
@@ -86,6 +88,8 @@ ssh <user>@<instance> 'getent hosts deb.debian.org; curl -s -o /dev/null -w "web
 
 - **DNS** prints an address, and **web** a number other than `000`. On a protected or private instance web works only where an outbound rule allows it, so compare it with what it was before.
 - **Time** names a server, with a packet count of 1 or more. On Ubuntu: `sudo systemctl restart chrony; sleep 15; chronyc -n sources`, with a line that starts with `^*`.
+
+**A connection that is open already isn't cut.** OPNsense lets one that was allowed go on until it ends, so one from a public tenant to a private address lasts until then. To end it at once: Firewall → Diagnostics → States, find it by the private address, and delete it.
 
 **That the wall stands:** ask OPNsense itself for the time at its address on the old private network, from an instance of a public tenant:
 
