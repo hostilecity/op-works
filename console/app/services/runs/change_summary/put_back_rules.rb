@@ -7,7 +7,7 @@ module Runs
 
       # What main has that nobody changed outside: approved here too, so it is said.
       def about_put_back
-        ahead = @plans.values.flat_map(&:ahead)
+        ahead = @plans.values.flat_map { |plan| plan.ahead { |change| only_kept_for?(PlanAction.new(change, root: nil)) } }
         effect("warn", "#{ahead.to_sentence} #{ahead.one? ? 'has' : 'have'} changes on main that were never applied, and #{ahead.one? ? 'gets' : 'get'} them too") if ahead.any?
       end
 

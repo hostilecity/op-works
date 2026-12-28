@@ -6,7 +6,9 @@
 <section class="chg-card" id="change_story" aria-label="What changes">
   <div class="chg-story<%= " slim" unless waiting %>">
     <% if facts %>
-      <% rows = facts["rows"] %>
+      <% several = change.puts_back_several? %>
+      <% if several %><%= render "several", change:, facts: %><% end %>
+      <% rows = several ? [] : facts["rows"] %>
       <% if rows.any? && rows.size <= 2 && rows.all? { _1["was"] && _1["was"].size + _1["value"].size <= 28 } %>
         <% rows.each do |row| %>
           <div class="chg-diff">
@@ -31,7 +33,7 @@
       <% end %>
       <%= render "reach", change: %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
-      <% if facts["also"].any? %>
+      <% if facts["also"].any? && !several %>
         <%# Its own instance's settings nothing above says, then what isn't this request's at all. %>
         <% facts["also"].partition { _1["own"] }.zip([ "Also changes", "Also changes, from outside this request" ], %w[also_own also_changes]).each do |list, heading, id| %>
         <% next if list.empty? %>

@@ -40,6 +40,7 @@ module MoveChange
       if keys.include?(Tenants::Roots::NETWORK) # a move plans the network project too, and so does a rename whose instance has rules
         scope = scope.or(pending.where(kind: %w[move revert])).or(pending.where(kind: "rename").where("files @> ?", [ { tenant_access: {} } ].to_json)).or(opening_reach)
       end
+      scope = keys.reduce(scope) { |found, key| found.or(pending.putting_back(key)) }
       scope = scope.where.not(id: except) if except
       scope.order(:id)
     end
