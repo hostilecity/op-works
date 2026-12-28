@@ -180,9 +180,9 @@ This is lighter than TENANT-MOVE. There is no import, no `removed` block, no sec
 
 **What else names the old address** is what `MoveRequest::HOLDERS` lists today.
 
-**The old address lingers.** OPNsense follows the instance's DNS name, whose record lives an hour today (`ttl = 3600`).
+**The old address lingers.** OPNsense follows the instance's DNS name, whose record lived an hour (`ttl = 3600`) until DNS-TTL.
 
-- **The record's life becomes 5 minutes,** in a change of its own before RAILS-MOVE (DNS-TTL).
+- **The record's life is 5 minutes,** by a change of its own before RAILS-MOVE (DNS-TTL).
 - **For 10 minutes after a move, nothing new is put on the rail it left,** so its old address isn't given to another instance while a rule may still point there. One time on the rail says until when.
 - **The approval says that connections to the instance may fail for some minutes.**
 

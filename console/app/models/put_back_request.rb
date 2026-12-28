@@ -12,10 +12,12 @@ class PutBackRequest
 
   validate { stop&.then { errors.add(:base, _1.message) } }
 
-  # tenant: a current Tenant. instance: the one it is asked for on, or nil for the tenant's own page.
-  def initialize(tenant:, instance: nil)
+  # tenant: a current Tenant. instance: the one it is asked for on, or nil for the tenant's own page. unseen: main has something
+  # for it that no page shows as a difference, such as a record's time to live (bin/rails tenants:apply_main).
+  def initialize(tenant:, instance: nil, unseen: false)
     @tenant = tenant
     @instance = instance
+    @unseen = unseen
     super()
   end
 
@@ -30,7 +32,7 @@ class PutBackRequest
   end
 
   # Whether anything here can be put back: what the button is for.
-  def offered? = differences.any?
+  def offered? = @unseen || differences.any?
 
   def stop
     return @stop if defined?(@stop)

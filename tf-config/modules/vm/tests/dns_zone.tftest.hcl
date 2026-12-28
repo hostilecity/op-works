@@ -33,6 +33,10 @@ run "zone_by_name" {
     error_message = "The record is in the zone found by that name."
   }
   assert {
+    condition     = cloudflare_record.this[0].ttl == 300
+    error_message = "The record lives 5 minutes, so a new address is known within minutes."
+  }
+  assert {
     condition     = cloudflare_record.this[0].name == "web-vm"
     error_message = "The record's name is <name>-vm in the zone."
   }

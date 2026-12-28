@@ -746,7 +746,7 @@ RSpec.describe Runs::ChangeSummary do
         expect(other["also"].sole).to include("address" => address, "action" => "imported, updated in place", "own" => true)
         expect(other["also"].sole["changes"]).to include("name" => "content", "was" => "none", "value" => "10.28.0.99")
         expect(moved(content: "10.28.0.99", import: false, had: "10.28.0.53")["also"].sole["changes"]).to include("name" => "content", "was" => "10.28.0.53", "value" => "10.28.0.99")
-        { { overwrite: true } => { "name" => "allow_overwrite", "was" => "none", "value" => "true" }, { more: { "ttl" => 60 } } => { "name" => "ttl", "was" => "3600", "value" => "60" } }.each do |setting, listed|
+        { { overwrite: true } => { "name" => "allow_overwrite", "was" => "none", "value" => "true" }, { more: { "ttl" => 60 } } => { "name" => "ttl", "was" => "300", "value" => "60" } }.each do |setting, listed|
           facts = moved(**setting)
           expect(dns(facts)).to be_empty
           expect(facts["also"].sole["changes"]).to include(listed)
