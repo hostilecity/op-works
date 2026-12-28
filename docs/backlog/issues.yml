@@ -1841,3 +1841,16 @@
   done:
   - "The Overview of a new console lists the steps left, each linking to where it is done, and goes back to normal once an instance exists."
   - "Nothing else points to a page that can't be used yet: each says what is missing and links to the step."
+
+- key: FAILURE-WHY
+  title: "FR-S.1, FR-S.6: a failure says why, in plain words"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-S.1, FR-S.6]
+  spec: specs/failure-why.md
+  goal: "A change, a run, a service's card and an alert each say why something failed, what was and wasn't done, and the one next step."
+  done:
+  - "A host that can't be reached, a full disk, a lock, a name that is taken, a refused sign-in and a wait that ran out each have a plain sentence and a next step; any other failure names the step it stopped at."
+  - "The tool's own error line is quoted from the masked log, and no secret is in it: not one the run was given, a signed link's, or a no_log task's result."
