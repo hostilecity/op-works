@@ -2023,3 +2023,17 @@
   - "The plan may change only its network card, then its DNS record; a failure after each step is tried again from there."
   - "On the homelab an instance with a volume and PostgreSQL moves each way and keeps its data."
   blocked_by: [RAILS-ADD-DROP, DNS-TTL]
+
+- key: POSTGRES-LISTEN
+  title: "FR-4.1, FR-6.2: PostgreSQL that apps on other instances can use"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:ansible"
+  covers: [FR-4.1, FR-6.2, FR-6.7]
+  spec: specs/postgres-listen.md
+  goal: "A database on a private rail serves the apps on the protected one, set up and opened with one approval."
+  done:
+  - "At install or later, PostgreSQL listens for other instances, and the port is exposed and opened to the rail in front in the same change."
+  - "The superuser can't sign in from outside, and the console's own database is never offered it."
+  - "The app is given only hosts that work, each with where from."
