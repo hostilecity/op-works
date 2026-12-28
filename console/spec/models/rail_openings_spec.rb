@@ -146,4 +146,12 @@ RSpec.describe RailOpenings do
       expect(TenantRequest.refusal.to_s).not_to include("shop")
     end
   end
+
+  it "opens, for a rail that becomes ready, each port only of the instances behind it" do
+    tenant = railed_tenant!("blog", "public", "protected", "private", ready: %w[protected private])
+    web, db = on_rail!(tenant, "blog-web", "protected"), on_rail!(tenant, "blog-db", "private")
+    [ web, db ].each { PortExposure.create!(instance: _1, name: "https", ports: [ "443" ], protocol: "TCP") }
+    entry = described_class.new(tenant.reload).for_rails([ tenant.all_rails.first ]).sole
+    expect(entry.dig("tenant_access", "state", "openings").map { _1.slice("from", "vm") }).to eq([ { "from" => "blog/public", "vm" => "blog-web" } ])
+  end
 end
