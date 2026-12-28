@@ -27,6 +27,7 @@ It opens **one change for all of them**, a Put it back that holds a list of tena
 - **Anything other than the DNS time** is in a box of its own at the top, "2 other differences", by tenant. With none, the page says "Nothing else changes".
 - **A tenant that can't be planned is left out,** named on the page with why, and never holds up the rest. Run the command again for it later.
 - **Each tenant is planned and checked by itself,** by the rules of its own Put it back. If one tenant's plan is another at the apply, or a tenant drops out, the change asks again with nothing applied.
+- **Its apply waits its turn** in every one of its tenants: for an earlier apply there to end first, and a later one waits for it.
 - **Try again** after an apply that stopped partway plans only the tenants that are left, and those left out before.
 - **One at a time:** while such a change is open, another isn't opened, and it is in each of its tenants' Activity.
 - **It needs `ACTOR`,** since it is that operator's change.

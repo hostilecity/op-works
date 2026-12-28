@@ -577,15 +577,25 @@ module Runs
       ci_wait!(run, log, { "state" => (verdict || :error).to_s, "since" => since.iso8601, "said" => ci_words(change, states, error) })
     end
 
-    # The earliest apply that this one waits for: one on its own concurrency key, or while it has rules to apply (SERVICE-REACH), or is
-    # a change of the network project, one that has any there. Two applies never wait for each other: only for one started before.
-    def earlier_apply(change, run) = earlier_on_key(change, run) || earlier_on_network(change, run)
+    # The earliest apply that this one waits for: one on its own concurrency key, or one that applies any root that this one does
+    # with Terraform (the network project too, while either has rules to apply there: SERVICE-REACH). Its lock would only refuse this
+    # one, after the merge. Two applies never wait for each other: only for one started before.
+    def earlier_apply(change, run) = earlier_on_key(change, run) || earlier_on_roots(change, run)
 
-    def earlier_on_network(change, run)
-      return unless change.planned_roots.include?(Tenants::Roots::NETWORK)
+    def earlier_on_roots(change, run)
+      roots = terraform_roots(change)
+      return if roots.empty?
 
       others = Run.where(job_type: %w[apply service_apply], id: ...run.id).where("state = 'running' OR (state = 'queued' AND queued_job_id IS NOT NULL)").order(:id)
-      others.find { |other| ChangeRequest.find_by(id: other.parameters["change_request"])&.planned_roots.to_a.include?(Tenants::Roots::NETWORK) }
+      others.find { |other| ChangeRequest.find_by(id: other.parameters["change_request"])&.then { terraform_roots(_1).intersect?(roots) } }
+    end
+
+    # The roots that an apply plans or applies with Terraform, the network project while it has rules to open. A tenant left out of a
+    # Put it back for several is planned again too.
+    def terraform_roots(change)
+      return change.put_back_wanted if change.puts_back_several?
+
+      [ *turn_roots(change), *(Tenants::Roots::NETWORK if change.opens_reach?) ]
     end
 
     # The earliest apply started before this one on the same concurrency key, not ended: running (parked or not), or

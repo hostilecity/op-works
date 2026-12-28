@@ -83,6 +83,59 @@ RSpec.describe "Putting several tenants back" do
     expect(names.select { ChangeRequest.putting_back(_1).exists? }).to eq([ "shop" ])
   end
 
+  # An apply of a resize of shop-1, whose change is approved.
+  def resizing!(state:)
+    values = { "name" => "shop-1", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0" }
+    resize = ChangeRequest.create!(root: "shop", kind: "resize", title: "Resize shop-1", state: "applying", pr_number: 7, branch: "console/resize-shop-1", head_sha: "b" * 40, approved_head_sha: "b" * 40,
+                                   approved_plan_hash: "c" * 64, approved_at: Time.current, files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
+    run = Run.create!(job_type: "apply", root: "shop", state:, queued_job_id: SecureRandom.uuid, parameters: { "root" => "shop", "change_request" => resize.id }, heartbeat_at: Time.current, **Run.starter_columns(operator))
+    resize.update!(apply_run: run)
+    run
+  end
+
+  it "waits for an earlier apply in any of its tenants, a left out one's too, then goes on" do
+    answer("broken_shop", "\n")
+    propose!
+    fake.join("broken_shop").delete
+    plans!("shop")
+    earlier = resizing!(state: "running")
+    expect(apply!.state).to eq("applying")
+    expect(change.apply_run).to have_attributes(parked?: true, summary: "Waiting for #{earlier.title}, started earlier, to end first.")
+    expect(applied).to be_empty
+    earlier.update_columns(state: "succeeded")
+    travel_to(change.apply_run.parked_until) { Runs::ApplyJob.perform_now(change.apply_run_id) }
+    expect(change.reload.state).to eq("applied")
+    expect(applied).to eq(%w[ci lab])
+  end
+
+  it "is waited for by a later apply in any of its tenants, which merges nothing meanwhile" do
+    propose!
+    change.approve!(actor: operator, plan_hash: change.plan_hash)
+    change.reload.apply_run.update_columns(state: "running", heartbeat_at: Time.current)
+    later = resizing!(state: "queued")
+    Runs::ApplyJob.perform_now(later.id)
+    expect(later.reload).to have_attributes(parked?: true, summary: "Waiting for #{change.apply_run.title}, started earlier, to end first.")
+    expect(ChangeRequest.find(later.parameters["change_request"])).to have_attributes(state: "applying", merge_sha: nil)
+  end
+
+  it "ends, leaving nobody out, when the worker stops a plan" do
+    change
+    allow_any_instance_of(Runs::ProposeJob).to receive(:terraform_plan).and_raise(Runs::Failure.new("interrupted", "the worker stopped terraform")) # rubocop:disable RSpec/AnyInstance
+    expect(propose!).to have_attributes(state: "failed", failure: "the worker stopped terraform", put_back_left_out: {})
+    expect(Run.where(job_type: "propose").last.failure_reason).to eq("interrupted")
+  end
+
+  it "isn't its first tenant's once that is left out, and keeps an instance's name as it is" do
+    change
+    allow(PutBackRequest).to receive(:unapplied_words).and_call_original
+    allow(PutBackRequest).to receive(:unapplied_words).with("ci").and_return("ci-1 is suspended: resume it first.")
+    propose!
+    expect(change).to have_attributes(root: "lab", roots: %w[lab shop], put_back_left_out: { "ci" => "ci-1 is suspended: resume it first." })
+    expect(%w[ci lab shop].map { [ ChangeRequest.for_tenant(_1, []).exists?(change.id), ChangeRequest.open_on(_1).exists?(change.id) ] }).to eq([ [ false, false ], [ true, true ], [ true, true ] ])
+    allow(PutBackRequest).to receive(:unapplied_words).with("ci").and_return(nil)
+    expect(apply!).to have_attributes(state: "waiting_for_approval", root: "ci", roots: names) # asked again: it can be planned now
+  end
+
   it "says that one couldn't be planned where nothing says why" do
     answer("broken_ci", "\n")
     allow(Runs::Why::Finder).to receive(:new).and_raise(ArgumentError)

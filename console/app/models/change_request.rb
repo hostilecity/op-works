@@ -443,13 +443,14 @@ class ChangeRequest < ApplicationRecord
   def put_back_wanted = put_back_tenants - Array(files.first.dig("put_back", "done"))
 
   # What its planning found, before the plan waits for its approval. as_is: those with nothing to put back, which are done once
-  # some of it was applied, and otherwise never had a part in it.
+  # some of it was applied, and otherwise never had a part in it. Its root is always a tenant that it is about, so a left out one's
+  # Activity and open changes don't have it.
   def put_back_found!(left_out:, as_is:)
     values = files.first["put_back"]
     tenants = touched_at ? values["tenants"] : values["tenants"] - as_is
     return if tenants.empty?
 
-    update!(files: [ { "put_back" => values.merge("tenants" => tenants, "left_out" => left_out, "done" => touched_at ? Array(values["done"]) | as_is : []) } ])
+    update!(root: (tenants - left_out.keys).first || root, files: [ { "put_back" => values.merge("tenants" => tenants, "left_out" => left_out, "done" => touched_at ? Array(values["done"]) | as_is : []) } ])
   end
 
   # One that failed once its apply had started: part of it may be done, so it is tried again, or rejected.

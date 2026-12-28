@@ -13,6 +13,8 @@ module Runs
         plan = plan_one(log, change, key, dir, lock:)
         plan.no_changes? ? as_is << key : plans[key] = plan
       rescue Runs::Failure => e
+        raise if e.reason == "interrupted" # the worker is stopping: nothing about the tenant
+
         left_out[key] = why_left_out(e, key, log)
         log.console("Left out #{Tenants::Roots.label(key)}: #{left_out[key]}")
       end
@@ -36,7 +38,7 @@ module Runs
     # In one sentence: the console's own words, or what the tool's come to.
     def why_left_out(error, key, log)
       said = masked(error.message)
-      return "#{said.sub(NOTHING_DONE, '').delete_suffix('.').upcase_first}." unless Runs::Why.wordless?(said)
+      return Runs::Why.whole(said.sub(NOTHING_DONE, "")) unless Runs::Why.wordless?(said)
 
       found = begin
         Runs::Why::Finder.new(@run, said).find(log)
