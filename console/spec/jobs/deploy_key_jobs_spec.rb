@@ -38,14 +38,18 @@ RSpec.describe "A deploy key's change" do
   def rows = change.plan_summary["rows"].select { [ "SSH keys", "Deploy key", "New deploy key", "Also goes on", "Goes on", "Console's SSH key" ].include?(_1["label"]) }
 
   it "is written beside the instance's file, given to Terraform, and shown new with who made it and where else it goes" do
-    Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true)
+    old = Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true)
+    SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
     expect(proposed.state).to eq("waiting_for_approval"), lines(change.latest_run).last
     expect(tool_calls("git", "add").sole["args"]).to eq(%w[add -- tf-config/tenants/fleet/instance_web-1.tf tf-config/generated/ssh_keys/fleet.tfvars])
     expect(tool_calls("terraform", "plan").sole["args"]).to include("-var=admin_ssh_public_keys=#{given.to_json}")
     expect(change.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[laptop personal], %w[Console console], %w[fleet deploy] ])
     expect(rows).to eq([ { "label" => "SSH keys", "value" => "laptop, Console, and fleet" },
                          { "label" => "New deploy key", "value" => "fleet", "note" => "Made by #{operator.email}, 28 Dec 15:30 UTC, never used", "lines" => [ console_key(:second) ] },
-                         { "label" => "Also goes on", "value" => "old-1" } ])
+                         { "label" => "Also goes on", "value" => "old-1", "note" => "laptop goes on too, where it's missing" } ])
+    old.update!(ssh_keys: [ { "fingerprint" => Integrations::InstanceAccess.fingerprint(laptop) } ])
+    summary = Runs::ChangeSummary.new(change, Runs::TerraformPlan.new(fleet_plan_with("web-1", "create"))).to_h
+    expect(summary["rows"].find { _1["label"] == "Also goes on" }.to_h["note"]).to be_nil
   end
 
   it "is just one of the keys once it was on an instance" do

@@ -41,4 +41,7 @@
 
 - name: Report the keys
   ansible.builtin.debug:
-    msg: "{{ ssh_keys_put.stdout }}"
+    msg: "{{ item }}"
+  loop: "{{ ssh_keys_put.stdout_lines }}"
+  loop_control:
+    label: a part of the report

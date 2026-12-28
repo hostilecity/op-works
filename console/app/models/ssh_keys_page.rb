@@ -2,19 +2,22 @@
 # every instance are those main lists and the console's own; a deploy key is on its tenant's. A key that is none of those was
 # added by hand, or is what an instance kept from the tenant it was in.
 class SshKeysPage
-  # A key and the instances it should be on. on: known to have it. missing: read, without it. unread: nobody knows.
+  # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
   Row = Data.define(:name, :fingerprint, :instances, :elsewhere, :tenant) do
     def initialize(tenant: nil, elsewhere: [], **) = super
 
-    def on = instances.select { _1.opened_by?(fingerprint) }
+    def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
-    def missing = instances.select { _1.ssh_keys && !_1.opened_by?(fingerprint) }
+    def missing = instances - unread - on
 
-    def unread = instances.reject(&:ssh_keys)
+    def unread = instances.select(&:ssh_keys_unknown)
+
+    # Those where every line with it has options.
+    def limited = on.select { |instance| instance.ssh_keys.any? { _1["fingerprint"] == fingerprint && _1["limited"] } }
   end
 
   # Another key on an instance. tenant: whose deploy key it is, or nil for one added by hand.
-  Extra = Data.define(:instance, :name, :fingerprint, :tenant)
+  Extra = Data.define(:instance, :name, :fingerprint, :limited, :tenant)
 
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
@@ -32,15 +35,18 @@ class SshKeysPage
       Array(instance.ssh_keys).filter_map do |key|
         next if belongs?(key["fingerprint"], instance)
 
-        Extra.new(instance:, name: key["name"], fingerprint: key["fingerprint"], tenant: deploy_keys.find { _1.fingerprint == key["fingerprint"] }&.tenant)
+        Extra.new(instance:, name: key["name"], fingerprint: key["fingerprint"], limited: key["limited"], tenant: deploy_keys.find { _1.fingerprint == key["fingerprint"] }&.tenant)
       end
     end
   end
 
   def by_hand = extras.reject(&:tenant)
 
-  # The oldest of the reads that the page is made from, or nil before the first.
-  def read_at = instances.filter_map(&:ssh_keys_read_at).min
+  # Those whose keys nobody knows now.
+  def unread = instances.select(&:ssh_keys_unknown)
+
+  # The oldest of the other reads, or nil before the first.
+  def read_at = (instances - unread).filter_map(&:ssh_keys_read_at).min
 
   def reading? = Run.where(job_type: "ssh_keys_read", state: %w[queued running]).exists?
 

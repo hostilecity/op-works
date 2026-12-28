@@ -34,11 +34,12 @@ module Runs
       @fresh_connection = false
     end
 
-    # This play's own report, never an earlier one's.
+    # This play's own report, never an earlier one's: every part of it, or nil. The log cuts a long line, so many keys come in several.
     def report(after)
-      said = play_messages(@run, MARKER, after:).last or return
-      found = JSON.parse(said.delete_prefix(MARKER))
-      found if found.is_a?(Hash) && found["keys"].is_a?(Array) && found["keys"].all? { _1.is_a?(Hash) && _1["fingerprint"].is_a?(String) }
+      parts = play_messages(@run, MARKER, after:).map { JSON.parse(_1.delete_prefix(MARKER)) }
+      return unless parts.any? && parts.all? { |part| part.is_a?(Hash) && part["keys"].is_a?(Array) && part["keys"].all? { _1.is_a?(Hash) && _1["fingerprint"].is_a?(String) } }
+
+      parts.first.merge("keys" => parts.flat_map { _1["keys"] }) if parts.map { _1["part"] } == [ *1..parts.first["parts"].to_i ]
     rescue JSON::ParserError
       nil
     end
@@ -56,7 +57,7 @@ module Runs
     def named(found, console:, deploy:)
       found.map do |one|
         kind = { console => "console", deploy&.fingerprint => "deploy" }.fetch(one["fingerprint"], "personal")
-        { "name" => { "console" => "Console", "deploy" => deploy&.name }.fetch(kind) { one["comment"].to_s.first(255).presence || "Unnamed" }, "fingerprint" => one["fingerprint"].first(64), "kind" => kind }
+        { "name" => { "console" => "Console", "deploy" => deploy&.name }.fetch(kind) { one["comment"].to_s.first(255).presence || "Unnamed" }, "fingerprint" => one["fingerprint"].first(64), "kind" => kind, "limited" => (true if one["limited"] == true) }.compact
       end
     end
   end

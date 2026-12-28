@@ -207,6 +207,20 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       expect(said).to include("main hasn't got shop's deploy key yet")
     end
 
+    it "can't be replaced while a run is putting it on them" do
+      another = "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "z" * 32 ].pack("Na*Na*") ].pack('m0')}"
+      key.update!(main_at: Time.current, everywhere_at: Time.current)
+      expect(settings).to include("Replace and download")
+      run = Runs.put_keys!(tenant: "shop", actor: operator)
+      expect(settings).to include("Adding it to db-1 and web-1").and(satisfy { _1.exclude?("Replace and download") })
+      post tenant_deploy_key_path("shop"), params: { public_key: another, replaces: key.fingerprint }
+      expect(said).to include("shop's deploy key is being added to instances now. Wait until that has ended")
+      expect(key.reload.fingerprint).to eq(console_key)
+      run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
+      post tenant_deploy_key_path("shop"), params: { public_key: another, replaces: key.fingerprint }
+      expect(key.reload).to have_attributes(fingerprint: Integrations::InstanceAccess.fingerprint(another), everywhere_at: nil)
+    end
+
     it "says why it isn't on one, and tries again what was approved, and only that" do
       key.update!(main_at: Time.current, used_at: Time.current)
       post try_tenant_deploy_key_again_path("shop")
