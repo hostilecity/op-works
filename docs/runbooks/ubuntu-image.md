@@ -1,8 +1,8 @@
 # The first Ubuntu 26.04 image
 
-What to check before the console's first Ubuntu build (UBI-TEMPLATE, #166), and what to do if it stops. **Nobody has built one on the ESXi host yet.** In CI the same template installs, and its clone starts, on every pull request that changes it.
+What to check before the console's first Ubuntu build (UBI-TEMPLATE, #166), and what to do if it stops. The first build on the ESXi host was on 2026-12-26. In CI the same template installs, and its clone starts, on every pull request that changes it.
 
-**An Ubuntu image can't be promoted or used yet.** Its family is off until a build here has passed every gate (UBI-ACCEPT).
+**Its family is on since 2026-12-27.** A build that passed every check can be approved on Images. One from before the baseline check can't: build it again. The recorded acceptance of a first real instance is UBI-ACCEPT (#172).
 
 ## Before the first build
 

@@ -29,6 +29,7 @@ RSpec.describe "An instance's operating system", :request_steps, :signed_in, typ
   describe "in a request" do
     it "offers each family that is on, none chosen, with its image, its age and its support, and the rest waits" do
       travel_to(Time.utc(2026, 12, 27, 12)) do
+        family!("ubuntu2604", enabled: false)
         open_step("instance")
         expect(systems).to eq([ [ "Debian 13", "2026-w50", "Supported until August 2028" ] ]) # Ubuntu is off: not there
         ubuntu!
@@ -55,6 +56,7 @@ RSpec.describe "An instance's operating system", :request_steps, :signed_in, typ
     end
 
     it "is refused without one, saying only that, and with one that is unknown, off, unsupported or without an image" do
+      family!("ubuntu2604", enabled: false)
       press("instance", defaults.merge(family: ""))
       follow
       expect(error).to eq("Choose an operating system")
