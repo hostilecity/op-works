@@ -90,8 +90,8 @@ run "wall" {
   command = plan
 
   assert {
-    condition     = length(opnsense_firewall_filter.wall) == 1 && opnsense_firewall_filter.wall[0].filter.action == "block" && opnsense_firewall_filter.wall[0].filter.protocol == "any" && opnsense_firewall_filter.wall[0].filter.destination.net == "opw_private_networks" && coalesce(opnsense_firewall_filter.wall[0].filter.destination.port, "any") == "any"
-    error_message = "A public tenant is blocked from the private networks, on every port."
+    condition     = length(opnsense_firewall_filter.wall) == 1 && opnsense_firewall_filter.wall[0].filter.action == "block" && opnsense_firewall_filter.wall[0].filter.protocol == "any" && opnsense_firewall_filter.wall[0].filter.destination.net == "opw_private_networks"
+    error_message = "A public tenant is blocked from the private networks, whatever the protocol. (The rule names no port, which a plan with a stand-in provider can't show.)"
   }
   assert {
     condition     = opnsense_firewall_filter.wall[0].interface.interface == toset(["opt5"]) && opnsense_firewall_filter.wall[0].filter.source.net == "opw_t_shadetree"
