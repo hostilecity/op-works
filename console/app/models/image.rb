@@ -45,6 +45,12 @@ class Image < ApplicationRecord
     taken.include?(base) ? "#{base}-#{(2..).find { !taken.include?("#{base}-#{_1}") }}" : base
   end
 
+  # Why it failed: in plain words where its build said only how a tool ended (FAILURE-WHY), else what the build said.
+  def failed_because
+    why = (build_run&.why if Runs::Why.wordless?(failure)) or return failure
+    [ why.sentence, why.rest(failure)&.upcase_first ].compact.join(" ")
+  end
+
   # A family's last build that reached its test boot (R108-8), or nil.
   def self.gated(family) = of_family(family).newest_first.where.not(state: "building").where.not(gates: {}).first
 

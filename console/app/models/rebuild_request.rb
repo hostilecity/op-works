@@ -92,7 +92,7 @@ class RebuildRequest
     change = instance.instance_file && self.class.rebuilds(instance).where("id > ?", since&.id.to_i).order(:id).last
     @status = if gate && %w[queued running].include?(gate.state) then Status.new(state: :backing_up, change: nil, run: gate, message: nil)
     elsif gate&.state == "failed" && (change.nil? || change.created_at < gate.created_at)
-      Status.new(state: :failed, change: nil, run: gate, message: gate.failure_said || gate.failure_text)
+      Status.new(state: :failed, change: nil, run: gate, message: gate.failed_because)
     elsif change then change_status(change)
     end
   end
@@ -280,11 +280,11 @@ class RebuildRequest
     case change.state
     when "proposing", "waiting_for_approval" then Status.new(state: :waiting, change:, run: nil, message: nil)
     when "applying" then Status.new(state: :rebuilding, change:, run: change.apply_run, message: nil)
-    when "failed" then (Status.new(state: :failed, change:, run: change.latest_run, message: change.failure) unless change.dismissed?)
+    when "failed" then (Status.new(state: :failed, change:, run: change.latest_run, message: ChangePage.new(change).because) unless change.dismissed?)
     when "applied"
       after = change.after_runs.order(:id).last
       if after && %w[queued running].include?(after.state) then Status.new(state: :rebuilding, change:, run: after, message: nil)
-      elsif after&.state == "failed" then Status.new(state: :failed, change:, run: after, message: after.failure_said || after.failure_text)
+      elsif after&.state == "failed" then Status.new(state: :failed, change:, run: after, message: after.failed_because)
       elsif after.nil? && change.host_key_retrust_at
         Status.new(state: :failed, change:, run: nil, message: "its volumes run, which trusts the new instance's SSH host key, didn't start.")
       end

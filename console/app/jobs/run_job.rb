@@ -58,6 +58,7 @@ class RunJob < ApplicationJob
       retry_job(wait: e.wait) if @run.park!(e.wait) # back after wait, off any worker thread meanwhile
     rescue Runs::Failure => e
       (log || RunLog.new(@run)).console("Failed: #{e.message}")
+      Runs::Why.record!(@run, e.message) # from the log, before anything shows the run as failed
       @run.finish!("failed", reason: e.reason, exit_status: e.exit_status)
     rescue StandardError => e
       (log || RunLog.new(@run)).console("Failed: #{e.class}")

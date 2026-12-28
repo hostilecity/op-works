@@ -17,7 +17,7 @@
   </dl>
   <% state = capture do %>
     <% if restarting %><span id="runner_restarting"><b>Restarting</b> each runner once its job ends: <%= link_to "#{restart.job_type.humanize} ##{restart.id}", run_path(restart), class: "lk" %></span>
-    <% elsif restart&.state == "failed" %><span id="runner_restart_failed" role="status"><b class="bad">The last restart failed</b>: <%= restart.summary.presence || restart.failure_text %> <%= link_to "#{restart.job_type.humanize} ##{restart.id}", run_path(restart), class: "lk" %></span>
+    <% elsif restart&.state == "failed" %><span id="runner_restart_failed" role="status"><b class="bad">The last restart failed</b>: <%= restart.why&.sentence || restart.summary.presence || restart.failure_text %> <%= link_to "#{restart.job_type.humanize} ##{restart.id}", run_path(restart), class: "lk" %></span>
     <% else %>Each after its running job<% end %>
   <% end %>
   <%= render layout: "shared/setting", locals: { title: "Restart", state: } do %>

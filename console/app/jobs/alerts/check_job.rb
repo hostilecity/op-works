@@ -43,7 +43,7 @@ module Alerts
              body: "#{gated&.failure}\n\nIt didn't become an image to promote, and #{family.label}'s default is unchanged (AC-3.2).")
       toggle("images.#{family.key}.overdue", family.enabled? && since.present? && since < now - Image::OVERDUE_AFTER, now:,
              subject: "Images: no #{family.label} image built since #{Alerts.day(since)}",
-             body: "The weekly build is overdue. #{last ? "The last build, #{last.version}, #{last.failed? ? "failed: #{last.failure}" : last.state}." : 'No build has run yet.'}")
+             body: "The weekly build is overdue. #{last ? "The last build, #{last.version}, #{last.failed? ? "failed: #{last.failed_because.to_s.delete_suffix(".")}" : last.state}." : 'No build has run yet.'}")
     end
 
     # A filesystem expected to fill within 30 days at its 90-day rate (P5-SIZES, AC-5.4). One alert per filesystem; one
@@ -77,17 +77,24 @@ module Alerts
           Alerts.resolve!(key: "backups.#{name}", body: "#{name} #{instance.running? ? 'was started' : 'is stopped'}. Its backups are checked again once it has run for #{BackupDeadline::MARGIN.inspect}.", now:)
         elsif status && status.state.in?(%w[problem failed])
           raised << key = "backups.#{name}"
-          Alerts.raise!(key:, now:, subject: "#{name}: backups need attention", body: "#{status.summary}\n\n#{status.problems.map { "- #{_1}" }.join("\n")}".strip)
+          Alerts.raise!(key:, now:, subject: "#{name}: backups need attention", body: "#{status.run&.why&.in_words || status.summary}\n\n#{status.problems.map { "- #{_1}" }.join("\n")}".strip)
         end
         test = BackupCheck.latest(tenant, name, "restore_test")
         next unless test&.state == "failed"
 
         raised << key = "restore_test.#{name}"
-        Alerts.raise!(key:, now:, subject: "#{name}: its restore test failed", body: test.summary.to_s)
+        Alerts.raise!(key:, now:, subject: "#{name}: its restore test failed", body: restore_test_failed(test))
       end
       Alert.open.where("key LIKE 'backups.%' OR key LIKE 'restore_test.%'").where.not(key: raised).find_each do |alert|
         Alerts.resolve!(key: alert.key, body: "#{alert.subject.split(':').first}'s backups are fine again.", now:)
       end
+    end
+
+    # Why, and what it was a test of: a copy, so whatever stopped it, the databases in use are as they were. Never what the tool
+    # said: a mail leaves the console (FAILURE-WHY; owner, 2026-12-27).
+    def restore_test_failed(test)
+      why = test.run&.why or return test.summary.to_s
+      [ "#{why.sentence} The live databases weren't touched.", why.next_step(again: "run the test again")&.to_s ].compact.join("\n\n")
     end
 
     def toggle(key, raised, subject:, body:, now:)

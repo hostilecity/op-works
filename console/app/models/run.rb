@@ -185,6 +185,12 @@ class Run < ApplicationRecord
   # What a failed run said about its failure (RunJob's "Failed: " line), or nil.
   def failure_said = RunLogLine.failures([ id ])[id]
 
+  # Why it failed, in plain words, when all it said itself is how its tool ended (FAILURE-WHY), or nil.
+  def why = Runs::Why.of(self)
+
+  # The one sentence a list, a card or a mail has for a failed run: why, or what it said, or its reason.
+  def failed_because = why&.sentence || failure_said || failure_text
+
   # The run's header and its change's card on open pages (runs/_header, runs/_change), and what a plan reads for a legacy
   # tenant's Delete (tenants/_legacy_delete), which each page fetches again: only it knows whose time zone its times are in.
   LEGACY_DELETE_PARTS = %w[legacy_delete_refused_frame legacy_delete_ready_frame].freeze

@@ -1550,6 +1550,14 @@
   .chg-alert.warn { @apply border-l-[#d29b00]; }
   .chg-alert.info { @apply border-l-primary; }
   .chg-alert .now { @apply text-lg leading-[1.45] font-medium; }
+  .chg-alert .done { @apply text-[15px]; }
+  /* A tool's own line under why it failed (FAILURE-WHY), and the line of a log that it opens at. */
+  .said { @apply text-[12.5px] text-muted [overflow-wrap:anywhere]; }
+  .said code { @apply font-mono text-xs text-[#3c4043]; }
+  .c-sv .why .said { @apply mt-1 block; }
+  #run_failure small { @apply block; }
+  #run_failure small.said { @apply mt-1.5; }
+  .log-at { @apply -mx-4 bg-[#5c2b29] px-4; }
   .chg .why { @apply text-[13.5px] text-muted [overflow-wrap:anywhere]; }
   .chg-say { @apply flex flex-col gap-3 px-7 py-5 text-[15px]; }
   .chg-say ul { @apply m-0 list-disc pl-5; }

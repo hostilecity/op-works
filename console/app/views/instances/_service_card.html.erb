@@ -50,5 +50,5 @@
     <% end %>
     <% if opens && card.state == :installed %><%= row_arrow %><% end %>
   </div>
-  <% if card.state == :failed %><p class="why"><%= service_failure_words(card, marketplace) %></p><% end %>
+  <% if card.state == :failed %><p class="why"><%= service_failure_words(card, marketplace) %><%= why_said(card.run.why, :span) if card.run.why && !card.run.failure_reason.eql?("needs_approval") %></p><% end %>
 <% end %>

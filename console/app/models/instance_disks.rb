@@ -62,7 +62,7 @@ class InstanceDisks
     def failed? = run&.failed? || false
 
     # Why the instance didn't remove it, in its own words.
-    def why = run.failure_said || "It wasn't removed."
+    def why = run.why&.sentence || run.failure_said || "It wasn't removed."
   end
 
   def old_copies(row)

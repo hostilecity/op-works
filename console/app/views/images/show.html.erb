@@ -12,7 +12,7 @@
     <%= list_status kind, words %>
   <% end %>
   <% if @image.failed? %>
-    <div role="alert"><%= render "shared/banner", kind: :bad, title: "This build failed", detail: @image.failure %></div>
+    <div role="alert"><%= render "shared/banner", kind: :bad, title: "This build failed", detail: @image.failed_because %></div>
   <% end %>
   <%# Promotion (P3-PROMOTE, FR-3.3): a candidate becomes the default with a second factor; an approval (FR-S.2). %>
   <% if @image.candidate? %>
@@ -24,7 +24,7 @@
     <% end %>
   <% end %>
   <div class="two">
-    <%= render layout: "shared/card", locals: { title: "Build and checks", id: "pipeline_heading", aside: link_to("View log", run_path(@image.build_run)) } do %>
+    <%= render layout: "shared/card", locals: { title: "Build and checks", id: "pipeline_heading", aside: link_to("View log", run_log_path(@image.build_run)) } do %>
       <ul class="img-steps" role="list">
         <li><span>Build from its ISO</span> <%= image_step(@image, @image.built? || @image.gates.any? ? "ok" : (@image.failed? ? "failed" : nil), ok: "Built", bad: "Failed") %></li>
         <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>
