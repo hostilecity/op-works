@@ -158,7 +158,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
         InstanceService.find_by!(name: "db-1").update!(state: "none", services: {})
       end
 
-      check.("image_build", root: nil, image: "ubuntu2604") # not enabled
+      family!("ubuntu2604", enabled: false)
+      check.("image_build", root: nil, image: "ubuntu2604")
       expect(said.call).to eq(well)
       check.("image_build", root: nil, image: "debian13")
       expect(said.call).to eq(failed.("image build of Debian 13"))

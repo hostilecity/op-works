@@ -276,6 +276,7 @@ RSpec.describe Runs::ImageBuildJob do
   end
 
   it "builds the weekly families one at a time, and one that is off beside them (ADR 0020)" do
+    family!("ubuntu2604", enabled: false)
     expect(described_class.parameter_schema.validate({ "image" => "arch" }).last).to eq("image" => "must be one of debian13, ubuntu2604")
     ubuntu = Image.build!(family: "ubuntu2604", actor: operator)
     expect(described_class.new(run.id).concurrency_key).to eq("Runs::ImageBuildJob/image_build")
@@ -285,6 +286,7 @@ RSpec.describe Runs::ImageBuildJob do
   end
 
   it "never makes Debian's build wait for one of a family that is off, which waits for Debian's" do
+    family!("ubuntu2604", enabled: false)
     ubuntu = Image.build!(family: "ubuntu2604", actor: operator)
     ubuntu.update_columns(state: "running", started_at: Time.current, heartbeat_at: Time.current)
     run # queued
@@ -439,6 +441,7 @@ RSpec.describe Runs::ImageBuildJob do
     end
 
     it "says what is missing: the key, the signature, a server ISO of this release, or room for its larger ISO" do
+      family!("ubuntu2604", enabled: false) # asked for on its own, so it says what is missing before it makes a record
       said = -> { lines(build).last }
       fake.join("files/images/keys/ubuntu-cdimage.gpg").delete
       expect(said.call).to include("main has no images/keys/ubuntu-cdimage.gpg, which a Ubuntu 26.04 LTS build needs. Merge it, then build again")
@@ -495,6 +498,7 @@ RSpec.describe Runs::ImageBuildJob do
     end
 
     it "refuses a file in its folder that would set the build's variables, and says which template is missing" do
+      family!("ubuntu2604", enabled: false) # asked for on its own, so it says what is missing before it makes a record
       auto = fake.join("files/images/ubuntu2604/x.auto.pkrvars.hcl")
       auto.write(%(vsphere_server = "elsewhere"\n))
       expect(lines(build).last).to include("images/ubuntu2604/x.auto.pkrvars.hcl would set build variables from git")

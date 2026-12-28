@@ -74,10 +74,10 @@ class PostgresTest(unittest.TestCase):
         self.assertEqual(templar("postgres", **PLACED).template(trust_as_template("{{ postgres_data_dir }}")), "/srv/data/postgresql/17")
 
     def test_the_folder_of_its_password_file_is_made_wherever_its_data_is(self):
-        made, wrote = task("postgres", "Create the folder of its password file"), task("postgres", "Write password file")
+        made, wrote = task("postgres", "Create the folder of its password file"), task("postgres", "Make the password file")
         for placed in ({}, PLACED):
             path = templar("postgres", **placed).template(trust_as_template(made["ansible.builtin.file"]["path"]))
-            self.assertEqual(path, str(Path(wrote["ansible.builtin.copy"]["dest"]).parent))
+            self.assertEqual(path, str(Path(wrote["ansible.builtin.command"]["creates"]).parent))
         self.assertEqual(made["when"], "not postgres_password_folder.stat.exists")  # one that is there is left as it is
 
     def test_refuses_data_that_is_somewhere_else_already(self):
