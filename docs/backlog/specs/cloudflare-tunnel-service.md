@@ -43,7 +43,7 @@ Cloudflare Tunnel is a marketplace app installed on a VM, in any tenant. **One i
 ### Install
 
 - **One change** writes the services file (the app, no routes) and `instance_<vm>.tunnel.tf` (the tunnel, no records). Its apply runs Terraform (the tunnel is created), then Ansible (the app is installed with the credential, below).
-- **Outbound.** The install dialog lists the outbound access the VM's tenant needs and whether each rule exists. They are added on the tenant's Access tab like any outbound rule:
+- **Outbound.** The install dialog lists the outbound access the VM's tenant lacks and adds it in the same change (since SERVICE-REACH, [its spec](service-reach.md); before that, on the tenant's Access tab). It needs:
   - Cloudflare, 7844 tcp and udp: the tunnel's connections;
   - Cloudflare, 443/tcp: its API;
   - the Debian mirrors;
@@ -129,5 +129,5 @@ Readings the build chose where the spec left a choice, each the simplest:
 - **DNS states** come from the root's plans: each plan of the root records each route record's state for the Tunnel tab; a record main still has to create or delete is Pending.
 - **The plan guard.** A tunnel change's plan may change only the tunnel's module. Outside a Remove, it never deletes or replaces the tunnel or its secret: only the install creates them, and a route change only creates, updates (a drifted record put back) or deletes its records. A Remove only deletes.
 - **The token's tunnel permission is optional in the Cloudflare check:** a token without it still passes (instances' DNS zones keep working), the check shows it as not available, and only Cloudflare Tunnel is refused.
-- **The install dialog's outbound rows** are In place when the tenant's outbound rules on main name the OPNsense alias `Cloudflare` (7844 TCP and UDP, 443 TCP), `debian` (80 and 443 TCP) or `pkg_cloudflare_com` (443 TCP) with those ports, or, for 80 and 443, when its posture has HTTP and HTTPS out built in. A legacy tenant's are Not known.
+- **The install dialog's outbound rows** (replaced by SERVICE-REACH's list) were In place when the tenant's outbound rules on main name the OPNsense alias `Cloudflare` (7844 TCP and UDP, 443 TCP), `debian` (80 and 443 TCP) or `pkg_cloudflare_com` (443 TCP) with those ports, or, for 80 and 443, when its posture has HTTP and HTTPS out built in. A legacy tenant's are Not known.
 - **Retire, Move and Edit settings (owner, 2026-12-17).** Retire of an instance with Cloudflare Tunnel removes it in the same change: the retire deletes `instance_<vm>.tunnel.tf` with the instance file, so its apply destroys the tunnel and its routes' DNS records with the VM. The retire's plan may only delete the tunnel's module, and only when the change deletes its file. cloudflared isn't stopped first: the VM is destroyed in the same apply (a stop would be best-effort at most). Move stays refused while the tunnel is installed: remove Cloudflare Tunnel first. Edit settings stays refused.
