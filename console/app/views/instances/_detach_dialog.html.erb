@@ -26,10 +26,9 @@
     </div>
     <div class="svc-df">
       <% if form.forbidden? %>
-        <span class="l"></span>
         <%= link_to "Close", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <% else %>
-        <span class="l">Needs approval</span>
+        <%= needs_approval %>
         <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
         <button type="submit" class="btn">Detach <%= volume.name %></button>
       <% end %>

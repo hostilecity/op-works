@@ -12,7 +12,7 @@
 <% edit &&= tag.button("Edit settings", type: "button", id: "edit_#{entry.name}", class: "bs", disabled: true, "aria-describedby": said_above ? "pg_backups_refused" : "about_refused") if refusal %>
 <%= render layout: "shared/card", locals: { title: entry.settings.any? ? "Settings" : entry.title, id: "about_heading", aside: edit } do %>
   <% if refusal && !moving && !said_above %>
-    <p class="note" id="about_refused"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "lk" %><% end %></p>
+    <p class="note" id="about_refused"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Review change ##{pending.id}", change_request_path(pending), class: "lk" %><% end %></p>
   <% end %>
   <% shown = entry.settings.select { |input, _| inputs.key?(input) } %>
   <% if shown.any? || entry.placements.any? %>

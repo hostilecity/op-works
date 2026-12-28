@@ -25,7 +25,7 @@
       <% if retry_instance %>
         <div class="ask-row">
           <%= button_to "Try again", restart_services_instance_path(retry_instance), params: @run.parameters.slice("container"), method: :post, id: "retry_services_restart", class: "btn",
-                        form: { data: { turbo_confirm: @run.parameters["container"] ? "Restart #{@run.parameters['container']}? It is down until it's back." : "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
+                        form: { data: @run.parameters["container"] ? ask("Restart #{@run.parameters['container']}?", "It is down until it's back.", button: "Restart") : ask("Restart Docker and the containers on #{retry_instance.name}?", "Every app on it is unreachable until they're back, and open connections drop.", button: "Restart") } %>
           <small><%= @run.parameters["container"] ? "Restarts it again." : "Restarts them again. A move it followed stays done." %></small>
         </div>
       <% elsif retry_disk %>

@@ -77,7 +77,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     get instance_path(vm, tab: "github_runner")
     dump("runner-registered")
     expect(page.css("nav.tabs a").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Disks", "Settings" ])
-    expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the instance, jobs from GitHub, read by run ##{read.run_id}. Read every 5 minutes. Refresh")
+    expect(page.at_css("#runner_asof").text.squish).to eq("Read 2 minutes ago Set up Instance access and GitHub first")
     expect(tiles).to eq([ [ "Runners", "3", "2 busy, 1 online" ], [ "Running jobs", "2", "Longest 3 min 5 s" ], [ "Jobs, last 7 days", "5", "1 failed, 1 cancelled" ],
                           [ "Work folders", "31 GB", "39% of the disk; cleaned at 80%" ] ])
     expect(runners).to eq([ [ "runner-1 Deploy / deploy · example-org/web-app", "Busy Running 3 min 5 s" ], [ "runner-2 CI / test · example-org/api", "Busy Running 1 min 10 s" ],
@@ -98,7 +98,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(page.at_css("#edit_github_runner")["href"]).to eq(instance_path(vm, tab: "github_runner", edit: "github_runner"))
     expect(page.at_css("#restart_runner")).to have_attributes(text: "Restart runners").and(satisfy { _1["href"] == instance_path(vm, tab: "github_runner", restart: "runner") })
     expect(page.at_css("#remove_github_runner")).to have_attributes(text: "Remove GitHub runner")
-    expect(page.css("h2:not(#second_factor_dialog_title)").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration" ])
+    expect(page.css("h2:not(#second_factor_dialog_title):not(#ask_dialog_title)").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration" ])
     expect(page.text).not_to include("VM")
   end
 
@@ -134,7 +134,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
 
     RunnerRead.update_all(state: "unreachable", read_at: now - 20.minutes)
     get instance_path(vm, tab: "github_runner")
-    expect(page.at_css("#runner_asof").text).to include("Older than 15 minutes.", "The instance couldn't be reached.")
+    expect(page.at_css("#runner_asof").text).to include("Read 20 minutes ago", "The instance couldn't be reached.")
     RunnerRead.update_all(state: "failed", vm: vm_read.merge("runners" => []))
     get instance_path(vm, tab: "github_runner")
     expect(page.at_css("#runner_asof").text).to include("The last read failed.")
@@ -145,7 +145,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
   it "says when nothing was read yet, a read is on its way, or GitHub's jobs couldn't be read" do
     get instance_path(vm, tab: "github_runner")
     dump("runner-unread")
-    expect(page.at_css("#runner_asof").text.squish).to eq("Not read yet. Read every 5 minutes. Refresh")
+    expect(page.at_css("#runner_asof").text.squish).to eq("Not read yet Set up Instance access and GitHub first")
     expect(tiles).to eq([ [ "Runners", "—", "Not read yet" ], [ "Running jobs", "—", "" ], [ "Jobs, last 7 days", "—", "Not read from GitHub" ], [ "Work folders", "—", "" ] ])
     expect(card.values_at("Registered to", "Runners", "Version", "Docker")).to eq([ "Organization example-org", "3", "—", "—" ])
     expect(page.at_css("#runner_runners").text).to include("Not read yet.")
@@ -153,7 +153,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
 
     reading = run!("runner_read", "running")
     get instance_path(vm, tab: "github_runner")
-    expect(page.at_css("#runner_asof").text.squish).to include("Reading now: Runner read ##{reading.id}.")
+    expect(page.at_css("#runner_asof").text.squish).to eq("Not read yet Reading…")
     expect(page.at_css("#refresh_runner")["disabled"]).to eq("disabled")
     expect(page.css("turbo-cable-stream-source").map { _1["signed-stream-name"] }.compact.size).to eq(2) # instances and runs
 
@@ -226,14 +226,14 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
 
     InstanceService.update_all(services: { "docker" => {} })
     post restart_runner_instance_path(vm)
-    expect(flash[:alert]).to eq("runner has no GitHub runner on main.")
+    expect(flash[:alert]).to eq("runner has no GitHub runner.")
   end
 
   it "says why Remove can't open a change while another is open" do
     change = ChangeRequest.create!(root: "runner", title: "Services on runner", kind: "services", state: "waiting_for_approval", target_path: Generated::ServicesFile.path_for("runner", "runner"),
                                    files: [ { "services" => { "name" => "runner", "services" => { "docker" => {}, "github_runner" => inputs.merge("runners" => 2) } } } ], **ChangeRequest.requested_by(operator))
     get instance_path(vm, tab: "github_runner")
-    expect(page.at_css("#runner_about").text.squish).to include("Change ##{change.id} for runner's services is still open. Open change ##{change.id}")
+    expect(page.at_css("#runner_about").text.squish).to include("Change ##{change.id} for runner's services is still open. Review change ##{change.id}")
   end
 
   it "has no runner tab on a VM without the runner" do

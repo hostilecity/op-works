@@ -195,7 +195,7 @@ RSpec.describe "A new console", :new_console, :signed_in, type: :request do
       get new_tenant_path
       dump("new-tenant")
       expect(first_link("#tenant_request_refused a")).to eq([ "Set up the ESXi host first.", edit_integration_path("vsphere") ])
-      expect(page.at_css("main button[aria-disabled]")).to be_present
+      expect(page.at_css("main button[type=submit]")).to be_nil # the reason says why, linked
       get new_vm_request_path
       dump("request")
       expect(page.at_css("#request_blocked strong").text).to eq("Set up the ESXi host first")

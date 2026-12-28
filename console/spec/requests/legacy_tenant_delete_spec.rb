@@ -47,22 +47,22 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get legacy_tenant_path("fleet", tab: "settings")
       dump("legacy-delete-refused")
       expect(card.at_css("h2").text).to eq("Delete legacy tenant fleet")
-      expect(card.text.squish).to include("Opens a change that deletes the whole folder tf-config/projects/fleet/ (backend.tf, providers.tf, variables.tf), hand-written files included.",
+      expect(card.text.squish).to include("Deletes its files from the repository, hand-written ones included.", "The whole folder tf-config/projects/fleet/ goes (backend.tf, providers.tf, variables.tf)",
                                           "The empty state object projects/fleet/default.tfstate stays in the bucket for you to delete by hand if you want: the console never deletes state.",
-                                          "Last read by plan ##{check_run.id}, 14 Dec 15:10 UTC.")
+                                          "Read ")
+      expect(card.at_css("#legacy_delete_check a")["href"]).to eq(run_path(check_run))
       expect(card.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. fleet (Legacy) still has fleet, and sandbox's move (##{move.id}) isn't done: move or retire them first.")
-      button = card.at_css("button[aria-disabled=true]")
-      expect([ button.text, button["aria-describedby"] ]).to eq([ "Delete fleet (Legacy)", "legacy_delete_refused" ])
       expect(card.at_css("form[action='#{check_legacy_tenant_path('fleet')}'] button").text).to eq("Check again")
       expect(card.at_css("form[action='#{delete_legacy_tenant_path('fleet')}']")).to be_nil
     end
 
     it "says while its root is being read, or hasn't been yet" do
       get legacy_tenant_path("homealert", tab: "settings")
-      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Not read yet. Check again")
+      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Not read yet Check again")
       running = Run.create!(job_type: "plan", parameters: { "root" => "legacy/homealert" }, root: "legacy/homealert", state: "running", **Run.starter_columns(Audit::SYSTEM))
       get legacy_tenant_path("homealert", tab: "settings")
-      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}. Checking…")
+      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading it again. Details Checking…")
+      expect(card.at_css("#legacy_delete_check a")["href"]).to eq(run_path(running))
       expect(card.at_css("turbo-cable-stream-source")["signed-stream-name"]).to eq(Turbo::StreamsChannel.signed_stream_name([ running, :state ])) # and follows it
       expect { running.finish!("succeeded") }.to have_broadcasted_to(Turbo::StreamsChannel.signed_stream_name([ running, :state ]).then { Turbo::StreamsChannel.verified_stream_name(_1) }).with(a_string_including('target="legacy_delete_refused_frame"'))
     end
@@ -71,9 +71,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       emptied!
       get legacy_tenant_path("fleet", tab: "settings")
       dump("legacy-delete-ready")
-      expect(card.css("#legacy_delete_ready li").map { _1.text.squish }).to eq([ "No instances, and no change open on its root",
-                                                                                 "Its state holds no managed resource: read by plan ##{check_run.id}, 14 Dec 15:10 UTC Check again",
-                                                                                 "Its last plan shows no changes" ])
+      expect(card.css("#legacy_delete_ready li").map { _1.text.squish }).to match([ "No instances, and no change open on it", /\ANothing of it is left: Read .+ ago Check again\z/, "Nothing about it is waiting" ])
       form = card.at_css("form[action='#{delete_legacy_tenant_path('fleet')}']")
       expect(form.at_css("label").text.squish).to eq("Type fleet to confirm")
       expect(form.at_css("button[type=submit]").text).to eq("Delete fleet (Legacy)")
@@ -81,7 +79,8 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       running = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "queued", **Run.starter_columns(Audit::SYSTEM))
       get legacy_tenant_path("fleet", tab: "settings")
       expect(card.at_css("#legacy_delete_ready").text.squish).not_to include("Check again")
-      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}. Checking…")
+      expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading it again. Details Checking…")
+      expect(card.at_css("#legacy_delete_check a")["href"]).to eq(run_path(running))
     end
   end
 

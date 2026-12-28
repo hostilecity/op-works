@@ -1855,6 +1855,18 @@
   - "The Overview of a new console lists the steps left, each linking to where it is done, and goes back to normal once an instance exists."
   - "Nothing else points to a page that can't be used yet: each says what is missing and links to the step."
 
+- key: UX-CONSISTENCY
+  title: "FR-S.6: the same thing looks and is said the same everywhere"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/ux-consistency.md
+  goal: "A button says what it does, a dialog says whether it needs approval, and what can't be done now says why, on every page."
+  done:
+  - "Each row of the spec's table is done."
+  - "Pictures at 1400 and 390 px before and after, for the owner."
+
 - key: FAILURE-WHY
   title: "FR-S.1, FR-S.6: a failure says why, in plain words"
   milestone: 7

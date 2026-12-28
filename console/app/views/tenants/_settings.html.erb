@@ -1,4 +1,4 @@
-<%# A tenant's Settings tab (NEW-LOOK): its network and its Terraform, as they are, and Delete, apart at the foot. %>
+<%# A tenant's Settings tab (NEW-LOOK): its network, as it is, with its Terraform in closed Details, and Delete, apart at the foot. %>
 <%# locals: (page:, tenant:, name:) %>
 <% change = page.current_change %>
 <div class="side facts-tab">
@@ -14,13 +14,13 @@
         <dt>OPNsense interface</dt><dd><%= tenant.interface_identifier ? "#{tenant.interface_name}, #{tenant.interface_identifier}" : "Not assigned" %></dd>
       <% end %>
     </dl>
-  <% end %>
-  <%= render layout: "shared/card", locals: { title: "Terraform", id: "tenant_terraform" } do %>
-    <dl class="kv">
-      <dt>Root</dt><dd><span class="mono"><%= tenant.root %></span><%= " (not written yet)" unless tenant.root_written? %></dd>
+    <%= render layout: "shared/details", locals: { id: "tenant_details" } do %>
+    <dl class="kvs">
+      <dt>Terraform root</dt><dd><span class="mono"><%= tenant.root %></span><%= " (not written yet)" unless tenant.root_written? %></dd>
       <dt>State</dt><dd class="mono"><%= tenant.state_prefix %></dd>
       <% if change %><dt><%= tenant.ready? ? "Made by" : "Change" %></dt><dd><%= link_to "Change ##{change.id}", change_request_path(change), class: "lk" %>, <%= tenant.ready? ? local_time(change.merged_at || change.created_at, :full_date) : with_times("opened %s", local_time(change.created_at)) %></dd><% end %>
     </dl>
+    <% end %>
   <% end %>
   <%= render tenant.legacy? ? "tenants/legacy_delete" : "tenants/delete", tenant:, deletion: @deletion %>
 </div>

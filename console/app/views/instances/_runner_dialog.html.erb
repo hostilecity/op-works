@@ -1,7 +1,7 @@
 <%# Install the GitHub runner, or change its registration (RUNNER-REGISTRATION-SCOPE; mockups services-v3-runner-install.html,
     services-v3-runner-change.html): one target, an organization or one repository, from the accounts and repositories the
     GitHub integration's last passing test found; a count of runners with shared labels; and at install, the runners'
-    user, fixed after. Open change opens the change of the VM's services file. The runner-target controller shows the
+    user, fixed after. Its button opens the change of the VM's services file. The runner-target controller shows the
     repository list only for One repository, and only that account's repositories; without script, the server checks
     the choice the same way. %>
 <%# locals: (instance:, marketplace:, entry:, operation:) %>
@@ -37,7 +37,7 @@
       <% elsif refusal == ServiceMarketplace::RUNNER_NEEDS %>
         <p class="svc-callout"><%= runner_integration_words %>.</p>
       <% elsif refusal %>
-        <p class="svc-callout"><%= refusal %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
+        <p class="svc-callout"><%= with_settings_link(refusal) %><% if form.pending_change %> <%= link_to "Review change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
       <% end %>
       <% if accounts.any? %>
         <div class="svc-f">
@@ -85,9 +85,9 @@
       <% end %>
     </div>
     <div class="svc-df">
-      <span class="l">Opens a change for you to approve</span>
+      <%= needs_approval %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <button type="submit" class="btn"<%= " disabled" if refusal %>>Open change</button>
+      <button type="submit" class="btn"<%= " disabled" if refusal %>><%= install ? "Install" : "Save" %></button>
     </div>
   <% end %>
 </dialog>

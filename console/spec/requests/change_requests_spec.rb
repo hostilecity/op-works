@@ -192,7 +192,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(change.reload).to have_attributes(state: "rejected", ended_by_label: operator.email)
     expect(flash[:notice]).to include("Rejected")
     post reject_change_request_path(change)
-    expect(flash[:notice]).to start_with("Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected.")
+    expect(flash[:notice]).to start_with("It can't be rejected now")
     approve
     expect(change.reload.state).to eq("rejected")
     get change_request_path(change)
@@ -201,7 +201,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
   it "plans a merged change again after its apply failed, and only then" do
     post plan_again_change_request_path(change)
-    expect(flash[:notice]).to eq("Only a failed change that offers Plan again can be planned again, once no later change of its file is open.")
+    expect(flash[:notice]).to eq("It can't be tried again now: a later change is open, or it isn't stopped any more.")
     change.update!(state: "failed", merge_sha: "c" * 40, failure: "terraform apply exited with status 1", touched_at: Time.current)
     get change_request_path(change)
     expect(page.at_css("h1").text).to eq("Create stg-fleet didn't finish")
@@ -261,11 +261,11 @@ RSpec.describe "Changes", :signed_in, type: :request do
     dns_name = Generated::InstanceFile.full_dns_name(change.files.first["write"])
     web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name:)
     post plan_again_change_request_path(change) # its name is another's by now (HOSTNAME-FIELD)
-    expect(flash[:alert]).to eq("Nothing was planned: #{dns_name} is web's DNS name. Reject this change, then ask for it with another name.")
+    expect(flash[:alert]).to eq("Nothing was done: #{dns_name} is web's DNS name. Reject this change, then ask for it with another name.")
     expect(change.reload).to be_failed
     web.destroy!
     post plan_again_change_request_path(change)
-    expect(flash[:notice]).to eq("Planning pull request #7 again. The new plan will wait for your approval.")
+    expect(flash[:notice]).to eq("Checking it again. It needs your approval once it is ready.")
 
     change.reload.update!(state: "failed", replan_head_sha: nil, approved_at: nil)
     later = ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet again", files: change.files, actor: operator)

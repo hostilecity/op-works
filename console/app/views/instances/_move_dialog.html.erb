@@ -51,6 +51,7 @@
     <% end %>
   </div>
   <div class="svc-df">
+    <%= needs_approval if target %>
     <%= link_to target ? "Cancel" : "Close", back, class: "btn-outline", data: { action: "drawer#close" } %>
     <% if target %><button type="submit" form="move_form" class="btn" data-confirm-name-target="button">Move</button><% end %>
   </div>

@@ -60,6 +60,7 @@
       <% end %>
     </div>
     <div class="svc-df">
+      <%= needs_approval unless blocked %>
       <%= link_to blocked ? "Close" : "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <% unless blocked %><button type="submit" class="btn">Resize</button><% end %>
     </div>

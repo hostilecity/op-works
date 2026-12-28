@@ -41,7 +41,7 @@ module Integrations
           records.ok? ? passed("Reads DNS in #{name}", "zone" => { "name" => name, "id" => id, "wildcard" => ("yes" if wildcard?(records, name)), "tunneled" => tunneled(id) }.compact) : failed("Can't read DNS in #{name}: #{said(records, 'errors', 0, 'message')}")
         end
         extra = zones.keys - wanted
-        extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones (NFR-1)")
+        extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones")
         access_checks
         tunnel_access(wanted.filter_map { zones[_1] })
       end

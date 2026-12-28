@@ -1,22 +1,22 @@
 <%# What an instance differs in from what it should be (P1-DRIFT, APPLY-MAIN; mockup put-back.html), under its Overview's Health card,
     whose Configuration row leads here. Only while it does: in step, that row opens the plan that read it. %>
 <%# locals: (instance:) %>
-<% aside = capture do %><% if instance.last_plan_run %>Checked <%= local_time(instance.observed_at) %> by <%= link_to "plan ##{instance.last_plan_run_id}", run_path(instance.last_plan_run_id) %><% end %><% end %>
+<% aside = capture do %><% if instance.last_plan_run %><%= read_line(instance.observed_at, run: instance.last_plan_run_id) %><% end %><% end %>
 <%= render layout: "shared/card", locals: { title: "Configuration", id: "drift_heading", aside: aside.presence, css: "stack" } do %>
     <% if !instance.in_state %>
-      <p><%= status(:warn, "Not created yet: in git, not in vSphere") %></p>
-      <p class="hint">Its change is merged and wasn't applied.</p>
+      <p><%= status(:warn, "Not created yet") %></p>
+      <p class="hint">Its file is in the repository. Nothing has been made from it yet.</p>
     <% elsif !instance.in_git %>
-      <p><%= status(:warn, "No longer in git: in vSphere, not in git") %></p>
-      <p class="hint">Its instance file was removed.<%= " It is protected, so no plan may remove it." if instance.protected %></p>
+      <p><%= status(:warn, "Still on the host, but not the console's any more") %></p>
+      <p class="hint">Its file was removed from the repository.<%= " It is protected, so nothing removes it." if instance.protected %></p>
     <% else %>
       <% outside = instance.drift_of("outside") %>
-      <p><%= status(:warn, "#{outside.any? ? "Changed outside the console" : "Not as it should be"}: #{pluralize(instance.drift.size, "difference")}") %></p>
+      <p><%= status(:warn, differences_words(instance.drift)) %></p>
       <%= render "put_back/differences", rows: instance.drift.map { [ instance.name, _1 ] } %>
       <% if (tenant = Tenant.current.find_by(key: instance.tenant)) && TenantDifferences.of(instance).any? %>
         <%= render "put_back/action", form: PutBackRequest.new(tenant:, instance:), path: put_back_instance_path(instance) %>
       <% elsif outside.any? && instance.drift.all? { _1["stays"] } %>
-        <p class="hint">Main doesn't set this, so there is nothing to put back.</p>
+        <p class="hint">The console doesn't set this, so there is nothing to put back.</p>
       <% end %>
     <% end %>
 <% end %>

@@ -11,7 +11,7 @@
 <div class="tl in tab" id="access_control">
   <%= render "access_control_dialogs", instance:, control: %>
   <%= render layout: "instances/asof", locals: { id: "access_asof", url: refresh_instances_path, button_id: "refresh_access", reading: @planning, params: { tenant: instance.tenant, instance_id: instance.id, tab: AccessControl::SERVICE } } do %>
-    <% if plan %>As of <%= local_time(instance.observed_at) %>, from the tenant root's hourly <%= link_to "plan ##{plan.id}", run_path(plan), class: "lk" %>.<% else %>Not planned yet.<% end %>
+    <% if plan %><%= read_line(instance.observed_at, run: plan.id) %><% else %>Not read yet<% end %>
   <% end %>
   <% if host %>
     <%= render "access_control_host", instance:, control:, host:, row: rows.find { _1.hostname == host.hostname }, plan: %>
@@ -21,7 +21,7 @@
     <% waiting = rows.count { _1.state == :pending } %>
     <dl class="figs" id="access_tiles">
       <div><dt>Protected</dt><dd><%= control.hosts.size %> <small><%= "#{waiting} pending" if waiting.positive? %></small></dd></div>
-      <div><dt>Configuration</dt><dd><%= control.drift.any? ? service_dot("Drifted", "warn") : "In step" %> <small><%= with_times("Hourly plan #%s, %s", plan.id, local_time(instance.observed_at, :clock)) if plan %></small></dd></div>
+      <div><dt>Configuration</dt><dd><%= control.drift.any? ? service_dot(differences_state(control.drift), "warn") : "As it should be" %></dd></div>
       <div><dt>Allow lists</dt><dd><%= lists.any? ? lists.size : list_rows.size %>
         <small><%= lists.any? ? list_rows.select { lists.include?(_1.name) }.map { "#{_1.name}, #{pluralize(_1.members.size, 'address')}" }.join("; ") : "None used yet" %></small></dd></div>
       <div><dt>Login method</dt><dd>One-time PIN <small>A code by email</small></dd></div>
@@ -38,10 +38,10 @@
                 <% color, kind, words = access_row(row) %>
                 <% opens = row.state == :pending ? change_request_path(row.change) : (access_tab_path(instance, hostname: row.hostname) if row.host) %>
                 <li class="tn c-acc" id="access_host_<%= row.hostname.parameterize %>">
-                  <% if opens %><%= link_to "", opens, class: "hit", "aria-label": row.state == :pending ? "Open change ##{row.change.id}" : "Open #{row.hostname}" %><% end %>
+                  <% if opens %><%= link_to "", opens, class: "hit", "aria-label": row.state == :pending ? "Review change ##{row.change.id}" : "Open #{row.hostname}" %><% end %>
                   <div class="who"><%= list_tile(:shield, color) %><span><strong><%= row.hostname %></strong><% if row.host %> <small><%= row.host.allow %> · <%= row.host.session_words %> · <%= pluralize(row.host.bypass.size, "bypass path") %></small><% end %></span></div>
                   <% detail = if row.state == :pending then access_change_words(row.change)
-                     elsif row.state == :drifted then safe_join([ "Plan ##{plan&.id} found #{pluralize(row.drift.size, "difference")} · ", link_to("Configuration", instance_path(instance, tab: "overview", anchor: "drift_heading"), class: "lk") ])
+                     elsif row.state == :drifted then safe_join([ "#{pluralize(row.drift.size, "difference")} · ", link_to("Configuration", instance_path(instance, tab: "overview", anchor: "drift_heading"), class: "lk") ])
                      end %>
                   <div class="sta"><%= list_status(kind, words, detail:) %></div>
                   <%= row_arrow if opens %>
@@ -59,7 +59,7 @@
           <% else %>
             <ul>
               <% if plan && control.drift.any? %>
-                <li class="it"><%= list_tile(:warning, :amb, size: 16) %><div><strong><%= link_to "Plan ##{plan.id}", run_path(plan), class: "lk" %>: <%= pluralize(control.drift.size, "Access difference") %></strong> <small>hourly · <%= local_time(plan.created_at) %></small></div></li>
+                <li class="it"><%= list_tile(:warning, :amb, size: 16) %><div><strong><%= link_to differences_state(control.drift), run_path(plan), class: "lk" %>: <%= pluralize(control.drift.size, "difference") %></strong> <small><%= local_time(plan.created_at) %></small></div></li>
               <% end %>
               <% recent.each do |change, run| %>
                 <li class="it"><%= service_run_tile(run) %><div><strong><%= link_to "#{run.job_type.humanize} ##{run.id}", run_path(run), class: "lk" %>: <%= change.title %></strong> <small><%= run_row_status(run).second.downcase_first %> · <%= local_time(run.created_at) %></small></div></li>
@@ -76,7 +76,7 @@
               <%= link_to "Edit", access_tab_path(instance, dialog: "list", list: list.name), class: "bs", id: "edit_list_#{list.name}", "aria-label": "Edit #{list.name}" %>
             <% end %>
           <% end %>
-          <p class="note">Shared by every instance with Cloudflare Access. Addresses are kept in the console, not in git.</p>
+          <p class="note">Shared by every instance with Cloudflare Access.</p>
         </section>
         <section class="card" aria-labelledby="access_about_heading" id="access_about">
           <%= render layout: "shared/setting", locals: { title: "Remove Cloudflare Access", id: "access_about_heading", state: ("#{access_change_words(control.pending_change)}: wait for it first." if !control.removable? && control.pending_change) } do %>
@@ -88,7 +88,7 @@
               <dt>Account</dt><dd><%= check&.account&.fetch("name", nil) || "Not checked yet" %></dd>
               <dt>Credential</dt><dd>Worker only<small>The Cloudflare integration's token, which also has <%= Integrations::CloudflareAccess::APPS_PERMISSION %> and <%= Integrations::CloudflareAccess::IDP_PERMISSION %></small></dd>
               <dt>Terraform</dt><dd><span class="mono"><%= File.basename(control.path) %></span> in tenant <%= instance.tenant_label %>'s root</dd>
-              <dt>Addresses</dt><dd>Passed to Terraform as a sensitive variable at plan and apply; git names the list</dd>
+              <dt>Addresses</dt><dd>Kept in the console, not in git, which names the list; Terraform gets them as a sensitive variable</dd>
               <dt>Service</dt><dd><span class="mono"><%= AccessControl::SERVICE %></span>, version <%= AccessControl::ENTRY.version %></dd>
               <dt>Applied by</dt><dd>Terraform, in the tenant's plan and apply; nothing on the instance</dd>
             </dl>

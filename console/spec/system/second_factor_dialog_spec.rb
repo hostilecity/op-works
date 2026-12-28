@@ -50,13 +50,13 @@ RSpec.describe "The authenticator code dialog", type: :system do
     expect(change.reload.state).to eq("waiting_for_approval")
 
     dialog.fill_in "Authenticator code", with: totp_code(secret).insert(3, " ")
-    expect(page).to have_text("Approved. The worker merges the pull request and applies the merged commit.")
+    expect(page).to have_text("Approved. Creating stg-fleet.")
     expect(change.reload.state).to eq("applying")
 
     change.update_columns(state: "waiting_for_approval", apply_run_id: nil)
     visit change_request_path(change)
     click_on "Approve"
-    expect(page).to have_text("Approved. The worker merges the pull request")
+    expect(page).to have_text("Approved. Creating stg-fleet.")
     expect(page).to have_no_css("#second_factor_dialog[open]")
   end
 
@@ -330,8 +330,8 @@ RSpec.describe "The authenticator code dialog", type: :system do
 
       visit change_request_path(change)
       page.execute_script("window.sent = []; document.addEventListener('turbo:before-fetch-request', ({ detail }) => window.sent.push([detail.fetchOptions.method.toUpperCase(), detail.fetchOptions.headers['X-Page-Refresh'] || null]))")
-      page.execute_script("window.confirm = () => { performance.now = ((now) => () => now() + 60000)(performance.now.bind(performance)); return true }") # open for a minute
       click_on "Reject"
+      page.execute_script("performance.now = ((now) => () => now() + 60000)(performance.now.bind(performance)); document.querySelector('#ask_dialog [data-ask-target=button]').click()") # open for a minute
       expect(page).to have_css("#change_status", text: "Rejected")
       expect(page.evaluate_script("window.sent.find(([method]) => method === 'POST')")).to eq([ "POST", nil ])
     end

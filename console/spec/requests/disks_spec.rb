@@ -122,7 +122,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(row("web-1").at_css(".c-full").then { [ _1["class"], _1.text ] }).to eq([ "ce c-full hot", 20.days.from_now.utc.strftime("%-d %B") ])
     expect(row("db-1").at_css(".c-full").text).to eq("—")
     expect(page.css(".tl .ico")).to be_empty # the owner's choice, 2026-12-26
-    expect(page.at_css("#disks_total").text).to eq("100 GB on 2 disks, 79.2 GB used on the 1 measured. Measured #{Time.current.utc.strftime('%-d %b %H:%M UTC')}")
+    expect(page.at_css("#disks_total").text).to eq("100 GB on 2 disks, 79 GB used on the 1 measured. Measured less than a minute ago")
     expect(row("db-1").at_css(".c-use").text.squish).to eq("Not measured yet")
     expect(page.text).not_to include("/boot/efi")
   end

@@ -1,9 +1,12 @@
 # Cloudflare Access's tab and dialogs (CLOUDFLARE-ACCESS-SERVICE; mockups services-v3-cf-access*.html).
 module AccessControlHelper
-  # A hostname's row (NEW-LOOK): [its tile's colour, its status's kind, the status].
-  ROWS = { pending: [ :blu, :wait, "Pending" ], drifted: [ :amb, :warn, "Drifted" ] }.freeze
+  # A hostname's row (NEW-LOOK): [its tile's colour, its status's kind, the status, which a drifted one's differences say].
+  ROWS = { pending: [ :blu, :wait, "Pending" ], drifted: [ :amb, :warn ] }.freeze
 
-  def access_row(row) = ROWS.fetch(row.state, [ :grn, :ok, "Protected" ])
+  def access_row(row)
+    color, kind, words = ROWS.fetch(row.state, [ :grn, :ok, "Protected" ])
+    [ color, kind, words || differences_state(row.drift) ]
+  end
 
   # The sessions a policy offers, the default first.
   def access_session_options(selected)
@@ -19,7 +22,7 @@ module AccessControlHelper
 
   # How a change on the tab stands, in words.
   def access_change_words(change)
-    "Change ##{change.id}, #{{ 'proposing' => 'being opened', 'waiting_for_approval' => 'waiting for approval', 'applying' => 'being applied' }.fetch(change.state, change.state.humanize(capitalize: false))}"
+    "Change ##{change.id}, #{{ 'proposing' => 'being checked', 'waiting_for_approval' => 'waiting for approval', 'applying' => 'under way' }.fetch(change.state, change.state.humanize(capitalize: false))}"
   end
 
   def access_tab_path(instance, **query) = instance_path(instance, tab: AccessControl::SERVICE, **query)

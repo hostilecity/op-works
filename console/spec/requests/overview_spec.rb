@@ -268,6 +268,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
         [ "%s isn't in git any more", "2 instances aren't in git any more", attention ] => ->(name) { Instance.find_by!(name:).update!(in_git: false) },
         [ "%s hasn't been read lately", "2 instances haven't been read lately", all ] => ->(name) { Instance.find_by!(name:).update!(observed_at: 4.days.ago) },
         [ "%s was changed outside the console", "2 instances were changed outside the console", attention ] => ->(name) { Instance.find_by!(name:).update!(drift:) },
+        [ "%s isn't as it should be", "2 instances aren't as they should be", attention ] => ->(name) { Instance.find_by!(name:).update!(drift: drift.map { _1.merge("kind" => "unapplied") }) },
         [ "%s's disk is filling up", "2 instances' disks are filling up", disks_path(show: "full") ] => ->(name) { full.(name, 85) },
         [ "%s is almost out of disk", "2 instances are almost out of disk", disks_path(show: "full") ] => ->(name) { SizeSample.create!(tenant: "shop", name:, kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 10.days.ago) && full.(name, 90) && SizeSample.where(name:).order(:taken_at).first.update!(bytes: 20.gigabytes) },
         [ "%s's services were edited by hand", "The services of 2 instances were edited by hand", attention ] => ->(name) { InstanceService.find_by!(name:).update!(state: "edited", services: {}) },
@@ -457,8 +458,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
       overview_vm!("db-1", "shop", num_cpus: 56, memory_mb: 116 * 1024, disk_gb: 1740)
       get root_path
       meters = page.css("section[aria-labelledby=capacity_heading] li")
-      expect(meters.map { _1.text.squish }).to eq([ "vCPU 58% 56 of 96 vCPU", "Memory 45% 116 of 256 GB", "Disk 42% 1.7 of 4 TB" ])
-      expect(meters.last.at_css("svg")["aria-valuetext"]).to eq("1740 of 4096 GB, 42%")
+      expect(meters.map { _1.text.squish }).to eq([ "vCPU 58% 56 of 96 vCPU", "Memory 45% 116 of 256 GB", "Disk 42% 1,740 of 4,096 GB" ])
+      expect(meters.last.at_css("svg")["aria-valuetext"]).to eq("1,740 of 4,096 GB, 42%")
     end
 
     it "shows the five newest changes as their pages say them, and refreshes when runs, steps or instances change" do

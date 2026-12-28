@@ -26,7 +26,7 @@ RSpec.describe "Images", :signed_in, type: :request do
 
   it "says how builds start before the first one" do
     get images_path
-    expect(page.at_css("h1 + p").text).to eq("A new build every Sunday")
+    expect(page.at_css("h1 + p").text).to eq("A new build every week")
     expect(page.at_css("#no_images").text).to include("No images yet", "Build now")
     expect(facts_of("debian13")).to include("New instances use" => "None yet", "Last built" => "Never", "Instances" => "0")
   end

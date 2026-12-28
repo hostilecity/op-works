@@ -15,7 +15,6 @@
       <% if instance_disks.data_on %><p>PostgreSQL runs from <%= instance_disks.data_on %> and keeps running.</p><% end %>
     </div>
     <div class="svc-df">
-      <span class="l"></span>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <button type="submit" class="btn-danger">Remove</button>
     </div>

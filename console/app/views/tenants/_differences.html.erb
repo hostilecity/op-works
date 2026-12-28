@@ -5,7 +5,7 @@
 <% if differences.any? %>
   <%= render layout: "shared/card", locals: { title: "Configuration", id: "drift_heading", css: "stack" } do %>
     <% if differences.size.positive? %>
-      <p><%= status(:warn, "Not as it should be: #{pluralize(differences.size, "difference")}") %></p>
+      <p><%= status(:warn, differences_words(differences.instances.flat_map(&:last) + differences.others)) %></p>
       <%= render "put_back/differences", rows: differences.instances.flat_map { |instance, rows| rows.map { [ instance.name, _1 ] } } + differences.others.map { [ nil, _1 ] }, named: true %>
     <% end %>
     <% differences.waiting.each do |change| %>

@@ -24,7 +24,7 @@
       <%= button_to "Sign in with Google again", "/auth/google_oauth2", method: :post, params: { intent: "second_factor", login_hint: current_operator.email }, class: "btn", form: { data: { turbo: false } } %>
       <%= link_to "Cancel", account_path, class: "bo" %>
     </div>
-    <p class="hint">Google may sign you in without asking for your password; it can't be made to ask (ADR 0006). The sign-in must be for the same account, within the last <%= SecondFactors::FRESH_SIGN_IN_WINDOW.in_minutes.to_i %> minutes.</p>
+    <p class="hint">Google may sign you in without asking for your password. The sign-in must be for the same account, within the last <%= SecondFactors::FRESH_SIGN_IN_WINDOW.in_minutes.to_i %> minutes.</p>
   </section>
 <% else %>
   <section class="card flex flex-col gap-3" aria-labelledby="scan_heading">

@@ -24,7 +24,7 @@ inputs:
     label: Tunnel name
     type: label
     required: true
-    description: Its name in Cloudflare. Terraform creates it, locally managed, when the change is applied.
+    description: Its name in Cloudflare.
   routes:
     label: Routes
     type: routes
@@ -37,5 +37,5 @@ check: >-
   the role sets them. An instance in maintenance stays in it, and isn't reported. The tunnel's credential isn't checked: only an apply writes it, and
   nothing reads it back or shows it.
 uninstall: >-
-  Ansible stops and disables cloudflared and removes its credential and the maintenance page, then Terraform destroys the tunnel. The package
+  cloudflared stops, and its credential, the maintenance page and the tunnel in Cloudflare are removed. The package
   and Cloudflare's repository stay on the instance.

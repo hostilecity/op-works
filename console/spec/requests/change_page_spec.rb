@@ -200,7 +200,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(waiting.reload.state).to eq("waiting_for_approval")
       post plan_again_change_request_path(waiting)
       expect(waiting.reload).to have_attributes(state: "proposing", replan_head_sha: "b" * 40)
-      expect(flash[:notice]).to start_with("Planning pull request #8 again")
+      expect(flash[:notice]).to eq("Checking it again. It needs your approval once it is ready.")
     end
 
     it "says what an empty plan means for each kind that has one, and lists many rows" do
@@ -449,7 +449,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(text("#change_notice")).not_to include("Try again")
       post plan_again_change_request_path(delete)
       expect(delete.reload.state).to eq("failed")
-      expect(flash[:notice]).to start_with("Only a failed change")
+      expect(flash[:notice]).to start_with("It can't be tried again now")
       post reject_change_request_path(delete)
       expect(flash[:notice]).to eq("Rejected.")
       show(delete)

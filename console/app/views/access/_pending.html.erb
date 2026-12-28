@@ -4,7 +4,7 @@
   <% kind = access_change_kind(change) %>
   <div class="ask <%= kind %>" role="status">
     <span class="q" aria-hidden="true"><% if kind == :run %><span class="spin"></span><% else %><%= icon(ListsHelper::STATUS_ICONS.fetch(kind), size: 17) %><% end %></span>
-    <span><strong>Change #<%= change.id %> <%= change.waiting_for_approval? ? "is waiting for your approval" : (change.proposing? ? "is being planned" : (change.failed? && !change.merged? ? "couldn't be checked" : "is being applied")) %></strong>
+    <span><strong>Change #<%= change.id %> <%= change.waiting_for_approval? ? "is waiting for your approval" : (change.proposing? ? "is being checked" : (change.failed? && !change.merged? ? "couldn't be checked" : "is under way")) %></strong>
       <small><%= change.title %></small><% if (change.waiting_for_approval? || change.replan?) && change.failure.present? %> <small><%= with_local_times(change.failure) %></small><% end %></span>
     <%= link_to "Review", change_request_path(change), class: "bs", "aria-label": "Review change ##{change.id}" %>
   </div>

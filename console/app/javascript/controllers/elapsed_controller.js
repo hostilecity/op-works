@@ -20,8 +20,14 @@ export default class extends Controller {
 
   show() {
     const seconds = this.secondsValue + Math.floor((performance.now() - this.since) / 1000)
-    const text = this.wordsValue ? this.words(seconds) : seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+    const text = this.wordsValue ? this.words(seconds) : this.exact(seconds)
     if (this.element.textContent !== text) this.element.textContent = text
+  }
+
+  // As the server says it (LocalTimeHelper#duration_words).
+  exact(seconds) {
+    const rest = seconds % 60
+    return seconds >= 60 && seconds < 600 && rest ? `${Math.floor(seconds / 60)} min ${rest} s` : this.words(seconds)
   }
 
   words(seconds) {

@@ -9,7 +9,7 @@
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="volume_change_dialog" class="svc-dialog" open aria-labelledby="volume_change_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="<%= "#{grow ? 'grow' : 'delete'}_volume_#{volume&.id}" %>" data-action="cancel->drawer#cancel">
-  <%= form_with model: form, scope: :volume_change_request, url: volume ? (grow ? grow_volume_path(volume) : delete_volume_path(volume)) : back, method: :post, data: { turbo: false, second_factor: (true unless grow) } do |f| %>
+  <%= form_with model: form, scope: :volume_change_request, url: volume ? (grow ? grow_volume_path(volume) : delete_volume_path(volume)) : back, method: :post, data: { turbo: false, second_factor: (true unless grow), **(grow || refusal ? {} : { controller: "confirm-name", confirm_name_expected_value: volume.name }) } do |f| %>
     <% filters.compact.each do |name, value| %><%= hidden_field_tag name, value, id: nil %><% end %>
     <div class="svc-dh">
       <h2 id="volume_change_dialog_title"><%= grow ? "Grow #{volume&.name}" : "Delete #{volume&.name}#{" from #{form.instance.name}" if form.instance}?" %></h2>
@@ -33,13 +33,13 @@
         <%= render "shared/past_capacity", form: f, problem: errors[:accept_warning].first, yes: "Grow anyway, past 80% of the host", of: "volume_change_request_size_gb" %>
       <% else %>
         <div class="notice-alert" role="note"><p>This deletes <%= volume.name %> and everything on it, <span class="font-mono"><%= volume.path %></span>. It can't be undone.</p></div>
-        <%= render "shared/confirm_name", name: volume.name, button: "Delete #{volume.name}", id: "confirm_volume_name", action: :delete_volume %>
+        <%= render "shared/confirm_name", name: volume.name, button: nil, id: "confirm_volume_name", action: :delete_volume %>
       <% end %>
     </div>
     <div class="svc-df">
-      <span class="l">Needs approval</span>
+      <%= needs_approval unless refusal %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <% if grow && !refusal %><button type="submit" class="btn">Grow</button><% end %>
+      <% unless refusal %><button type="submit" class="<%= grow ? "btn" : "btn-danger" %>"<% unless grow %> data-confirm-name-target="button"<% end %>><%= grow ? "Grow" : "Delete" %></button><% end %>
     </div>
   <% end %>
 </dialog>

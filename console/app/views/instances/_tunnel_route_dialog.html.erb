@@ -27,9 +27,9 @@
       <% if refused&.errors&.any? %>
         <% if elsewhere.any? %><div class="notice-alert" role="alert"><div>Nothing was opened. <%= elsewhere.to_sentence %></div></div><% end %>
       <% elsif refusal %>
-        <p class="svc-callout"><%= refusal %><% if form.open_change %> <%= link_to "Open change ##{form.open_change.id}", change_request_path(form.open_change), class: "underline" %><% end %></p>
+        <p class="svc-callout"><%= with_settings_link(refusal) %><% if form.open_change %> <%= link_to "Review change ##{form.open_change.id}", change_request_path(form.open_change), class: "underline" %><% end %></p>
       <% elsif missing %>
-        <p class="svc-callout"><%= form.hostname.presence || "That route" %> isn't one of <%= instance.name %>'s routes on main.</p>
+        <p class="svc-callout"><%= form.hostname.presence || "That route" %> isn't one of <%= instance.name %>'s routes any more.</p>
       <% end %>
       <% if operation == "remove" %>
         <% if form.stopped %>
@@ -38,7 +38,7 @@
           <p>Its DNS record is deleted, so the hostname stops working. It pointed to another tunnel before.</p>
           <p class="svc-callout" id="route_pointed_to">To send it back instead, first set its target in Cloudflare to <span class="font-mono text-xs break-all"><%= form.pointed_to %></span>. Its record is then left as it is.</p>
         <% else %>
-          <p>Terraform deletes its DNS record, so the hostname stops resolving, and cloudflared stops serving it.</p>
+          <p>Its DNS record is deleted, so the hostname stops working.</p>
         <% end %>
       <% else %>
         <% if operation == "add" %>
@@ -67,9 +67,9 @@
       <% end %>
     </div>
     <div class="svc-df">
-      <span class="mr-auto text-[12.5px] text-muted">Opens a change for you to approve.</span>
+      <%= needs_approval %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <button type="submit" class="<%= operation == 'remove' ? 'btn-danger' : 'btn' %>"<%= " disabled" if refusal || missing %>>Open change</button>
+      <button type="submit" class="<%= operation == 'remove' ? 'btn-danger' : 'btn' %>"<%= " disabled" if refusal || missing %>><%= { "add" => "Add route", "edit" => "Save", "remove" => "Remove" }.fetch(operation) %></button>
     </div>
   <% end %>
 </dialog>

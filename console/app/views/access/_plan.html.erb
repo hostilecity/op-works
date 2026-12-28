@@ -1,8 +1,8 @@
-<%# What a drawer's submit changes, in words (ACCESS-PORTS): the tenant's access file, whether it's a new change or
-    joins the open one, and its lines. %>
+<%# What a drawer's submit changes, in words (ACCESS-PORTS): its lines, and the open change
+    that it joins, if there is one. %>
 <%# locals: (form:, lines:) %>
 <div class="plan-box" aria-live="polite">
-  <div class="ph"><span><%= form.joining? ? "Joins change ##{form.pending_change.id}" : "New change" %> · <span class="font-mono"><%= File.basename(Generated::TenantAccessFile.path_for(form.tenant.key)) %></span></span></div>
+  <% if form.joining? %><div class="ph"><span>Joins change #<%= form.pending_change.id %></span></div><% end %>
   <ul>
     <% lines.each do |line| %><%= line %><% end %>
     <% if form.joining? %>

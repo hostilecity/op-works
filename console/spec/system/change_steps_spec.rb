@@ -78,7 +78,7 @@ RSpec.describe "A change's steps, live", type: :system do
     expect(page).to have_css("#step_final_checks [role=log] li", text: "line 2", count: 1)
     expect(page).to have_checked_field("Auto-scroll")
     before = find("#step_final_checks .tm").text
-    expect(page).to have_css("#step_final_checks .tm", text: /\A(?!#{before}\z)\d+s\z/)
+    expect(page).to have_css("#step_final_checks .tm", text: /\A(?!#{before}\z)\d+ s\z/)
 
     appends([ line!(3) ])
     expect(page).to have_css("#step_final_checks [role=log] li", count: 2)

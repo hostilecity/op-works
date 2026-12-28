@@ -26,7 +26,7 @@ class DockerRequest
     return "The instance isn't there now." unless instance
     return "Set up Instance access and GitHub in Settings, Integrations first." unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?
     return "#{instance.name} runs this console: #{prune ? 'removing images could break its deploy' : 'a restart would stop it'}." if console?
-    return "#{instance.name} has no Docker on main." unless docker?
+    return "#{instance.name} has no Docker." unless docker?
     return "#{instance.name} is being removed." unless instance.in_git
 
     TOO_LATE if @place && self.class.expired?(@place)

@@ -11,7 +11,7 @@ class PostgresController < ApplicationController
 
   def refresh
     return back(alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
-    return back(alert: "#{@instance.name} has no PostgreSQL on main to read.") unless postgres?
+    return back(alert: "#{@instance.name} has no PostgreSQL to read.") unless postgres?
 
     Runs.read_postgres!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     back
@@ -21,7 +21,7 @@ class PostgresController < ApplicationController
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
       return back(alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.", anchor: "backups")
     end
-    return back(alert: "#{@instance.name} has no backup policy on main.", anchor: "backups") unless InstanceService.for(@instance)&.backup_policy?
+    return back(alert: "#{@instance.name} has no backups set up.", anchor: "backups") unless InstanceService.for(@instance)&.backup_policy?
 
     held = DataMoveHold.refusal(@instance.tenant, @instance.name) and return back(alert: "Nothing was backed up: #{held}", anchor: "backups")
 

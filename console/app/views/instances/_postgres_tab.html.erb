@@ -19,14 +19,10 @@
       <b>Details</b>
     <% end %>
   <% end %>
-  <%= render layout: "instances/asof", locals: { id: "pg_asof", url: refresh_postgres_instance_path(instance), button_id: "refresh_postgres", reading: reading.present? } do %>
+  <%= render layout: "instances/asof", locals: { id: "pg_asof", url: refresh_postgres_instance_path(instance), button_id: "refresh_postgres", reading: reading.present?, blocked: needs_integrations(:vm_access) } do %>
     <% if read %>
-      As of <%= local_time(read.read_at, days_ago(read.read_at).zero? ? :clock : :moment) %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" if read.run_id %>.
-      Refreshed hourly; sizes daily.<% if read.stale? %> <%= list_status(:warn, "Older than two hours: the hourly read isn't getting through") %><% end %>
-    <% else %>
-      Not read yet: PostgreSQL is read hourly over SSH once Instance access is set up.
-    <% end %>
-    <% if reading %> Reading now: <%= link_to "run ##{reading.id}", run_path(reading), class: "lk" %>.<% end %>
+      <%= read_line(read.read_at, run: read.run_id) %><% if read.stale? %> <%= list_status(:warn, "The hourly read isn't getting through") %><% end %>
+    <% else %>Not read yet<% end %>
   <% end %>
   <% if read %>
     <% growth = databases.values.sum(&:change) %>

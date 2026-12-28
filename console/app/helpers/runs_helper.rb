@@ -84,6 +84,4 @@ module RunsHelper
 
     duration_words(((run.finished_at || Time.current) - run.started_at).round)
   end
-
-  def duration_words(seconds) = seconds < 60 ? "#{seconds}s" : "#{seconds / 60}m #{seconds % 60}s"
 end

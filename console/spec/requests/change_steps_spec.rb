@@ -132,7 +132,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(text("#change_status")).to eq("In progress")
     expect(page.at_css("#change_progress")).to be_nil # the steps say it
     expect(page.at_css("#step_shut_down .tm")["data-controller"]).to eq("elapsed")
-    expect(page.at_css("#step_final_checks .tm")).to have_attributes(text: "1m 0s").and(satisfy { !_1.key?("data-controller") })
+    expect(page.at_css("#step_final_checks .tm")).to have_attributes(text: "1 min").and(satisfy { !_1.key?("data-controller") })
     expect(page.css("#change_steps details").map { _1.key?("open") }).to eq([ false, false ])
     expect(page.at_css("#step_grow_disk details")).to be_nil # nothing to read yet
   end

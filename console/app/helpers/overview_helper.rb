@@ -46,14 +46,9 @@ module OverviewHelper
 
   def network_card_names(card) = card.places.empty? ? "No instances#{' yet' unless card.legacy?}" : tenant_names(card)
 
-  TERABYTE = 1024
-
-  # "56 of 96 vCPU", "1.7 of 4 TB".
+  # "56 of 96 vCPU", "1,120 of 4,000 GB": the host's totals as they were typed.
   def capacity_words(use)
-    return "#{use.reserved} of #{use.total} vCPU" if use.resource == :vcpus
-    return "#{use.reserved} of #{use.total} GB" if use.total < TERABYTE
-
-    "#{[ use.reserved, use.total ].map { number_with_precision(_1.to_f / TERABYTE, precision: 1, strip_insignificant_zeros: true) }.join(' of ')} TB"
+    "#{number_with_delimiter(use.reserved)} of #{number_with_delimiter(use.total)} #{use.resource == :vcpus ? 'vCPU' : 'GB'}"
   end
 
   # A change's mark on Activity's card, by its page's status.

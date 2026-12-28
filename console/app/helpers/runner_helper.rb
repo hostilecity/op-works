@@ -31,16 +31,7 @@ module RunnerHelper
     { name: runner["job"] || "A job", repository: nil }
   end
 
-  # "3 min", "6 min 40 s", "2 h 5 min", "40 s".
-  def runner_duration(seconds)
-    return nil unless seconds
-
-    seconds = seconds.to_i
-    return "#{seconds} s" if seconds < 60
-    return "#{seconds / 3600} h #{(seconds % 3600) / 60} min" if seconds >= 3600
-
-    "#{seconds / 60} min#{" #{seconds % 60} s" if (seconds % 60).positive? && seconds < 600}"
-  end
+  def runner_duration(seconds) = seconds && duration_words(seconds)
 
   # [words, pill class] for a job's Result.
   def runner_result(job)

@@ -11,10 +11,11 @@
 <section class="card stack gone" id="delete" aria-labelledby="delete_heading">
   <%# A refused deletion renders the page again: focus comes here, at the foot of the tab, where the reason is. %>
   <%= tag.h2 "Delete legacy tenant #{tenant.name}", id: "delete_heading", tabindex: (-1 if deletion.errors.any?), autofocus: deletion.errors.any? %>
-  <p class="text-sm">Opens a change that deletes the whole folder <span class="mono"><%= tenant.root %>/</span><% if files.any? %>
-    (<%= safe_join(files.map { tag.span(_1, class: "mono") }, ", ") %>)<% end %>, hand-written files included.
-    Nothing in it is edited, only removed, and nothing is applied. Its runs, changes and audit entries keep the name <%= tenant.label %>.
-    The empty state object <span class="mono"><%= tenant.state_prefix %>/default.tfstate</span> stays in the bucket for you to delete by hand if you want: the console never deletes state.</p>
+  <p class="text-sm">Deletes its files from the repository, hand-written ones included. Its runs, changes and audit entries keep the name <%= tenant.label %>.</p>
+  <%= render layout: "shared/details", locals: { id: "legacy_delete_details" } do %>
+    <p>The whole folder <span class="mono"><%= tenant.root %>/</span> goes<% if files.any? %> (<%= safe_join(files.map { tag.span(_1, class: "mono") }, ", ") %>)<% end %>, and nothing is applied.
+      The empty state object <span class="mono"><%= tenant.state_prefix %>/default.tfstate</span> stays in the bucket for you to delete by hand if you want: the console never deletes state.</p>
+  <% end %>
   <% if pending %>
     <p id="legacy_delete_pending"><%= status(:warn, "Deleting") %> <%= link_to "Change ##{pending.id}", change_request_path(pending), class: "lk" %> (<%= pending.state.humanize(capitalize: false) %>) deletes it once you approve it.</p>
   <% else %>
@@ -28,25 +29,22 @@
           </div>
         <% else %>
           <ul class="flex list-disc flex-col gap-1 pl-5 text-sm" id="legacy_delete_ready">
-            <li>No instances, and no change open on its root</li>
-            <li>Its state holds no managed resource: read by <%= link_to "plan ##{run.id}", run_path(run), class: "lk" %>, <%= local_time(tenant.root_checked_at) %>
+            <li>No instances, and no change open on it</li>
+            <li>Nothing of it is left: <%= read_line(tenant.root_checked_at, run: run.id).then { with_times("%s", _1) } %>
               <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form_class: "ml-2 inline", form: { data: { turbo: false } } unless checking %></li>
-            <li>Its last plan shows no changes</li>
+            <li>Nothing about it is waiting</li>
           </ul>
         <% end %>
         <% if refusal || checking %>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="legacy_delete_check">
             <% if checking %>
-              <span class="hint">Reading its root now: <%= link_to "plan ##{checking.id}", run_path(checking), class: "lk" %>.</span>
+              <span class="hint">Reading it again. <%= link_to "Details", run_path(checking), class: "lk" %></span>
               <%= work_button "Check again", "Checking", check_legacy_tenant_path(tenant.name), running: checking, class: "text-action", form: { data: { turbo: false } } %>
             <% else %>
-              <span class="hint"><%= run && tenant.root_checked_at ? safe_join([ "Last read by ", link_to("plan ##{run.id}", run_path(run), class: "lk"), ", ", local_time(tenant.root_checked_at), "." ]) : "Not read yet." %></span>
+              <span class="hint"><%= run && tenant.root_checked_at ? read_line(tenant.root_checked_at, run: run.id) : "Not read yet" %></span>
               <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form: { data: { turbo: false } } %>
             <% end %>
           </div>
-        <% end %>
-        <% if refusal %>
-          <div><button type="button" class="btn-danger cursor-not-allowed opacity-45" aria-disabled="true" aria-describedby="legacy_delete_refused">Delete <%= tenant.label %></button></div>
         <% end %>
       </div>
     <% end %>
@@ -55,7 +53,7 @@
         <div class="notice-alert" role="alert"><% deletion.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
       <% end %>
       <%= form_with url: delete_legacy_tenant_path(tenant.name), method: :post, data: { turbo: false } do %>
-        <%= render "shared/confirm_name", name: tenant.name, button: "Delete #{tenant.label}", id: "confirm_legacy_tenant_name", action: "destroy" %>
+        <%= render layout: "shared/confirm_name", locals: { name: tenant.name, button: "Delete #{tenant.label}", id: "confirm_legacy_tenant_name", action: "destroy" } do %><%= needs_approval %><% end %>
       <% end %>
     <% end %>
   <% end %>

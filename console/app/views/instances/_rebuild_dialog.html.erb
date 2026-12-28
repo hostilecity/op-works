@@ -56,6 +56,7 @@
       <% end %>
     </div>
     <div class="svc-df">
+      <%= needs_approval unless blocked %>
       <%= link_to blocked ? "Close" : "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <% unless blocked %><button type="submit" class="<%= lost ? "btn-danger" : "btn" %>"<% if lost %> data-confirm-name-target="button"<% end %>>Rebuild</button><% end %>
     </div>

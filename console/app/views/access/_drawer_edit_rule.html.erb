@@ -24,6 +24,6 @@
         <%= render "access/plan", form:, lines: [ tag.li(tag.span("~", class: "sg") + " " + tag.span(safe_join([ "Allow ", tag.b(row.label), " → ", tag.span(ticked.join(", ").tr("/", " ").presence || "nothing: the rule is removed", data: { tenant_rule_target: "targetNames" }) ])), class: "mod") ] %>
       </div>
     </div>
-    <%= render "access/foot", form:, close_url:, label: form.joining? ? form.submit_label : "Save and open change", remove_url: tenant_access_url(tenant, drawer: "remove", rule: row.id) %>
+    <%= render "access/foot", form:, close_url:, label: "Save", remove_url: tenant_access_url(tenant, drawer: "remove", rule: row.id) %>
   <% end %>
 <% end %>

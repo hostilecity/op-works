@@ -102,7 +102,7 @@ RSpec.describe Integrations::Check do
       zones("homealert.app", "example.org")
       stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?name=*.homealert.app").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
-                                      [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], *ACCESS_PASSED, [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
+                                      [ false, "Can also see example.org: limit the token to the instances' zones" ], *ACCESS_PASSED, [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
     end
 
     it "fails each Access read the token lacks apart, as optional, naming the permission, so the integration still passes for DNS; no One-time PIN is a fact" do
@@ -149,7 +149,7 @@ RSpec.describe Integrations::Check do
       expect(Integration.passed?([ { "ok" => false, "optional" => true } ] + [ { "ok" => false } ])).to be(false)
 
       zones("example.org")
-      expect(results.last).to eq([ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ]) # no zone of its own: no account to ask
+      expect(results.last).to eq([ false, "Can also see example.org: limit the token to the instances' zones" ]) # no zone of its own: no account to ask
     end
 
     it "names an Access permission only when Cloudflare refused the read, each read apart" do
@@ -258,8 +258,8 @@ RSpec.describe Integrations::Check do
       object_call(:get, "reader", 404, media: true)
       list("pgbackrest", "pgbackrest/", 403)
       failures = results.reject(&:first).map(&:last)
-      expect(failures).to eq([ "The writer can read a backup: take that permission away (NFR-1)", "The reader can't list pgdump/: HTTP 403: nope",
-                               "The reader can't read #{object}: HTTP 404: denied", "The reader can delete a backup: take that permission away (NFR-1)",
+      expect(failures).to eq([ "The writer can read a backup: take that permission away", "The reader can't list pgdump/: HTTP 403: nope",
+                               "The reader can't read #{object}: HTTP 404: denied", "The reader can delete a backup: take that permission away",
                                "pgBackRest's key can't list pgbackrest/: HTTP 403: nope", "pgBackRest's key trying to list pgdump/ gave HTTP 500: nope, not a refusal" ])
     end
 
@@ -335,7 +335,7 @@ RSpec.describe Integrations::Check do
                                 [ true, "Writes and deletes state under gs://tf-state-example/tenants/" ], [ true, "Refused a listing outside projects/ and tenants/" ] ])
         expect([ upload, delete ]).to all(have_been_requested.once)
         list("", 200)
-        expect(results.last).to eq([ false, "Can also list outside projects/ and tenants/: limit the account to those prefixes (NFR-1)" ])
+        expect(results.last).to eq([ false, "Can also list outside projects/ and tenants/: limit the account to those prefixes" ])
         list("tenants/", 403, error: { message: "state@ lacks storage.objects.list" })
         expect(results.last).to eq([ false, "Can't list gs://tf-state-example/tenants/: HTTP 403: state@ lacks storage.objects.list" ])
       end
@@ -355,7 +355,7 @@ RSpec.describe Integrations::Check do
     it "fails an account that can list outside its prefix, or gets an odd answer there" do
       list("projects/", 200)
       list("", 200)
-      expect(results.last).to eq([ false, "Can also list outside projects/: limit the account to the prefix (NFR-1)" ])
+      expect(results.last).to eq([ false, "Can also list outside projects/: limit the account to the prefix" ])
       list("", 500, error: { message: "backend" })
       expect(results.last).to eq([ false, "The listing outside projects/ gave HTTP 500: backend, not a refusal" ])
     end
@@ -480,10 +480,10 @@ RSpec.describe Integrations::Check do
     # Whether it may take a volume off an instance is a result of its own, always the last: its examples are below.
     def results = super.reject { _1.last.include?("take a volume off an instance") }
 
-    it "passes a dedicated account with what Terraform needs and nothing more, escaping what it sends, and signs out" do
+    it "passes a dedicated account with what the console needs and nothing more, escaping what it sends, and signs out" do
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED, *described_class::VOLUMES.keys, "System.Read"))
       expect(results).to eq([ [ true, "Reached esxi.lan (VMware ESXi 8.0.3)" ], [ true, "Signed in as svc-console" ],
-                              [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
+                              [ true, "Holds the privileges the console needs to manage instances" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                               [ true, "Can't change the host's configuration or its permissions" ] ])
       expect(a_request(:post, sdk).with(body: %r{<vim25:password>esxi-pass-&lt;&amp;&gt;-1234</vim25:password>})).to have_been_made
       expect(a_request(:post, sdk).with(body: /FetchUserPrivilegeOnEntities/, headers: { "Cookie" => 'vmware_soap_session="52a1"' })).to have_been_made
@@ -493,8 +493,8 @@ RSpec.describe Integrations::Check do
     it "fails missing privileges and admin ones" do
       soap("FetchUserPrivilegeOnEntities", body: privileges("Datastore.AllocateSpace", "Host.Config.Network", "Authorization.ModifyPermissions"))
       expect(results.last(2).map(&:first)).to eq([ false, false ])
-      expect(results.last(2).last.last).to eq("Has more access than it needs: Host.Config.Network, Authorization.ModifyPermissions (NFR-1)")
-      expect(results[-3].last).to start_with("Lacks privileges Terraform needs: VirtualMachine.Inventory.Create")
+      expect(results.last(2).last.last).to eq("Has more access than it needs: Host.Config.Network, Authorization.ModifyPermissions")
+      expect(results[-3].last).to start_with("Lacks privileges the console needs: VirtualMachine.Inventory.Create")
     end
 
     it "names what volumes need when the account lacks it (VOLUME-DISKS; owner, 2026-12-20)" do
@@ -552,10 +552,10 @@ RSpec.describe Integrations::Check do
 
       let(:asked) { [ *described_class::NEEDED, *described_class::VOLUMES.keys, described_class::REMOVE_DISK, *described_class::KNOWN_FORBIDDEN, "Host.Config.Firmware" ] }
 
-      it "asks this session about what Terraform needs, the forbidden privileges every host has, and those this one lists" do
+      it "asks this session about what the console needs, the forbidden privileges every host has, and those this one lists" do
         has = soap("HasPrivilegeOnEntity", body: answers(*asked.map { (described_class::NEEDED + described_class::VOLUMES.keys).include?(_1) }))
         expect(results.last(4)).to eq([ [ true, "Read this session's privileges on the host's root folder (it doesn't support FetchUserPrivilegeOnEntities)" ],
-                                        [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
+                                        [ true, "Holds the privileges the console needs to manage instances" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                         [ true, "Can't change the host's configuration or its permissions" ] ])
         expect(has).to have_been_requested
         expect(a_request(:post, sdk).with(body: %r{<vim25:sessionId>52a1-session-key</vim25:sessionId>#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
@@ -565,8 +565,8 @@ RSpec.describe Integrations::Check do
       it "fails what it lacks and what it shouldn't have" do
         held = [ *described_class::NEEDED.first(6), *described_class::VOLUMES.keys, "Host.Config.Network", "Global.Licenses" ]
         soap("HasPrivilegeOnEntity", body: answers(*asked.map { held.include?(_1) }))
-        expect(results.last(3)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool, VirtualMachine.Interact.Reset" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
-                                        [ false, "Has more access than it needs: Host.Config.Network, Global.Licenses (NFR-1)" ] ])
+        expect(results.last(3)).to eq([ [ false, "Lacks privileges the console needs: Resource.AssignVMToPool, VirtualMachine.Interact.Reset" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
+                                        [ false, "Has more access than it needs: Host.Config.Network, Global.Licenses" ] ])
       end
 
       it "stops when the host's list of privileges is empty, or its answer doesn't match what was asked (R98-2, R98-5)" do
@@ -584,7 +584,7 @@ RSpec.describe Integrations::Check do
           permissions([ "SVC-CONSOLE", 10 ], [ "root", -1 ], [ "EXAMPLE\\svc-console", 11 ], [ "svc-console@example", 11 ], [ "svc-consoles", -1 ])
           roles(10 => described_class::NEEDED.first(4), 11 => described_class::NEEDED.drop(4) + described_class::VOLUMES.keys + [ "System.Read" ], -1 => [ "Host.Config.Network", "Authorization.ModifyPermissions" ])
           expect(results.last(4)).to eq([ [ true, "Read the roles granted to svc-console directly on the host's root folder (it can't answer for a session)" ],
-                                          [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
+                                          [ true, "Holds the privileges the console needs to manage instances" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                           [ true, "Can't change the host's configuration or its permissions" ] ])
           settings["user"] = "OTHER\\svc-console" # another domain's account of the same name isn't this one
           expect(results.last(2).map(&:first)).to eq([ false, true ])
@@ -598,7 +598,7 @@ RSpec.describe Integrations::Check do
           roles(10 => described_class::NEEDED + described_class::VOLUMES.keys, 12 => [ "System.Read" ], -1 => [ "Host.Config.Network", "Host.Config.Storage", "Authorization.ModifyPermissions", "Global.Licenses" ])
           expect(results).to include([ false, "Groups on the host have more access than this account should, and membership can't be checked here: " \
                                               "Administrators (Host.Config.Network, Host.Config.Storage, Authorization.ModifyPermissions, …). " \
-                                              "Grant the console's role to the account directly, and keep it out of those groups (NFR-1)" ])
+                                              "Grant the console's role to the account directly, and keep it out of those groups" ])
           expect(results.last(2).map(&:first)).to eq([ true, true ])
         end
 
@@ -606,7 +606,7 @@ RSpec.describe Integrations::Check do
           permissions([ "svc-console", 10 ], [ "svc-console", -5 ])
           roles(10 => described_class::NEEDED)
           expect(results.last(3).map(&:first)).to eq([ false, false, true ])
-          expect(results[-3]).to eq([ false, "Lacks privileges Terraform needs: #{described_class::NEEDED.join(', ')}" ])
+          expect(results[-3]).to eq([ false, "Lacks privileges the console needs: #{described_class::NEEDED.join(', ')}" ])
         end
       end
 
@@ -756,12 +756,12 @@ RSpec.describe Integrations::Check do
 
     it "passes op-works-net with Host.Config.Network alone, the other way round from the VM account (ADR 0021)" do
       soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Network", "System.Read"))
-      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage VMs, change other host configuration or change permissions" ] ])
+      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage instances, change other host configuration or change permissions" ] ])
     end
 
     it "fails anything beyond it, named in no list: an allowlist" do
       soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Network", "Host.Config.NetService", "Host.Local.ManageUserGroups", "Datastore.Browse", "System.View"))
-      expect(results.last).to eq([ false, "Has more access than it needs: Host.Config.NetService, Host.Local.ManageUserGroups, Datastore.Browse (NFR-1)" ])
+      expect(results.last).to eq([ false, "Has more access than it needs: Host.Config.NetService, Host.Local.ManageUserGroups, Datastore.Browse" ])
     end
 
     it "on a standalone host, asks about the network privilege as needed and its own forbidden list (HasPrivilegeOnEntity)" do
@@ -774,15 +774,15 @@ RSpec.describe Integrations::Check do
         body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>privilegeList</name><val>#{listed.map { "<AuthorizationPrivilege><privId>#{_1}</privId></AuthorizationPrivilege>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
       asked = [ *described_class::NEEDED, *described_class::KNOWN_FORBIDDEN, "Host.Config.Firmware" ]
       has = soap("HasPrivilegeOnEntity", body: envelope(%(<HasPrivilegeOnEntityResponse xmlns="urn:vim25">#{asked.map { "<returnval>#{_1 == 'Host.Config.Network'}</returnval>" }.join}</HasPrivilegeOnEntityResponse>)))
-      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage VMs, change other host configuration or change permissions" ] ])
+      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage instances, change other host configuration or change permissions" ] ])
       expect(a_request(:post, sdk).with(body: %r{#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
       expect(has).to have_been_requested
     end
 
     it "fails an account that lacks it, or can also manage VMs or other host configuration" do
       soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Storage", "VirtualMachine.Inventory.Create", "System.Read"))
-      expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: Host.Config.Network" ],
-                                      [ false, "Has more access than it needs: Host.Config.Storage, VirtualMachine.Inventory.Create (NFR-1)" ] ])
+      expect(results.last(2)).to eq([ [ false, "Lacks privileges the console needs: Host.Config.Network" ],
+                                      [ false, "Has more access than it needs: Host.Config.Storage, VirtualMachine.Inventory.Create" ] ])
     end
   end
 
@@ -859,7 +859,7 @@ RSpec.describe Integrations::Check do
     it "names OPNsense's privileges a key lacks, read-only aliases included, and one that reaches too far (R128-4)" do
       firewall(nat: 403, alias_edit: 403, firmware: 200)
       expect(results).to eq([ [ false, "The key's user can't reach port forwards and aliases (edit): give it #{described_class::PRIVILEGES}" ],
-                              [ false, "The key can also read firmware: limit its user to #{described_class::PRIVILEGES} (NFR-1)" ] ])
+                              [ false, "The key can also read firmware: limit its user to #{described_class::PRIVILEGES}" ] ])
       firewall(system: 404)
       expect(results.last).to eq([ false, "Couldn't tell whether the key reaches system status: OPNsense answered HTTP 404" ]) # R128-5
     end
