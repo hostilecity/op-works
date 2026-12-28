@@ -334,6 +334,17 @@ RSpec.describe Runs::Why do
     expect(ansible("docker : Get it", { "msg" => "could not connect to a.example.org: Connection timed out. Please try again later." }).why.host).to eq("a.example.org")
   end
 
+  it "says which mirror a new instance's package lists couldn't come from, and that something else reads them" do
+    apt = "E: The repository 'http://deb.debian.org/debian trixie Release' does not have a Release file.\nFailed to fetch http://deb.debian.org/debian trixie Release  "
+    { "Cannot initiate the connection to deb.debian.org:80 (192.0.2.7). - connect (101: Network is unreachable)" => "queue-1 can't reach deb.debian.org.",
+      "404  Not Found [IP: 192.0.2.7 80]" => "deb.debian.org doesn't have what queue-1 asked for." }.each do |why, sentence|
+      found = ansible("package_lists : Stop where a package list couldn't be read", { "msg" => apt + why }).why
+      expect(found).to have_attributes(sentence:, quote: include(why[/unreachable|404/])), why
+    end
+    lock = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (apt-get)\nE: Unable to lock directory /var/lib/apt/lists/"
+    expect(ansible("package_lists : Read the package lists", { "msg" => "non-zero return code", "attempts" => 30, "stderr" => lock }).why.sentence).to eq("queue-1 is installing updates.")
+  end
+
   it "names no host of a link that is only advice" do
     { "See https://docs.example.org/help: could not connect to db.example.org" => "db.example.org", "could not connect to db.example.org, see https://docs.example.org/help" => "db.example.org", "See https://docs.example.org/help: connection timed out" => nil }.each do |msg, host|
       expect(ansible("docker : Get it", { "msg" => msg }).why.host).to eq(host), msg
