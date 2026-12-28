@@ -31,7 +31,6 @@ Implementation details for the GitHub issue with this key. Decision: [ADR 0026](
   - OPNsense's own "kill states" drops the `/` and `:` of what it is asked for, so it can't tell a port or a network. The states are listed and ended one by one.
   - What an outbound rule led to isn't known, so closing one always says that connections last.
 - **A port that waits for its approval** shows as pending, and one that was refused can be asked for again.
-- **"You can add a rail later"** is not on Create tenant yet: it comes with RAILS-ADD-DROP.
 - **A database on a private rail can't be used from another instance yet:** the postgres role publishes no port. That is POSTGRES-LISTEN's.
 
 What only the homelab can prove is in [TENANT-RAILS](tenant-rails.md#on-the-homelab).

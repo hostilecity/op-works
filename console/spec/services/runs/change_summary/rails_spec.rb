@@ -80,6 +80,39 @@ RSpec.describe Runs::ChangeSummary do
     end
   end
 
+  describe "one rail of a tenant that stays (RAILS-ADD-DROP)" do
+    let(:rail) { shop.rail_for("private") }
+
+    def change(step, *files, **more) = ChangeRequest.new(kind: "tenant", root: "network", files: [ { "tenants" => { "tenant" => "shop", "step" => step, "rail" => rail.key, **more.stringify_keys, "entries" => [] } }, *files ])
+
+    it "says the one that is added, with its network's own things" do
+      vlan = planned(%(module.tenant["#{rail.key}"].opnsense_interfaces_vlan.this), "create", { "tag" => rail.vlan_id, "parent" => "igb3", "description" => "opw", "priority" => 0 })
+      group = planned(%(vsphere_host_port_group.tenant["#{rail.key}"]), "create", { "name" => rail.interface_name, "vlan_id" => rail.vlan_id, "virtual_switch_name" => "vSwitch2", "allow_promiscuous" => false, "allow_mac_changes" => false, "allow_forged_transmits" => false })
+      facts = described_class.new(change("create"), Runs::CombinedPlan.new("host" => plan(group), "network" => plan(vlan))).to_h
+      expect(rows(facts)).to eq([ [ "Rail", "Private", "13 instances" ], [ "Address range", rail.cidr ], [ "Port group", "t_shop_private", "VLAN 2901 on vSwitch2" ], [ "Network", "VLAN 2901", "On igb3" ] ])
+      expect(facts).to include("complete" => true, "also" => [])
+    end
+
+    it "says the one that goes, with each rule of its, and nothing of the others" do
+      gone = %(module.access_tenant_shop.opnsense_firewall_filter.egress["e000001"])
+      egress = planned(gone, "delete", rule(from: rail.alias_name, on: "opt33", to: "Sentry", port: "443"))
+      facts = described_class.new(change("drop", { "delete" => file.path_for("shop") }, gone: [ gone ]), plan(net(rail), egress)).to_h
+      expect(rows(facts).first).to eq([ "Rail", "Private", "Deleted" ])
+      expect(rows(facts).last).to eq([ "Its rules", "1 rule", "tenant shop, private (10.29.192.0/28) → Sentry, TCP 443" ])
+      expect(facts).to include("complete" => true, "also" => [])
+
+      other = planned(%(module.tenant["shop/public"].opnsense_firewall_alias.net[0]), "delete", { "name" => "opw_x", "type" => "network", "content" => [ "10.28.192.0/28" ] })
+      expect(described_class.new(change("drop"), plan(other)).to_h["complete"]).to be(false)
+    end
+
+    it "says that its addresses are free once its network is gone" do
+      vlan = planned(%(module.tenant["#{rail.key}"].opnsense_interfaces_vlan.this), "delete", { "tag" => rail.vlan_id, "parent" => "igb3" })
+      facts = described_class.new(change("remove"), Runs::CombinedPlan.new("network" => plan(vlan))).to_h
+      expect(rows(facts)).to eq([ [ "Rail", "Private", "Deleted" ] ])
+      expect(facts["effects"].map { _1["text"] }).to eq([ "Its address range is free again" ])
+    end
+  end
+
   it "calls a tenant's only rail by the tenant's name" do
     railed_tenant!("solo", "protected")
     expect([ TenantRail.label("solo/protected"), TenantRail.label("shop/public"), TenantRail.label("old") ]).to eq([ "solo", "shop, public", "old" ])

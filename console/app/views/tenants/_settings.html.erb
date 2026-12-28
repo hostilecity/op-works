@@ -24,7 +24,7 @@
       <% end %>
     </dl>
     <% end %>
-    <% if !tenant.legacy? && (addition = @rail_addition || RailAddition.new(tenant:)).choices.any? %>
+    <% if !tenant.legacy? && (addition = @rail_addition || RailAddition.new(tenant:, posture: params[:posture])).choices.any? %>
       <p class="mt-3"><% if (why = addition.refusal) %><span class="act-why" id="add_rail_refused"><%= why %></span><% else %><%= link_to "Add a rail", tenant_path(tenant.name, tab: "settings", dialog: "add_rail"), class: "bs", id: "add_rail" %><% end %></p>
       <% if (@rail_addition || params[:dialog] == "add_rail") && !why %><% content_for :dialogs do %><%= render "tenants/add_rail_dialog", tenant:, addition: %><% end %><% end %>
     <% end %>
