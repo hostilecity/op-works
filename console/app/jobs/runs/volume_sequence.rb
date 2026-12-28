@@ -87,7 +87,7 @@ module Runs
     rescue StandardError => e
       raise unless @volume_unmounted && !change.reload.merged?
 
-      message = "#{e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})"} #{remount!(change, log)}"
+      message = "#{e.is_a?(Runs::Failure) ? masked(e.message) : "the worker hit an error (#{e.class.name.demodulize})"} #{remount!(change, log)}"
       change.update_columns(failure: message.first(1000)) if change.waiting_for_approval? # refused unmerged: it waits again
       raise e.is_a?(Runs::Failure) ? e.exception(message) : Runs::Failure.new("error", message)
     end

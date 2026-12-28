@@ -31,7 +31,7 @@ RSpec.describe "Why something failed", :signed_in, type: :request do
     log.out(output)
     log.console("Exited with status 1.")
     log.console("Failed: #{message}")
-    Runs::Why.record!(run, message)
+    Runs::Why.record!(run, message, log:)
     run.finish!("failed", reason: "exit_status")
     run
   end
@@ -65,7 +65,7 @@ RSpec.describe "Why something failed", :signed_in, type: :request do
                        approved_plan_hash: "f" * 64, approved_head_sha: "e" * 40, approved_at: 3.minutes.ago)
       change.update_columns(apply_run_id: ansible!(BLOCKED, change:, type: "service_apply").id)
       show(change_request_path(change))
-      expect(text("#change_notice .done")).to eq("It failed partway, so queue-1 may be partly changed. Allow it on payments, then try again.")
+      expect(text("#change_notice .done")).to eq("It failed partway, so queue-1 may be partly changed. Check that payments allows it, then try again.")
       expect(page.at_css("#change_notice .done a")["href"]).to eq("/tenants/payments?drawer=outbound&tab=access")
       expect(text(".bell-panel")).to include("queue-1 can't reach production.cloudfront.docker.com")
       expect(response.body).not_to include("Signature")
@@ -91,6 +91,17 @@ RSpec.describe "Why something failed", :signed_in, type: :request do
       show(change_request_path(change))
       expect(text("#change_notice .now")).to eq("Someone pushed to its branch")
     end
+  end
+
+  it "keeps no secret the run was given in what a change says" do
+    job = Runs::ApplyJob.new
+    run = Run.create!(job_type: "apply", root: "shop", parameters: {}, state: "running", **Run.starter_columns(operator))
+    job.instance_variable_set(:@run_log, RunLog.new(run, secrets: { "KEY_NAME" => "correct-horse" }))
+    error = Runs::Failure.new("exit_status", "copy failed for correct-horse")
+    failed, waits = Array.new(2) { change!(state: "applying", failure: nil) }
+    expect { job.send(:failing_change, failed, from: "applying") { raise error } }.to raise_error(Runs::Failure)
+    expect { job.send(:refuse_unmerged!, waits, error.message) }.to raise_error(Runs::Failure)
+    expect([ failed, waits ].map { _1.reload.failure }).to eq([ "copy failed for [KEY_NAME]" ] * 2)
   end
 
   describe "a run" do

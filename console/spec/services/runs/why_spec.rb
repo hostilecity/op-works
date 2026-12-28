@@ -13,7 +13,7 @@ RSpec.describe Runs::Why do
     log = RunLog.new(run, secrets:)
     lines.each_line(chomp: true) { |line| line.match?(/\A(?:\$ |Exited with|Finished\.)/) ? log.console(line) : log.out(line) }
     log.console("Failed: #{message}")
-    described_class.record!(run, message)
+    described_class.record!(run, message, log:)
     run.finish!("failed", reason: "exit_status")
     run
   end
@@ -57,7 +57,7 @@ RSpec.describe Runs::Why do
       expect(run.why).to have_attributes(sentence: "The console can't reach registry.terraform.io.", tool: "Terraform", kind: "unreachable", instance: nil)
       expect(run.why.next_step.to_s).to eq("Try again in a few minutes.")
       expect(run.why.next_step(again: "make it again").to_s).to eq("Make it again in a few minutes.")
-      expect(run.why.quote).to start_with("could not connect to registry.terraform.io: failed to request discovery document").and end_with("…")
+      expect(run.why.quote).to start_with("could not connect to registry.terraform.io: failed to request discovery document: GET https://registry.terraform.io/… giving up")
       expect(run.why.quote.length).to be <= 300
       expect(run.log_lines.find_by(position: run.why.line).text).to eq("Error: Failed to query available provider packages")
     end
@@ -76,8 +76,8 @@ RSpec.describe Runs::Why do
                  "stderr" => "postgres Pulling\nfailed to copy: httpReadSeeker: failed open: failed to do request: Get \"https://production.cloudfront.docker.com/registry-v2/blobs/data?Expires=1&Signature=abcDEF123&Key-Pair-Id=K1\": dial tcp 192.0.2.7:443: i/o timeout\nexit" }
       why = ansible("postgres : Stack deploy", output).why
       expect(why).to have_attributes(kind: "blocked", sentence: "queue-1 can't reach production.cloudfront.docker.com.", host: "production.cloudfront.docker.com", role: "postgres", instance: "queue-1")
-      expect(why.next_step.to_h).to eq(before: "", link: "Allow it on payments", after: ", then try again.")
-      expect(why.quote).to eq('Get "https://production.cloudfront.docker.com/registry-v2/blobs/data…": dial tcp 192.0.2.7:443: i/o timeout')
+      expect(why.next_step.to_h).to eq(before: "", link: "Check that payments allows it", after: ", then try again.")
+      expect(why.quote).to eq('Get "https://production.cloudfront.docker.com/…": dial tcp 192.0.2.7:443: i/o timeout')
       why = ansible("postgres : Stack deploy", output, root: "shop").why
       expect(why).to have_attributes(kind: "unreachable", sentence: "queue-1 can't reach production.cloudfront.docker.com.")
       expect(why.next_step.to_s).to eq("Try again in a few minutes.")
@@ -208,7 +208,7 @@ RSpec.describe Runs::Why do
     it "reads other tools' last error" do
       run = failed("$ git clone https://github.com/example-org/infra\nCloning into 'repo'...\nfatal: unable to access 'https://github.com/example-org/infra/': Failed to connect to github.com port 443 after 130 ms: Could not connect to server\nExited with status 128.",
                    message: "git clone exited with status 128")
-      expect(run.why).to have_attributes(sentence: "The console can't reach github.com.", tool: "Git")
+      expect(run.why).to have_attributes(sentence: "The console can't reach github.com.", tool: "Git", quote: start_with("fatal: unable to access 'https://github.com/…': Failed to connect").or(start_with("Failed to connect")))
     end
   end
 
@@ -237,14 +237,67 @@ RSpec.describe Runs::Why do
   end
 
   describe "a secret in the log" do
+    def quoted(said, **) = ansible("postgres : Log in", { "msg" => said }, **).why
+
     it "is in neither the quote nor what is kept: one the run was given, and ones it wasn't" do
       given = { "DB_PASSWORD" => "correct-horse-battery" }
-      { "login failed for app with correct-horse-battery" => "login failed for app with [DB_PASSWORD]", "could not log in: password=s3cr3tvalue rejected" => "could not log in: password=… rejected",
-        "GET https://user:pa55word@example.org/x?token=abc#frag failed" => "GET https://example.org/x… failed", "Authorization: Bearer abc.def.ghi was refused" => "Authorization: …" }.each do |said, shown|
-        why = ansible("postgres : Log in", { "msg" => said }, secrets: given).why
-        expect(why.quote).to eq(shown)
+      { "login failed for app with correct-horse-battery" => "login failed for app with [DB_PASSWORD]", "GET https://user:pa55word@example.org/x?t=abc#frag failed" => "GET https://example.org/… failed",
+        "could not log in: password=s3cr3tvalue" => "could not log in: (…)", "failed: password=s3cr3tvalue rejected" => nil, "failed: Authorization: Bearer abc.def.ghi" => nil }.each do |said, shown|
+        why = quoted(said, secrets: given)
+        expect(why.quote).to eq(shown), said
         expect(why.run.cause.to_s).not_to match(/correct-horse|s3cr3t|pa55word|abc/)
       end
     end
+
+    it "is masked in what the worker says, which is kept too" do
+      message = "copy failed for correct-horse (terraform exited with status 1)"
+      why = failed("$ terraform apply\nError: something new\nExited with status 1.", message:, secrets: { "KEY_NAME" => "correct-horse" }).why
+      expect(why.sentence).to eq("Copy failed for [KEY_NAME].")
+      expect(why.run.cause.to_s).not_to include("correct-horse")
+    end
+
+    it "isn't put together again from two lines that a tool wrapped it over" do
+      secrets = { "DB_PASSWORD" => "correct horse battery staple" }
+      run = terraform("│ Error: login failed for correct horse\n│ battery staple\n│\n│   with module.web-3.vsphere_virtual_machine.this,", secrets:)
+      expect(run.why).to have_attributes(sentence: "It stopped at web-3.", quote: nil)
+      expect(terraform("Error: login failed for some\nother reason", secrets:).why.quote).to eq("login failed for some other reason")
+    end
+
+    it "is in no name either" do
+      run = terraform("Error: could not connect to inner.exam\nple.org\n\nand inner.example.org", secrets: { "HOST_NAME" => "inner.example.org" })
+      expect(run.why.sentence).to eq("It stopped on an error.")
+      allow_any_instance_of(RunLog).to receive(:mask) { |_, text| text }
+      allow_any_instance_of(RunLog::Masker).to receive(:call) { |_, text| text }
+      run = terraform("Error: could not connect to inner.example.org", secrets: { "HOST_NAME" => "inner.example.org" })
+      expect(run.why).to have_attributes(sentence: "It stopped on an error.", quote: nil)
+      expect(run.cause.to_s).not_to include("inner")
+    end
+  end
+
+  describe "which line it goes by" do
+    it "never takes one that was tried again, an earlier one, or what the program printed otherwise" do
+      late = 'Get "https://registry-1.docker.io/v2/": dial tcp 192.0.2.7:443: i/o timeout'
+      taken = "Error response from daemon: driver failed programming external connectivity: Bind for 0.0.0.0:5432 failed: port is already allocated"
+      [ "#{late}\n#{taken}", "#{late}, retrying in 5 seconds\n#{taken}", "#{late}\nPulled\n#{taken}\n" ].each do |stderr|
+        why = ansible("postgres : Stack deploy", { "msg" => "non-zero return code", "stderr" => stderr, "stdout" => late }).why
+        expect(why).to have_attributes(sentence: "PostgreSQL stopped at “Stack deploy”.", quote: taken)
+      end
+      why = ansible("postgres : Stack deploy", { "msg" => "non-zero return code", "stderr" => "#{late}, retrying", "stdout" => late }).why
+      expect(why).to have_attributes(sentence: "PostgreSQL stopped at “Stack deploy”.", quote: nil)
+      why = ansible("postgres : Stack deploy", { "msg" => "non-zero return code", "stderr" => "", "stdout" => late }).why
+      expect(why).to have_attributes(sentence: "PostgreSQL stopped at “Stack deploy”.", quote: nil)
+      why = ansible("postgres : Stack deploy", { "msg" => "the port is taken: failed", "stderr" => late }).why
+      expect(why).to have_attributes(sentence: "PostgreSQL stopped at “Stack deploy”.", quote: "the port is taken: failed")
+    end
+  end
+
+  it "has no quote, and breaks nothing, when that can't be read" do
+    why = terraform(REGISTRY).why
+    allow(Runs::LogQuote).to receive(:safe).and_raise(Regexp::TimeoutError)
+    expect(why.quote).to be_nil
+    why = terraform(REGISTRY).why
+    allow(Runs::Why::Finder).to receive(:quote).and_raise("no")
+    expect(why.quote).to be_nil
+    expect(described_class.record!(why.run, "terraform exited with status 1", log: nil)).to be_nil
   end
 end

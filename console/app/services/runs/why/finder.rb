@@ -38,6 +38,13 @@ module Runs
       # What Ansible says of a module's failure, around the module's own words.
       AROUND = /\A(?:\[ERROR\]: )?(?:Task failed: )?(?:Module failed: |Action failed: )?/
       NO_WORDS = /\A(?:non-zero return code|MODULE FAILURE.*|Unexpected failure.*)?\z/m
+      # A line of a program that goes on after it: what it says of a failure is no cause.
+      GOES_ON = /\bretr(?:y|ies|ying)\b|\btry(?:ing)? again\b|\bwill (?:re)?try\b|\battempt \d+|\bfalling back\b|\bwarn(?:ing)?\b/i
+      # What makes a line an error's.
+      WRONG = /error|fail|denied|cannot|can't|could ?n[o']t|unable|time(?:d )?-?out|refused|no space|not enough|already|invalid|not found|no such|unreachable/i
+      LAST = 5
+      # The causes that name what the lines themselves do.
+      FROM_TEXT = %w[unreachable blocked dns name_taken].freeze
       # Of a task whose result is hidden (no_log), Ansible still prints the module's message, which could hold a value. Only these are
       # ever taken from one: a path and the system's own words.
       SAFE = %r{Destination directory /[\w./-]+ does not exist|No space left on device}
@@ -46,9 +53,14 @@ module Runs
         # The tool's own words for a cause found before, cleaned, or nil.
         def quote(run, cause)
           rows = run.log_lines.where(position: cause["from"]..cause["to"]).limit(ROWS).pluck(:text)
-          text = cause["tool"] == "terraform" ? plain(rows) : ansible_part(rows, cause["part"]) || rows.join(" ")
-          text = text[SAFE] if cause["part"] == "safe"
-          LogQuote.clean(picked(text, cause["kind"]), from: STARTS.fetch(cause["kind"], PATTERNS[cause["kind"]])) if text.present?
+          text = case cause["tool"]
+          when "terraform" then plain(rows)
+          when "ansible-playbook" then ansible_part(rows, cause["part"]) # none of a result whose own words say nothing
+          else rows.join(" ")
+          end
+          text = text.to_s[SAFE] if cause["part"] == "safe"
+          text = picked(text, cause["part"]) if %w[msg stderr module_stderr].include?(cause["part"])
+          LogQuote.clean(text&.first(8_000), from: STARTS.fetch(cause["kind"], PATTERNS[cause["kind"]])) if text.present?
         end
 
         # Terraform's own block without its frame and wrapping: a paragraph a sentence.
@@ -73,10 +85,11 @@ module Runs
           result(rows)[part].to_s
         end
 
-        # The line of a longer output that says it: the one with the cause, else its last.
-        def picked(text, kind)
-          lines = text.to_s.lines.map(&:strip).reject(&:empty?)
-          (PATTERNS[kind] && lines.find { PATTERNS[kind].match?(_1) }) || lines.last
+        # The one line of an output that says how it ended: of its last few, the last that is an error's and that nothing was tried again
+        # after. An earlier one may have been got over. A module's own message (msg) is about its failure in any words.
+        def picked(text, part)
+          lines = text.to_s.lines.map(&:strip).reject(&:empty?).last(LAST).reject { GOES_ON.match?(_1) }.reverse
+          lines.find { WRONG.match?(_1) } || (lines.first if part == "msg")
         end
       end
 
@@ -86,11 +99,18 @@ module Runs
         @tool = message[/\b([\w-]+)(?: (?:plan|clone|build))? exited with status/, 1] || "ansible-playbook"
       end
 
-      # The cause as it is kept, or nil when the log has nothing of that command.
-      def find
+      # The cause as it is kept, or nil when the log has nothing of that command. log: the run's own (RunLog), which knows its secrets.
+      def find(log)
         rows = segment or return
         found = @tool == "terraform" ? terraform(rows) : @tool == "ansible-playbook" ? ansible(rows) : other(rows)
-        found&.merge("tool" => @tool)&.compact
+        return unless found
+
+        found = found.compact
+        # A secret that two of the lines have between them is masked in neither: then there is no quote, and no name from them.
+        split = found["from"] && log.holds_secret?(rows.filter_map { |at, text| text if at.between?(found["from"], found["to"]) }.join)
+        found = found.merge("unquoted" => true) if split
+        found = { "kind" => "other", "unquoted" => true, **found.slice("from", "to") } if (split && FROM_TEXT.include?(found["kind"])) || found.values.any? { log.holds_secret?(_1) }
+        found.merge("tool" => @tool)
       end
 
       private
@@ -179,9 +199,12 @@ module Runs
         return hidden_task(rows[task_at..at], step).merge(step) if result.key?("censored") || said.any? { _1[1].include?('"censored"') }
 
         on = rows[at][1].match(FATAL)[:to].to_s.match?(/\A(?:localhost|127\.)/) ? nil : instance
-        parts = result.slice("msg", "stderr", "module_stderr", "stdout").transform_values(&:to_s).reject { |_, text| text.blank? }
-        parts.each { |part, text| known(text.last(8_000), on:, url: result["url"], step:)&.then { return _1.merge("part" => part, **step, **lines(said)) } }
-        part = parts.find { |_, text| !NO_WORDS.match?(text) }&.first
+        # The module's own message, or, when that says nothing, how its program's errors ended. Never what the program printed otherwise.
+        part = %w[msg stderr module_stderr].find { result[_1].present? && !NO_WORDS.match?(result[_1].to_s) }
+        line = self.class.picked(result[part], part) if part
+        found = known(line.first(4_000), on:, url: result["url"], step:) if line
+        return found.merge("part" => part, **step, **lines(said)) if found
+
         (step["step"] ? { "kind" => "step" } : unknown).merge("part" => part, **step, **lines(said))
       end
 
@@ -198,8 +221,7 @@ module Runs
       def step(task)
         return {} unless task
 
-        name = LogQuote.clean(task[:task].strip)
-        { "role" => task[:role], "service" => (service_title(task[:role]) if task[:role]), "step" => (name if name && name.length <= 100 && name.exclude?(LogQuote::GONE)) }.compact
+        { "role" => task[:role], "service" => (service_title(task[:role]) if task[:role]), "step" => LogQuote.name(task[:task]) }.compact
       end
 
       def service_title(role)

@@ -13,7 +13,7 @@ module Runs
     # A cause's sentence and its one next step. [[…]] is a link to where it is put right, where the console has a page for that.
     SAYS = {
       "unreachable" => [ "%{who} can't reach %{what}.", "%{Again} in a few minutes." ],
-      "blocked" => [ "%{who} can't reach %{what}.", "[[Allow it on %{tenant}]], then %{again}." ],
+      "blocked" => [ "%{who} can't reach %{what}.", "[[Check that %{tenant} allows it]], then %{again}." ],
       "dns" => [ "%{who} can't find %{what}.", "Check DNS, then %{again}." ],
       "disk" => [ "%{who_s} disk is full.", "[[Grow its disk]], then %{again}." ],
       "console_disk" => [ "The console's disk is full.", "Free some space on it, then %{again}." ],
@@ -51,11 +51,15 @@ module Runs
       # As a sentence of its own: a name that has a digit or a dash keeps its first letter.
       def whole(text) = text.sub(/\A[a-z']+(?=\s)/) { _1.upcase_first }.sub(/(?<![.!?])\z/, ".")
 
-      # Works out why the run failed and keeps it. The run ends the same without it, so nothing here may stop that.
-      def record!(run, message)
+      # Works out why the run failed and keeps it. The run ends the same without it, so nothing here may stop that. log: the run's
+      # own, which masks what it was given: message is the worker's, not masked yet, and nothing is kept that has a secret in it.
+      def record!(run, message, log:)
+        return if log.nil?
+
+        message = log.mask(message).first(1_000)
         return unless wordless?(message)
 
-        found = Finder.new(run, message.to_s).find or return
+        found = Finder.new(run, message).find(log) or return
         # What the run said, as its log has it, to tell whether its change still says the same.
         run.update_columns(cause: found.merge("message" => run.failure_said.to_s.first(1_000)))
       rescue StandardError => e
@@ -115,7 +119,9 @@ module Runs
     def quote
       return @quote if defined?(@quote)
 
-      @quote = line && !@cause["hidden"] ? Finder.quote(run, @cause) : nil
+      @quote = (Finder.quote(run, @cause) if line && !hidden? && !@cause["unquoted"])
+    rescue StandardError # a page never breaks over a quote
+      @quote = nil
     end
 
     # Its output isn't shown, as it could hold a password (Ansible's no_log).

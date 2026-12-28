@@ -352,7 +352,7 @@ module Runs
       yield
     rescue StandardError => e
       FileUtils.rm_rf(self.class::IMAGES.().join(image.version)) if image.version.match?(Image::VERSION)
-      image.update!(state: "failed", failure: e.is_a?(Runs::Failure) ? e.message : "the build stopped (#{e.class.name.demodulize})")
+      image.update!(state: "failed", failure: e.is_a?(Runs::Failure) ? masked(e.message) : "the build stopped (#{e.class.name.demodulize})")
       raise
     end
 
