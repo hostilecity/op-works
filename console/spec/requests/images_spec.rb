@@ -98,6 +98,26 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text.squish).to include("Failed the Baseline gate: snapd installed.")
   end
 
+  it "doesn't approve an image from before its family's baseline check, and says so (UBI-GATES)" do
+    secret = enrol_second_factor(operator).first
+    gates = Runs::ImageBuildJob::GATES.keys.index_with { "ok" }
+    old = Image.create!(**facts, family: "ubuntu2604", version: "ubuntu2604-2026-w51", state: "built", built_at: 1.day.ago, gates: gates.except("baseline"))
+    get images_path
+    expect(builds["2026-w51"].last).to include("Not checked")
+    get image_path(old)
+    expect(page.text.squish).to include("Baseline Not checked Made before this check. Build it again to use it")
+    expect(page.at_css("form[data-second-factor]")).to be_nil
+    post promote_image_path(old), params: { second_factor_code: totp_code(secret) }
+    expect(flash[:alert]).to eq("ubuntu2604-2026-w51 can't be promoted: it was made before the Baseline check. Build it again.")
+    expect(Image.offered("ubuntu2604")).to be_nil
+
+    checked = Image.create!(**facts, family: "ubuntu2604", version: "ubuntu2604-2026-w52", state: "built", built_at: 1.hour.ago, gates:)
+    debian = Image.create!(**facts, family: "debian13", version: "debian13-2026-w52", state: "built", built_at: 1.hour.ago, gates: gates.except("baseline"))
+    expect([ checked, debian ]).to all(be_candidate) # Debian's gate is off
+    old.update!(promoted_at: 1.hour.ago)
+    expect(old).not_to be_unchecked # one in use stays in use
+  end
+
   it "shows a card per family, each with its own Build now and state (ADR 0020)" do
     ubuntu = ImageFamilies.fetch("ubuntu2604")
     allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
@@ -129,7 +149,10 @@ RSpec.describe "Images", :signed_in, type: :request do
   end
 
   describe "a family that is off" do
-    before { allow_any_instance_of(Integration).to receive(:set_up?).and_return(true) }
+    before do
+      allow_any_instance_of(Integration).to receive(:set_up?).and_return(true)
+      family!("ubuntu2604", enabled: false)
+    end
 
     def card = family("ubuntu2604").at_css(".fa").text.squish
 
