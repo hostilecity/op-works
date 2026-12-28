@@ -275,6 +275,12 @@ RSpec.describe "Moving an instance between rails" do
     end
   end
 
+  it "isn't merged when the rail fills up while it waits for the tests" do
+    change = approve(proposed)
+    allow_any_instance_of(Runs::ApplyJob).to receive(:await_checks!) { 12.times { |i| on_rail!(shop, "x-#{i}", "private") } } # rubocop:disable RSpec/AnyInstance
+    expect(run(change)).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: include("can't take web-1: full"))
+  end
+
   it "isn't merged once the rail is full" do
     change = approve(proposed)
     12.times { |i| on_rail!(shop, "x-#{i}", "private") }

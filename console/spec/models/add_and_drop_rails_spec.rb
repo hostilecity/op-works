@@ -85,17 +85,29 @@ RSpec.describe "Adding and dropping rails" do
     end
 
     it "refuses either rail, whichever way it isn't known" do
+      shop && old && main_has!
       expect(refused(shop)).to be_nil
-      on_rail!(shop, "app-1", nil)
-      expect([ refused(shop), refused(shop, "protected") ]).to all(eq("Refresh its instances first: app-1 may be on it"))
+      app = on_rail!(shop, "app-1", nil)
+      expect([ refused(shop), refused(shop, "protected") ]).to all(eq("Name the rail of app-1 in its file, or retire it, first"))
+      app.update_columns(observed_at: nil)
+      expect(refused(shop)).to eq("Refresh its instances first: app-1 may be on it") # no plan looked yet
       expect(refused(old)).to be_nil
       web = on_rail!(old, "web-1", nil)
       expect(refused(old)).to be_nil # on the one that its file doesn't name
       web.update!(network: nil)
-      expect(refused(old)).to eq("Refresh its instances first: web-1 may be on it")
+      expect(refused(old)).to eq("Name the rail of web-1 in its file, or retire it, first")
+    end
+
+    it "clears one that main never had all the same, since nothing is on it" do
+      shop && main_has!
+      on_rail!(shop, "app-1", nil)
+      rail = shop.reload.add_rail!("private")
+      expect(RailDrop.new(tenant: shop.reload, rail: shop.rail_for(rail.posture)).submit!(actor: operator)).to eq(:cleared)
+      expect(shop.reload.postures).to eq(%w[public protected])
     end
 
     it "waits for a plan to list what was requested or moved there" do
+      old && main_has!
       expect(refused(old)).to be_nil
       merged!("request", "edge-1", at: 5.minutes.ago)
       expect(refused(old)).to eq("Refresh its instances first: edge-1 may be on it")

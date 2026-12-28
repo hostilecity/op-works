@@ -39,8 +39,7 @@ class RailDrop
     names = tenant.held_by.fetch(rail.posture, []).sort
     return Blocked.new(what: "Move or retire #{names.size > 3 ? "its #{names.size} instances" : TenantRail.words(names)} first") if names.any?
 
-    unread = tenant.unread_instances
-    return Blocked.new(what: "Refresh its instances first: #{TenantRail.words(unread)} may be on it") if unread.any?
+    maybe = maybe_on_it and return maybe
     return Blocked.new(what: "It's the only rail that's ready") if tenant.ready_rails.none? { _1.key != rail.key }
 
     from = rules_from_it
@@ -138,6 +137,16 @@ class RailDrop
     Audit.record(actor:, action: Audit::Actions::RAIL_DROPPED, target: tenant, changes: { "rail" => rail.key, "vlan" => rail.vlan_id, "subnet" => rail.cidr })
     tenant.forget_rail!(rail)
     :cleared
+  end
+
+  # An instance whose rail isn't known may be on it, unless main never had it.
+  def maybe_on_it
+    return if tenant.main_entry(rail).nil?
+
+    unclear, unread = tenant.unread_instances
+    return Blocked.new(what: "Name the rail of #{TenantRail.words(unclear)} in #{unclear.one? ? 'its file' : 'their files'}, or retire #{unclear.one? ? 'it' : 'them'}, first") if unclear.any?
+
+    Blocked.new(what: "Refresh its instances first: #{TenantRail.words(unread)} may be on it") if unread.any?
   end
 
   # Those that it points to.
