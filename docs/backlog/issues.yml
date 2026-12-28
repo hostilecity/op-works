@@ -1894,3 +1894,15 @@
   - "Each catalog entry lists its destinations with hosts, port and aliases, checked by installing it in a protected tenant that has only those rules."
   - "One change adds the missing outbound rules and then the service; if the service fails the rules stay and the page says so; a public tenant is shown only what its posture doesn't give."
   - "A destination whose alias OPNsense doesn't have names the alias to make, and another can be chosen; the console makes none."
+
+- key: TENANT-WHAT-RUNS
+  title: "FR-6.7, FR-S.6: Create tenant asks what will run there"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-6.7, FR-S.6]
+  spec: specs/tenant-what-runs.md
+  goal: "One picks what a tenant is for and who can reach it, and its posture follows from that, still visible."
+  done:
+  - "Each answer says what it is for and who can reach it, in words that agree with the posture's rules, and sends that posture."
+  - "The page says how many instances fit and what can't be changed later; the rest is in closed Details."
