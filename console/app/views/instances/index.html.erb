@@ -12,7 +12,7 @@
   <% where = tenant ? link_to(tenant_label(tenant), tenant_page_path(tenant)) : pluralize(@tenants_total, "tenant") %>
   <%= render layout: "shared/page_top", locals: { title: "Instances", facts_id: "instances_total",
         facts: safe_join([ pluralize(@total, "instance"), " in ", where ]) } do %>
-    <% unless unreadable %><%= work_button "Refresh", "Reading", refresh_instances_path(tenant:), running: @planning.any?, icon: :refresh, id: "refresh_instances", class: "bo", form_class: "inline" %><% end %>
+    <% unless unreadable %><%= work_button "Refresh", "Reading", refresh_instances_path(tenant:), running: @reading, icon: :refresh, id: "refresh_instances", class: "bo", form_class: "inline" %><% end %>
     <%# Filtered to one new tenant, a request opens in it (refused there if it can't take one); else the form's own Tenant
         select. Filtered to a legacy tenant, none is offered: a legacy tenant takes no new instances. %>
     <% if missing %><%= setup_first(missing) %>

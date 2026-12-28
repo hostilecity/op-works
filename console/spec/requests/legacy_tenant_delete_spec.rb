@@ -63,6 +63,8 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get legacy_tenant_path("homealert", tab: "settings")
       expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading it again. Details Checking…")
       expect(card.at_css("#legacy_delete_check a")["href"]).to eq(run_path(running))
+      expect(card.at_css("turbo-cable-stream-source")["signed-stream-name"]).to eq(Turbo::StreamsChannel.signed_stream_name([ running, :state ])) # and follows it
+      expect { running.finish!("succeeded") }.to have_broadcasted_to(Turbo::StreamsChannel.signed_stream_name([ running, :state ]).then { Turbo::StreamsChannel.verified_stream_name(_1) }).with(a_string_including('target="legacy_delete_refused_frame"'))
     end
 
     it "is ready once the tenant is empty: what was checked, and its name typed to confirm" do

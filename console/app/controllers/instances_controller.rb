@@ -54,7 +54,11 @@ class InstancesController < ApplicationController
   def index
     tenant = helpers.tenant_filter
     instances = Instance.current.in_tenant(tenant).to_a
-    @planning = planning(roots)
+    keys = roots
+    plans = Run.where(job_type: "plan", state: %w[queued running], root: keys).pluck(:root, :state)
+    @planning = plans.map(&:first).uniq.sort
+    # Refresh is off while one is read, or all are to be: not for one that only waits its turn, as the others can be read.
+    @reading = plans.any? { _2 == "running" } || (@planning.any? && (keys - @planning).empty?)
     @filters = { tenant:, q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
                  power: params[:show] == "stopped" ? "off" : params[:power].presence_in(POWER), show: ("attention" if params[:show] == "attention"), image: ("older" if params[:image] == "older"), sort: params[:sort].presence_in(SORTS.keys) }
     @filters[:dir] = "desc" if params[:dir] == "desc"
@@ -692,6 +696,4 @@ class InstancesController < ApplicationController
 
   # Refresh's roots: the tenant the list's Tenant filter names, if its root is written, or every tenant's root that is.
   def roots = helpers.tenant_filter ? Tenants::Roots.vm & [ helpers.tenant_filter ] : Tenants::Roots.vm
-
-  def planning(keys) = Run.where(job_type: "plan", state: %w[queued running], root: keys).distinct.pluck(:root).sort
 end

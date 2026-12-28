@@ -141,6 +141,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "ubuntu2604" })
       get images_path
       expect(card).to eq("Not offered for new instances Queued Waiting…")
+      expect(page.css("turbo-cable-stream-source").map { _1["signed-stream-name"] }).to eq(%i[images runs].map { Turbo::StreamsChannel.signed_stream_name(_1) }) # a refused one makes no image
       expect(family("debian13").at_css("button")["disabled"]).to be_nil
       expect { post images_path(family: "debian13") }.to change { Run.where(job_type: "image_build").count }.by(1) # Debian's isn't held up
     end

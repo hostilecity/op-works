@@ -8,7 +8,7 @@ class UsualTime
   OF_CHANGE = %w[propose apply service_propose service_apply].freeze
 
   def self.of(run)
-    past = Run.where(job_type: run.job_type, state: "succeeded").where.not(started_at: nil)
+    past = Run.where(job_type: run.job_type, state: "succeeded").where.not(started_at: nil).where.not(finished_at: nil)
     if OF_CHANGE.include?(run.job_type) then past = past.where("(runs.parameters->>'change_request')::bigint IN (?)", ChangeRequest.where(kind: ChangeRequest.where(id: run.parameters["change_request"]).select(:kind)).select(:id))
     elsif run.job_type == "image_build" then past = past.where("runs.parameters->>'image' = ?", run.parameters["image"])
     end
@@ -16,9 +16,11 @@ class UsualTime
     took[took.size / 2] if took.size >= ENOUGH
   end
 
-  # "under a minute", "about 6 min", or nil.
+  # "under a minute", "about 6 min", or nil. Nothing while the run waits, to start or for another: how long that takes is
+  # another matter.
   def self.words(run)
-    seconds = run && of(run) or return
+    return if run.nil? || run.queued? || run.ci_wait
+    seconds = of(run) or return
 
     seconds < 1.minute ? "under a minute" : "about #{(seconds / 1.minute).round} min"
   end

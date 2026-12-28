@@ -1107,15 +1107,21 @@ class ChangeRequest < ApplicationRecord
   # (UX-UNDER-WAY). ChangePage#unanswered? says whether it still can be made.
   scope :unanswered, -> { where(state: "failed", dismissed_at: nil).where.not(kind: LEGACY_KINDS).where.not(id: plan_again.select(:id)) }
 
-  def unanswered? = failed? && dismissed_at.nil? && !legacy? && !plan_again? && !resume?
+  def unanswered? = stopped_for_good? && dismissed_at.nil?
 
-  # Read, and not to be made again. It changes nothing else.
+  # Read, and nothing more to do. The mark says nothing of a change that goes on again, or that can.
+  def dismissed? = stopped_for_good? && dismissed_at.present?
+
+  # Nothing was done, and its instance's power isn't to be confirmed: nobody has anything to look after.
+  def left_nothing? = untouched? && volume_powered_off_at.nil?
+
+  # Read, and not to be made again (ChangePage#dismissable?). It changes nothing else.
   def dismiss!(actor:)
     self.class.transaction do
       lock!
-      next false unless unanswered?
+      next false unless ChangePage.new(self).dismissable?
 
-      update!(dismissed_at: Time.current, dismissed_by_label: actor.email)
+      update_columns(dismissed_at: Time.current, dismissed_by_label: actor.email) # one from before a rule its files break now, too
       Audit.record(actor:, action: Audit::Actions::CHANGE_DISMISSED, target: self)
       true
     end
@@ -1134,7 +1140,7 @@ class ChangeRequest < ApplicationRecord
       next false if replan? && HostnameUse.refusal(self)
 
       rules = replan? && joined_from.nil? && self.class.tenant_access.exists?(id:, kind: "access")
-      update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}),
+      update!(state: "proposing", failure: nil, dismissed_at: nil, dismissed_by_label: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}),
               **(rules ? { joined_from: { "operations" => [] }, head_sha: replan_head_sha } : {})) # more rules may join it meanwhile (joinable?)
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       true
@@ -1224,6 +1230,9 @@ class ChangeRequest < ApplicationRecord
   end
 
   private
+
+  # Failed, with nothing of it left to try again.
+  def stopped_for_good? = failed? && !legacy? && !plan_again? && !resume?
 
   def recorded_path(file)
     kind, values = file.find { |key, _| key != "tenant" && key != "moved_from" }
