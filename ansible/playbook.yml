@@ -17,6 +17,15 @@
           {{ instance_services_refused | dict2items | selectattr('key', 'in', instance_services_refused if 'all' in ansible_run_tags else ansible_run_tags)
              | map(attribute='value') | list }}
 
+# Only on hosts with a service: one with none is left out of every play, which the worker takes for nothing to do.
+- name: Package lists
+  hosts: docker:postgres:backup_agent:github_runner:fleet_agent:cloudflare_tunnel:plausible
+  remote_user: engineer
+  gather_facts: false
+  roles:
+    - role: package_lists
+      tags: always
+
 - name: Docker
   hosts: docker
   remote_user: engineer
