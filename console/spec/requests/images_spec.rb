@@ -132,7 +132,10 @@ RSpec.describe "Images", :signed_in, type: :request do
   end
 
   describe "a family that is off" do
-    before { allow_any_instance_of(Integration).to receive(:set_up?).and_return(true) }
+    before do
+      allow_any_instance_of(Integration).to receive(:set_up?).and_return(true)
+      family!("ubuntu2604", enabled: false)
+    end
 
     def card = family("ubuntu2604").at_css(".fa").text.squish
 

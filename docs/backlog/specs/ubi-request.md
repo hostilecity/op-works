@@ -45,7 +45,7 @@ The console changed since UBI-MOCKUPS: Request instance has steps, and NEW-LOOK 
 - A rebuild is refused while what was said differs from the instance's image or guest ID. Correcting it ends that. It can't be said or corrected while a rebuild is being backed up, waits or runs, and a rebuild that waits is checked again at approval and before its merge.
 - After support ended, "Needs you" keeps the system, in red.
 
-**To turn Ubuntu on:** build it once on the ESXi host with Build now, while it is off. That build has to pass every gate, and settles whether the host takes `ubuntu64Guest` (OQ-11). Then set `enabled: true` for `ubuntu2604` in `console/config/image_families.yml` and deploy: from then on it builds every Sunday and its alerts are on. Then approve its build on Images. Until then a request shows it as "No image yet". UBI-ACCEPT is the recorded run.
+**To turn Ubuntu on:** build it once on the ESXi host with Build now, while it is off. That build has to pass every gate, and settles whether the host takes `ubuntu64Guest` (OQ-11). Then set `enabled: true` for `ubuntu2604` in `console/config/image_families.yml` and deploy: from then on it builds every Sunday and its alerts are on. Then approve its build on Images. Until then a request shows it as "No image yet". UBI-ACCEPT is the recorded run. **It is on since 2026-12-27:** the owner built it on the ESXi host and said that he is ready for it to be used.
 
 ## Scope
 

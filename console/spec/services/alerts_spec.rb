@@ -185,12 +185,11 @@ RSpec.describe Alerts do
       debian_run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
       Image.create!(family: "debian13", version: "debian13-2026-w49", build_run: debian_run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova",
                     ova_sha256: "c" * 64, built_at: 1.day.ago)
-      ubuntu = ImageFamilies.fetch("ubuntu2604")
-      allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
+      family!("ubuntu2604", enabled: true)
       described_class.perform_now
       expect(subjects.grep(/Images/)).to eq([ "[Homelab Cloud] Images: no Ubuntu 26.04 LTS image built since #{9.days.ago.utc.to_date.iso8601}" ])
       expect(Alert.open.pluck(:key)).to eq([ "images.ubuntu2604.overdue" ])
-      allow(ImageFamilies).to receive(:all).and_call_original
+      family!("ubuntu2604", enabled: false)
       described_class.perform_now
       expect(subjects.last).to include("Resolved: Images")
       expect(Alert.open.where("key LIKE 'images.%'")).to be_empty
