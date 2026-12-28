@@ -185,10 +185,12 @@ class Run < ApplicationRecord
   # What a failed run said about its failure (RunJob's "Failed: " line), or nil.
   def failure_said = RunLogLine.failures([ id ])[id]
 
-  # The run's header and its change's card on open pages (runs/_header, runs/_change), which each page fetches again: only it
-  # knows whose time zone its times are in.
+  # The run's header and its change's card on open pages (runs/_header, runs/_change), and what a plan reads for a legacy
+  # tenant's Delete (tenants/_legacy_delete), which each page fetches again: only it knows whose time zone its times are in.
+  LEGACY_DELETE_PARTS = %w[legacy_delete_refused_frame legacy_delete_ready_frame].freeze
+
   def broadcast_state
-    ActiveRecord.after_all_transactions_commit { LivePart.reload(self, :state, "run_#{id}_header_frame", "run_#{id}_change_frame") }
+    ActiveRecord.after_all_transactions_commit { LivePart.reload(self, :state, "run_#{id}_header_frame", "run_#{id}_change_frame", *(LEGACY_DELETE_PARTS if job_type == "plan")) }
     refresh_lists
   end
 

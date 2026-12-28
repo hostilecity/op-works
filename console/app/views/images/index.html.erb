@@ -3,7 +3,7 @@
 <% content_for :title, "Images" %>
 <% content_for :own_header, "1" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
-<div hidden><%= turbo_stream_from :images %></div>
+<div hidden><%= turbo_stream_from :images %><%= turbo_stream_from :runs if @building.any? %></div><%# a build may be refused before it has an image %>
 <div class="tl">
   <%= render layout: "shared/page_top", locals: { title: "Images", facts: "A new build every Sunday" } do %><% end %>
   <% missing = first_run.missing(:image) %>

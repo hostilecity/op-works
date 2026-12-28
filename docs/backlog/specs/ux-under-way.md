@@ -15,10 +15,10 @@ From the audit of the whole console that the owner asked for on 2026-12-27 ("Do 
 
 ## What each does
 
-- **S1.** It is over once a later change takes its place, its instance is gone, or he presses Dismiss, which asks for no code and is in the audit log. A change that can be tried again or rejected has no Dismiss. What failed more than a day before this was built stays "Not done". A tenant whose setup stopped has an item of its own, so its change isn't counted twice in the bell.
+- **S1.** It is over once a later change takes its place, its instance is gone, or he presses Dismiss, which asks for no code and is in the audit log. A change that can be tried again or rejected has no Dismiss, nor one that is half done or whose instance may be off: that stays until it is made again. A volume that it disconnected keeps it there even once the instance is gone, until the volume is dealt with. What failed more than a day before this was built stays "Not done", unless it is half done. A tenant whose setup stopped has an item of its own, so its change isn't counted twice in the bell.
 - **S2.** The same line serves a change, a reboot, a stop or start, maintenance, and a new read of the instance. A queued one says that it waits, and for what where that is known. If nothing starts because the worker is down, it links to the Overview, which says so. Up to three changes have a line each.
-- **S7.** The middle one of the last 20 runs of the same work that succeeded: for a change, those of its kind. Nothing with fewer than five.
-- **S11.** It holds for a run that somebody else or the schedule started too. An open page follows the run until it ends.
+- **S7.** The middle one of the last 20 runs of the same work that succeeded: for a change, those of its kind. Nothing with fewer than five, nor while it waits, to start or for another.
+- **S11.** It holds for a run that somebody else or the schedule started too. An open page follows the run until it ends. On Instances, a read that only waits its turn doesn't hold Refresh: the other tenants can be read.
 
 ## Not here
 

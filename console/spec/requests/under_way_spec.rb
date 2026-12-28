@@ -103,9 +103,31 @@ RSpec.describe "Work under way", :signed_in, type: :request do
       expect(text("#change_progress")).to include("It usually takes about 8 min in all.")
       show(run_path(change.apply_run))
       expect(text("#run_facts")).to include("usually about 8 min")
+      Run.create!(job_type: "apply", root: "shop", state: "succeeded", parameters: { "change_request" => kind.id }, started_at: 1.hour.ago, **Run.starter_columns(operator)) # no end recorded
+      expect(UsualTime.words(change.apply_run)).to eq("about 8 min")
       ChangeStep.create!(change_request: change, run: change.apply_run, apply_run_id: change.apply_run_id, name: "final_checks", state: "running", started_at: 1.minute.ago)
       show(change_request_path(change)) # its steps say where it is
       expect(text(".chg-meta")).to include("usually takes about 8 min")
+    end
+
+    it "isn't said while it waits, to start or for another, which takes as long as it takes" do
+      kind = change!(state: "applied", run: nil)
+      took!("apply", 8, 8, 8, 8, 8, change_request: kind.id)
+      took!("propose", 2, 2, 2, 2, 2, change_request: kind.id)
+      change = change!(run: "queued")
+      job = change.apply_run
+      said = -> { [ instance_path(web), change_request_path(change), run_path(job) ].map { show(_1).at_css("main").text.include?("usually") } }
+      expect(said.()).to eq([ false, false, false ])
+      job.update_columns(state: "running", started_at: 1.minute.ago, ci_wait: { "state" => "pending", "said" => "x" })
+      expect(said.()).to eq([ false, false, false ])
+      job.update_columns(ci_wait: nil)
+      expect(said.()).to eq([ true, true, true ])
+      job = change!(name: "db-1", state: "proposing", run: "queued").latest_run
+      show(change_request_path(ChangeRequest.last))
+      expect(text("#change_progress p")).to eq("You can approve once this is checked.")
+      job.update_columns(state: "running", started_at: 1.minute.ago)
+      show(change_request_path(ChangeRequest.last))
+      expect(text("#change_progress p")).to eq("You can approve once this is checked. It usually takes about 2 min.")
     end
 
     it "is said while a change is checked, and of a reboot" do
@@ -115,8 +137,8 @@ RSpec.describe "Work under way", :signed_in, type: :request do
       show(change_request_path(change))
       expect(text("#change_progress")).to start_with("You can approve once this is checked. It usually takes under a minute.")
       took!("reboot", 1, 2, 2, 2, 3)
-      expect(UsualTime.words(Run.new(job_type: "reboot"))).to eq("about 2 min")
-      expect(UsualTime.words(Run.new(job_type: "image_build", parameters: { "image" => "debian13" }))).to be_nil
+      expect(UsualTime.words(Run.new(job_type: "reboot", state: "running"))).to eq("about 2 min")
+      expect(UsualTime.words(Run.new(job_type: "image_build", state: "running", parameters: { "image" => "debian13" }))).to be_nil
       expect(UsualTime.words(nil)).to be_nil
     end
   end
@@ -169,6 +191,75 @@ RSpec.describe "Work under way", :signed_in, type: :request do
       expect(ChangePage.needing_attention.map(&:change)).to eq([ failed ])
       made.("lab", "proposing")
       expect(ChangePage.needing_attention).to be_empty
+    end
+
+    it "can't be dismissed while it is half done or its instance may be off: it stays until it is made again" do
+      half = change!("services", state: "failed", run: nil, failure: "the play failed", touched_at: 1.hour.ago)
+      off = change!("rebuild", state: "failed", run: nil, failure: "x", volume_powered_off_at: 1.hour.ago)
+      [ half, off ].each do |one|
+        show(change_request_path(one))
+        expect([ text("#change_status"), page.at_css("#dismiss") ]).to eq([ "Needs attention", nil ])
+        expect(one.dismiss!(actor: operator)).to be(false)
+      end
+      expect(page.at_css("#power_checked")).to be_present
+      expect(ChangePage.needing_attention.map(&:change)).to eq([ change, half, off ])
+      expect(AuditEvent.where(action: "change_request.dismissed")).to be_empty
+      off.power_checked!(actor: operator)
+      expect(off.dismiss!(actor: operator)).to be(true)
+      expect(ChangePage.needing_attention.map(&:change)).to eq([ change, half ])
+    end
+
+    it "is read as before while it goes on again, or can: the mark is of one that is over" do
+      change.update_columns(dismissed_at: 1.day.ago, pr_number: 12, approved_at: 2.days.ago, head_sha: "b" * 40, failure: "x")
+      settings = -> { InstanceSettings.new(instance: web).then { [ _1.status(:retire)&.state, _1.under_way ] } }
+      expect(settings.()).to eq([ :failed, nil ]) # Try again is offered
+      expect(change.plan_again!(actor: operator)).to be(true)
+      expect(change.reload).to have_attributes(state: "proposing", dismissed_at: nil)
+      expect(settings.()).to eq([ :proposing, :retire ])
+      change.update_columns(dismissed_at: 1.day.ago, state: "applying", approved_plan_hash: "a" * 64) # however it went on
+      expect(settings.()).to eq([ :applying, :retire ])
+    end
+
+    it "is over on its instance's Settings too, whichever change it was" do
+      rebuild = change!("rebuild", state: "failed", run: nil, failure: "x")
+      status = -> { RebuildRequest.new(instance: web).status&.state }
+      expect(status.()).to eq(:failed)
+      rebuild.dismiss!(actor: operator)
+      expect(status.()).to be_nil
+    end
+
+    it "stays once its instance is gone while a volume that it disconnected is there" do
+      volume = Volume.create!(tenant: "shop", address: "module.db-1.vsphere_virtual_disk.data", path: "volumes/db-1/data.vmdk", name: "data", instance_name: "db-1", observed_at: Time.current)
+      change.dismiss!(actor: operator)
+      deleting = change!("volume_delete", name: "db-1", state: "failed", run: nil, failure: "x", volume_path: volume.path)
+      detaching = change!("volume_detach", name: "db-1", state: "failed", run: nil, failure: "x", volume_path: volume.path)
+      listed = -> { ChangePage.needing_attention.map(&:change) }
+      expect(listed.()).to be_empty # nothing was done
+      ChangeRequest.where(id: [ deleting, detaching ]).update_all(touched_at: 1.hour.ago)
+      expect(listed.()).to eq([ deleting, detaching ])
+      volume.update!(instance_name: nil) # detached, then
+      expect(listed.()).to eq([ deleting ])
+      volume.update!(removed_at: Time.current)
+      expect(listed.()).to be_empty
+    end
+
+    it "is asked about in the same few queries however many there are" do
+      count = lambda do |&work|
+        queries = 0
+        seen = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| queries += 1 unless payload[:name].in?([ "SCHEMA", "TRANSACTION" ]) || payload[:cached] }
+        work.call
+        queries
+      ensure
+        ActiveSupport::Notifications.unsubscribe(seen)
+      end
+      tenant = ->(name) { ChangeRequest.new(root: "network", kind: "tenant", title: "Create tenant #{name} (private)", state: "failed", failure: "x", files: [ { "tenants" => { "tenant" => name, "step" => "create", "entries" => [] } } ], target_path: "tf-config/projects/network/tenants.tf", **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) } }
+      tenant.("lab-0")
+      change!("resize", name: "gone", state: "failed", run: nil, failure: "x")
+      show
+      few = count.() { show }
+      8.times { |i| change!("resize", name: "gone-#{i}", state: "failed", run: nil, failure: "x") && tenant.("lab-#{i + 1}") }
+      expect(count.() { show }).to eq(few)
+      expect(ChangePage.needing_attention.size).to eq(10)
     end
 
     it "needs someone again when it fails again" do
