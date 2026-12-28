@@ -757,13 +757,30 @@ module Runs
 
     # A rail's drop, before each of its changes is pushed and again before it is merged: nothing came onto it, or into a rule from
     # it, in a way that its mark doesn't stop (RailDrop#still_free).
-    def refuse_used_rail!(change)
-      return unless change.tenant_rail && %w[drop remove].include?(change.tenant_step)
+    # The files of its tenant's root on main are looked at too: the console may not have read an instance yet.
+    def refuse_used_rail!(change, workspace)
+      return unless change.tenant_rail && %w[drop remove].include?(change.tenant_step) && (drop = RailDrop.of(change))
 
-      why = RailDrop.of(change)&.still_free or return
+      why = drop.still_free || used_on_main(drop, workspace) or return
       raise Runs::Failure.new("refused", "#{why.delete_suffix('.')}: nothing was changed") if change.approved_plan_hash.nil?
 
       refuse_unmerged!(change, "#{why} Nothing was merged")
+    end
+
+    def used_on_main(drop, workspace)
+      on, unclear = Runs::RailFiles.new(workspace.join("repo", drop.tenant.root)).on(drop.rail)
+      refuse_port_group_passed!(drop.tenant, workspace) unless drop.rail.long_key?
+      return if (on + unclear).empty?
+
+      "#{drop.tenant.name}'s #{drop.rail.posture} rail can't be dropped now. On main, #{TenantRail.words((on.presence || unclear).first(3))} #{on.any? ? 'has an instance on it' : "doesn't say which rail its instance is on"}."
+    end
+
+    # A change of a tenant or a rail that points to another change by now, or that is gone (TenantChange).
+    def refuse_passed_on!(change)
+      raise Runs::Final.new("refused", "#{change.tenant_rail ? 'the rail' : "tenant #{change.tenant_key}"} has moved on since this was asked for, so it can't go on. Nothing was changed") if change.passed_on?
+      return unless %w[request move].include?(change.kind) && !change.merged? && Tenant.by_key(change.root)&.then { |tenant| !tenant.legacy? && (rail = tenant.rail_for(change.rail)).then { rail.nil? || rail.dropping? } }
+
+      raise Runs::Failure.new("refused", "the rail it goes on is being dropped: nothing was changed")
     end
 
     def refuse_port_group_passed!(tenant, workspace)

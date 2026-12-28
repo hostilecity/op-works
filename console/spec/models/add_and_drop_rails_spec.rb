@@ -71,4 +71,38 @@ RSpec.describe "Adding and dropping rails" do
     old.forget_rail!(old.rail_for("public"))
     expect(old.reload).to have_attributes(railed: false, root_rails: {}, interface_identifier: "opt9", state: "ready")
   end
+
+  # What an instance whose rail isn't known may be on is never dropped (review of RAILS-ADD-DROP).
+  describe "while an instance's rail isn't known" do
+    let(:old) do
+      new_tenant!("payments", posture: "protected", root_written: true, interface_identifier: "opt9").tap { |tenant| tenant.write_rail!(tenant.add_rail!("public"), state: "ready", interface_identifier: "opt10") }.reload
+    end
+
+    def refused(tenant, posture = "public") = RailDrop.new(tenant:, rail: tenant.reload.rail_for(posture)).in_use&.what
+
+    def merged!(kind, name, at:, **more)
+      ChangeRequest.create!(root: "payments", kind:, title: "x", state: "applied", merge_sha: "d" * 40, merged_at: at, files: [ { "write" => { "name" => name, "network" => "tenant", "rail" => "public", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian12_64Guest", "dns_zone" => "example.net", "image_ovf" => "/rails/storage/images/debian12.ova", "disk_label" => "disk0" } } ], **ChangeRequest.requested_by(operator), **more)
+    end
+
+    it "refuses either rail, whichever way it isn't known" do
+      expect(refused(shop)).to be_nil
+      on_rail!(shop, "app-1", nil)
+      expect([ refused(shop), refused(shop, "protected") ]).to all(eq("Refresh its instances first: app-1 may be on it"))
+      expect(refused(old)).to be_nil
+      web = on_rail!(old, "web-1", nil)
+      expect(refused(old)).to be_nil # on the one that its file doesn't name
+      web.update!(network: nil)
+      expect(refused(old)).to eq("Refresh its instances first: web-1 may be on it")
+    end
+
+    it "waits for a plan to list what was requested or moved there" do
+      expect(refused(old)).to be_nil
+      merged!("request", "edge-1", at: 5.minutes.ago)
+      expect(refused(old)).to eq("Refresh its instances first: edge-1 may be on it")
+      Run.create!(job_type: "plan", root: "payments", state: "succeeded", started_at: 6.minutes.ago, finished_at: 4.minutes.ago, parameters: { root: "payments" }, **Run.starter_columns(operator))
+      expect(refused(old)).to eq("Refresh its instances first: edge-1 may be on it") # it began before the merge
+      Run.last.update_columns(started_at: 3.minutes.ago)
+      expect(refused(old)).to be_nil
+    end
+  end
 end
