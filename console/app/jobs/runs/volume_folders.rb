@@ -19,7 +19,7 @@ module Runs
       guest = volume_guest
       folders.each { |folder| log.console(guest.make_folder(folder) ? "Made the folder #{folder} on the datastore." : "The folder #{folder} is on the datastore already.") }
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "couldn't make the folder for #{files.keys.to_sentence} on the datastore (#{e.message.first(200)}): nothing was applied. " \
+      raise Runs::Failure.new("error", "couldn't make the folder for #{files.keys.to_sentence} on the datastore (#{masked(e.message).first(200)}): nothing was applied. " \
                                        "The vSphere account needs Datastore > Low level file operations")
     end
 
@@ -45,7 +45,7 @@ module Runs
       guest = volume_guest if files.value?(true)
       files.select { |path, terraform| terraform && (files.keys.count { File.dirname(_1) == File.dirname(path) } > 1 || guest.folder?(File.dirname(path))) }.keys
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      why = "couldn't look for a volume's folder on the datastore (#{e.message.first(200)})"
+      why = "couldn't look for a volume's folder on the datastore (#{masked(e.message).first(200)})"
       yield why if block_given?
       raise Runs::Failure.new("error", "#{why}: nothing was changed")
     end

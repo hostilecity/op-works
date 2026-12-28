@@ -291,6 +291,52 @@ RSpec.describe Runs::Why do
     end
   end
 
+  it "names the host that was asked for, never one from what a link asks" do
+    at = ->(msg) { ansible("docker : Get it", { "msg" => msg }).why }
+    expect(at.('Get "https://auth.docker.io/token?scope=repository%3Alibrary&service=registry.docker.io": dial tcp 192.0.2.7:443: i/o timeout').host).to eq("auth.docker.io")
+    why = at.('Get "https://api.example.org/x?key=s3cr3t.example.com": dial tcp 192.0.2.7:443: i/o timeout')
+    expect([ why.host, why.run.cause.to_s.include?("s3cr3t") ]).to eq([ "api.example.org", false ])
+    expect(at.("Failed to fetch http://deb.debian.org/debian/pool/x.deb  Could not connect to mirror.example.net:80 (192.0.2.7), connection timed out").host).to eq("deb.debian.org")
+    why = ansible("docker : Get it", { "msg" => "Request failed: <urlopen error timed out>", "url" => "https://user:pw@files.example.org/x?to=other.example.com" }).why
+    expect(why.host).to eq("files.example.org")
+  end
+
+  it "finds a cause in any line of a module's own message, but for one that was tried again" do
+    apt = "'/usr/bin/apt-get install docker-ce' failed: E: Failed to fetch https://download.docker.com/x.deb  Connection timed out\nE: Unable to fetch some archives, maybe run apt-get update?"
+    expect(ansible("docker : Install", { "msg" => apt }).why).to have_attributes(sentence: "queue-1 can't reach download.docker.com.", quote: include("Connection timed out"))
+    full = "dpkg: error processing archive x.deb (--unpack):\n cannot copy extracted data: failed to write (No space left on device)\nE: Sub-process /usr/bin/dpkg returned an error code (1)"
+    expect(ansible("docker : Install", { "msg" => full }).why).to have_attributes(sentence: "queue-1's disk is full.", quote: "cannot copy extracted data: failed to write (No space left on device)")
+    expect(ansible("docker : Install", { "msg" => "https://download.docker.com/x: timed out, retrying\nthe package is broken" }).why).to have_attributes(sentence: "Docker stopped at “Install”.", quote: "the package is broken")
+  end
+
+  it "skips a failure that the play ignored" do
+    lines = <<~LOG
+      $ ansible-playbook playbook.yml --limit queue-1.example.net
+      TASK [docker : Install] ***
+      fatal: [queue-1.example.net]: FAILED! => {"msg": "No space left on device"}
+      TASK [github_runner : Look] ***
+      fatal: [queue-1.example.net]: FAILED! => {"msg": "something else"}
+      ...ignoring
+      Exited with status 2.
+    LOG
+    expect(failed(lines, message: "ansible-playbook exited with status 2").why.sentence).to eq("queue-1's disk is full.")
+  end
+
+  it "knows Packer's wait" do
+    run = failed("$ packer build .\n==> vsphere-iso.debian: Waiting for SSH\nBuild 'vsphere-iso.debian' errored after 45 minutes: Timeout waiting for SSH.\n==> Some builds didn't complete successfully and had errors:\nExited with status 1.", message: "packer build exited with status 1")
+    expect(run.why).to have_attributes(sentence: "It took too long.", tool: "Packer")
+  end
+
+  it "is quick on an error of many long lines" do
+    [ "a", "a.b-", "https://", "lookup ", "cloudflare" ].each do |part|
+      line = part * (3_900 / part.length)
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      terraform("Error: could not connect to z\n#{([ line ] * 400).join("\n")}").why&.quote
+      ansible("docker : Get it", { "msg" => ([ line ] * 400).join("\n") }).why&.quote
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4, part
+    end
+  end
+
   it "has no quote, and breaks nothing, when that can't be read" do
     why = terraform(REGISTRY).why
     allow(Runs::LogQuote).to receive(:safe).and_raise(Regexp::TimeoutError)

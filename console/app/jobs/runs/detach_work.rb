@@ -350,7 +350,7 @@ module Runs
       raise Runs::Failure.new("error", vsphere_said(e))
     end
 
-    def vsphere_said(error) = "vSphere said: #{error.message.first(200).delete_prefix('the host answered ').sub(/\AHTTP \d+: /, '').delete_suffix('.')}"
+    def vsphere_said(error) = "vSphere said: #{masked(error.message).first(200).delete_prefix('the host answered ').sub(/\AHTTP \d+: /, '').delete_suffix('.')}"
 
     # Off: the hold goes with the change, whatever else is left to say.
     def detached!(change, log, workspace)

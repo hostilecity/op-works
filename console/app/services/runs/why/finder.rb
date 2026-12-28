@@ -5,6 +5,9 @@ module Runs
     class Finder
       # A log can be long, and what matters is at its end.
       ROWS = 3_000
+      # Of one error: Ruby's regular expressions are not fast on a long text without spaces.
+      TEXT = 4_000
+      BLOCK = 80 # lines
       # A word that is a host's name: a sentence names nothing else (LogQuote.random? leaves out a signed one).
       HOST = /(?=[a-z0-9.-]{4,253}(?![a-z0-9.-]))(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}/i
       NAME = /\A[a-z0-9][a-z0-9-]{0,62}\z/
@@ -59,15 +62,15 @@ module Runs
           else rows.join(" ")
           end
           text = text.to_s[SAFE] if cause["part"] == "safe"
-          text = picked(text, cause["part"]) if %w[msg stderr module_stderr].include?(cause["part"])
+          text = said(text, cause["part"]).then { |lines| lines.find { PATTERNS[cause["kind"]]&.match?(_1) } || picked(text, cause["part"]) } if %w[msg stderr module_stderr].include?(cause["part"])
           LogQuote.clean(text&.first(8_000), from: STARTS.fetch(cause["kind"], PATTERNS[cause["kind"]])) if text.present?
         end
 
-        # Terraform's own block without its frame and wrapping: a paragraph a sentence.
+        # Terraform's own block without its frame and wrapping: a paragraph a sentence. Its start, as it can be long.
         def plain(rows)
-          rows.map { _1.sub(/\A[│╷╵|] ?/, "").strip }.slice_when { |one, two| one.empty? != two.empty? }.map { _1.join(" ").strip }.reject(&:empty?)
+          rows.first(BLOCK).map { _1.first(TEXT / 4) }.map { _1.sub(/\A[│╷╵|] ?/, "").strip }.slice_when { |one, two| one.empty? != two.empty? }.map { _1.join(" ").strip }.reject(&:empty?)
               .reject { _1.start_with?("To see which modules", "terraform providers", "with ", "on ") || _1.match?(/\A\d+: /) }
-              .map { _1.sub(/\AError: /, "") }.reduce { |all, one| "#{all.delete_suffix('.').delete_suffix(':')}: #{one}" }.to_s
+              .map { _1.sub(/\AError: /, "") }.reduce { |all, one| "#{all.delete_suffix('.').delete_suffix(':')}: #{one}" }.to_s.first(TEXT)
         end
 
         # Ansible's result: its JSON, on one line or several, or what can still be read of one that was cut.
@@ -85,10 +88,18 @@ module Runs
           result(rows)[part].to_s
         end
 
+        # The lines a cause may be in, the last first: every one of a module's own message, as its last can be a mere summary, and of a
+        # program's errors only the one that says how it ended.
+        def said(text, part)
+          return [ picked(text, part) ].compact unless part == "msg"
+
+          text.to_s.lines.last(BLOCK).map { _1.strip.first(TEXT) }.reject { _1.empty? || GOES_ON.match?(_1) }.reverse
+        end
+
         # The one line of an output that says how it ended: of its last few, the last that is an error's and that nothing was tried again
         # after. An earlier one may have been got over. A module's own message (msg) is about its failure in any words.
         def picked(text, part)
-          lines = text.to_s.lines.map(&:strip).reject(&:empty?).last(LAST).reject { GOES_ON.match?(_1) }.reverse
+          lines = text.to_s.lines.map(&:strip).reject(&:empty?).last(LAST).map { _1.first(TEXT) }.reject { GOES_ON.match?(_1) }.reverse
           lines.find { WRONG.match?(_1) } || (lines.first if part == "msg")
         end
       end
@@ -172,7 +183,7 @@ module Runs
       # Ansible: whether it got in, then the last task that failed.
       def ansible(rows)
         problem = Runs::Reach.of_playbook(@command[/--limit (\S+)/, 1], rows.map(&:last)) if instance
-        at = rows.rindex { FATAL.match?(_1[1]) }
+        at = rows.each_index.select { FATAL.match?(rows[_1][1]) }.reverse.find { !ignored?(rows, _1) }
         return { "kind" => "reach", "problem" => problem.to_s, "instance" => instance, **lines(at ? [ rows[at] ] : []) } if problem
         return ansible_itself(rows) unless at
 
@@ -180,6 +191,9 @@ module Runs
         task = rows[task_at][1].match(TASK) if task_at
         failed_task(rows, at, task_at || 0, task)
       end
+
+      # Whether the play went on after it (ignore_errors), so that it is no failure.
+      def ignored?(rows, at) = rows[(at + 1)..].take_while { |_, text| !TASK.match?(text) && !FATAL.match?(text) }.any? { _1[1].strip == "...ignoring" }
 
       # The playbook never got to a task: an inventory it refused, or a file it couldn't read.
       def ansible_itself(rows)
@@ -201,8 +215,7 @@ module Runs
         on = rows[at][1].match(FATAL)[:to].to_s.match?(/\A(?:localhost|127\.)/) ? nil : instance
         # The module's own message, or, when that says nothing, how its program's errors ended. Never what the program printed otherwise.
         part = %w[msg stderr module_stderr].find { result[_1].present? && !NO_WORDS.match?(result[_1].to_s) }
-        line = self.class.picked(result[part], part) if part
-        found = known(line.first(4_000), on:, url: result["url"], step:) if line
+        found = self.class.said(result[part], part).lazy.filter_map { known(_1, on:, url: result["url"], step:) }.first if part
         return found.merge("part" => part, **step, **lines(said)) if found
 
         (step["step"] ? { "kind" => "step" } : unknown).merge("part" => part, **step, **lines(said))
@@ -249,13 +262,14 @@ module Runs
 
       # Any other tool: its last line that calls itself an error.
       def other(rows)
-        at = rows.rindex { _1[1].match?(/\A(?:fatal|error|remote): |\bError\b|\berror\b/) }
+        at = rows.rindex { _1[1].match?(/\A(?:fatal|error|remote): |\bError\b|\berror\b|\berrored after\b/) }
         row = rows[at || -1]
         (known(row[1], on: nil) || unknown).merge(lines([ row ]))
       end
 
       # The cause that the text names, or nil. on: the instance the text was written on, or nil for the console.
       def known(text, on:, address: nil, url: nil, step: {})
+        text = text.first(TEXT)
         case text
         when LOCKED then { "kind" => (Run.where(root: run.root, state: "running").where.not(id: run.id).exists? ? "locked" : "held") }
         when UPDATING then { "kind" => "updating", "instance" => on } if on
@@ -283,6 +297,7 @@ module Runs
       end
 
       def unreached(text, on, url)
+        text = bare(text)
         dns = DNS.match(text)
         found = dns || NETWORK.match(text) or return
         host = host_near(text, found, url) or return
@@ -292,12 +307,20 @@ module Runs
         { "kind" => blocked ? "blocked" : "unreachable", "what" => host, "instance" => on }
       end
 
-      # The host the words are about: the first named after them, else the last before them, else the task's own address.
+      # The text with each link cut to its host: what a link asks for is no host that was asked.
+      def bare(text) = text.gsub(LogQuote::LINK) { "#{$1}#{$2.rpartition('@').last}" }.gsub(LogQuote::BARE_LINK) { $1 }
+
+      # The host the words are about: the last link's before them, as that is what was asked for, wherever it led; else the first named
+      # after them, else the last before them, else the task's own address.
       def host_near(text, found, url)
         own = [ instance, *instance_hosts ].compact
-        from = text[found.begin(0)..].scan(HOST) + text[...found.begin(0)].scan(HOST).reverse + url.to_s.scan(HOST)
+        before, after = text[...found.begin(0)], text[found.begin(0)..]
+        from = before.scan(LogQuote::LINK).last(1).flat_map { hosts(_1[1]) } + hosts(after) + hosts(before).reverse + hosts(bare(url.to_s))
         from.map(&:downcase).find { |host| own.exclude?(host) && !host.match?(/\.(?:tf|yml|yaml|json|sh|py|deb|gz|service|sock|localdomain|timeout)\z/) && !LogQuote.random?(host) }
       end
+
+      # The names in a text that are a host's, word by word.
+      def hosts(text) = text.scan(/[a-z0-9.-]++/i).filter_map { |word| word.delete_suffix(".").then { _1 if _1.length <= 253 && _1.match?(/\A#{HOST}\z/o) } }
 
       def instance_hosts = [ @command.to_s[/--limit (\S+)/, 1]&.downcase ]
 
