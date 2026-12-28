@@ -19,7 +19,7 @@
       <b>Details</b>
     <% end %>
   <% end %>
-  <%= render layout: "instances/asof", locals: { id: "pg_asof", url: refresh_postgres_instance_path(instance), button_id: "refresh_postgres" } do %>
+  <%= render layout: "instances/asof", locals: { id: "pg_asof", url: refresh_postgres_instance_path(instance), button_id: "refresh_postgres", reading: reading.present? } do %>
     <% if read %>
       As of <%= local_time(read.read_at, days_ago(read.read_at).zero? ? :clock : :moment) %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" if read.run_id %>.
       Refreshed hourly; sizes daily.<% if read.stale? %> <%= list_status(:warn, "Older than two hours: the hourly read isn't getting through") %><% end %>

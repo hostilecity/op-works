@@ -30,9 +30,10 @@ module RebootsHelper
 
   # The status line's words while it goes on.
   def reboot_progress(reboot)
-    return "Checking whether #{reboot.name} is back…" if reboot.look_only?
+    return "Checking whether #{reboot.name} is back" if reboot.look_only?
+    return "Reboot starts after the running check" if reboot_board.read_before(reboot.run)
 
-    reboot_board.read_before(reboot.run) ? "Reboot starts after the running check" : "Rebooting…"
+    reboot.run.queued? ? "Waiting to reboot" : "Rebooting"
   end
 
   def reboot_dialog_path(instance, tab: nil) = instance_path(instance, tab:, dialog: "reboot")

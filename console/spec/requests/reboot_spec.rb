@@ -211,7 +211,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       show(tab: "settings")
       dump("running")
       expect(text("#instance_state")).to eq("Rebooting")
-      expect(line).to eq([ "Rebooting…", [ "Details" ] ])
+      expect(line).to eq([ "Rebooting, 1 min", [ "Details" ] ])
       expect(page.at_css("#reboot_line a")["href"]).to eq(run_path(run))
       expect(header).to eq([ nil, nil ])
       expect(page.css("#resize_blocked, #rebuild_blocked, #move_blocked, #retire_blocked").map(&:text)).to eq([ "After the reboot" ] * 4)
@@ -233,7 +233,10 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       reboot!(state: "queued")
       show
       dump("waiting")
-      expect(line).to eq([ "Reboot starts after the running check", [ "Details" ] ])
+      expect(line).to eq([ "Reboot starts after the running check, 1 min. Nothing starts now: see why", [ "Details" ] ]) # no worker has ever been heard of
+      Heartbeat.beat!("worker")
+      show
+      expect(line).to eq([ "Reboot starts after the running check, 1 min", [ "Details" ] ])
       expect(text("#instance_state")).to eq("Running")
     end
 
@@ -332,7 +335,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       expect(AuditEvent.where(action: "instance.reboot_requested")).to be_empty
       show(tab: "settings")
       dump("checking")
-      expect(line).to eq([ "Checking whether web-1 is back…", [ "Details" ] ])
+      expect(line).to eq([ "Checking whether web-1 is back, 0 s", [ "Details" ] ])
       expect(page.at_css("#resize_blocked")).to be_nil # nothing restarts
       post check_reboot_instance_path(db) # none was ever asked for
       expect(Run.where(job_type: "reboot").count).to eq(2)

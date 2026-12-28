@@ -37,9 +37,11 @@ class ChangePage
     changes.map { new(_1, done: done.include?(_1), history:) }
   end
 
-  # Every change that needs attention, oldest first: Activity's filter, and what the bell lists (owner, 2026-12-22).
+  # Every change that needs attention, oldest first: Activity's filter, and what the bell lists (owner, 2026-12-22). One that
+  # failed before anything was done too, until it is made again or dismissed (owner, 2026-12-27).
   def self.needing_attention
-    self.for(ChangeRequest.where(id: ChangeRequest.plan_again.select(:id)).or(ChangeRequest.where(id: ChangeSteps.undecided.select(:id))).order(:id).to_a).select { _1.group == "needs_attention" }
+    ids = [ ChangeRequest.plan_again, ChangeRequest.unanswered, ChangeSteps.undecided ].map { |found| ChangeRequest.where(id: found.select(:id)) }.reduce(:or)
+    self.for(ids.order(:id).to_a).select { _1.group == "needs_attention" }
   end
 
   # What went wrong, for a change that needs attention: the page's headline, or its part in fleet-cmdb.
@@ -48,8 +50,9 @@ class ChangePage
   # When it did.
   def troubled_at = (stopped&.run || (stopped ? change.apply_run : change.fleet_run) || change.apply_run)&.finished_at || change.updated_at
 
-  # The changes whose steps have a say, each by its page: { group => ids }. Read once for a list and its counts.
-  def self.undecided = self.for(ChangeSteps.undecided.to_a).group_by(&:group).transform_values { |pages| pages.map { _1.change.id } }
+  # The changes whose steps have a say, or whether they can still be made again, each by its page: { group => ids }. Read once
+  # for a list and its counts.
+  def self.undecided = self.for(ChangeSteps.undecided.to_a + ChangeRequest.unanswered.to_a).group_by(&:group).transform_values { |pages| pages.map { _1.change.id } }
 
   # The changes of a group: by their columns, but the undecided ones each by its page.
   def self.in_group(group, undecided: self.undecided)
@@ -61,7 +64,7 @@ class ChangePage
     when "needs_attention" then ChangeRequest.plan_again
     when "done" then current.where(state: "applied").where.not(id: ChangeSteps.undecided.select(:id))
     else ChangeRequest.where(kind: ChangeRequest::LEGACY_KINDS).or(ChangeRequest.where(state: %w[rejected superseded]))
-                      .or(ChangeRequest.where(state: "failed").where.not(id: ChangeRequest.plan_again.select(:id)))
+                      .or(ChangeRequest.where(state: "failed").where.not(id: ChangeRequest.plan_again.select(:id)).where.not(id: ChangeRequest.unanswered.select(:id)))
     end
     ChangeRequest.where(id: settled.select(:id)).or(ChangeRequest.where(id: ids))
   end
@@ -111,12 +114,20 @@ class ChangePage
     when "applied" then applied_status
     when "rejected" then [ "off", "Rejected" ]
     when "superseded" then [ "off", undone? ? "Undone" : "Replaced" ]
-    else attention? ? [ "bad", "Needs attention" ] : [ "off", "Not done" ]
+    else attention? || unanswered? ? [ "bad", "Needs attention" ] : [ "off", "Not done" ]
     end
   end
 
   # A failure something can still be done about here: Try again, or a move's Resume.
   def attention? = change.failed? && (change.plan_again? || change.resume?)
+
+  # A failure with nothing to try again, that nobody has dealt with: not made again as another change, nor dismissed. Not once
+  # there is nothing left to make it on.
+  def unanswered?
+    return @unanswered if defined?(@unanswered)
+
+    @unanswered = change.unanswered? && !needless? && !remade? && !instance_left?
+  end
 
   # A host in fleet-cmdb the console can try again to retire. One it never had, or that is the operator's to retire, is
   # done with a note (owner, 2026-12-21).
@@ -338,6 +349,24 @@ class ChangePage
 
   private
 
+  # Put it back found everything as it should be: what was asked for is so (Runs::ChangeRequestWork).
+  def needless? = change.puts_back? && change.failure.to_s.downcase.start_with?("there is nothing to put back")
+
+  # The kinds whose later change of the same file doesn't say itself that it took this one's place (ChangeRequest::SUPERSEDABLE_KINDS).
+  def remade?
+    return false if ChangeRequest::SUPERSEDABLE_KINDS.include?(change.kind)
+
+    ChangeRequest.where(kind: change.kind, target_path: change.target_path, id: (change.id + 1)..).any? { _1.tenant_key == change.tenant_key && _1.access_list&.fetch("name") == change.access_list&.fetch("name") }
+  end
+
+  # Whether the instance it was for is gone.
+  def instance_left?
+    return false if @name.blank? || %w[request tenant_root access_list].include?(change.kind) || ChangeRequest::NETWORK_KINDS.include?(change.kind)
+    return false if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind) && !change.attached_volume?
+
+    Instance.current.where(tenant: change.source_root || change.root, name: change.renamed_from || @name).none?
+  end
+
   def applied_status
     return [ "ok", "Done" ] if @done
     return [ "off", "Not finished" ] if past?
@@ -382,8 +411,8 @@ class ChangePage
     why = change.failure
     return Notice.new(tone: known_off? && !confirm_power_first? ? "bad" : "warn", now: power_sentence, why:) if power_off_at
     return Notice.new(tone: "bad", now: put_back_first.now, why: put_back_first.why(again: try_again?)) if put_back_first
-    return Notice.new(tone: attention? ? "bad" : "info", now: failed_now, why: why.to_s.upcase_first) if change.puts_back?
-    return Notice.new(tone: attention? ? "bad" : "info", now: failed_now, why:) unless change.resume?
+    return Notice.new(tone: attention? || unanswered? ? "bad" : "info", now: failed_now, why: why.to_s.upcase_first) if change.puts_back?
+    return Notice.new(tone: attention? || unanswered? ? "bad" : "info", now: failed_now, why:) unless change.resume?
 
     Notice.new(tone: "bad", now: move_now, why:)
   end

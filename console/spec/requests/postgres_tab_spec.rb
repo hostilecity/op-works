@@ -201,16 +201,16 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       vm_access!
       expect { post refresh_postgres_instance_path(vm) }.to change(Run, :count).by(1)
       expect(response).to redirect_to(instance_path(vm, tab: "postgres"))
-      expect(flash[:notice]).to eq("Reading shadetree's PostgreSQL: run ##{Run.last.id}.")
       expect(Run.last).to have_attributes(job_type: "postgres_read", parameters: { "tenant" => "shadetree", "instance" => "shadetree" }, started_by_id: operator.id)
-      post refresh_postgres_instance_path(vm)
-      expect(flash[:notice]).to eq("A read of shadetree's PostgreSQL is already on its way.")
+      expect { post refresh_postgres_instance_path(vm) }.not_to change(Run, :count)
+      get instance_path(vm, tab: "postgres")
+      expect(page.at_css("#refresh_postgres")).to satisfy { [ _1.text, _1.key?("disabled") ] == [ "Reading…", true ] }
       InstanceService.sole.update!(services: { "docker" => {} })
       post refresh_postgres_instance_path(vm)
       expect(flash[:alert]).to eq("shadetree has no PostgreSQL on main to read.")
     end
 
-    it "starts the backup run with no confirmation, says which run, and says when one is already on its way" do
+    it "starts the backup run with no confirmation, once, and the button says so until it ends" do
       post back_up_now_instance_path(vm)
       expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")
       vm_access!
@@ -218,16 +218,16 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect { post back_up_now_instance_path(vm) }.to change(Run, :count).by(1)
       run = Run.last
       expect(run).to have_attributes(job_type: "backup_now", parameters: { "tenant" => "shadetree", "instance" => "shadetree" })
-      expect(response).to redirect_to(instance_path(vm, tab: "postgres", dialog: "backup_started", run: run.id, anchor: "backups"))
-      get instance_path(vm, tab: "postgres", dialog: "backup_started", run: run.id)
-      dump("postgres-backup-started")
-      expect(dialog.text.squish).to include("Backup started", "Started op-works-backup-diff.service on shadetree: see run ##{run.id}. The schedule is unchanged.")
-      expect(dialog.text).not_to include("%") # no progress bar
-
-      post back_up_now_instance_path(vm)
-      expect(response).to redirect_to(instance_path(vm, tab: "postgres", dialog: "backup_busy", anchor: "backups"))
-      get instance_path(vm, tab: "postgres", dialog: "backup_busy")
-      expect(dialog.text.squish).to include("A backup is already running", "run ##{run.id}")
+      expect(response).to redirect_to(instance_path(vm, tab: "postgres", anchor: "backups"))
+      said = lambda do
+        get instance_path(vm, tab: "postgres")
+        page.at_css("form[action='#{back_up_now_instance_path(vm)}'] button").then { [ _1.text, _1.key?("disabled") ] }
+      end
+      expect(said.()).to eq([ "Backing up…", true ])
+      expect(page.css("turbo-cable-stream-source").size).to eq(2) # followed until it ends
+      expect { post back_up_now_instance_path(vm) }.not_to change(Run, :count)
+      run.update!(state: "succeeded", finished_at: Time.current)
+      expect(said.()).to eq([ "Back up now", false ])
       InstanceService.sole.update!(services: InstanceService.sole.services.except("backup_agent"))
       post back_up_now_instance_path(vm)
       expect(flash[:alert]).to eq("shadetree has no backup policy on main.")

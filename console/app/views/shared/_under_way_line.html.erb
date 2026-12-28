@@ -1,0 +1,8 @@
+<%# One thing under way, at the top of the page of what it is about (UX-UNDER-WAY): what, for how long, how long it usually
+    takes, and where its details are. run: the run at work, or that waits; path: the change's or the run's page. %>
+<%# locals: (id:, words:, since:, run:, path:) %>
+<div class="act-line" id="<%= id %>">
+  <span class="setting-spin" aria-hidden="true"></span>
+  <span class="msg"><span role="status"><%= words %></span><span>, <%= elapsed(since) %><% if (usual = usually(run)) %>, <%= usual %><% end %></span><% if nothing_starts?(run) %>. Nothing starts now: <%= link_to "see why", root_path %><% end %></span>
+  <span class="end"><%= link_to "Details", path %></span>
+</div>

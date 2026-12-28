@@ -8,7 +8,7 @@
 <% edit = ->(words) { refusal ? tag.button(words, type: "button", class: "bs", disabled: true, id: "pg_backup_settings", "aria-describedby": "pg_backups_refused") : link_to(words, instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups"), id: "pg_backup_settings", class: "bs") unless data_moving } %>
 <% known = inputs && inputs["method"].in?(%w[pg_dump pgbackrest]) %>
 <section class="card scroll-mt-4" id="backups" aria-labelledby="backups_heading">
-  <div class="ch"><h2 id="backups_heading">Backups</h2><% if known && !data_moving %><span><%= button_to "Back up now", back_up_now_instance_path(instance), class: "bs" %></span><% end %></div>
+  <div class="ch"><h2 id="backups_heading">Backups</h2><% if known && !data_moving %><span><%= work_button "Back up now", "Backing up", back_up_now_instance_path(instance), running: instance_work("backup_now"), class: "bs" %></span><% end %></div>
   <% if known %>
     <% check = BackupCheck.latest(instance.tenant, instance.name, "status") %>
     <% test = BackupCheck.latest(instance.tenant, instance.name, "restore_test") %>
@@ -51,9 +51,9 @@
       <div><dt>Next</dt><dd><%= local_time(next_at, :near, capital: true) %> <small><%= schedule.kind_at(next_at) %></small></dd></div>
     </dl>
     <% tested = capture do %><% if test %><%= test.state == "ok" ? "Passed" : tag.b("Failed", class: "bad") %> <%= local_time(test.checked_at, :weekday) %><%= ", #{Array(inputs["restore_tables"]).join(', ')} counted" if test.state == "ok" && Array(inputs["restore_tables"]).any? %> · <%= link_to "result", instance_path(instance, tab: "postgres", dialog: "restore_test", anchor: "backups"), class: "lk" %><% else %>None yet: one runs weekly<% end %><% end %>
-    <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= data_move_stopped || button_to("Test restore", test_restore_instance_path(instance), class: "bs") unless data_moving %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= data_move_stopped || work_button("Test restore", "Testing", test_restore_instance_path(instance), running: instance_work("restore_test"), class: "bs") unless data_moving %><% end %>
     <% checked = capture do %><% if check&.run %><%= link_to "#{time_ago_in_words(check.checked_at)} ago", run_path(check.run), class: "lk" %><% else %>Not yet<% end %><% end %>
-    <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= button_to "Check backups now", check_backups_instance_path(instance), class: "bs" unless data_moving %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= work_button "Check backups now", "Checking", check_backups_instance_path(instance), running: instance_work("backup_check"), class: "bs" unless data_moving %><% end %>
     <% kept = (inputs["keep_full"].presence || 4).to_i %>
     <%= render layout: "shared/setting", locals: { title: "Schedule",
           state: pgbackrest ? with_times("Daily at %s, full on Sundays, kept about %s", schedule_time(schedule.words), pluralize(kept, "week")) : with_times("%s at %s", (inputs["interval"] || "daily").capitalize, schedule_time(schedule.words)) } do %>

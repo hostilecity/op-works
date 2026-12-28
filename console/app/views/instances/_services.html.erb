@@ -43,7 +43,7 @@
           <% elsif check %><small><%= link_to run_path(check.run), class: "lk", id: "services_check_run" do %>Checked <%= time_ago(check.checked_at) %><% end %></small><% end %></span>
       </div>
       <div class="do">
-        <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "bs" %>
+        <%= work_button "Check now", "Checking", check_services_instance_path(instance), running:, class: "bs" %>
         <%# SERVICES-CHECK-APPROVE: drift, or an apply that stopped outside any service; a failed row offers it itself. %>
         <% if marketplace.check_and_approve? && marketplace.cards.none? { _1.state == :failed } %>
           <%= button_to "Check and approve", check_approve_services_instance_path(instance), method: :post, class: "bs" %>

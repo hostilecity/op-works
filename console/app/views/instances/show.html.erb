@@ -14,19 +14,21 @@
   <%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
       too while a services check is on its way: Health and the Services tab show its result when it ends. %>
   <%# And while a setting's change is on its way, or a disk's, whose status line follows its runs (SETTINGS-TAB, INSTANCE-DISKS-TAB). %>
-  <%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?) || data_moving) %>
+  <%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?) || data_moving || instance_working? || instance_changes_under_way.any?) %>
+  <% if request.get? %><% instance_changes_under_way.first(UnderWayHelper::LINES).each do |under_way| %><%= turbo_stream_from "change", under_way.change.id, :steps %><% end %><% end %>
   <%# How far a move of its data is (MOUNT-MOVE), as its change's page has it. %>
-  <%= turbo_stream_from "change", data_moving.id, :steps if request.get? && data_moving && instance_tab.in?(%w[disks postgres]) %>
+  <%= turbo_stream_from "change", data_moving.id, :steps if request.get? && data_moving && instance_tab.in?(%w[disks postgres]) && instance_changes_under_way.none? { _1.change == data_moving } %>
   <%= render "header", instance: @instance, tab: %>
   <% owed = power_owed_words(@instance) %>
-  <% if instance_reboot || instance_power || owed || instance_maintenance.state || @planning_run %>
+  <% if instance_changes_under_way.any? || instance_reboot || instance_power || owed || instance_maintenance.state || @planning_run %>
     <div class="under-way">
+      <%= render "shared/changes_under_way", changes: instance_changes_under_way, all: activity_path(instance: "#{@instance.tenant}/#{@instance.name}", status: "in_progress") %>
       <% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
       <% if instance_power %><%= render "power_line", instance: @instance, power: instance_power %><% end %>
       <% if owed %><div class="act-line" role="status" id="power_owed"><span class="msg"><%= owed %></span></div><% end %>
       <% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
       <% if @planning_run %>
-        <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
+        <%= render "shared/under_way_line", id: "updating", words: "Reading #{@instance.name} again", since: @planning_run.started_at || @planning_run.created_at, run: @planning_run, path: run_path(@planning_run) %>
       <% end %>
     </div>
   <% end %>

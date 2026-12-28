@@ -28,7 +28,7 @@
           <% if run.nil? && (unstarted = @unstarted[family.key]) %><%= list_status :bad, "Build didn't start", path: run_path(unstarted) %><% end %>
           <% if run %><%= list_status :run, run.running? ? "Building now" : "Queued", path: run_path(run) %><% end %>
           <% if missing %><%= setup_first(missing, id: "build_blocked_#{family.key}") %>
-          <% else %><%= button_to images_path(family: family.key), class: "bo", disabled: run.present? do %><%= icon(:refresh, size: 17) %>Build now<% end %><% end %>
+          <% else %><%= work_button "Build now", run&.queued? ? "Waiting" : "Building", images_path(family: family.key), running: run, icon: :refresh, class: "bo" %><% end %>
         </div>
       <% else %>
         <small class="fa">Not offered for new instances</small>
