@@ -35,6 +35,7 @@ class ServicesRequest
   BACKUP_ROLE = "backup_agent".freeze
 
   attr_reader :instance, :services, :operation, :service, :backups
+  attr_accessor :reach_form # what was ticked of what the tenant can't reach yet (ServiceReach)
 
   validate :changeable
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
@@ -47,6 +48,7 @@ class ServicesRequest
   validate :volumes_kept # beside the open change refusing every services change of the instance (vm_change), said for itself
   validate :something_changes, if: -> { errors.none? }
   validate :operation_fits, if: -> { operation }, prepend: true
+  validate :reach_fits, if: -> { errors.none? && operation == "install" }
   validate :backups_possible, if: -> { errors.none? && operation == "install" }
   validate :agent_possible, if: -> { errors.none? && services.key?(ServiceCatalog::FLEET_AGENT) && !current.key?(ServiceCatalog::FLEET_AGENT) }
   validate :tunnel_possible, if: -> { errors.none? && (services.key?(ServiceCatalog::TUNNEL) || current.key?(ServiceCatalog::TUNNEL)) }
@@ -63,7 +65,8 @@ class ServicesRequest
 
   # Install service with its typed inputs, the dependencies main hasn't got, and its backups (method, interval, at) when
   # it has a backup role as a part. A dependency's own inputs are typed in the same dialog.
-  def self.install(instance:, service:, inputs: nil, backups: nil) = operate(instance, "install", service, inputs, backups)
+  # reach: what was ticked of what its tenant can't reach yet, whose rules are in the same change (SERVICE-REACH).
+  def self.install(instance:, service:, inputs: nil, backups: nil, reach: nil) = operate(instance, "install", service, inputs, backups).tap { _1.reach_form = reach }
 
   # Replace service's inputs with the ones typed: an input left empty is taken out.
   def self.edit(instance:, service:, inputs: nil) = operate(instance, "edit", service, inputs, nil)
@@ -162,6 +165,18 @@ class ServicesRequest
       ChangeRequest.where.not(merge_sha: nil).where("files @> ?", [ { services: { name:, services: pgbackrest } } ].to_json).exists?
   end
   private_class_method :pgbackrest_ran?
+
+  # What the services an install adds must reach out of its tenant (SERVICE-REACH). The parts it could have count for what the dialog
+  # can show, such as backups before their method is chosen.
+  def reach
+    return @reach if @reach
+
+    added = operation == "install" && entry ? added_dependencies + [ service ] + catalog.parts_of(service).map(&:name) : []
+    @reach = ServiceReach.new(tenant: Tenant.by_key(instance.tenant), family: instance.family, catalog:, services: services.slice(*(added - current.keys)), candidates: added - current.keys, form: reach_form)
+  end
+
+  # Those its install adds, whatever else its dialog says: ServiceReach's services, and the parts that are chosen there.
+  def reach_roles = added_dependencies + [ service ]
 
   # A change's title for the operation, or nil for a change of the whole file.
   def operation_title
@@ -266,9 +281,10 @@ class ServicesRequest
         errors.add(:base, "Change ##{replaced.id} is running again.")
         raise ActiveRecord::Rollback
       end
-      files = [ { "services" => file }, *tunnel_files ]
+      rules, opens = operation == "install" ? reach.change_parts : [ [], nil ]
+      files = [ { "services" => file }, *tunnel_files, *rules ]
       replaced&.update!(state: "superseded") # one open change for each file
-      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, audit: { "services" => [ current.keys, names ] })
+      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, reach: opens, audit: { "services" => [ current.keys, names ] })
                    .tap { replaced&.superseded!(by: _1, actor:) }
     end
   end
@@ -358,7 +374,7 @@ class ServicesRequest
 
   # Forgets the open changes it read, so RequestLock.hold checks again under the lock (also for ServicesMainCheck).
   def reset_checks
-    %i[@open_change @vm_change @current].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    %i[@open_change @vm_change @current @reach].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
   # The names of the volumes attached to the instance, as its last plan recorded them: where the install dialog's Storage
@@ -473,6 +489,13 @@ class ServicesRequest
     return unless operation == "remove" && dependents.any?
 
     errors.add(:base, "#{entry.title} can't be removed: #{dependents.map(&:title).to_sentence} #{dependents.one? ? 'needs' : 'need'} it. Remove #{dependents.one? ? 'it' : 'them'} first.")
+  end
+
+  # Its rules, by the checks of the tenant's own page (TenantAccessRequest), again under the lock.
+  def reach_fits
+    reach.change_parts
+  rescue ArgumentError => e
+    errors.add(:base, "#{e.message.upcase_first.delete_suffix('.')}.")
   end
 
   # The role's first check would fail without the bucket's settings (review R156-2), as BackupPolicy says.

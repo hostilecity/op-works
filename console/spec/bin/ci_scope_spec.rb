@@ -75,7 +75,7 @@ RSpec.describe "bin/ci-scope" do
     it "skips the suite for Terraform, Ansible and docs changes since the last commit that passed it" do
       ran(commit("console/app/a.rb"), *full)
       commit("tf-config/projects/network/access_tenant_web.tf", "tf-config/generated/tenants.tfvars")
-      commit("ansible/roles/docker/tasks/main.yml", "ansible/playbook.yml", "docs/a.md")
+      commit("ansible/roles/docker/handlers/main.yml", "ansible/playbook.yml", "docs/a.md")
       expect(scope).to eq(nothing)
       expect(dir.join("calls").read).to start_with("repos/o/r/actions/workflows/console-ci.yml/runs?branch=main&event=push&status=success&per_page=50\n")
     end
@@ -151,7 +151,7 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("console/app/a.rb"), *full)
       commit("tf-config/tenants/web/instance_web.services.yml")
       commit("ansible/roles/docker/tasks/main.yml")
-      expect(scope).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb")
+      expect(scope).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb spec/models/service_catalog_spec.rb")
       commit("console/app/b.rb")
       expect(scope).to eq(everything) # bin/ci has them
     end
@@ -170,7 +170,7 @@ RSpec.describe "bin/ci-scope" do
 
     it "needs what its own files need, not what changed on main meanwhile, without asking GitHub" do
       pull("tf-config/tenants/web/instance_web.tf", "ansible/roles/docker/tasks/main.yml")
-      expect(scope(event: "pull_request")).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb spec/services/runs/console_key_spec.rb")
+      expect(scope(event: "pull_request")).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb spec/services/runs/console_key_spec.rb spec/models/service_catalog_spec.rb")
       expect(dir.join("calls")).not_to exist
     end
 
@@ -293,11 +293,12 @@ RSpec.describe "bin/ci-scope" do
     "spec/jobs/propose_job_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/jobs/backup_folder_spec.rb" => { 'Rails.root.join("../ansible/roles/backup_agent")' => "ansible/roles/backup_agent/**/*" },
     "spec/jobs/service_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
+    "spec/jobs/service_reach_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/jobs/volume_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles/#{role}/meta/console.yml")' => CATALOG },
     "spec/models/image_families_spec.rb" => { 'Rails.root.join("../images", family.template)' => "images/{,*/}*.pkr.hcl" },
     "spec/models/postgres_read_spec.rb" => { 'Rails.root.join("../ansible/sql")' => "ansible/sql/*.sql" },
     "spec/models/reboot_request_spec.rb" => { 'Rails.root.join("..").glob("tf-config/{projects,tenants}/*/instance_console.tf")' => "tf-config/{projects,tenants}/*/instance_console.tf" },
-    "spec/models/service_catalog_spec.rb" => { "repo" => CATALOG },
+    "spec/models/service_catalog_spec.rb" => { "repo" => CATALOG, 'repo.join("ansible/roles", role)' => "ansible/roles/*/{tasks,templates,defaults,vars}/**/*" },
     "spec/requests/vm_requests_spec.rb" => { 'Rails.root.join("../tf-config/projects", _1)' => "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" },
     "spec/services/generated/access_control_file_spec.rb" => { 'Rails.root.join("../tf-config/test-access-control/example")' => "tf-config/test-access-control/example/**/*" },
     "spec/services/generated/instance_file_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/example")' => "tf-config/test-instance-file/example/**/*" },

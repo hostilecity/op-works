@@ -145,7 +145,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(rows[0].at_css("a")["href"]).to eq(change_request_path(change))
     get instance_path(sandbox, tab: "services", install: "github_runner")
     expect(page.at_css("dialog#service_dialog .svc-callout").text).to include("Change ##{change.id} for sandbox's services is still open.")
-    expect(page.at_css("dialog#service_dialog button[type=submit]")["disabled"]).to eq("disabled")
+    expect(page.at_css("dialog#service_dialog .svc-df button[type=submit]")["disabled"]).to eq("disabled")
     expect(page.at_css("dialog#service_dialog").text).to include("Runners")
   end
 
@@ -534,11 +534,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       get instance_path(fleet, tab: "services", install: "fleet_agent")
       dialog = page.at_css("dialog#service_dialog")
       expect(dialog.at_css("h2").text).to eq("Install Fleet agent on fleet")
-      expect(dialog.text.squish).to include("Adds the fleet agent to fleet. fleet-cmdb upgrades it after that.",
-                                            "fleet's tenant needs outbound to raw.githubusercontent.com and fleet-cmdb's agent API in a protected or private posture. " \
-                                            "Add them on the tenant's Access tab first, or the install fails.")
+      expect(dialog.text.squish).to include("Adds the fleet agent to fleet. fleet-cmdb upgrades it after that.")
       expect(dialog.at_css(".svc-callout").text).to eq("The fleet agent needs fleet-cmdb set up in Settings, Integrations.") # said before anything is typed
-      expect(dialog.at_css("button[type=submit]")["disabled"]).to be_present
+      expect(dialog.at_css(".svc-df button[type=submit]")["disabled"]).to be_present
       expect(dialog.at_css("select#services_request_inputs_fleet_agent_version")["disabled"]).to be_present
       expect(dialog.at_css("#services_request_inputs_fleet_agent_version_hint").text).to eq("No release to choose: fleet-cmdb isn't set up in Settings, Integrations.")
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
@@ -572,8 +570,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       expect(dialog.at_css("label[for=services_request_inputs_fleet_agent_version]").text).to eq("Release")
       expect(dialog.at_css("#services_request_inputs_fleet_agent_version_hint").text).to start_with("The release to install, the latest by default.")
       expect(dialog.at_css("details")).to be_nil # shown, not folded away with optional settings
-      expect(dialog.at_css(".svc-callout").text).not_to include("can't be read")
-      expect(dialog.at_css("button[type=submit]")["disabled"]).to be_nil
+      expect(dialog.at_css(".svc-callout")).to be_nil
+      expect(dialog.at_css(".svc-df button[type=submit]")["disabled"]).to be_nil
 
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent", inputs: { fleet_agent: { version: "9.9.9" } } } }
       expect(page.at_css("[role=alert]").text).to include("Fleet agent 9.9.9 isn't a release fleet-cmdb offers for this instance: choose one of 0.3.0, 0.2.0, 0.1.1.")
@@ -593,7 +591,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       dialog = page.at_css("dialog#service_dialog")
       refusal = "fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: GitHub answered HTTP 500 for hostilecity/fleet-security's release tags. Try again."
       expect(dialog.at_css(".svc-callout").text).to eq(refusal)
-      expect(dialog.at_css("button[type=submit]")["disabled"]).to be_present
+      expect(dialog.at_css(".svc-df button[type=submit]")["disabled"]).to be_present
       expect(dialog.at_css("select#services_request_inputs_fleet_agent_version")).to have_attributes(children: be_empty)
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent", inputs: { fleet_agent: { version: "0.3.0" } } } }
       expect(page.at_css("[role=alert]").text).to include("Nothing was opened. #{refusal}")
@@ -640,7 +638,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       expect(dialog.at_css("h2").text).to eq("Remove Fleet agent from fleet?")
       expect(dialog.text.squish).to include("This uninstalls the agent and retires fleet's host in fleet-cmdb.",
                                             "A host that fleet-cmdb had before the console added it is retired there by hand.", "Type fleet to confirm")
-      expect(dialog.at_css("button[type=submit]").text).to eq("Uninstall and retire")
+      expect(dialog.at_css(".svc-df button[type=submit]").text).to eq("Uninstall and retire")
       expect(dialog.at_css("a.x")["href"]).to eq(instance_path(fleet, tab: "services"))
       post remove_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" }, confirm_name: "flee" }
       expect(response).to have_http_status(:unprocessable_content)

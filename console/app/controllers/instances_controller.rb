@@ -85,7 +85,7 @@ class InstancesController < ApplicationController
   # merge. A refused one shows its dialog again, with the reason.
   def install_service
     form = service_form
-    submit_service(ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups]), tab: "services", dialog: :install)
+    submit_service(ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups], reach: form[:reach]), tab: "services", dialog: :install)
   end
 
   def edit_service
@@ -208,7 +208,7 @@ class InstancesController < ApplicationController
   # Sync now (ACCESS-EGRESS): reads OPNsense's aliases on the worker, read-only.
   def sync_aliases
     tenant = params[:tenant_key].present? ? Tenant.current.find_by(key: params[:tenant_key].to_s) : nil
-    back = (tenant && helpers.tenant_page_path(tenant, tab: "access")) || instances_path
+    back = reach_part_path || (tenant && helpers.tenant_page_path(tenant, tab: "access")) || instances_path
     return redirect_to(back, alert: "Set up OPNsense in Settings, Integrations first.") unless Integration.for("opnsense").set_up?
 
     Runs.sync_aliases!(actor: Current.operator)
@@ -443,6 +443,14 @@ class InstancesController < ApplicationController
 
   private
 
+  # Sync now in a form that installs services (shared/_reach), which shows its part of the page again: an install's dialog, or the
+  # Services step of a request of the operator's own.
+  def reach_part_path
+    if (instance = params[:install].present? && Instance.current.find_by(id: params[:instance_id])) then instance_path(instance, tab: "services", install: params[:install].to_s.first(63))
+    elsif (draft = params[:draft_id].present? && InstanceDraft.find_by(id: params[:draft_id].to_s, operator: current_operator)) then vm_request_step_path(draft, "services")
+    end
+  end
+
   def refuse_stopped_reboot = @reboot.stop && show_stopped_reboot
 
   def refuse_console_replace
@@ -614,7 +622,8 @@ class InstancesController < ApplicationController
   def service_form
     form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
     { service: form[:service].to_s, inputs: form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {},
-      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at, :zone).to_h : {} }
+      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at, :zone).to_h : {},
+      reach: form[:reach].is_a?(ActionController::Parameters) ? form[:reach].to_unsafe_h.transform_values { _1.is_a?(Hash) ? _1.slice("on", "alias").select { |_, value| value.is_a?(String) } : {} } : {} }
   end
 
   def submit_service(request, tab:, dialog:)

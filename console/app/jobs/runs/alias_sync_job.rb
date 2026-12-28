@@ -6,8 +6,6 @@ module Runs
     job_type "alias_sync"
     limits_concurrency to: 1, key: ->(_run_id) { "alias_sync" }, duration: 15.minutes
 
-    SEARCH = "/api/firewall/alias/search_item?current=1&rowCount=-1".freeze
-
     def secrets_for(_run)
       @integration = Integration.for("opnsense")
       raise Runs::Failure.new("error", "OPNsense isn't set up in Settings, Integrations") unless @integration.set_up?
@@ -21,20 +19,11 @@ module Runs
     end
 
     def execute(run, log)
-      http = Integrations::Http.new(pin: @integration.settings["certificate_sha256"], beat: -> { run.beat! })
-      response = http.get("#{@integration.settings['url']}#{SEARCH}", headers: { "Authorization" => "Basic #{Base64.strict_encode64(@credential)}" })
-      raise Runs::Failure.new("error", "OPNsense refused the console's key (HTTP #{response.status})") if [ 401, 403 ].include?(response.status)
-      raise Runs::Failure.new("error", "OPNsense answered HTTP #{response.status} for its aliases") unless response.ok?
-
-      rows = JSON.parse(response.body.to_s)["rows"]
-      raise Runs::Failure.new("error", "OPNsense's alias list had no rows") unless rows.is_a?(Array)
-
+      rows = Integrations::OpnsenseAliases.new(@integration, @credential, beat: -> { run.beat! }).rows
       kept = OpnsenseAlias.record!(rows)
       summary = "Read #{rows.size} aliases from OPNsense; recorded #{kept} of the owner's."
       run.update_columns(summary:)
       log.console(summary)
-    rescue JSON::ParserError
-      raise Runs::Failure.new("error", "OPNsense's alias list isn't JSON")
     rescue Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", log.mask(e.message))
     end

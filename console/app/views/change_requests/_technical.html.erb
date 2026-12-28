@@ -9,7 +9,7 @@
       <% if change.plan_run&.summary.present? %>
         <% text = plan_text(change.plan_run) %>
         <% if text.cut && text.lines.any? %><p class="chg-small" id="plan_cut">Its start isn't here. It's in <%= link_to "the full log", run_path(change.plan_run) %>.</p><% end %>
-        <pre class="chg-log" tabindex="0" aria-label="Plan"><% text.lines.each do |line| %><%= plan_line(line) %><% end %><% if text.lines.empty? || change.roots.size > 1 %><%= change.plan_run.summary %><% end %></pre>
+        <pre class="chg-log" tabindex="0" aria-label="Plan"><% text.lines.each do |line| %><%= plan_line(line) %><% end %><% if text.lines.empty? || change.roots.size > 1 || change.reach_rules.any? %><%= change.plan_run.summary %><% end %></pre>
         <p class="chg-small" id="planned_of">
           <% if change.kind == "tenant_root" %>
             Terraform's plan, read only, of <span class="font-mono"><%= Tenants::Roots.path(change.root) %></span> on main before the deletion: the folder can't be planned once it's gone.
@@ -61,7 +61,7 @@
           <% if change.base_sha %><dt>On top of</dt><dd><span class="font-mono"><%= change.base_sha.first(7) %></span> on main</dd><% end %>
         <% end %>
         <% if change.merge_sha %><dt>Merged as</dt><dd><span class="font-mono"><%= change.merge_sha.first(7) %></span></dd><% end %>
-        <% unless change.legacy? %><dt><%= "Folder".pluralize(change.roots.size) %></dt><dd class="font-mono"><%= change.roots.map { Tenants::Roots.path(_1) }.join(", ") %></dd><% end %>
+        <% unless change.legacy? %><% roots = change.reach_rules.any? ? [ Tenants::Roots::NETWORK, *change.roots ] : change.roots %><dt><%= "Folder".pluralize(roots.size) %></dt><dd class="font-mono"><%= roots.map { Tenants::Roots.path(_1) }.join(", ") %></dd><% end %>
         <dt>Requested by</dt><dd><%= change.requested_by_label %>, <%= local_time(change.created_at) %></dd>
       </dl>
     </section>

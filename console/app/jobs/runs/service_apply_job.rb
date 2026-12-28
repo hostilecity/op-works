@@ -37,7 +37,7 @@ module Runs
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 16.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name)) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name))) }
 
     # Its containers could take a volume that is being detached (VOLUME-DELETE-ATTACHED).
     def refuse_detaching!(change)
@@ -54,10 +54,13 @@ module Runs
 
         steps.start(:final_checks)
         refuse_console_restart!(change, change.files.first.dig("services", "services").to_h)
+        refuse_held!(change) if change.opens_reach?
         await_checks!(change, run, log)
+        refuse_held!(change) if change.opens_reach? # again: a move may have taken the network project meanwhile
         refuse_detaching!(change)
         refuse_taken_names!(change, log) unless change.checks_main?
         recheck_records!(change, run, log)
+        recheck_reach!(change, log)
         refuse_leftovers!(change, run, log) if change.takes_over.any?
         refuse_unfinished_takeover_unmerged!(change, run, log) if change.tunnel? && change.leaves_records.empty?
         copy_data!(change, run, log) if change.moves_data?
@@ -72,9 +75,11 @@ module Runs
           host = ansible_host(log, workspace, change.root, change.instance_name)
           @nothing_listed = nothing_listed?(content)
           env = secret_env(log)
+          rules = on_main { reach_plan(change, log, workspace, lock: true) }
           terraform = on_main { tunnel_terraform(change, log, workspace, lock: true) } if change.tunnel?
           services = ServicesPlan.for(content, tree, nil)
-          unless (terraform ? TunnelPlan.for(services, terraform) : services).approved_as?(change.approved_plan_hash)
+          bound = ->(own) { rules ? BoundPlan.for(rules, own) : own }
+          unless bound.(terraform ? TunnelPlan.for(services, terraform) : services).approved_as?(change.approved_plan_hash)
             # Checked again first, so what waits for approval is a check of main as it is now.
             drop_first_copy(change, log, workspace, host) if change.moves_data?
             recap = change.moves_data? ? check_move!(change, log, workspace, host) : playbook(log, workspace, host, env, check: true)
@@ -82,10 +87,13 @@ module Runs
             recheck = check_summary(recap)
             services = ServicesPlan.for(content, tree, "Main changed since the approved check. #{recheck}")
             plan = terraform ? TunnelPlan.for(services, terraform, summary: "Main changed since the approved check. Terraform: #{terraform.summary} #{recheck}") : services
+            plan = bound.(plan)
             run.update_columns(summary: plan.summary)
             waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform:, services: services_facts(change, workspace, nil, [ recap ]))
-            raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
+            raise Runs::Failure.new("needs_approval", "main's services file#{', rules' if rules}#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
+
+          open_reach!(change, log) # first: what is installed needs them
 
           # Before any play too: a tunnel change's own is read once its Terraform is applied, below.
           env = env.merge(tunnel_env(log, workspace, change.root, change.instance_name, content)) unless terraform

@@ -452,18 +452,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       expect(problem("vm_request_inputs_plausible_hostname")).to eq("Public hostname is required")
     end
 
-    it "says what outbound access a service needs in a tenant that lets nothing out, and not in a public one" do
-      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      show_services!
-      expect(card("plausible").at_css(".rs-callout").text.squish).to start_with("Needs outbound access to ghcr.io and pkg-containers.githubusercontent.com and Docker Hub")
-      expect(card("plausible").at_css(".rs-callout a")["href"]).to eq(tenant_path("fleet", tab: "access"))
-      another_request!
-      press("instance", { **defaults, tenant: "shadetree" })
-      press("volumes")
-      follow
-      expect(page.css(".pk .rs-callout")).to be_empty
-    end
-
     it "writes the services file beside the instance's in one change, with PostgreSQL's backups, and says why it can't" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       problems = lambda do |inputs, backups = { choice: "none" }|

@@ -14,9 +14,22 @@ category: agents
 icon: agent
 removes: uninstall
 family_gate: fleet_agent
-egress:
-  - raw.githubusercontent.com
-  - fleet-cmdb's agent API
+# What it must reach out of its tenant (SERVICE-REACH; console/app/models/service_destination.rb).
+reach:
+  - to: {debian13: Debian, ubuntu2604: Ubuntu}
+    why: For the packages it needs
+    hosts: {debian13: [deb.debian.org], ubuntu2604: [archive.ubuntu.com, security.ubuntu.com]}
+    port: 80
+    aliases: {debian13: [Debian], ubuntu2604: [Ubuntu, Canonical_Hosts]}
+  - to: GitHub's downloads
+    why: For the agent itself
+    hosts: [raw.githubusercontent.com]
+    port: 443
+    aliases: [GitHub_content]
+  - to: fleet-cmdb
+    why: Where it reports to
+    port: 443
+    instance: fleet_cmdb
 depends_on: []
 # The release is chosen when the agent is installed, the latest fleet-cmdb serves by default (owner, 2026-12-17): the
 # console offers the releases and writes the choice here, so the play reads it as fleet_agent_version. It is only the

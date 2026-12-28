@@ -15,11 +15,13 @@
     can't be read or anything else stops it (owner, 2026-12-17). %>
 <% releases = form.agent_releases if operation == "install" && entry.agent? %>
 <% refusal ||= form.agent_refusal if releases %>
+<% reach = form.reach if operation == "install" %>
+<% here = instance_path(instance, tab: "services", install: entry.name) %>
 <% title = operation == "install" ? "Install #{entry.title} on #{instance.name}" : "#{entry.title}'s settings on #{instance.name}" %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="<%= operation == 'install' ? "install_#{entry.name}" : "edit_#{entry.name}" %>" data-action="cancel->drawer#cancel">
-  <%= form_with url: operation == "install" ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false } do %>
+  <%= form_with url: operation == "install" ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false, **(reach&.rows.present? ? { controller: "reach", reach_services_value: form.reach_roles.to_json } : {}) } do %>
     <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
     <div class="svc-dh">
       <h2 id="service_dialog_title"><%= title %></h2>
@@ -62,29 +64,6 @@
                                         titled: operation == "install", read_only: operation == "edit" %>
         <% end %>
       <% end %>
-      <%# Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): the outbound its tenant needs, read from the tenant's rules. %>
-      <% if operation == "install" && entry.tunnel? %>
-        <h3>Outbound tenant <%= Tenants::Roots.name_of(instance.tenant) %> needs</h3>
-        <div class="overflow-x-auto">
-          <table class="data-table tn-out text-[13px]" id="tunnel_outbound">
-            <thead><tr><th>To</th><th>Port</th><th>On <%= Tenants::Roots.name_of(instance.tenant) %></th></tr></thead>
-            <tbody>
-              <% tunnel_outbound(instance).each do |row, state| %>
-                <tr>
-                  <td><b class="block font-medium text-ink"><%= row.label %></b> <span class="block text-xs text-muted"><%= row.detail %></span></td>
-                  <td class="font-mono text-xs whitespace-nowrap"><%= row.ports %></td>
-                  <td><span class="svc-pill <%= { in_place: '', missing: 'warn', unknown: 'off' }.fetch(state) %>"><%= { in_place: "In place", missing: "Missing", unknown: "Unknown" }.fetch(state) %></span></td>
-                </tr>
-              <% end %>
-            </tbody>
-          </table>
-        </div>
-        <% tenant = Tenant.by_key(instance.tenant) %>
-        <p class="text-[12.5px] text-muted">Add the missing ones on <%= tenant && !tenant.legacy? ? link_to("#{tenant.name}'s Access tab", tenant_page_path(tenant, tab: "access"), class: "text-primary") : "the tenant's Access tab" %>.</p>
-      <%# What the service needs out of the tenant (FLEET-AGENT-SERVICE): the fleet agent's release and its API. %>
-      <% elsif operation == "install" && entry.egress.any? %>
-        <p class="svc-callout"><%= instance.name %>'s tenant needs outbound to <%= entry.egress.to_sentence %> in a protected or private posture. Add them on the tenant's Access tab first, or the install fails.</p>
-      <% end %>
       <% if backups %>
         <h3>Backups</h3>
         <fieldset class="flex flex-col gap-2">
@@ -100,11 +79,14 @@
           <div class="svc-f"><label for="services_request_backups_interval">How often (pg_dump)</label><%= select_tag "services_request[backups][interval]", options_for_select(BackupPolicy::INTERVALS.map { [ _1.capitalize, _1 ] }, choice["interval"]), id: "services_request_backups_interval", class: "fld" %></div>
         </div>
       <% end %>
+      <% if reach&.rows.present? %><%= render "shared/reach", reach:, scope: "services_request[reach]", path: here %><% end %>
     </div>
     <div class="svc-df">
       <%= needs_approval %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <button type="submit" class="btn"<%= " disabled" if refusal %>><%= operation == "install" ? "Install" : "Save" %></button>
+      <% if reach && refusal.nil? %><%= render "shared/reach_busy", reach: %><% end %>
+      <button type="submit" class="btn" data-reach-target="send"<%= " disabled" if refusal %><%= " hidden" if reach&.busy && refusal.nil? %>><%= operation == "install" ? "Install" : "Save" %></button>
     </div>
   <% end %>
+  <% if reach&.rows.present? %><%= render "shared/reach_sync", back: { instance_id: instance.id, install: entry.name } %><% end %>
 </dialog>

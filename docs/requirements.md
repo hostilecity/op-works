@@ -428,6 +428,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - Aliases are made and changed in OPNsense only. The console lists them read-only: the worker reads them with the OPNsense integration (the web app holds no credential) and keeps their names, types and descriptions, leaving out the console's own `opw_` aliases. The console never creates, edits or deletes one.
 - Several aliases can be chosen at once, on one port: each gets its own rule, all in one change, and none is added if one is refused. A rule's note is its alias's description, as last synced; it can be edited afterwards. (Owner, 2026-12-23)
 - An alias that has gone from OPNsense since the last sync is flagged on every grant that uses it.
+- Installing a service, or requesting an instance with one, lists what the tenant can't reach yet for it, and allows what is ticked in the same change: one approval, the rules first. A missing alias is named, never made, and doesn't stop the install. Removing the service leaves its rules. (Owner, 2026-12-27; SERVICE-REACH)
 
 ### FR-6.6 Default deny on protected and private (planned)
 

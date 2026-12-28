@@ -9,6 +9,32 @@ platforms: [debian13, ubuntu2604]
 category: runtime
 icon: container
 depends_on: []
+# What it must reach out of its tenant (SERVICE-REACH; console/app/models/service_destination.rb).
+reach:
+  - to: {debian13: Debian, ubuntu2604: Ubuntu}
+    why: For the packages it needs
+    hosts: {debian13: [deb.debian.org], ubuntu2604: [archive.ubuntu.com, security.ubuntu.com]}
+    port: 80
+    aliases: {debian13: [Debian], ubuntu2604: [Ubuntu, Canonical_Hosts]}
+  - to: Docker's packages
+    why: To install Docker
+    hosts: [download.docker.com]
+    port: 443
+    aliases: [Docker_apt]
+  - to: Docker Hub
+    why: For images you run later
+    hosts: [registry-1.docker.io, auth.docker.io]
+    port: 443
+    aliases: [Docker_Hub]
+    optional: true
+  # Its content network answers each lookup with other addresses, so an alias of the name doesn't hold what an instance gets: one
+  # of the network's ranges does.
+  - to: Docker Hub's downloads
+    why: Also opens other sites on CloudFront
+    hosts: [production.cloudfront.docker.com]
+    port: 443
+    aliases: [CloudFront]
+    optional: true
 inputs:
   data_root_volume:
     label: Data root

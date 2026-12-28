@@ -296,7 +296,7 @@ class MoveRequest
     return held if held
 
     open = ChangeRequest.open_on(keys, except: @change&.id).first or return nil
-    where = keys.find { open.roots.include?(_1) } || keys.first
+    where = keys.find { open.planned_roots.include?(_1) } || keys.first
     block_open("Change ##{open.id} is open on #{Tenants::Roots.system?(where) ? "the #{where} project" : "tenant #{Tenants::Roots.label(where)}"}: finish it first.", open)
   end
 

@@ -29,6 +29,7 @@
           <% end %>
         </dl>
       <% end %>
+      <%= render "reach", change: %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
       <% if facts["also"].any? %>
         <%# Its own instance's settings nothing above says, then what isn't this request's at all. %>
@@ -61,6 +62,7 @@
       <% if waiting && facts["log"] && change.plan_run %><p><%= link_to "View log", run_path(change.plan_run) %></p><% end %>
     <% else %>
       <p id="no_summary"><%= change.plan_run&.summary.presence || "The plan is in Technical details." %></p>
+      <%= render "reach", change: %>
       <% if waiting && change.moves_swap %><p id="moves_swap"><%= SystemDisk::MOVES_SWAP %>.</p><% end %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
       <% if (backup = change.rebuild_backup) %><p id="rebuild_backup" class="flex gap-2.5"><%= render "rebuild_backup", backup: %></p><% end %>

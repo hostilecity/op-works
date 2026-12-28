@@ -46,7 +46,7 @@ module Runs
     # The files the change rests on that main has changed since the approved plan's commit, which has the change's own; nil
     # when git can't compare the two.
     def moved_inputs(change, main, log, workspace)
-      roots = change.roots.map { Tenants::Roots.path(_1) }
+      roots = change.planned_roots.map { Tenants::Roots.path(_1) }
       own = change.file_operations.map { |_, file| file.respond_to?(:path) ? file.path : file }
       watched = [ *roots, *READS, *own, Generated::TenantsFile::PATH, *(PLAYS unless NO_PLAYS.include?(change.kind)), *(SERVICES if change.kind == "rename"), *(INSTANCES if routes_play?(change, workspace)) ].uniq
       out = workspace.join("moved")
@@ -75,7 +75,7 @@ module Runs
     # Whether the tenants file says the same of each tenant whose root the change plans: only when all that such a root reads
     # of it is its own entry, and all else in the file but the other tenants' is the same.
     def same_tenants?(change, main, log, workspace)
-      return false if change.roots.any? { Tenants::Roots.system?(_1) }
+      return false if change.planned_roots.any? { Tenants::Roots.system?(_1) }
 
       own = change.roots.map { Tenants::Roots.name_of(_1) }
       return false unless change.roots.all? { |root| reads_only_its_own?(workspace.join("repo", Tenants::Roots.path(root)), Tenants::Roots.name_of(root)) }

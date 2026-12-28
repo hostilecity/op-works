@@ -32,13 +32,13 @@ module MoveChange
 
   class_methods do
     # Pending changes on any of these roots (keys): planned first there (root), moved out of there (source_root), or a
-    # change of the network project, which plans it, moves and reverts among them. A tenant change's own root counts too.
+    # change of the network project, which plans it, moves, reverts and those with rules still to apply (ChangeReach) among them. A tenant change's own root counts too.
     def open_on(keys, except: nil)
       keys = Array(keys)
       scope = pending.where(root: keys).or(pending.where(source_root: keys))
       scope = scope.or(pending.where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' IN (?) OR files -> 0 -> 'tenant_root' ->> 'tenant' IN (?)", keys, keys))
       if keys.include?(Tenants::Roots::NETWORK) # a move plans the network project too, and so does a rename whose instance has rules
-        scope = scope.or(pending.where(kind: %w[move revert])).or(pending.where(kind: "rename").where("files @> ?", [ { tenant_access: {} } ].to_json))
+        scope = scope.or(pending.where(kind: %w[move revert])).or(pending.where(kind: "rename").where("files @> ?", [ { tenant_access: {} } ].to_json)).or(opening_reach)
       end
       scope = scope.where.not(id: except) if except
       scope.order(:id)

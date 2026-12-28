@@ -1227,7 +1227,6 @@
   .tn-logs .t { @apply text-[#8b949e]; }
   .tn-logs .e { @apply text-[#ff9b93]; }
   .tn-logs .rd { @apply rounded-[3px] bg-[#3a2f12] px-[3px] text-[#f2cc60]; }
-  .tn-out td { @apply align-top; }
 
   /* Drawn open by the server, a dialog sits over a scrim on the whole page, which scrolls under it; once the drawer
      controller opens it as a modal, it is fixed on the screen and scrolls inside, its backdrop takes the scrim's place,
@@ -1262,6 +1261,26 @@
   .svc-db h3 { @apply text-[12.5px] font-semibold tracking-[.02em] text-muted; }
   .svc-df { @apply flex flex-wrap items-center justify-end gap-2 border-t border-line bg-[#fafbfc] px-5 py-3; }
   .svc-df .l { @apply text-[12.5px] text-muted; }
+  /* What services must reach that their tenant can't yet (SERVICE-REACH). */
+  .rc-part { @apply flex flex-col gap-2.5; }
+  .rs-sec .rc-part h3 { @apply m-0 text-sm font-semibold; }
+  .reach { @apply m-0 list-none rounded-[10px] border border-line p-0; }
+  .reach li { @apply grid items-start gap-x-3 gap-y-1 border-t border-[#eceff2] px-3.5 py-[11px]; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .reach li:not(li:not([hidden]) ~ li) { @apply border-t-0; }
+  .reach input[type=checkbox] { @apply mt-0.5 size-4; accent-color: #1967d2; }
+  .reach .rc-n { @apply block text-[13.5px] text-ink; }
+  .reach .rc-n b { @apply font-medium; }
+  .reach .rc-n small { @apply block text-[12.5px] text-muted; }
+  .reach .rc-n .fld { @apply mt-2 w-full max-w-[260px]; }
+  .reach .rc-n button { @apply cursor-pointer text-primary underline disabled:cursor-default disabled:no-underline; }
+  .reach .rc-a { @apply font-mono text-xs whitespace-nowrap text-muted; }
+  .reach .rc-a.rc-ports { @apply max-w-32 text-right whitespace-normal sm:max-w-64; }
+  .reach code, .chg-rows code { @apply font-mono text-xs; }
+  .reach .rc-n .rc-off { @apply hidden text-warn-text; }
+  .reach li.needed:has([type=checkbox]:not(:checked)) .rc-off { @apply block; }
+  .rc-p { @apply m-0 text-[12.5px] text-muted; }
+  .rc-why { @apply text-[13px] text-muted; }
+  .rc-why a { @apply underline; }
   .svc-df > .l, .svc-df > :has(> .l) { @apply mr-auto; }
   .svc-dep { @apply flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[13px]; }
   .svc-dep .t { @apply min-w-0 flex-1; }
@@ -1521,6 +1540,7 @@
   .chg .gone { @apply text-[#c62828]; }
   .chg-rows { @apply m-0 flex flex-col; }
   .chg-rows > div { @apply grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-x-5 gap-y-0.5 border-t border-[#eceff2] py-3 first:border-t-0 first:pt-0 last:pb-0; }
+  .chg-rows + .chg-rows { @apply -mt-1 border-t border-[#eceff2] pt-3; }
   .chg-rows dt { @apply text-[13.5px] text-muted [overflow-wrap:anywhere]; }
   .chg-rows dd { @apply m-0 text-lg leading-snug font-semibold [overflow-wrap:anywhere]; }
   .chg-rows dd .was { @apply font-normal text-muted; }
@@ -1552,6 +1572,7 @@
   .chg-alert.warn { @apply border-l-[#d29b00]; }
   .chg-alert.info { @apply border-l-primary; }
   .chg-alert .now { @apply text-lg leading-[1.45] font-medium; }
+  .chg-alert .done { @apply text-[15px]; }
   .chg .why { @apply text-[13.5px] text-muted [overflow-wrap:anywhere]; }
   .chg-say { @apply flex flex-col gap-3 px-7 py-5 text-[15px]; }
   .chg-say ul { @apply m-0 list-disc pl-5; }

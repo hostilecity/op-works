@@ -49,6 +49,7 @@ class ChangeRequest < ApplicationRecord
   include MoveChange
   include RenameChange
   include DetachChange
+  include ChangeReach
 
   # A change refused because a move holds one of its roots (TENANT-MOVE): RequestLock.hold says why on the form.
   class Held < StandardError; end
@@ -524,7 +525,7 @@ class ChangeRequest < ApplicationRecord
 
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): a services change that also writes the instance's tunnel file, or
   # deletes it, which Terraform plans and applies beside Ansible (Runs::TunnelWork).
-  def tunnel? = kind == "services" && files.drop(1).any?
+  def tunnel? = kind == "services" && own_files.drop(1).any?
 
   # The tunnel file's values a services change writes, or nil.
   def tunnel_values = %w[services rename].include?(kind) ? files.find { _1.key?("tunnel") }&.fetch("tunnel") : nil
@@ -727,7 +728,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal || reach_refusal
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -762,6 +763,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
+      next false if merged? && opens_reach? # main has rules that aren't applied: another change would open them, listed nowhere
       next false if moves_data? && merged? # main names the new disk: tried again, or moved back (MountMoveRequest)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false if rejecting?
@@ -899,7 +901,7 @@ class ChangeRequest < ApplicationRecord
   def self.tenant_access_state(key) = touching_tenant_access(key).merged_newest_first.first&.tenant_access_for(key)
 
   # Its open change, or one merged and not applied.
-  def self.pending_tenant_access(key) = touching_tenant_access(key).pending.first
+  def self.pending_tenant_access(key) = touching_tenant_access(key).holding_rules.first
 
   # Changes of tenants' access files (ACCESS-PORTS).
   def self.tenant_access = where(kind: %w[access access_migrate]).where("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
@@ -907,7 +909,7 @@ class ChangeRequest < ApplicationRecord
   # Every change that writes or deletes a tenant's access file, or any tenant's: those, and renames (INSTANCE-RENAME).
   def self.touching_tenant_access(key = nil)
     own = key ? tenant_access.where(target_path: Generated::TenantAccessFile.path_for(key)) : tenant_access
-    own.or(where(kind: "rename").where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
+    own.or(where(kind: [ "rename", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
   end
 
   # The state this change leaves each tenant's access file in: { tenant => state, or nil when it deletes it }.
@@ -926,7 +928,7 @@ class ChangeRequest < ApplicationRecord
   # Every tenant's access file as main has it, and as its open change, or one that keeps its rules after a failure, would
   # leave it: { tenant => [states] }.
   def self.tenant_access_states
-    open = (touching_tenant_access.pending.to_a + unprepared_tenant_accesses).flat_map { _1.tenant_access_entries.to_a }
+    open = (touching_tenant_access.holding_rules.to_a + unprepared_tenant_accesses).flat_map { _1.tenant_access_entries.to_a }
     (tenant_access_states_on_main.to_a + open).each_with_object(Hash.new { |h, k| h[k] = [] }) { |(key, state), states| states[key] << state if state }
   end
 
@@ -1279,7 +1281,7 @@ class ChangeRequest < ApplicationRecord
   def request_files_shape(shape)
     return shape unless shape.first == [ "write" ] && shape.size > 1
 
-    rest = files.drop(1)
+    rest = own_files.drop(1)
     if rest.first.key?("services")
       unless rest.first["services"].is_a?(Hash) && rest.first["services"]["name"] == files.first["write"].to_h["name"]
         errors.add(:files, "must be the instance's file, then its services file, for a request")
@@ -1314,7 +1316,7 @@ class ChangeRequest < ApplicationRecord
   def files_match_kind
     return unless files_shaped? && errors[:files].none?
 
-    shape = files.map(&:keys)
+    shape = own_files.map(&:keys)
     if kind == "request"
       shape = request_files_shape(shape)
       return unless shape
@@ -1441,7 +1443,7 @@ class ChangeRequest < ApplicationRecord
   # A services change of Cloudflare Tunnel: the services file, then the same instance's tunnel file written or deleted.
   def tunnel_files_match(shape)
     name = files.first["services"].to_h["name"]
-    second = files.last
+    second = own_files.last
     same = second.key?("tunnel") ? second["tunnel"].to_h["name"] == name : second["delete"] == Generated::TunnelFile.path_for(root, name)
     return if shape.first == [ "services" ] && [ [ "tunnel" ], [ "delete" ] ].include?(shape.last) && same
 
