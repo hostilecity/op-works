@@ -662,3 +662,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-22 | Ubuntu Pro per VM, ESM only, attached after first boot | [0022](decisions/0022-ubuntu-pro-per-vm.md) |
 | DEC-23 | Tenants replace projects, each with its own root; legacy tenants are emptied by cross-state moves; the DNS zone is per VM | [0023](decisions/0023-tenants-own-roots-cross-state-moves.md) |
 | DEC-25 | Cloudflare Access as generated Terraform; allow-list addresses in the console's database, passed as a sensitive variable at plan time (proposed) | [0025](decisions/0025-cloudflare-access-allow-lists.md) |
+| DEC-26 | A tenant has one to three rails, each its own VLAN, /28 and posture; between them only exposed ports, Public to Protected to Private (owner, 2026-12-28) | [0026](decisions/0026-tenant-rails.md) |

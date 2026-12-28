@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1" name="viewport"><title>Request instance: the rail</title><link href="rails.css" rel="stylesheet"></head>
+  <body class="bg-white font-sans text-sm text-ink">
+    <a href="#main" class="skip">Skip to content</a>
+    <div class="flex min-h-screen flex-col">
+      <header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2">
+  <a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" href="overview-v2.html">
+    <svg aria-hidden="true" class="shrink-0" height="32" viewBox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+    <form class="find-any" role="search" action="#">
+      <label><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input type="search" name="q" id="find_q" placeholder="Search" autocomplete="off" maxlength="100" aria-label="Search the console"></label>
+      <div class="find-pop" hidden=""></div>
+      <div class="sr-only" role="status"></div>
+</form>  <div class="ml-auto flex items-center gap-1">
+      <a class="find-open" aria-label="Search" href="#"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+      <details class="bell">
+  <summary aria-label="Needs you: 1 item">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+    <span class="bell-badge" aria-hidden="true">1</span>
+  </summary>
+  <div class="bell-panel" role="region" aria-labelledby="bell_heading">
+    <div class="bell-head">
+      <h2 id="bell_heading">Needs you</h2>
+      <span class="bell-total">1 item</span>
+      <a href="activity-v3.html">All activity</a>
+    </div>
+        <section class="bell-group" aria-labelledby="bell_backups">
+          <h3 id="bell_backups">Backups (1)</h3>
+          <ul>
+              <li>
+                <a class="bell-item" href="rails-instance.html">
+                  <span class="bell-mark warn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5M12 16h.01"></path></svg><span class="sr-only">Warning: </span></span>
+                  <span class="bell-text">
+                    <b>db-1 has no backup</b>
+                    <span>payments · Its database isn't copied anywhere</span>
+                  </span>
+                  <span class="bell-go">Set up</span>
+</a>              </li>
+          </ul>
+        </section>
+    <div class="bell-foot">
+      Read from the console's own records when this page loaded.
+      Each item goes once it's dealt with.
+    </div>
+  </div>
+</details>
+      <details class="relative ml-1.5">
+        <summary class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white" aria-label="Account: jane@example.com">J</summary>
+        <div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+          <div class="px-4 py-2">
+            <div class="truncate font-medium">jane@example.com</div>
+            <div class="text-xs text-muted">Second factor not set up</div>
+          </div>
+          <a class="nav-link md:pl-4" href="#">Your account</a>
+          <form class="button_to" action="#"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+        </div>
+      </details>
+  </div>
+</header>
+      <div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+        <nav class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2" aria-label="Main">
+    <a class="nav-link" href="overview-v2.html">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>Overview
+</a>    <a class="nav-link" aria-current="page" href="instances-v3.html">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"></rect><rect x="3" y="13" width="18" height="7" rx="1.5"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a>    <a class="nav-link" href="disks-v3.html">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a>    <a class="nav-link" href="tenants-v2.html">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"></rect><rect x="3" y="15" width="7" height="6" rx="1.5"></rect><rect x="14" y="15" width="7" height="6" rx="1.5"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a>    <a class="nav-link" href="images-v3.html">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a>    <a class="nav-link" href="activity-v3.html">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a>    <a class="nav-link" href="settings-v3.html">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+        <main id="main" tabindex="-1" class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+          <div class="tl">
+<a class="back" href="rails-tenant.html"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>payments</a>
+<div class="top hv">
+  <span class="ico blu big"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"></rect><rect x="3" y="13" width="18" height="7" rx="1.5"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+  <div>
+    <h1>Request instance</h1>
+  </div>
+</div>
+<form id="request_step" class="rs" action="#">
+  <button type="submit" class="absolute -left-[9999px]" tabindex="-1" aria-hidden="true" formnovalidate="" id="enter_continues">Continue</button>
+  <ol class="rs-steps" aria-label="Steps">
+      <li class=" now">
+        <span class="s" aria-current="step"><span class="n" aria-hidden="true"></span><span class="l">Instance</span></span>
+      </li>
+      <li class="todo">
+        <span class="s"><span class="n" aria-hidden="true"></span><span class="l">Volumes<span class="sr-only">, to do</span></span></span>
+      </li>
+      <li class="todo">
+        <span class="s"><span class="n" aria-hidden="true"></span><span class="l">Services<span class="sr-only">, to do</span></span></span>
+      </li>
+      <li class="todo">
+        <span class="s"><span class="n" aria-hidden="true"></span><span class="l">Review<span class="sr-only">, to do</span></span></span>
+      </li>
+  </ol>
+  <section class="rs-panel" aria-labelledby="step_heading">
+  <div class="rs-sec">
+    <h2 id="step_heading">Instance</h2>
+    <fieldset class="rs-set" id="vm_request_family">
+      <legend>Operating system</legend>
+      <div class="rs-oses">
+          <label class="svc-opt"><input type="radio" name="vm_request[family]" id="vm_request_family_debian13" value="debian13" checked=""><b>Debian 13</b><span>2026-w47</span><span>Supported until August 2028</span></label>
+          <label class="svc-opt"><input type="radio" name="vm_request[family]" id="vm_request_family_ubuntu2604" value="ubuntu2604" disabled="disabled"><b>Ubuntu 26.04 LTS</b><span>No image yet</span><span>Supported until May 2031</span></label>
+      </div>
+    </fieldset>
+    <fieldset class="rs-later">
+      <div class="rs-field">
+        <span class="lb">Tenant</span>
+        <span class="flex items-center gap-3"><b id="vm_request_tenant_fixed">payments</b><button type="submit" name="free_tenant" value="1" class="rs-link" formnovalidate="">Change</button></span>
+      </div><fieldset class="rs-set"><legend>Rail</legend><div class="rs-sizes"><label class="svc-opt"><input type="radio" name="rail"><b>Public</b><span>Tunnels, runners</span></label><label class="svc-opt"><input type="radio" name="rail" checked=""><b>Protected</b><span>Apps and services</span></label><label class="svc-opt"><input type="radio" name="rail"><b>Private</b><span>Databases</span></label></div></fieldset>
+    <div class="rs-field hn" role="group" aria-labelledby="vm_request_hostname_label">
+  <label id="vm_request_hostname_label" for="vm_request_name">Hostname</label>
+  <div class="hn-box">
+    <input type="text" name="vm_request[name]" id="vm_request_name" value="web-2" class="hn-name" maxlength="63" placeholder="name" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="vm_request_domain">
+      <div class="hn-row" id="vm_request_domain">.example.net</div>
+  </div>
+</div>
+    <div class="contents" id="vm_request_sizing">
+    <fieldset class="rs-set" id="vm_request_size">
+      <legend>Size</legend>
+      <div class="rs-sizes">
+          <label class="svc-opt"><input type="radio" name="vm_request[size]" id="vm_request_size_2" value="2" checked=""><b>Small</b><span>1 vCPU, 2 GB<br>40 GB disk</span></label>
+        <label class="svc-opt"><input type="radio" name="vm_request[size]" id="vm_request_size_custom" value="custom"><b>Custom</b><span>Choose your own</span></label>
+      </div>
+    </fieldset>
+    <div class="rs-nums">
+        <div class="rs-num">
+          <label for="vm_request_vcpus">vCPU</label>
+          <span class="flex items-center gap-1.5"><input type="number" name="vm_request[vcpus]" id="vm_request_vcpus" min="1" step="1" class="field-input"></span>
+        </div>
+        <div class="rs-num">
+          <label for="vm_request_memory_gb">Memory</label>
+          <span class="flex items-center gap-1.5"><input type="number" name="vm_request[memory_gb]" id="vm_request_memory_gb" min="1" step="1" class="field-input">GB</span>
+        </div>
+        <div class="rs-num">
+          <label for="vm_request_disk_gb">System disk</label>
+          <span class="flex items-center gap-1.5"><input type="number" name="vm_request[disk_gb]" id="vm_request_disk_gb" min="1" step="1" class="field-input">GB</span>
+        </div>
+    </div>
+    </div>
+    </fieldset>
+  </div>
+  <div class="rs-foot">
+  <a class="btn-outline" href="rails-tenant.html">Cancel</a>
+  <span class="say"></span>
+  <button type="submit" class="btn" formnovalidate="" id="continue">Continue</button>
+</div>
+</section>
+</form>
+</div>
+        </main>
+      </div>
+    </div>
+</body></html>

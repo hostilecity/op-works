@@ -1,6 +1,6 @@
 # ADR 0024: Tenant postures: web egress for public only, private takes protected tenants
 
-- Status: Accepted (for section 5, see the end of this line). The owner decided the posture rules on 2026-12-15 (ACCESS-V3) and approved this ADR with the pull request that carries them out, #279 (ACCESS-V3 part 2), merged by the owner on 2026-12-16 and applied: tenant shadetree, protected, has no web egress and reaches out only through its rules (#139's audit, 2026-12-21). Section 5 (lb and the runner in public tenants of their own): the owner, 2026-12-23, offered these tenants: "ill do that". LEGACY-TENANT-MOVES (#357) has what is left.
+- Status: Accepted (for section 5, see the end of this line). The owner decided the posture rules on 2026-12-15 (ACCESS-V3) and approved this ADR with the pull request that carries them out, #279 (ACCESS-V3 part 2), merged by the owner on 2026-12-16 and applied: tenant shadetree, protected, has no web egress and reaches out only through its rules (#139's audit, 2026-12-21). Section 5 (lb and the runner in public tenants of their own): the owner, 2026-12-23, offered these tenants: "ill do that". LEGACY-TENANT-MOVES (#357) has what is left. Sections 1 to 3 are amended by [ADR 0026](0026-tenant-rails.md) (owner, 2026-12-28: exposed ports are open between a tenant's rails).
 - Decision issue: ACCESS-V3 (#270)
 - Requirements: `FR-6.3`, `FR-6.6`, `FR-6.7`, `AC-6.5`
 - Amends: [ADR 0021](0021-tenants-one-vlan-each.md) section 2 ("Grant sources by posture") and the HTTP-and-HTTPS rule of its section 5 (change 2's rules)

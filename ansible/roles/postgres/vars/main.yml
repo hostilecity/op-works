@@ -6,3 +6,6 @@ postgres_db: postgres
 # Its placeable data directory as the catalog has it (VOLUME-ROLES): its default_path on the system disk and its folder
 # on a volume, read from meta/console.yml so the role never names them itself.
 postgres_catalog_data: "{{ (lookup('ansible.builtin.file', role_path ~ '/meta/console.yml') | from_yaml).inputs.data_volume }}"
+
+# A check of an instance whose Docker is only installed by the same apply.
+postgres_docker_later: "{{ ansible_check_mode and not postgres_docker.stat.exists }}"

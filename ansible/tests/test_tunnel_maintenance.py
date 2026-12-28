@@ -1069,6 +1069,14 @@ class PlaysTest(unittest.TestCase):
         self.assertEqual(write["vars"], compare["vars"])
         self.assertIn("not ansible_check_mode", write["when"])
 
+    def test_apt_reads_its_lists_before_the_repository_is_put_right_only_for_the_missing_library(self):
+        names = [t["name"] for t in self.role]
+        library = next(t for t in self.role if t["name"] == "Install Python's library for the repository")
+        before = self.role[:names.index("Add Cloudflare's apt repository")]
+        self.assertEqual([t["name"] for t in before if "ansible.builtin.apt" in t], [library["name"]])
+        for there in (True, False):
+            self.assertIs(templated("{{ " + library["when"] + " }}", cloudflare_tunnel_deb822={"stat": {"exists": there}}), not there)
+
     def test_a_run_cut_off_before_its_restart_is_put_right_by_the_next(self):
         stale = next(t for t in self.role if t["name"] == "Look whether cloudflared started before its configuration was written")
         handler, = yaml.safe_load((ROLE / "handlers/main.yml").read_text())

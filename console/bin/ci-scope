@@ -48,7 +48,7 @@ module CiScope
       # inventory.py reads the image families.
       "ansible" => Area.new([ "ansible-lint" ], [ "ansible/**/*", "console/Dockerfile", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/*", "images/ubuntu2604/**/*", "docs/runbooks/firewall-cleanup/*.py", "docs/mockups/console/maintenance-page.html", "images/spike-ubuntu2604/*", "images/check-clone.sh", "images/check-baseline.py", "images/baselines/*", "console/config/image_families.yml" ]),
       # The roles and playbooks on real mounts, disks and databases, with an inventory of their own and the same collection.
-      "real" => Area.new([ "Volume scripts on real mounts", "PostgreSQL moved for real, moves and restores", "PostgreSQL moved for real, kills and cancels", "PostgreSQL moved for real, size and waiting", "PostgreSQL's move cut off by a restart" ], [ "ansible/**/*", "console/Dockerfile" ])
+      "real" => Area.new([ "Volume scripts on real mounts", "First check, debian:13", "First check, ubuntu:26.04", "PostgreSQL moved for real, moves and restores", "PostgreSQL moved for real, kills and cancels", "PostgreSQL moved for real, size and waiting", "PostgreSQL's move cut off by a restart" ], [ "ansible/**/*", "console/Dockerfile" ])
     }
   }.freeze
   # A change to how a workflow decides or runs needs all of it.

@@ -143,6 +143,7 @@
 
 # As the runners' user: .env is in the runner's folder, and root writing there would follow whatever a job left in its
 # place. A running listener keeps the hook it read at its start, so a changed line takes a restart (below).
+# In --check on a new host that user isn't there yet.
 - name: Run the clean-up after every job
   become: true
   become_user: "{{ github_runner_user }}"
@@ -153,6 +154,7 @@
     create: true
     mode: '0644'
   register: github_runner_hook
+  when: github_runner_action != 'register' or not ansible_check_mode
 
 # Root's own unit, as svc.sh would write it but without running svc.sh, which is in the runner's folder: its program
 # runs as the runners' user, never as root.
@@ -179,14 +181,20 @@
     mode: '0644'
   register: github_runner_unit_file
 
-# In --check on a new host the unit isn't there yet.
+# In --check a new runner has no unit yet: registering and starting it is reported instead.
 - name: Start the runner
   ansible.builtin.systemd_service:
     name: "{{ github_runner_service }}"
     state: started
     enabled: true
     daemon_reload: true
-  ignore_errors: "{{ ansible_check_mode }}"
+  when: not ansible_check_mode or github_runner_service in github_runner_found.ours.values()
+
+- name: Report the runner would be registered
+  ansible.builtin.debug:
+    msg: "{{ github_runner_name }} would be registered to {{ github_runner_target }} and started."
+  changed_when: true
+  when: ansible_check_mode and github_runner_action != 'keep'
 
 # A runner kept as it was, whose hook, unit or user's groups changed, restarts to take them once its job ends (up to
 # 10 minutes; runner_job.sh checks and restarts in one command). Without the restart, jobs would keep the docker group

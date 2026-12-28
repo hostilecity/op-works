@@ -5,3 +5,4 @@
     name: cloudflared
     state: restarted
     daemon_reload: true
+  when: not cloudflare_tunnel_unit_later

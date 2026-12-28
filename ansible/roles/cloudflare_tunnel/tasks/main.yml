@@ -37,6 +37,33 @@
         group: root
         mode: "0644"
 
+    # What a first check can't look at, as only an apply makes it, is reported as a change instead.
+    - name: Look for an installed cloudflared
+      ansible.builtin.stat:
+        path: /usr/bin/cloudflared
+      register: cloudflare_tunnel_package
+
+    - name: Look for cloudflared's unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/cloudflared.service
+      register: cloudflare_tunnel_unit
+
+    # Ansible needs it to read and write the repository, in a check too. apt's lists are read again only to install it: a broken
+    # entry of Cloudflare's would fail that, and the task after it is what puts the entry right.
+    - name: Look for Python's library for the repository
+      ansible.builtin.stat:
+        path: /usr/lib/python3/dist-packages/debian/deb822.py
+      register: cloudflare_tunnel_deb822
+
+    - name: Install Python's library for the repository
+      ansible.builtin.apt:
+        name: python3-debian
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      register: cloudflare_tunnel_repository_library
+      when: not cloudflare_tunnel_deb822.stat.exists
+
     - name: Add Cloudflare's apt repository
       ansible.builtin.deb822_repository:
         name: cloudflared
@@ -52,6 +79,13 @@
         signed_by: "{{ cloudflare_tunnel_keyring }}"
         state: present
       register: cloudflare_tunnel_repository
+      when: not (ansible_check_mode and cloudflare_tunnel_repository_library is changed)
+
+    - name: Report the repository would be added
+      ansible.builtin.debug:
+        msg: Cloudflare's apt repository would be added.
+      changed_when: true
+      when: ansible_check_mode and cloudflare_tunnel_repository_library is changed
 
     # The hold keeps unattended-upgrades off it; the role itself moves it only to the version pinned here.
     - name: Install cloudflared at the pinned version
@@ -61,12 +95,20 @@
         # A repository just added or changed needs its lists now, however fresh the cache is.
         update_cache: true
         cache_valid_time: "{{ 0 if cloudflare_tunnel_repository.changed else 3600 }}"
+      when: not cloudflare_tunnel_package_later
       notify: Restart cloudflared
 
     - name: Hold cloudflared at that version
       ansible.builtin.dpkg_selections:
         name: cloudflared
         selection: hold
+      when: not cloudflare_tunnel_package_later
+
+    - name: Report cloudflared would be installed
+      ansible.builtin.debug:
+        msg: cloudflared {{ cloudflare_tunnel_version }} would be installed, and held at that version.
+      changed_when: true
+      when: cloudflare_tunnel_package_later
 
     - name: Add the cloudflared user
       ansible.builtin.user:
@@ -190,7 +232,15 @@
         enabled: true
         state: started
         daemon_reload: true
-      when: cloudflare_tunnel_id is match('^[0-9a-f-]{36}$')
+      when:
+        - cloudflare_tunnel_id is match('^[0-9a-f-]{36}$')
+        - not cloudflare_tunnel_unit_later
+
+    - name: Report cloudflared would be configured and started
+      ansible.builtin.debug:
+        msg: cloudflared's configuration would be written, and cloudflared started.
+      changed_when: true
+      when: cloudflare_tunnel_unit_later
 
     # Its configuration changed in this run, or in one that was cut off before it restarted cloudflared.
     - name: Look whether cloudflared started before its configuration was written
