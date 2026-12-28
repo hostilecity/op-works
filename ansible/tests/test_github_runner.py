@@ -35,7 +35,7 @@ DOCKER_ONLY = {
     "Run the Docker clean-up daily",
     "Start the daily clean-up's timer",
 }
-WITHOUT_DOCKER_ONLY = {"Look for the Docker clean-up's timer", "Stop the Docker clean-up's timer", "Remove the Docker clean-up"}
+WITHOUT_DOCKER_ONLY = {"Stop the Docker clean-up's timer", "Remove the Docker clean-up"}
 DOCKER_CLEANUP = [
     "/usr/local/lib/op-works/runner-docker-cleanup.sh",
     "/usr/local/lib/op-works/runner-disk-limit",
@@ -86,6 +86,9 @@ def templar(services, **extra):
         variables[name] = render(variables, value)
     # Registered results the removal's conditions read: a timer left from when the instance had docker.
     variables.setdefault("github_runner_cleanup_timer", {"stat": {"exists": True}})
+    variables.setdefault("github_runner_records_folder", {"stat": {"exists": True}})
+    variables.setdefault("ansible_check_mode", False)
+    variables.setdefault("github_runner_group_later", False)
     return engine(variables)
 
 
@@ -410,18 +413,36 @@ class RunnerTest(unittest.TestCase):
     def test_checking_a_new_host_needs_nothing_an_apply_makes_first(self):
         """A runner added to an instance that never had one is checked before it is applied: no folder of root's to download
         into, no runners' user to become, no clean-up timer to restart."""
+        gone = {"stat": {"exists": False}}
         release = tasks()["Download the release"]
         new = {"github_runner_registered": [], "github_runner_names": ["runner-2"]}
-        self.assertFalse(runs(release, self.runner("register", check=True, **new)))
-        self.assertTrue(runs(release, self.runner("register", **new)))
+        self.assertFalse(runs(release, self.runner("register", check=True, github_runner_records_folder=gone, **new)))
+        self.assertTrue(runs(release, self.runner("register", check=True, **new)))  # a second runner's: GitHub is asked
+        self.assertTrue(runs(release, self.runner("register", github_runner_records_folder=gone, **new)))
         self.assertFalse(runs(release, self.runner("keep", github_runner_registered=["runner-2"], github_runner_names=["runner-2"])))
         ran = self.ran("register", check=True, ours=False)
         become = {name for name, task in tasks("runner.yml").items() if task.get("become_user")}
-        self.assertFalse(become & ran)
-        self.assertIn("Run the clean-up after every job", self.ran("register", ours=False) & self.ran("keep", check=True))
+        self.assertFalse((become | {"Start the runner"}) & ran)
+        self.assertIn("Report the runner would be registered", ran)
+        self.assertNotIn("Report the runner would be registered", self.ran("register", ours=False) | self.ran("keep", check=True))
+        for name in ("Run the clean-up after every job", "Start the runner"):
+            self.assertIn(name, self.ran("register", ours=False) & self.ran("keep", check=True))
         handlers = {handler["name"]: handler for handler in yaml.safe_load((ROLE / "handlers/main.yml").read_text())}
-        self.assertFalse(runs(handlers["Restart the clean-up timer"], self.runner("register", check=True)))
-        self.assertTrue(runs(handlers["Restart the clean-up timer"], self.runner("register")))
+        timer = tasks()["Start the daily clean-up's timer"]
+        for task in (handlers["Restart the clean-up timer"], timer):
+            self.assertFalse(runs(task, self.runner("register", check=True, github_runner_docker=True, github_runner_cleanup_timer=gone)))
+            self.assertTrue(runs(task, self.runner("register", github_runner_docker=True, github_runner_cleanup_timer=gone)))
+            self.assertTrue(runs(task, self.runner("keep", check=True, github_runner_docker=True)))  # drift shows
+        for task in [*tasks().values(), *tasks("runner.yml").values()]:
+            self.assertNotIn("ignore_errors", task)  # a real failure fails the check
+
+    def test_the_docker_group_is_left_out_only_of_a_check_before_it_is_there(self):
+        later = yaml.safe_load((ROLE / "vars/main.yml").read_text())["github_runner_group_later"]
+        for check, found, expected in ((True, {"docker": None}, True), (True, {"docker": ["x", "999", ""]}, False), (False, {"docker": None}, False), (True, {}, True)):
+            self.assertIs(render({"ansible_check_mode": check, "ansible_facts": {"getent_group": found}}, later), expected)
+        groups = tasks()["Create the runners' user"]["ansible.builtin.user"]["groups"]
+        found = templar(["docker", "github_runner"]).available_variables
+        self.assertEqual([render({**found, "github_runner_group_later": later}, groups) for later in (True, False)], [[], ["docker"]])
 
     def test_tokens_only_on_stdin_and_never_logged(self):
         """The play's environment goes into the remote command line, which ps shows: tokens go in on stdin, read into

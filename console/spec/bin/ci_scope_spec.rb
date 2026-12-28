@@ -183,7 +183,7 @@ RSpec.describe "bin/ci-scope" do
   end
 
   describe "Infra CI" do
-    let(:every_job) { [ "Terraform fmt and validate", "Providers without a network", "Packer validate", "Hardening role in containers", "Instance files in the inventory", "ansible-lint", "Volume scripts on real mounts", "PostgreSQL moved for real, moves and restores", "PostgreSQL moved for real, kills and cancels", "PostgreSQL moved for real, size and waiting", "PostgreSQL's move cut off by a restart" ] }
+    let(:every_job) { [ "Terraform fmt and validate", "Providers without a network", "Packer validate", "Hardening role in containers", "Instance files in the inventory", "ansible-lint", "Volume scripts on real mounts", "First check, debian:13", "First check, ubuntu:26.04", "PostgreSQL moved for real, moves and restores", "PostgreSQL moved for real, kills and cancels", "PostgreSQL moved for real, size and waiting", "PostgreSQL's move cut off by a restart" ] }
 
     def needs(*areas) = %w[terraform packer inventory ansible real].index_with { areas.include?(_1).to_s }
 
@@ -199,7 +199,7 @@ RSpec.describe "bin/ci-scope" do
     end
 
     it "counts no run as passing the real machines without each of them, nor the short check as ansible-lint's" do
-      real = every_job.last(5)
+      real = every_job.last(7)
       ran(commit("README.md"), *every_job)
       ran(commit("ansible/roles/postgres/tasks/main.yml"), *(every_job - [ real.last ])) # the restart's was skipped
       expect(scope("infra-ci.yml")).to eq(needs("real"))
@@ -246,7 +246,7 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
-      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(6))
+      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(8))
       expect(scope("infra-ci.yml")).to eq(needs("terraform"))
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")

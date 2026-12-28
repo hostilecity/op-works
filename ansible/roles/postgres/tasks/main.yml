@@ -212,11 +212,18 @@
           - '0600'
         creates: /opt/postgres/.pgpass
 
+    # A first check, with Docker not installed yet either, or without the compose file, has none of these to look at: what an
+    # apply would do is reported as a change instead.
+    - name: Look for Docker
+      ansible.builtin.stat:
+        path: /usr/bin/docker
+      register: postgres_docker
+
     - name: Look for the Kamal network
       community.docker.docker_network_info:
         name: "{{ postgres_kamal_network }}"
       register: postgres_kamal_network_info
-      when: postgres_kamal_network is defined
+      when: postgres_kamal_network is defined and not postgres_docker_later
 
     - name: Stop if the Kamal network exists with another subnet
       ansible.builtin.assert:
@@ -226,7 +233,7 @@
           The Docker network {{ postgres_kamal_network }} already exists with another subnet. Kamal creates
           it with a subnet of its own if it finds none, which the app's TRUSTED_PROXIES would not match.
           Stop the app and kamal-proxy, remove the network (docker network rm {{ postgres_kamal_network }}) and run this again.
-      when: postgres_kamal_network is defined and postgres_kamal_network_info.exists
+      when: postgres_kamal_network is defined and postgres_kamal_network_info.exists | default(false)
 
     - name: Create the Kamal network with a fixed subnet
       community.docker.docker_network:
@@ -235,7 +242,13 @@
         ipam_config:
           - subnet: "{{ postgres_kamal_subnet }}"
         state: present
-      when: postgres_kamal_network is defined and not postgres_kamal_network_info.exists
+      when: postgres_kamal_network is defined and not postgres_docker_later and not postgres_kamal_network_info.exists
+
+    - name: Report the Kamal network would be created
+      ansible.builtin.debug:
+        msg: The Docker network {{ postgres_kamal_network }} would be created.
+      changed_when: true
+      when: postgres_kamal_network is defined and postgres_docker_later
 
     - name: Create docker-compose directory
       ansible.builtin.file:
@@ -248,6 +261,7 @@
         src: postgres-compose.yml.j2
         dest: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.yml
         mode: '0644'
+      register: postgres_compose_file
 
     # The backup_agent role's pgBackRest file runs postgres with pgBackRest while it exists (ADR 0018), so a postgres
     # run keeps it.
@@ -271,6 +285,15 @@
         project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
         files: "{{ ['postgres.yml'] + (['postgres.pgbackrest.yml'] if postgres_pgbackrest_file.stat.exists else []) }}"
         state: present
+      register: postgres_deployed
+      when: not ansible_check_mode or postgres_deployed_compose.content is defined
+
+    # In a check the deploy above reads the compose file that is there, not the one an apply would write.
+    - name: Report PostgreSQL would be deployed
+      ansible.builtin.debug:
+        msg: PostgreSQL would be deployed from the new compose file.
+      changed_when: true
+      when: ansible_check_mode and postgres_compose_file is changed and postgres_deployed is not changed
 
     # After the deploy, so it describes the running container. In check mode on a host without it yet, the reads below
     # have nothing to read, and what they guard shows as a change.
@@ -278,15 +301,16 @@
       community.docker.docker_container_info:
         name: postgres
       register: postgres_container
+      when: not postgres_docker_later
 
     - name: Note whether the database can be read
       ansible.builtin.set_fact:
-        postgres_readable: "{{ postgres_container.exists }}"
+        postgres_readable: "{{ postgres_container.exists | default(false) }}"
         # The container's own address on its networks: connections from it fall under the image's scram-sha-256 line,
         # not the trust lines for 127.0.0.1 and ::1 (R116-1).
         postgres_address: >-
           {{ (postgres_container.container.NetworkSettings.Networks | default({}) | dict2items
-              | map(attribute='value.IPAddress') | select | list + ['']) | first if postgres_container.exists else '' }}
+              | map(attribute='value.IPAddress') | select | list + ['']) | first if postgres_container.exists | default(false) else '' }}
 
     - name: Wait for postgres to be ready
       community.docker.docker_container_exec:

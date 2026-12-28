@@ -25,10 +25,12 @@
 
 # The image records the Dockerfile it was built from, so a build that failed after the Dockerfile was written is
 # retried on the next run instead of leaving the old image in place.
+# In --check a new or changed Dockerfile isn't written, so there is nothing to build from: the build is reported instead.
 - name: Look at the pgBackRest image
   community.docker.docker_image_info:
     name: op-works/postgres-pgbackrest:17
   register: backup_agent_image_info
+  when: not (ansible_check_mode and backup_agent_dockerfile is changed)
 
 - name: Build the postgres image with pgBackRest
   community.docker.docker_image_build:
@@ -42,12 +44,23 @@
     pull: "{{ backup_agent_rebuild | bool }}"
     nocache: "{{ backup_agent_rebuild | bool }}"
   register: backup_agent_image
+  when: not (ansible_check_mode and backup_agent_dockerfile is changed)
   vars:
     backup_agent_dockerfile_hash: "{{ backup_agent_dockerfile_text | hash('sha256') }}"
     backup_agent_dockerfile_text: *backup_agent_dockerfile
     backup_agent_built_hash: >-
       {{ (backup_agent_image_info.images | first | default({})).get('Config', {}).get('Labels', {}) | default({}, true)
          | dict2items | selectattr('key', 'equalto', 'op-works.dockerfile') | map(attribute='value') | first | default('') }}
+
+- name: Report the image would be built
+  ansible.builtin.debug:
+    msg: op-works/postgres-pgbackrest:17 would be built.
+  changed_when: true
+  when: ansible_check_mode and backup_agent_dockerfile is changed
+
+- name: Note whether the image is new
+  ansible.builtin.set_fact:
+    backup_agent_image_new: "{{ backup_agent_image is changed or (ansible_check_mode and backup_agent_dockerfile is changed) }}"
 
 - name: Make pgBackRest's folder
   ansible.builtin.file:
@@ -86,13 +99,13 @@
     project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
     files: [postgres.yml, postgres.pgbackrest.yml]
     state: present
-  when: not (ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed))
+  when: not (ansible_check_mode and (backup_agent_compose is changed or backup_agent_image_new))
 
 - name: Report postgres would be redeployed with pgBackRest
   ansible.builtin.debug:
     msg: postgres would be redeployed on op-works/postgres-pgbackrest:17, archiving WAL.
   changed_when: true
-  when: ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed)
+  when: ansible_check_mode and (backup_agent_compose is changed or backup_agent_image_new)
 
 # The redeploy returns once the container starts; pgBackRest needs a server that takes connections.
 - name: Wait for postgres to take connections
@@ -125,7 +138,7 @@
 # certificates failed the check that would have installed the fix).
 - name: Note whether postgres or pgBackRest's files are about to change
   ansible.builtin.set_fact:
-    backup_agent_replacing: "{{ backup_agent_compose is changed or backup_agent_image is changed or backup_agent_pgbackrest_files is changed }}"
+    backup_agent_replacing: "{{ backup_agent_compose is changed or backup_agent_image_new or backup_agent_pgbackrest_files is changed }}"
 
 - name: Stop if the repository can't be read
   ansible.builtin.fail:
@@ -136,7 +149,7 @@
       {{ (backup_agent_stanza.repo | default([]) | map(attribute='status', default={}) | selectattr('code', 'ne', 0) | map(attribute='message') | first)
          | default(backup_agent_stanza.status.message, true) | default('see the log above', true) }}
   when:
-    - backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
+    - backup_agent_info.rc | default(1) == 0 and '"status":{"code":99' in backup_agent_info.stdout
     - not (ansible_check_mode and backup_agent_replacing)
 
 - name: Report the repository will be read after the redeploy
@@ -145,7 +158,7 @@
   changed_when: true
   when:
     - ansible_check_mode and backup_agent_replacing
-    - backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
+    - backup_agent_info.rc | default(1) == 0 and '"status":{"code":99' in backup_agent_info.stdout
 
 # docker_container_exec has no check mode, so --check reports the write instead of running it (as the postgres role).
 - name: Create the stanza
@@ -155,7 +168,7 @@
     argv: [pgbackrest, --stanza=main, stanza-create]
   when:
     - not ansible_check_mode
-    - backup_agent_info.rc != 0 or '"status":{"code":1' in backup_agent_info.stdout
+    - backup_agent_info.rc | default(1) != 0 or '"status":{"code":1' in backup_agent_info.stdout
 
 # WAL that failed to archive waits in pg_wal (ready files) and goes first, oldest to newest, so the check's own segment
 # can't arrive within its 60 seconds until the backlog is through (shadetree, 2026-12-12: over a thousand segments
@@ -212,7 +225,7 @@
   changed_when: true
   when:
     - ansible_check_mode
-    - backup_agent_info.rc != 0 or '"status":{"code":1' in backup_agent_info.stdout
+    - backup_agent_info.rc | default(1) != 0 or '"status":{"code":1' in backup_agent_info.stdout
 
 - name: Stop pg_dump's timer, if the method changed
   ansible.builtin.systemd_service:

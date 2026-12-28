@@ -5,7 +5,7 @@
     name: op-works-runner-cleanup.timer
     state: restarted
     daemon_reload: true
-  when: not ansible_check_mode # on a new host the unit isn't there yet
+  when: not ansible_check_mode or github_runner_cleanup_timer.stat.exists
 
 - name: Reload systemd
   become: true
