@@ -268,7 +268,6 @@ button, input:where([type="button"], [type="reset"], [type="submit"]) { appearan
 .pick-opt:has(:checked) { --tw-shadow: inset 3px 0 0 var(--tw-shadow-color,var(--color-primary)); box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow); background-color: rgb(244, 248, 254); }
 .seg label:has(:checked) { background-color: var(--color-primary-soft); color: var(--color-primary); }
 .seg label:has(:focus-visible) { outline-style: var(--tw-outline-style); outline-offset: calc(-2px); outline-width: 2px; outline-color: var(--color-primary); }
-.tl .ch .bs:hover { text-decoration: none; }
 .tl .note { color: rgb(95, 99, 104); font-size: 13px; }
 .tl .note + *, .tl * + .note { margin-top: 10px; }
 .tl .kvs { grid-template-columns: minmax(0px, 34%) minmax(0px, 1fr); gap: 9px 18px; display: grid; }
