@@ -1,6 +1,6 @@
 # FAILURE-WHY: a failure says why, in plain words
 
-Implementation details for the GitHub issue with this key. Requirements: FR-S.1, FR-S.6. Chosen by the owner on 2026-12-27. Screens: [why-unreachable.html](../../mockups/console/why-unreachable.html) and the others beside it (**for review**).
+Implementation details for the GitHub issue with this key. Requirements: FR-S.1, FR-S.6. Chosen by the owner on 2026-12-27. Screens: [why-unreachable.html](../../mockups/console/why-unreachable.html) and the others beside it (approved 2026-12-27).
 
 Today a change that couldn't reach Terraform's registry says "terraform exited with status 1". The reason is in the log, many lines up.
 
@@ -77,8 +77,8 @@ Mail leaves the console, so it has the sentence and never the tool's line. The b
 - A timeout that was retried and worked, before an error of another kind: the second is the cause.
 - A host in the line that isn't shaped like one, and HTML in the line.
 
-## Open questions
+## Decided by the owner, 2026-12-27
 
-1. **Should View log open at the line that is quoted?** Recommended: yes. The position is known, and the end of the log is often not where the cause is.
-2. **Should the tool's line be in the mail too?** Recommended: no, as drawn. The mail has the link.
-3. **Should a cause that passes by itself be tried again by the console, once?** Recommended: not now. It would only suit a check, which changes nothing, but a second failure would then take twice as long to hear of.
+1. **View log opens at the line that is quoted.**
+2. **A mail has only the plain reason,** not the tool's line.
+3. **The console doesn't try again by itself,** for now.

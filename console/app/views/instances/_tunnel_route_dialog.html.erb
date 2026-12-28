@@ -58,7 +58,7 @@
         <%# Where the owner learns of maintenance (INSTANCE-MAINTENANCE): an instance no tunnel routes to says nothing of it. %>
         <% paused = Maintenance.names & form.targets %>
         <% if paused.any? %>
-          <p class="svc-callout" id="route_maintenance"><%= and_list(paused) %> <%= paused.one? ? "is" : "are" %> in maintenance, so a hostname sent there shows the maintenance page at first.</p>
+          <p class="svc-callout" id="route_maintenance"><%= and_list(paused) %> <%= paused.one? ? "is" : "are" %> in maintenance, so a hostname sent there shows the maintenance <%= maintenance_sent(*paused) %> at first.</p>
         <% elsif operation == "add" %>
           <p id="route_maintenance">You can put <%= form.vm.presence || "the instance" %> in maintenance from its page once this is live.</p>
         <% end %>

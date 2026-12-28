@@ -3,8 +3,9 @@
 # after the configuration was written, the tunnel connected and the page answering. Anything less isn't known.
 class MaintenanceStatus
   # One tunnel's part. actual: :on, :off, :silent (on, and the page doesn't answer), :down (the tunnel isn't connected) or
-  # :unknown. switch: the latest one there.
-  Side = Data.define(:tunnel, :hostnames, :actual, :switch) do
+  # :unknown. switch: the latest one there. sent: what visitors get while it is on (MAINTENANCE-JSON): nil for the page, a
+  # digest for JSON (MaintenanceAnswer), or :other for what its record doesn't say.
+  Side = Data.define(:tunnel, :hostnames, :actual, :switch, :sent) do
     def name = tunnel.instance.name
   end
 
@@ -23,8 +24,8 @@ class MaintenanceStatus
     @sides ||= @board.tunnels.filter_map do |tunnel|
       hostnames = tunnel.hostnames(name)
       switch = @board.switch(name, tunnel)
-      actual = actual_on(tunnel, switch)
-      Side.new(tunnel:, hostnames:, actual:, switch:) if hostnames.any? || actual != :off || copied?(tunnel) || switch&.under_way?
+      actual, sent = actual_on(tunnel, switch)
+      Side.new(tunnel:, hostnames:, actual:, switch:, sent:) if hostnames.any? || actual != :off || copied?(tunnel) || switch&.under_way?
     end
   end
 
@@ -40,12 +41,25 @@ class MaintenanceStatus
   def turn = latest.first&.turn
 
   # It is in maintenance as far as anyone knows, so it can be turned off.
-  def on? = %i[on partly turning_off off_failed silent].include?(state)
+  def on? = %i[on partly turning_off off_failed silent changing change_failed other].include?(state)
 
-  def unclear? = %i[unknown differ tunnel_down silent].include?(state)
+  def unclear? = %i[unknown differ tunnel_down silent other].include?(state)
 
   # For which one status line has the buttons.
-  def failed? = %i[on_failed off_failed partly].include?(state)
+  def failed? = %i[on_failed off_failed partly change_failed].include?(state)
+
+  # It is on, so what visitors get is all that turning it on would change.
+  def changes? = %i[on changing change_failed other].include?(state)
+
+  # The JSON that the console has it send, or nil for the page; what the latest press asked for; and the last JSON.
+  def answer = (copy.sends if copy&.on?)
+
+  def asked = latest.first&.answer
+
+  def last_json = copy&.last_sent
+
+  # Whether visitors get JSON, by the tunnels' own word.
+  def json? = sides.any? { _1.actual == :on && _1.sent }
 
   def turn_off? = copy&.on? || sides.any? { _1.actual != :off }
 
@@ -95,7 +109,7 @@ class MaintenanceStatus
   end
 
   def find_state
-    return :"turning_#{turn}" if latest.any?(&:under_way?)
+    return latest.any?(&:change?) ? :changing : :"turning_#{turn}" if latest.any?(&:under_way?)
 
     actual = sides.map(&:actual)
     return :tunnel_down if actual.include?(:down)
@@ -107,31 +121,39 @@ class MaintenanceStatus
   end
 
   def settled_state(actual)
-    return copy&.on? ? (left_out.any? ? :partly : :on) : :differ if actual.include?(:on)
+    return copy&.on? ? on_state : :differ if actual.include?(:on)
     return :differ if copy&.on? && copy.tunnels.any?
     return :on_failed if latest.any?(&:failed?) && turn == "on"
 
     :off if since && since > SHOWN_FOR.ago && !copy.on?
   end
 
-  # How long the page says that it is off again.
+  # What each tunnel sends must be what the console has, too.
+  def on_state
+    return :partly if left_out.any?
+    return :other if sides.any? { _1.actual == :on && _1.sent != answer&.digest }
+
+    latest.any? { _1.change? && _1.failed? && _1.run.finished_at > SHOWN_FOR.ago } ? :change_failed : :on
+  end
+
+  # How long the page says that it is off again, or that a change of what is sent didn't work.
   SHOWN_FOR = 10.minutes
 
   # From the later of the tunnel's last read and the last switch there: runs on one tunnel never overlap. What is too long
-  # ago to say of it now isn't said, but for an instance that nothing has in maintenance.
+  # ago to say of it now isn't said, but for an instance that nothing has in maintenance. With what it sends.
   def actual_on(tunnel, switch)
-    at, actual = last_known(tunnel, switch)
+    at, actual, sent = last_known(tunnel, switch)
     actual = :unknown if at && tunnel.old?(at) && (actual != :off || copied?(tunnel))
-    actual
+    [ actual, (sent if actual == :on) ]
   end
 
-  # [ when, what ]
+  # [ when, what, what it sends ]
   def last_known(tunnel, switch)
     at = tunnel.found_at
-    return [ switch.run.finished_at, from_switch(tunnel, switch) ] if switch && !switch.under_way? && (at.nil? || at <= switch.run.finished_at)
+    return [ switch.run.finished_at, from_switch(tunnel, switch), switch.outcome == MaintenanceSwitch::SWITCHED ? switch.answer&.digest : switch.sent ] if switch && !switch.under_way? && (at.nil? || at <= switch.run.finished_at)
     return [ at, copied?(tunnel) ? :unknown : :off ] if tunnel.found["file"].nil?
 
-    [ at, from_read(tunnel, tunnel.found) ]
+    [ at, from_read(tunnel, tunnel.found), @board.answers_on(tunnel)[name] ]
   end
 
   def from_switch(tunnel, switch)

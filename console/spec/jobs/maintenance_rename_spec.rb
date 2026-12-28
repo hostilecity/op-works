@@ -53,8 +53,8 @@ RSpec.describe "Maintenance and a rename" do
     page_up!
     expect(approved).to have_attributes(state: "applied", failure: nil)
     check, step = given("playbook.yml")
-    expect(check).to eq("cloudflare_tunnel_maintenance" => [ "web-1" ], "cloudflare_tunnel_renamed" => []) # before the merge
-    expect(step).to match("cloudflare_tunnel_maintenance" => [ "shop-1" ], "cloudflare_tunnel_renamed" => [ rename ])
+    expect(check).to eq("cloudflare_tunnel_maintenance" => [ "web-1" ], "cloudflare_tunnel_maintenance_answers" => {}, "cloudflare_tunnel_renamed" => []) # before the merge
+    expect(step).to match("cloudflare_tunnel_maintenance" => [ "shop-1" ], "cloudflare_tunnel_maintenance_answers" => {}, "cloudflare_tunnel_renamed" => [ rename ])
     expect(status("shop-1")).to have_attributes(state: :on, hostnames: [ "app.example.net" ]) # from the read before it
     expect(status("web-1").state).to be_nil
     found!(edge, [ "shop-1" ], renamed: Maintenance.renamed.last["at"])
@@ -72,7 +72,7 @@ RSpec.describe "Maintenance and a rename" do
     Runs::ServiceCheckJob.perform_now(Runs.check_services!(tenant: "ci", name: "edge-1", actor: operator).id)
     expect(given("playbook.yml").last).to include("cloudflare_tunnel_renamed" => [ rename ])
     expect(work(press("off", "shop-1").sole).state).to eq("succeeded")
-    expect(given("maintenance.yml").sole).to match("maintenance_app" => "shop-1", "maintenance_turn" => "off", "maintenance_renamed" => [ rename ])
+    expect(given("maintenance.yml").sole).to match("maintenance_app" => "shop-1", "maintenance_turn" => "off", "maintenance_answer" => nil, "maintenance_renamed" => [ rename ])
     expect(status("shop-1").state).to eq(:off)
   end
 
@@ -115,7 +115,7 @@ RSpec.describe "Maintenance and a rename" do
     expect(work(switch).state).to eq("succeeded")
     expect(perform(Runs::ApplyJob, change.apply_run_id, change)).to have_attributes(state: "applied", failure: nil)
     expect(status("shop-1").state).to eq(:on)
-    expect(given("playbook.yml").last).to include("cloudflare_tunnel_maintenance" => [ "shop-1" ], "cloudflare_tunnel_renamed" => [ rename ])
+    expect(given("playbook.yml").last).to include("cloudflare_tunnel_maintenance" => [ "shop-1" ], "cloudflare_tunnel_maintenance_answers" => {}, "cloudflare_tunnel_renamed" => [ rename ])
   end
 
   it "stays on while the tunnel is left, can be turned off meanwhile, and Try again gives the rename" do

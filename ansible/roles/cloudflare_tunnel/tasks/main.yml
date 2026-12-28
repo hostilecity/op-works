@@ -143,6 +143,7 @@
           tunnel: "{{ cloudflare_tunnel_id }}"
           routes: "{{ cloudflare_tunnel_routes }}"
           copy: "{{ cloudflare_tunnel_maintenance }}"
+          answers: "{{ cloudflare_tunnel_maintenance_answers }}"
           renamed: "{{ cloudflare_tunnel_renamed }}"
       register: cloudflare_tunnel_plan
       check_mode: false
