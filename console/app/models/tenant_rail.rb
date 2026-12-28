@@ -5,9 +5,13 @@
 # - a rail made before tenants could have several has its tenant's name: payments, with t_payments and opw_t_payments;
 # - any other has the posture too: payments/public, with t_payments_public and an alias made for it.
 #
-# Every tenant has the one rail of its own columns today, and those columns are what counts (Tenant#rail), not its row
-# here: while a deploy replaces the console, the version before this one still writes them alone. A row follows its
-# tenant's columns when the tenant is saved, and whatever the old version wrote is filled in within a minute (fill_in!).
+# A tenant from before that has the one rail of its own columns, and those are what counts (Tenant#rail), not its row here.
+# The row follows them when the tenant is saved, and is filled in within a minute if something else wrote them (fill_in!).
+# A tenant made since has rails of its own (Tenant#railed): these rows are what counts, each with how far it is, and the
+# tenant's columns follow its first (Tenant#write_rail!, the one way to change either).
+#
+# Between two of a tenant's rails only the ports that instances expose are open, one way: Public to Protected to Private
+# (FRONT, RailOpenings).
 class TenantRail < ApplicationRecord
   POSTURE = "(?:public|protected|private)".freeze
   KEY = %r{\A[a-z][a-z0-9-]{0,23}(?:/#{POSTURE})?\z}
@@ -15,7 +19,14 @@ class TenantRail < ApplicationRecord
   # The tenant's own columns that say what its rail is.
   COLUMNS = %w[key posture vlan_id subnet state vlan_device interface_identifier].freeze
 
-  belongs_to :tenant
+  # What a rail's row says of how far it is, and a tenant's own columns of its one.
+  PROGRESS = %w[state vlan_device interface_identifier note unassigned_at assign_change_request_id].freeze
+  # The posture whose rail reaches the exposed ports of one of this posture. Public has none in front.
+  FRONT = { "protected" => "public", "private" => "protected" }.freeze
+
+  belongs_to :tenant, inverse_of: false
+  # The change that adds its rules (Tenant#propose_assigned!).
+  belongs_to :assign_change_request, class_name: "ChangeRequest", optional: true
 
   # Every key that a tenant's rails may have.
   def self.keys_of(tenant) = [ tenant, *Tenants::POSTURES.map { "#{tenant}/#{_1}" } ]
@@ -38,16 +49,42 @@ class TenantRail < ApplicationRecord
     long.empty? ? found : found.merge(where(key: long).pluck(:key, :posture).to_h)
   end
 
+  # The rail with this key, of a tenant there is, or nil. One with the tenant's name is what the tenant's columns say.
+  def self.by_key(key)
+    return unless KEY.match?(key.to_s)
+
+    tenant = Tenant.current.networked.find_by(key: tenant_of(key))
+    tenant&.all_rails&.find { _1.key == key.to_s }
+  end
+
+  # Its words, where a tenant's one rail is just the tenant: "payments", or "payments, public" of several.
+  def self.label(key)
+    return key.to_s unless key.to_s.include?("/")
+
+    tenant, posture = key.split("/")
+    Tenant.networked.find_by(key: tenant)&.several_rails? ? "#{tenant}, #{posture}" : tenant
+  end
+
   # The rows of tenants that have none, or whose columns say something else since. only: one tenant's id. Returns how many.
   def self.fill_in!(only: nil)
     said = COLUMNS.join(", ")
     connection.exec_update(sanitize_sql([ <<~SQL, { only: } ]))
       INSERT INTO tenant_rails (tenant_id, #{said}, created_at, updated_at)
-      SELECT id, #{said}, now(), now() FROM tenants WHERE NOT legacy #{'AND id = :only' if only}
+      SELECT id, #{said}, now(), now() FROM tenants WHERE NOT legacy AND NOT railed #{'AND id = :only' if only}
       ON CONFLICT (key) DO UPDATE SET #{(COLUMNS - [ 'key' ]).map { "#{_1} = excluded.#{_1}" }.join(', ')}, updated_at = now()
       WHERE (#{COLUMNS.map { "tenant_rails.#{_1}" }.join(', ')}) IS DISTINCT FROM (#{COLUMNS.map { "excluded.#{_1}" }.join(', ')})
     SQL
   end
+
+  def ready? = state == "ready"
+
+  # Its interface is made and its rules aren't yet: its tenant's next change adds them.
+  def assigned? = state == "creating" && interface_identifier.present?
+
+  # Still to be assigned, or refused.
+  def unassigned? = %w[creating awaiting_assignment].include?(state) && interface_identifier.nil?
+
+  def label = posture.capitalize
 
   # Whether its key has the posture: any rail but one from before tenants could have several.
   def long_key? = key.include?("/")

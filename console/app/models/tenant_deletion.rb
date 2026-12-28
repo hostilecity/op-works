@@ -64,7 +64,7 @@ class TenantDeletion
     RequestLock.hold(self) do
       supersede!(actor)
       Audit.record(actor:, action: Audit::Actions::TENANT_DELETING, target: tenant, changes: { "state" => [ tenant.state, "deleting" ] })
-      tenant.update!(state: "deleting", note: nil)
+      tenant.delete_rails!
       tenant.advance_deletion!(actor:)
     end
   end

@@ -175,7 +175,7 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("tenant_root")
-        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access").symbolize_keys) ]
+        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails").symbolize_keys) ]
       elsif file.key?("access_control")
         values = file.fetch("access_control")
         [ :write, Generated::AccessControlFile.new(tenant: values.fetch("tenant"), name: values.fetch("name"), hostnames: values.fetch("hostnames"), **moved_from(file)) ]
@@ -266,6 +266,9 @@ class ChangeRequest < ApplicationRecord
   # deleting, drop (its interface taken out: its rules, Kea subnet and alias go) or remove (the tenant taken out: its
   # VLAN device and port group go); root, its root's files alone (Write its root).
   def tenant_key = kind == "tenant" ? (files.first["tenants"] || files.first["tenant_root"])&.fetch("tenant", nil) : nil
+
+  # The rail that the instance it writes is on, by posture, or nil.
+  def rail = files_shaped? ? files.first.dig("write", "rail") : nil
 
   def tenant_step = kind == "tenant" ? (files.first.key?("tenant_root") ? "root" : files.first.dig("tenants", "step")) : nil
 

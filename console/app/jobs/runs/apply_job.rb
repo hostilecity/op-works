@@ -341,13 +341,13 @@ module Runs
       return if change.tenant_step == "root"
 
       if change.tenant_step == "assign"
-        # Only the tenant's own change 2, for the interface it recorded, makes it ready.
-        return unless tenant.assign_change_request_id == change.id && tenant.interface_identifier.present?
+        # Only the tenant's own change 2, for the interfaces it recorded, makes it ready: each rail that it has rules for.
+        ready = tenant.rails_ready!(change)
+        return if ready.empty?
 
-        tenant.update!(state: "ready")
-        log.console("Tenant #{tenant.name} is ready.")
+        log.console("Tenant #{tenant.name} is ready#{" on #{ready.map(&:label).to_sentence}" if tenant.several_rails?}.")
       elsif assignment_started?(tenant, run)
-        log.console("Assigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
+        log.console("Assigning #{tenant.all_rails.map(&:interface_name).to_sentence}'s #{tenant.several_rails? ? 'interfaces' : 'interface'} in OPNsense in a run of its own.")
       end
     rescue StandardError => e
       log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the tenant's page offers it again.")
@@ -369,8 +369,8 @@ module Runs
       steps.follows(:unassign_interface) if change.tenant_step == "drop"
       result = Tenant.transaction { tenant.advance_deletion!(actor: run.starter) }
       steps.following(:unassign_interface, result, root: tenant.key) if change.tenant_step == "drop"
-      log.console(result == :cleared ? "Tenant #{tenant.name} is deleted: VLAN #{tenant.vlan_id} and #{tenant.cidr} are free again." :
-                                       "Unassigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
+      log.console(result == :cleared ? "Tenant #{tenant.name} is deleted: #{tenant.all_rails.map { "VLAN #{_1.vlan_id} and #{_1.cidr}" }.to_sentence} are free again." :
+                                       "Unassigning #{tenant.all_rails.map(&:interface_name).to_sentence}'s #{tenant.several_rails? ? 'interfaces' : 'interface'} in OPNsense in a run of its own.")
     end
 
     # A request with services (SERVICES-MARKETPLACE): once the VM is created, the worker installs them with Ansible from

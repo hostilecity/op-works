@@ -14,7 +14,11 @@ module Generated
   #                         "source_host" => ..., "source_network" => ... (a legacy VM's), "reason" => text,
   #                         "targets" => [ { "id" => "t1a2b3c", "vm" => name, "port" => name, "wan_port" => 8443 } ] } ],
   #          "egress" => [ { "id" => "e1a2b3c", "alias" => name, "ports" => "443", "protocol" => "TCP", "reason" => text } ],
+  #          "openings" => [ { "id" => "o1a2b3c", "from" => a rail's key, "vm" => name, "port" => name } ],
   #          "moved" => [ { "from" => address, "to" => address } ] }
+  #
+  # An opening lets every instance of one of the tenant's rails reach a port that an instance on the rail behind it exposes
+  # (RailOpenings, ADR 0026). Only written when there is one.
   #
   # An instance and an outbound rule may name the rail they are on ("rail" => its key, TenantRail, ADR 0026), and a source may
   # be one. Without it they are on the network that has the tenant's name, so it is only written for another: a tenant with
@@ -28,6 +32,7 @@ module Generated
     RULE_ID = /\Ar[0-9a-f]{6}\z/
     TARGET_ID = /\A[gt][0-9a-f]{6}\z/ # g: a migrated grant's id; t: a target made here
     EGRESS_ID = /\Ae[0-9a-f]{6}\z/
+    OPENING_ID = /\Ao[0-9a-f]{6}\z/
     PORT_NAME = AccessFile::EXPOSURE
     FROM = AccessFile::FROM
     # A moved block's ends: an old access_<vm> module's resource, and this file's own.
@@ -76,7 +81,7 @@ module Generated
     def declarations = [ [ "module", self.class.module_name(tenant) ] ]
 
     # Nothing left: the file is deleted instead.
-    def empty? = state["vms"].empty? && state["rules"].empty? && state["egress"].empty?
+    def empty? = state["vms"].empty? && state["rules"].empty? && state["egress"].empty? && state["openings"].blank?
 
     def content = Header.wrap(body)
 
@@ -91,6 +96,7 @@ module Generated
       end
       arguments = [ [ "source", quote("../../modules/tenant_access") ], [ "tenant", quote(tenant) ], [ "tenants", "local.tenant_access" ],
                     [ "interfaces", "var.network_interfaces" ], [ "wan_interface", "var.wan_interface" ] ]
+      openings = state["openings"].to_a.map { |o| "    #{object([ [ "id", quote(o["id"]) ], [ "rail", quote(o["from"]) ], [ "vm", quote(o["vm"]) ], [ "port", quote(o["port"]) ] ])}," }
       moved = state["moved"].map { "\nmoved {\n  from = #{_1['from']}\n  to   = #{_1['to']}\n}\n" }.join
       <<~HCL + moved
         module #{quote(self.class.module_name(tenant))} {
@@ -100,7 +106,7 @@ module Generated
 
           rules = #{rules.empty? ? '[]' : "[\n#{rules.map { "    #{_1}," }.join("\n")}\n  ]"}
 
-          egress = #{egress.empty? ? '[]' : "[\n#{egress.map { "    #{_1}," }.join("\n")}\n  ]"}
+          egress = #{egress.empty? ? '[]' : "[\n#{egress.map { "    #{_1}," }.join("\n")}\n  ]"}#{"\n\n  openings = [\n#{openings.join("\n")}\n  ]" if openings.any?}
         }
       HCL
     end
@@ -134,7 +140,10 @@ module Generated
       rules = Array(state["rules"]).map { check_rule(_1, vms) }
       check_posture(rules, vms)
       egress = Array(state["egress"]).map { check_egress(_1) }
-      ids = rules.map { _1["id"] } + rules.flat_map { |r| r["targets"].map { _1["id"] } } + egress.map { _1["id"] }
+      openings = Array(state["openings"]).map { check_opening(_1, vms) }
+      raise ArgumentError, "a port is opened once to a rail" unless openings.map { _1.except("id") }.uniq.size == openings.size
+
+      ids = rules.map { _1["id"] } + rules.flat_map { |r| r["targets"].map { _1["id"] } } + (egress + openings).map { _1["id"] }
       raise ArgumentError, "an id is used twice" unless ids.uniq.size == ids.size
 
       sources = rules.map { _1.values_at("from", "source") }
@@ -144,7 +153,7 @@ module Generated
       raise ArgumentError, "a WAN port is used twice" unless wan.uniq.size == wan.size
 
       moved = Array(state["moved"]).map { check_moved(_1) }
-      { "tenant" => tenant, "vms" => vms, "rules" => rules, "egress" => egress, "moved" => moved }
+      { "tenant" => tenant, "vms" => vms, "rules" => rules, "egress" => egress, "moved" => moved, **(openings.any? ? { "openings" => openings } : {}) }
     end
 
     def check_vm(vm, spec)
@@ -218,11 +227,27 @@ module Generated
       values.merge("wan_port" => target["wan_port"])
     end
 
+    # One way, to the rail right behind, and never from Public to Private (TenantRail::FRONT): modules/tenant_access refuses
+    # the same in the plan.
+    def check_opening(opening, vms)
+      id = opening["id"].to_s
+      raise ArgumentError, "an opening needs an id" unless OPENING_ID.match?(id)
+
+      vms.dig(opening["vm"].to_s, "ports", opening["port"].to_s) or raise ArgumentError, "opening #{id} is #{opening['vm']}'s #{opening['port']}, which the file doesn't declare"
+      behind = posture_of(vms.dig(opening["vm"], "rail"))
+      raise ArgumentError, "opening #{id} must be from a rail of tenant #{tenant}'s" unless TenantRail.keys_of(tenant).include?(opening["from"])
+      raise ArgumentError, "opening #{id} goes from #{posture_of(opening['from'])} to #{behind}, which no rail may" unless TenantRail::FRONT[behind] == posture_of(opening["from"])
+
+      opening.slice("id", "from", "vm", "port")
+    end
+
+    def posture_of(rail) = rail && rail != tenant ? rail.split("/").last : @posture
+
     # The posture's limits (AccessPosture, ADR 0024), by the rail that each target is on: modules/tenant_access refuses the
     # same in the plan.
     def check_posture(rules, vms)
       rules.flat_map { |rule| rule["targets"].map { |target| [ vms.dig(target["vm"], "rail"), rule ] } }.uniq.group_by(&:first).each do |rail, found|
-        posture = rail ? rail.split("/").last : @posture
+        posture = posture_of(rail)
         next if posture.nil?
 
         refused = AccessPosture.refused(posture, found.map(&:last))
