@@ -21,7 +21,7 @@
     <% waiting = rows.count { _1.state == :pending } %>
     <dl class="figs" id="access_tiles">
       <div><dt>Protected</dt><dd><%= control.hosts.size %> <small><%= "#{waiting} pending" if waiting.positive? %></small></dd></div>
-      <div><dt>Configuration</dt><dd><%= control.drift.any? ? service_dot("Changed outside the console", "warn") : "As it should be" %></dd></div>
+      <div><dt>Configuration</dt><dd><%= control.drift.any? ? service_dot(differences_state(control.drift), "warn") : "As it should be" %></dd></div>
       <div><dt>Allow lists</dt><dd><%= lists.any? ? lists.size : list_rows.size %>
         <small><%= lists.any? ? list_rows.select { lists.include?(_1.name) }.map { "#{_1.name}, #{pluralize(_1.members.size, 'address')}" }.join("; ") : "None used yet" %></small></dd></div>
       <div><dt>Login method</dt><dd>One-time PIN <small>A code by email</small></dd></div>
@@ -59,7 +59,7 @@
           <% else %>
             <ul>
               <% if plan && control.drift.any? %>
-                <li class="it"><%= list_tile(:warning, :amb, size: 16) %><div><strong><%= link_to "Changed outside the console", run_path(plan), class: "lk" %>: <%= pluralize(control.drift.size, "difference") %></strong> <small><%= local_time(plan.created_at) %></small></div></li>
+                <li class="it"><%= list_tile(:warning, :amb, size: 16) %><div><strong><%= link_to differences_state(control.drift), run_path(plan), class: "lk" %>: <%= pluralize(control.drift.size, "difference") %></strong> <small><%= local_time(plan.created_at) %></small></div></li>
               <% end %>
               <% recent.each do |change, run| %>
                 <li class="it"><%= service_run_tile(run) %><div><strong><%= link_to "#{run.job_type.humanize} ##{run.id}", run_path(run), class: "lk" %>: <%= change.title %></strong> <small><%= run_row_status(run).second.downcase_first %> · <%= local_time(run.created_at) %></small></div></li>

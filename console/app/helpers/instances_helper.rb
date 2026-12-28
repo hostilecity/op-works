@@ -251,7 +251,7 @@ module InstancesHelper
       elsif instance.drift.empty? then [ "In step", :ok, checked ]
       else [ pluralize(instance.drift.size, "difference"), :warn, checked ]
       end
-    changed = { words: "Changed outside the console", more: value } if instance.in_state && instance.in_git && level == :warn
+    changed = { words: differences_state(instance.drift), more: value } if instance.in_state && instance.in_git && level == :warn
     InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview", anchor: ("drift_heading" if level == :warn), **changed.to_h)
   end
 

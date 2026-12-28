@@ -42,7 +42,7 @@
           <dt>Application</dt><dd><%= host.hostname %><% if created %><small>Created by <%= link_to "change ##{created.id}", change_request_path(created), class: "lk" %></small><% end %></dd>
           <dt>Bypass apps</dt><dd><%= host.bypass.any? ? "#{host.bypass.size}, one per path" : "None" %></dd>
           <dt>Policy</dt><dd>op-works: <%= host.allow %> (reusable)</dd>
-          <dt>Configuration</dt><dd><%= row.drift.any? ? list_status(:warn, "Changed outside the console") : list_status(:ok, "As it should be") %><% if plan %><small><%= read_line(instance.observed_at, run: plan.id) %></small><% end %></dd>
+          <dt>Configuration</dt><dd><%= row.drift.any? ? list_status(:warn, differences_state(row.drift)) : list_status(:ok, "As it should be") %><% if plan %><small><%= read_line(instance.observed_at, run: plan.id) %></small><% end %></dd>
         </dl>
         <% if (account = Integrations::Cloudflare.access&.account) %>
           <p class="note"><%= link_to "Open in Cloudflare", "https://one.dash.cloudflare.com/#{account['id']}/access/apps", class: "lk", target: "_blank", rel: "noopener noreferrer" %></p>
