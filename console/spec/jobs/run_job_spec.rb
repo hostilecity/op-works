@@ -54,6 +54,14 @@ RSpec.describe RunJob do
       expect(masker.call("x AAAABBBBCC -----BEGIN KEY----- AAAABBBB")).to eq("x [key+outer] [key] [key]")
     end
 
+    it "masks a value as other tools put it in JSON: < > & as they are, and nothing but ASCII, as Ansible does" do
+      value = "pä<ss>&\"w\u{1F511}rd"
+      masker = RunLog::Masker.new("PASSWORD" => value)
+      plain, ascii, rails = 'pä<ss>&\"w🔑rd', 'p\u00e4<ss>&\"w\ud83d\udd11rd', 'pä\u003css\u003e\u0026\"w🔑rd'
+      expect([ JSON.generate(value), value.to_json ]).to eq([ %("#{plain}"), %("#{rails}") ])
+      [ plain, ascii, rails ].each { |form| expect(masker.call(%({"msg": "#{form}"}))).to eq('{"msg": "[PASSWORD]"}') }
+    end
+
     it "masks the forms tools print a value in: URL-encoded, base64 (both alphabets) and JSON-escaped (review R71-5)" do
       value = "p@ss w/rd\"?>~"
       masker = described_class.new("pw" => value)
