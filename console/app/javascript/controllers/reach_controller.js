@@ -54,7 +54,7 @@ export default class extends Controller {
       if (box && before && before !== row.dataset.was && !this.kept.has(box.dataset.key)) box.checked = required
       const list = row.querySelector("[data-reach-target=alias]")
       adds ||= Boolean(box?.checked || list?.value)
-      held ||= required && "busy" in row.dataset
+      held ||= required && "held" in row.dataset
     })
     this.partTarget.hidden = !open
     this.allowedTarget.hidden = !adds

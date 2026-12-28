@@ -1261,6 +1261,7 @@
   .svc-df .l { @apply text-[12.5px] text-muted; }
   /* What services must reach that their tenant can't yet (SERVICE-REACH). */
   .rc-part { @apply flex flex-col gap-2.5; }
+  .rs-sec .rc-part h3 { @apply m-0 text-sm font-semibold; }
   .reach { @apply m-0 list-none rounded-[10px] border border-line p-0; }
   .reach li { @apply grid items-start gap-x-3 gap-y-1 border-t border-[#eceff2] px-3.5 py-[11px]; grid-template-columns: auto minmax(0, 1fr) auto; }
   .reach li:not(li:not([hidden]) ~ li) { @apply border-t-0; }
@@ -1536,6 +1537,7 @@
   .chg .gone { @apply text-[#c62828]; }
   .chg-rows { @apply m-0 flex flex-col; }
   .chg-rows > div { @apply grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-x-5 gap-y-0.5 border-t border-[#eceff2] py-3 first:border-t-0 first:pt-0 last:pb-0; }
+  .chg-rows + .chg-rows { @apply -mt-1 border-t border-[#eceff2] pt-3; }
   .chg-rows dt { @apply text-[13.5px] text-muted [overflow-wrap:anywhere]; }
   .chg-rows dd { @apply m-0 text-lg leading-snug font-semibold [overflow-wrap:anywhere]; }
   .chg-rows dd .was { @apply font-normal text-muted; }

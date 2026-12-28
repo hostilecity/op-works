@@ -14,7 +14,7 @@
       <% rows.reject { _1.state == :in_place }.each do |row| %>
         <% id, field, busy = "reach_#{row.key}", "#{scope}[#{row.key}]", reach.busy_for(row) %>
         <% ticks = row.state == :missing && !busy %>
-        <li class="<%= [ ("rc-none" if row.state == :no_alias), ("needed" if reach.required?(row)) ].compact.join(" ") %>" data-reach-target="row" data-needs="<%= reach_needs(reach, row) %>"<%= tag.attributes(data: { busy: true }) if busy && row.state == :missing %><%= " hidden" unless reach.needed?(row) %>>
+        <li class="<%= [ ("rc-none" if row.state == :no_alias), ("needed" if reach.required?(row)) ].compact.join(" ") %>" data-reach-target="row" data-needs="<%= reach_needs(reach, row) %>"<%= tag.attributes(data: { held: true }) if busy && row.state == :missing %><%= " hidden" unless reach.needed?(row) %>>
           <% if ticks %>
             <%= hidden_field_tag "#{field}[on]", "0", id: nil %><%= check_box_tag "#{field}[on]", "1", reach.ticked?(row), id:, "aria-describedby": "#{id}_why", data: { reach_target: "tick", key: row.key, action: "reach#ticked" } %>
           <% else %><span class="svc-pill warn"><%= row.state == :no_alias ? "No alias" : "Missing" %></span><% end %>
