@@ -73,6 +73,9 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       expect(response).to have_http_status(:unprocessable_content)
       expect(ticks).to eq([ true, false, nil, nil ])
       expect(page.at_css("#reach_google-storage-443-tcp option[selected]").text).to eq("Debian")
+      post install_service_instance_path(queue), params: { services_request: { service: "postgres", inputs: { "postgres" => { app_user: "pay", app_databases: "pay", app_password: "PAY_DB_PASSWORD" } }, backups: { choice: "none" }, reach: { "google-storage-443-tcp" => { alias: "Gone" }, "docker-hub-s-downloads-443-tcp" => { alias: "Gone" } } } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("dialog").text).to include("OPNsense has no alias Gone: make it there, then Sync now")
     end
 
     it "names the alias to make where OPNsense has none, and takes another" do
@@ -215,12 +218,20 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       expect(page.at_css("#review_reach").text).not_to include("Docker Hub and")
     end
 
+    it "says when the alias chosen for a row has gone from OPNsense" do
+      OpnsenseAlias.find_by!(name: "Docker_Hub").destroy!
+      ask(services: services(reach: { "docker-hub-443-tcp" => { alias: "Gone" } }))
+      expect(response.request.path).to end_with("/services")
+      expect(page.at_css("#vm_request_services_error").text.squish).to eq("OPNsense has no alias Gone: make it there, then Sync now")
+    end
+
     it "waits for another change of the tenant's rules, with the reason in the button's place" do
       open = rules!("payments", state: "waiting_for_approval")
       ask(services:)
       expect(response.request.path).to end_with("/services")
       expect(page.at_css("#continue").key?("hidden")).to be(true)
       expect(page.at_css("#reach_busy").text.squish).to eq("Another change to payments's rules isn't done yet.")
+      expect(page.at_css("#vm_request_services_error")).to be_nil # said once
       expect(draft.request.tap { _1.check("services") }.errors.sole).to have_attributes(message: "payments's rules are in another change that isn't done yet", options: include(fix: open))
       open.update_columns(state: "rejected")
       Tenant.find_by!(key: "payments").update_columns(state: "creating")
@@ -279,6 +290,8 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       expect(page.css("#add_outbound_drawer input[type=checkbox][checked]").map { _1["value"] }).to eq([ "CloudFront" ])
       expect(page.at_css("#add_outbound_drawer input[name='tenant_access_request[ports]']")["value"]).to eq("443")
       expect([ path.("elsewhere.example.com"), path.("deb.debian.org") ]).to all(eq("/tenants/payments?drawer=outbound&tab=access")) # unknown; in place already
+      StoredCatalog.latest.update_columns(entries: { "x" => "[" })
+      expect(path.("ghcr.io")).to eq("/tenants/payments?drawer=outbound&tab=access")
       StoredCatalog.delete_all
       expect(path.("ghcr.io")).to eq("/tenants/payments?drawer=outbound&tab=access")
     end

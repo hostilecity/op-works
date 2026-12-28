@@ -40,6 +40,7 @@
         <% end %>
       </div>
       <% if reach.rows.any? %><%= render "shared/reach", reach:, scope: "vm_request[reach]", path: vm_request_step_path(@draft, "services"), boxed: true %><% end %>
+      <%= request_errors(request_problems(:services), id: "vm_request_services_error", of: "reach_part") unless reach.busy %>
     <% end %>
   </div>
   <%= render "foot", back: "volumes", forward: (cards.empty? || !access ? "Skip" : "Continue"), skip: cards.any? && access, reach: %>

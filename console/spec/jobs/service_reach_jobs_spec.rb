@@ -229,6 +229,10 @@ RSpec.describe "Changes that open what a service must reach" do
       change = install
       propose(change)
       expect(change.failure).to eq("OPNsense is not set up in Settings, Integrations: this change adds rules")
+      allow_any_instance_of(Integration).to receive(:set_up?).and_return(true)
+      allow_any_instance_of(Integration).to receive(:credential).and_wrap_original { |original| original.receiver.provider == "opnsense" ? raise(CredentialBox::Unreadable) : original.call }
+      propose(change = install)
+      expect(change.failure).to eq("a saved credential can't be opened by this worker: test the integrations in Settings")
     end
 
     it "waits for a change of the network rules that was started before it, and one started later for it, until its rules are in" do
