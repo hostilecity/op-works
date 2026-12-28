@@ -138,7 +138,7 @@ RSpec.describe "Rails", :signed_in, type: :request do
       expect(said(page.at_css("#unexpose_dialog"))).to include("The public rail can't reach it any more.", "Needs approval")
       post unexpose_instance_path(web), params: { expose_request: { name: "https" } }
       change = ChangeRequest.last
-      change.update_columns(state: "waiting_for_approval", plan_hash: "x", plan_summary: { "rows" => [], "effects" => [], "also" => [], "complete" => true }, closing: { "pairs" => [ {} ], "lasts" => false, "clears" => false })
+      change.update_columns(state: "waiting_for_approval", plan_hash: "x", plan_summary: { "plan_hash" => "x", "rows" => [], "effects" => [], "also" => [], "complete" => true }, closing: { "pairs" => [ {} ], "lasts" => false, "clears" => false })
       get change_request_path(change)
       expect(words("#open_connections")).to eq([ "Connections that are open stay open until they end." ])
       get instance_path(web)
