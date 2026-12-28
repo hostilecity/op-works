@@ -130,7 +130,7 @@ module Runs
       free = Time.current + RailMoveRequest::SETTLES
       ChangeRequest.transaction do
         instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)
-        instance&.update!(rail: (to.posture if to.long_key?), ipv4: @new_address || instance.ipv4)
+        instance&.update!(rail: (to.posture if to.long_key?), ipv4: change.rail_move["new_address"] || instance.ipv4)
         TenantRail.where(id: from&.id).update_all(held_until: free, updated_at: Time.current)
         RootHold.release!(change)
         change.update!(state: "applied", move_step: "done")

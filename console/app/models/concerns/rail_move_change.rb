@@ -4,7 +4,7 @@
 #
 # rail_move: { "from", "to" => postures; "address" => the one it had; "closes", "keeps", "opens" => what changes, in the words that the
 # approval lists; "closing", "opening" => the rules that go and come, each as Runs::ReachWork compares it; "between" => each tenant's
-# rules with only what goes taken out, { tenant => state, or nil for none }; "dns_at" => when its DNS record got the new address }.
+# rules with only what goes taken out, { tenant => state, or nil for none }; "new_address" => the one it got; "dns_at" => when its DNS record got that }.
 #
 # Its steps are a move's (MoveChange#move_step): closed, carded, restarted, addressed, dns, done. What is new is opened last.
 module RailMoveChange

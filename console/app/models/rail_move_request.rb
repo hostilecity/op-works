@@ -178,7 +178,7 @@ class RailMoveRequest
   def files
     file = file_of(after)
     main = ChangeRequest.tenant_access_state(tenant.key)
-    own = if file.empty? then ({ "delete" => file.path } if main)
+    own = if file.empty? then ({ "delete" => file.path } if main && !file_of(main).empty?)
     elsif main.nil? || file.content != file_of(main).content then { "tenant_access" => { "tenant" => tenant.key, "state" => file.state } }
     end
     [ { "write" => values.except("rail").merge("network" => Generated::InstanceFile::TENANT, **(to.long_key? ? { "rail" => to.posture } : {})) }, own,

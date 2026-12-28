@@ -12,7 +12,7 @@ module Runs
         cidr = @change.target_rail&.cidr
         row("Address", cidr ? "A new one in #{cidr}" : "A new one", note: "#{"From #{facts['address']}. " if facts['address'].present?}Its name stays")
         { "closes" => "Closes", "keeps" => "Stays open", "opens" => "Opens" }.each do |key, label|
-          first, *rest = facts[key]
+          first, *rest = facts[key].map { _1.delete_suffix(".") }
           row(label, first, lines: rest.presence) if first
         end
         effect("warn", "#{@name} restarts once, and connections to it may fail for some minutes")

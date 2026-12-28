@@ -35,7 +35,7 @@ class RailMoveEffects
 
   # What a rail's instances reach by rule: what is behind it, aliases outside, and other tenants' instances.
   def reached(rail)
-    behind = Array(@state["openings"]).select { _1["from"] == rail.key }.map { "#{_1["vm"]} on #{numbers(@state, _1)}" }
+    behind = Array(@state["openings"]).select { _1["from"] == rail.key && _1["vm"] != @name }.map { "#{_1["vm"]} on #{numbers(@state, _1)}" }
     outside = Array(@state["egress"]).select { _1["rail"] == (rail.key if rail.long_key?) }.map { "#{_1["alias"]} on #{self.class.numbers([ _1["ports"] ], _1["protocol"])}" }
     others = ChangeRequest.tenant_access_states_on_main.except(@tenant.key).flat_map do |key, state|
       state["rules"].select { _1["from"] == "tenant" && _1["source"] == rail.key }.flat_map { |rule| rule["targets"].map { "#{_1["vm"]} in #{key} on #{numbers(state, _1)}" } }

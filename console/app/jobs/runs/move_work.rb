@@ -215,7 +215,7 @@ module Runs
         steps.start(:new_address)
         address ||= wait_for_address(guest, name, rail, log)
         log.console("#{name} has #{address} on tenant #{rail.tenant_name}'s #{rail.cidr}.")
-        @new_address = address
+        change.note_rail_move!(new_address: address) if change.moves_rail?
         change.move_step!("addressed")
       end
       steps.start(:dns_name) unless change.move_step == "dns"
