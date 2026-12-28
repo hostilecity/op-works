@@ -110,9 +110,6 @@ class TenantAccessRequest
     end
   end
 
-  # What the drawer's button says: "Open change", or "Add to change #74".
-  def submit_label = joining? ? "Add to change ##{pending_change.id}" : "Open change"
-
   # The file the operation leaves (after a valid check).
   attr_reader :file
 

@@ -148,10 +148,10 @@ RSpec.describe "Accessibility", type: :system do
       expect(page).to have_css(css), where
       problems_at_both_widths(where)
     end
-    found = refused.("Create tenant") { visit(new_tenant_path) && fill_in("Tenant name", with: "network") && click_on("Open change") }
+    found = refused.("Create tenant") { visit(new_tenant_path) && fill_in("Tenant name", with: "network") && click_on("Create tenant") }
     found += refused.("Sizes") { visit(sizes_path) && click_on("Add size") }
     found += refused.("Service secrets") { visit(service_secrets_path) && click_on("Save") }
-    found += refused.("Add inbound rule") { visit(tenant_path("shop", tab: "access", drawer: "inbound")) && click_on("Open change") }
+    found += refused.("Add inbound rule") { visit(tenant_path("shop", tab: "access", drawer: "inbound")) && click_on("Add rule") }
     found += refused.("Attach") { visit(disks_path(attach: volume.id)) && within("dialog") { click_on "Attach" } }
     found += refused.("Grow, past 80%", ".field-error.ask") do
       visit disks_path(grow_volume: volume.id)

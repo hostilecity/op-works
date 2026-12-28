@@ -55,6 +55,26 @@ module LocalTimeHelper
   # A time as "N ago", easy to read at a glance.
   def time_ago(time) = time_element(time, "#{time_ago_in_words(time)} ago")
 
+  # How old what a page shows is, the same everywhere: "Read 4 minutes ago", its age leading to the run that read it. late:
+  # it should have been read again since.
+  def read_line(time, run: nil, late: false, id: nil)
+    ago = time_ago(time)
+    ago = link_to(ago, run_path(run), id:, class: "lk") if run
+    tag.span(safe_join([ "Read ", ago ]), class: ("late" if late))
+  end
+
+  # How long something took or has gone on: "40 s", "6 min 20 s", "12 min", "2 h 5 min".
+  def duration_words(seconds)
+    seconds = seconds.to_i
+    return "#{seconds} s" if seconds < 60
+
+    minutes, rest = seconds.divmod(60)
+    return "#{minutes} min#{" #{rest} s" if rest.positive? && minutes < 10}" if minutes < 60
+
+    hours, minutes = minutes.divmod(60)
+    "#{hours} h#{" #{minutes} min" if minutes.positive?}"
+  end
+
   def local(time) = time.in_time_zone(Current.zone)
 
   # How many of the reader's days ago it was: 0 today, 1 yesterday.

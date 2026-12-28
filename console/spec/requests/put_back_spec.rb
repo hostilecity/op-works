@@ -45,7 +45,7 @@ RSpec.describe "Put it back", :signed_in, type: :request do
 
       show(instance_path(db))
       expect(page.at_css("#put_back")).to be_nil
-      expect(text("#put_back_stop")).to eq("It is being put back. Open it")
+      expect(text("#put_back_stop")).to eq("It is being put back. Review it")
       expect(page.at_css("#put_back_stop a")["href"]).to eq(change_request_path(change))
       expect { post put_back_instance_path(db) }.not_to change(ChangeRequest, :count)
       expect(flash[:alert]).to eq("Nothing was done. It is being put back.")
@@ -57,7 +57,7 @@ RSpec.describe "Put it back", :signed_in, type: :request do
       db.update!(drift: [ memory.merge("stays" => true) ])
       show(instance_path(db))
       expect(page.at_css("#put_back, #put_back_stop")).to be_nil
-      expect(text("[aria-labelledby=drift_heading]")).to include("Main doesn't set this, so there is nothing to put back.")
+      expect(text("[aria-labelledby=drift_heading]")).to include("The console doesn't set this, so there is nothing to put back.")
       db.update!(drift: [ { "kind" => "unapplied", "resource" => vm, "setting" => "Whole resource", "change" => "Would be replaced" } ])
       show(instance_path(db))
       expect(page.at_css("#put_back, #put_back_stop")).to be_nil
@@ -75,7 +75,7 @@ RSpec.describe "Put it back", :signed_in, type: :request do
       merged = change!("resize", state: "failed", merge_sha: "c" * 40, merged_at: 1.hour.ago)
       db.update!(drift: [ cpus.merge("kind" => "unapplied", "from" => "2", "to" => "4") ])
       show(instance_path(db))
-      expect(text("#put_back_stop")).to eq("Change ##{merged.id} (Resize db-1) is merged and isn't applied: finish it first. Open it")
+      expect(text("#put_back_stop")).to eq("Change ##{merged.id} (Resize db-1) is merged and isn't applied: finish it first. Review it")
       expect { post put_back_tenant_path("shop") }.not_to change(ChangeRequest, :count)
       merged.update!(state: "applied")
       show(instance_path(db)) # an edit of main by hand, which no page finishes
@@ -114,7 +114,7 @@ RSpec.describe "Put it back", :signed_in, type: :request do
       shop.update!(drift: [ { "kind" => "outside", "resource" => "vsphere_virtual_disk.old_logs", "setting" => "Other settings", "names" => [ "size" ] } ])
       show(tenant_path("shop"))
       dump("tenant")
-      expect(text("[aria-labelledby=drift_heading]")).to include("Not as it should be: 4 differences")
+      expect(text("[aria-labelledby=drift_heading]")).to include("Changed outside the console: 4 differences")
       expect(page.css("[aria-labelledby=drift_heading] tr").map { |row| row.css("th, td").map { _1.text.squish } })
         .to eq([ [ "Instance", "Setting", "Should be", "Is now" ], [ "db-1", "Memory", "8 GB", "16 GB" ], [ "db-1", "vCPU", "4", "6" ], [ "web-1", "vCPU", "4", "6" ], [ "—", "Other settingsvsphere_virtual_disk.old_logs", "size" ] ])
       post put_back_tenant_path("shop")

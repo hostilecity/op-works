@@ -37,7 +37,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
     apply = change.reload.apply_run
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Approved. The worker merges the pull request and applies the merged commit.")
+    expect(flash[:notice]).to eq("Approved. Creating stg-fleet.")
 
     follow_redirect!
     expect(page.at_css("#step_final_checks").text.squish).to eq("Not started: Final checks")
@@ -122,7 +122,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(page.at_css("#change_progress p").text.squish).to eq("Waiting for an earlier change to finish.")
 
     post reject_change_request_path(change)
-    expect(flash[:notice]).to eq("Rejected. A worker run closes its pull request on GitHub.")
+    expect(flash[:notice]).to eq("Rejected.")
     expect(change.reload.state).to eq("rejected")
     expect(apply.reload).to have_attributes(state: "cancelled", failure_reason: "rejected")
     get run_path(apply)

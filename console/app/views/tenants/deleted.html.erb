@@ -18,7 +18,7 @@
     <dt>Terraform root</dt><dd class="mono"><%= tenant.root %>/ (gone from main)</dd>
     <dt>State</dt><dd class="mono"><%= bucket ? "gs://#{bucket}/" : "" %><%= tenant.state_prefix %>/default.tfstate</dd>
   </dl>
-  <p>Its root folder, hand-written files included, left main in one reviewed change. Its runs, changes and audit entries keep the name <%= tenant.label %>:
+  <p>Its files left the repository in one approved change, hand-written ones included. Its runs, changes and audit entries keep the name <%= tenant.label %>:
     they're in Activity, its changes under <%= link_to "Changes", activity_path, class: "lk" %> and its runs under <%= link_to "Checks and backups", other_activity_path(show: RunList::EVERY), class: "lk" %>, unfiltered, since its Tenant filter lists current tenants only.</p>
   <p class="hint">The state object stays in the bucket, empty: the console never deletes state, which can't be undone. You may delete it by hand.</p>
   <% unless Array(Rails.configuration.x.console[:deleted_legacy_tenants]).map(&:to_s).include?(tenant.name) %>

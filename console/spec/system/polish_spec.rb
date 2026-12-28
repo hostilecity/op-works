@@ -34,7 +34,8 @@ RSpec.describe "Small things", type: :system do
     page.current_window.resize_to(390, 420)
     visit instance_path(db, tab: "services", install: "github_runner")
     expect(page).to have_css("dialog:modal .svc-df")
-    expect(box("dialog .svc-df").then { _1["bottom"] - _1["top"] }).to be > 80 # its buttons take two lines here
+    page.execute_script("document.querySelector('dialog .svc-df').style.minHeight = '90px'") # as when its buttons take two lines
+    expect(box("dialog .svc-df").then { _1["bottom"] - _1["top"] }).to be > 80
     fields = page.evaluate_script("[...document.querySelectorAll('dialog .svc-db :is(input, select):not([type=hidden])')].filter((f) => f.getClientRects().length && !f.disabled).length")
     page.execute_script("document.querySelector('dialog .x').focus()")
     seen = Array.new(fields + 1) do

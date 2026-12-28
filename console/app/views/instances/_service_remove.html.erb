@@ -26,7 +26,7 @@
     </div>
     <div class="svc-df"><%= link_to "OK", back, class: "btn", data: { action: "drawer#close" } %></div>
   <% else %>
-    <%# The name typed keeps Open change off until it matches (FR-S.3, the confirm-name controller); the server checks it again. %>
+    <%# The name typed keeps the button off until it matches (FR-S.3, the confirm-name controller); the server checks it again. %>
     <% error = @confirm_name_error if @confirm_name_action == "remove_service" %>
     <%= form_with url: remove_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false, controller: ("confirm-name" if confirm), confirm_name_expected_value: (instance.name if confirm) } do %>
       <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
@@ -38,26 +38,23 @@
         <% if refused&.errors&.any? %>
           <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
         <% elsif refusal %>
-          <p class="svc-callout"><%= refusal %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
+          <p class="svc-callout"><%= with_settings_link(refusal) %><% if form.pending_change %> <%= link_to "Review change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
         <% end %>
         <% if parts.any? %>
           <p class="svc-callout bad"><b><%= parts.map(&:title).to_sentence %> stop too.</b> <%= parts.one? ? "It is" : "They are" %> part of <%= entry.title %>.<%= " Backups already in the bucket stay until they expire." if parts.any? { _1.name == ServicesRequest::BACKUP_ROLE } %></p>
         <% end %>
         <% if entry.tunnel? %>
           <p class="svc-callout bad"><b>This stops cloudflared and destroys the tunnel in Cloudflare.</b> Its hostnames already have no routes.</p>
-          <p>Opens a change. On apply, Ansible stops and disables cloudflared and removes its credential, then Terraform destroys the tunnel, and its file goes from the tenant's root.</p>
           <p class="text-[12.5px] text-muted"><%= entry.uninstall %></p>
         <% elsif entry.runner? %>
           <% count = marketplace.current.dig(entry.name, "runners").to_i %>
           <p><%= count == 1 ? "The runner is" : "Each of the #{count} runners is" %> deregistered from GitHub after its running job, then removed.</p>
         <% elsif uninstalls %>
           <p class="svc-callout bad"><b>This uninstalls the agent and retires <%= instance.name %>'s host in fleet-cmdb.</b> fleet-cmdb stops expecting reports from it.</p>
-          <p>Opens a change. On apply, Ansible stops and uninstalls the agent, then the worker retires the host through fleet-cmdb's operator API.</p>
-          <p class="text-[12.5px] text-muted">Only a host the console pre-registered can be retired this way. For an older one, the run says so and you retire it in fleet-cmdb by hand.</p>
+          <p class="text-[12.5px] text-muted">A host that fleet-cmdb had before the console added it is retired there by hand.</p>
         <% else %>
-          <p>The console stops managing <%= entry.title %>: the change removes it from the services file, and Ansible stops checking it.</p>
-          <p class="svc-callout">Ansible doesn't uninstall it. <%= entry.uninstall %></p>
-          <p class="text-[12.5px] text-muted">Opens a change for you to approve. The <%= entry.title %> tab goes once it is applied.</p>
+          <p>The console stops managing <%= entry.title %>, and its tab goes. It isn't uninstalled.</p>
+          <p class="svc-callout"><%= entry.uninstall %></p>
         <% end %>
         <% if confirm %>
           <div class="svc-f">
@@ -70,9 +67,9 @@
         <% end %>
       </div>
       <div class="svc-df">
-        <% if entry.runner? %><span class="l">Opens a change for you to approve</span><% end %>
+        <%= needs_approval %>
         <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>><%= uninstalls && !entry.tunnel? && !entry.runner? ? "Uninstall and retire" : "Open change" %></button>
+        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>><%= uninstalls && !entry.tunnel? && !entry.runner? ? "Uninstall and retire" : "Remove" %></button>
       </div>
     <% end %>
   <% end %>

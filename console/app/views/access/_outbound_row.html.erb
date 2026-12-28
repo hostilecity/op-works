@@ -12,7 +12,7 @@
     <%= row_menu("#{row.ports} #{row.label}", id: "menu_button_#{row.id.parameterize}") do %>
       <% unless row.tenant %><li><%= link_to "Edit note", tenant_access_url(tenant, drawer: "note", rule: row.id) %></li><% end %>
       <% owner, values = row.remove %>
-      <li><%= rule_button(owner, values, "Remove", origin: tenant, class: "bad", form: { data: { turbo_confirm: "Remove the rule to #{row.label}? It opens a change, or joins the open one." } }) %></li>
+      <li><%= rule_button(owner, values, "Remove", origin: tenant, class: "bad", form: { data: ask("Remove the rule to #{row.label}?", "#{tenant.name}'s instances can't reach it on #{row.ports} any more.", danger: true, approval: true) }) %></li>
     <% end %>
   <% end %>
   <% if row.warning %><p class="why"><%= row.warning %></p><% end %>

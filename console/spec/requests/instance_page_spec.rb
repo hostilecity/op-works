@@ -57,7 +57,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     volume.("data")
     web.update!(in_state: false)
     get instance_path(web)
-    expect(facts["Size"].last).to eq("40 GB and 2 volumes, as the plan declares")
+    expect(facts["Size"].last).to eq("40 GB and 2 volumes, once created")
     expect(page.at_css(".top p").text.squish).to eq("Not created yet, in shop")
     web.update!(dns_name: nil, ipv4: "10.28.192.2")
     get instance_path(web)
@@ -278,7 +278,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     services("docker" => {})
     get instance_path(fleet)
     expect(health[:configuration].first(2)).to eq([ :warn, "No longer in git (needs attention)" ])
-    expect(page.at_css("[aria-labelledby=drift_heading]").text).to include("Its instance file was removed. It is protected, so no plan may remove it.")
+    expect(page.at_css("[aria-labelledby=drift_heading]").text).to include("Its file was removed from the repository. It is protected, so nothing removes it.")
     fleet.update!(protected: false, in_git: true, in_state: false)
     InstanceService.for(fleet).update!(state: "edited", problem: "edited by hand")
     get instance_path(fleet)
@@ -315,7 +315,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     get instance_path(fleet, tab: "settings")
         expect(tabs.to_h.key("page")).to eq("Settings")
     # As after an apply, whose refresh plan reads the VM again (owner, 2026-12-14): linked, and followed live until it ends.
-    expect(page.at_css("#updating").text.squish).to eq("Updating from vSphere: Plan ##{plan.id} is reading fleet again. This page updates when it ends.")
+    expect(page.at_css("#updating").text.squish).to eq("Reading fleet again. Details")
     expect(page.at_css("#updating a")["href"]).to eq(run_path(plan))
     File.write(File.join(ENV["RUN_DUMPS"], "instance-updating.html"), response.body) if ENV["RUN_DUMPS"]
     expect(page.css("turbo-cable-stream-source").size).to eq(2) # instances and runs

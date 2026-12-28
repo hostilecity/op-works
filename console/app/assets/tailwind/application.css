@@ -897,7 +897,7 @@
   .drawer-head .drawer-x { @apply ml-auto; }
   .drawer-body { @apply flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-1.5 pb-5; }
   .drawer-foot { @apply flex flex-wrap items-center gap-2.5 border-t border-line bg-[#fafbfc] px-5 py-3.5; }
-  .drawer-foot .note2 { @apply flex flex-[1_1_200px] items-center gap-1.5 text-[12.5px] text-muted; }
+  .drawer-foot .l { @apply mr-auto text-[12.5px] text-muted; }
   .drawer fieldset { @apply m-0 min-w-0 border-0 p-0; }
   .drawer legend, .drawer .lbl { @apply mt-3.5 mb-2 block p-0 text-[13.5px] font-semibold; }
   .drawer .opt-t { @apply font-normal text-muted; }
@@ -956,7 +956,6 @@
   .drawer .refuse svg { @apply mt-0.5 flex-none; }
   .drawer .refuse a { @apply font-medium text-inherit; }
   .drawer .btn-outline.danger { @apply mr-auto border-[#f0c2c2] text-fail; }
-  .drawer .note2:empty { @apply hidden; }
   .presets.presets-3 { @apply grid-cols-3; }
   .preset.off { @apply cursor-not-allowed bg-[#fafbfc] text-muted; }
   .preset.off .ex { @apply static mt-0.5 self-start rounded-full bg-[#eef1f4] px-1.5 text-[11px] text-muted; }
@@ -1259,7 +1258,8 @@
   .svc-db { @apply flex flex-col gap-3.5 px-5 pt-2 pb-[18px]; }
   .svc-db h3 { @apply text-[12.5px] font-semibold tracking-[.02em] text-muted; }
   .svc-df { @apply flex flex-wrap items-center justify-end gap-2 border-t border-line bg-[#fafbfc] px-5 py-3; }
-  .svc-df .l { @apply mr-auto text-[12.5px] text-muted; }
+  .svc-df .l { @apply text-[12.5px] text-muted; }
+  .svc-df > .l, .svc-df > :has(> .l) { @apply mr-auto; }
   .svc-dep { @apply flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[13px]; }
   .svc-dep .t { @apply min-w-0 flex-1; }
   /* The Move dialog's disks: where it can go, and the room there. */

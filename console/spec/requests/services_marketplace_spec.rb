@@ -56,7 +56,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("#services_heading").text).to eq("Services on fleet")
     # Backups are part of PostgreSQL: no card of their own.
     # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE) is a card too, though generated Terraform rather than a role.
-    expect(cards).to eq([ [ "Docker", "Installed", "" ], [ "PostgreSQL", "Installed", "" ], [ "Cloudflare Access", "Available", "" ],
+    expect(cards).to eq([ [ "Docker", "Installed", "" ], [ "PostgreSQL", "Installed", "" ], [ "Cloudflare Access", "Not offered", "Test Cloudflare first" ],
                           [ "GitHub Actions runner", "Not offered", "Set up the GitHub integration first" ], [ "Cloudflare Tunnel", "Available", "" ], [ "Plausible", "Available", "" ],
                           [ "Fleet agent", "Available", "" ] ])
     # RUNNER-REGISTRATION-SCOPE: without a passing GitHub integration, the runner links to it.
@@ -81,11 +81,11 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.css(".segs a[aria-current]").map(&:text)).to eq(%w[Available1])
     expect(page.css("#services_category option[selected]").map(&:text)).to eq([ "CI/CD (1)" ])
     get instance_path(fleet, tab: "services", show: "installed", category: "ci")
-    expect(page.text).to include("No service here.")
+    expect(page.text).to include("Nothing matches")
     get instance_path(fleet, tab: "services", q: "Postgre", category: "ci") # the chosen one stays chosen
     expect(page.css("#services_category option").map { [ _1.text, _1["selected"] ] }).to eq([ [ "Any category", nil ], [ "Databases (1)", nil ], [ "CI/CD (0)", "selected" ] ])
     get instance_path(fleet, tab: "services", q: "kafka")
-    expect(page.text).to include('No service matches "kafka".', "Services are Ansible roles added by a reviewed pull request")
+    expect(page.text).to include("Nothing matches", "Show all")
   end
 
   it "installs PostgreSQL with Docker and weekly pg_dump backups in one change, and says why one isn't opened" do
@@ -141,7 +141,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     )
 
     get instance_path(sandbox, tab: "services")
-    expect(cards.first(2)).to eq([ [ "Docker", "Installing", "Change ##{change.id} is being opened" ], [ "PostgreSQL", "Installing", "Change ##{change.id} is being opened" ] ])
+    expect(cards.first(2)).to eq([ [ "Docker", "Installing", "Change ##{change.id} is being checked" ], [ "PostgreSQL", "Installing", "Change ##{change.id} is being checked" ] ])
     expect(rows[0].at_css("a")["href"]).to eq(change_request_path(change))
     get instance_path(sandbox, tab: "services", install: "github_runner")
     expect(page.at_css("dialog#service_dialog .svc-callout").text).to include("Change ##{change.id} for sandbox's services is still open.")
@@ -193,7 +193,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(settings.at_css("details:not([open]) dl").text.squish).to include("plausible, version", "Docker", "Not checked yet")
     ServiceCheck.create!(tenant: "fleet", name: "fleet", run: run!("service_check", "succeeded", { "tenant" => "fleet", "instance" => "fleet" }), state: "drifted", changed_tasks: 2, checked_at: Time.current)
     get instance_path(fleet, tab: "plausible")
-    expect(page.at_css("#about_details").text).to include("Drifted: 2 tasks would change")
+    expect(page.at_css("#about_details").text).to include("Not as they should be: 2 differences")
   end
 
   it "edits a service's settings from its tab, keeping the others" do
@@ -238,7 +238,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     dump("services-remove")
     dialog = page.at_css("dialog#service_dialog")
     expect(dialog.at_css("#service_dialog_title").text).to eq("Remove PostgreSQL from fleet?")
-    expect(dialog.text.squish).to include("Database backups stop too.", "Backups already in the bucket stay until they expire.", "Ansible doesn't uninstall it. The container and its data")
+    expect(dialog.text.squish).to include("Database backups stop too.", "Backups already in the bucket stay until they expire.", "It isn't uninstalled. The container and its data")
     expect(dialog.at_css("#confirm_remove")).to be_present
     post remove_service_instance_path(fleet), params: { services_request: { service: "postgres" }, confirm_name: "wrong" }
     expect(response).to have_http_status(:unprocessable_content)
@@ -285,12 +285,12 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     dump("services-failed")
     expect([ card("Docker"), card("GitHub Actions runner") ]).to eq([ [ "Docker", "Installed", "" ],
-                                                                     [ "GitHub Actions runner", "Install failed", "Ansible stopped at \"Register the runner\": Ansible didn't finish installing fleet's services: " \
-                                                                                                                   "0 unreachable, 1 failed. If a setting is wrong (an expired token, say), Edit settings opens a services change " \
-                                                                                                                   "with new ones; otherwise Retry." ] ])
+                                                                     [ "GitHub Actions runner", "Install failed", "It stopped at \"Register the runner\": Ansible didn't finish installing fleet's services: " \
+                                                                                                                   "0 unreachable, 1 failed. If a setting is wrong (an expired token, say), change it with Edit settings; " \
+                                                                                                                   "otherwise Retry." ] ])
     runner_card = page.at_css("#service_github_runner")
-    expect(runner_card.at_css(".act a")["href"]).to eq(instance_path(fleet, tab: "github_runner", edit: "github_runner"))
-    expect(runner_card.at_css("form")["action"]).to eq(install_services_instance_path(fleet))
+    expect(runner_card.at_css(".act a.bs")["href"]).to eq(instance_path(fleet, tab: "github_runner", edit: "github_runner"))
+    expect([ runner_card.at_css("form"), runner_card.at_css(".act-why").text ]).to eq([ nil, "Set up Instance access first" ]) # a Retry would be refused
     # A failed service keeps its tab, with Edit settings and Remove.
     expect(tabs).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Disks", "Settings" ])
     get instance_path(fleet, tab: "github_runner")
@@ -309,7 +309,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     # Nothing to retry: a VM whose services didn't come with its request.
     record("sandbox", "docker" => {})
     post install_services_instance_path(sandbox)
-    expect(flash[:alert]).to eq("There is no failed first install of sandbox's services to retry: change its services with a services change instead.")
+    expect(flash[:alert]).to eq("There is no failed first install of sandbox's services to retry: change its settings instead.")
 
     # A first install that couldn't reach the VM fails every service on it.
     Run.where(job_type: "service_install").where("parameters->>'change_request' = ?", request.id.to_s).delete_all
@@ -323,9 +323,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     Run.where(job_type: "service_install").where("parameters->>'change_request' = ?", request.id.to_s).delete_all
     run!("service_install", "failed", params, lines: [ "Failed: fleet's services file or Ansible roles on main aren't the ones its request approved" ]).update!(failure_reason: "needs_approval")
     get instance_path(fleet, tab: "services")
-    expect(card("GitHub Actions runner").last).to eq("Nothing was installed: main's services file or Ansible roles changed after its request was approved. Check and approve checks main as it " \
+    expect(card("GitHub Actions runner").last).to eq("Nothing was installed: its services changed after its request was approved. Check and approve checks main as it " \
                                                      "is now and applies it once you approve; Edit settings opens a services change with new settings instead.")
-    expect(card("Docker").last).to eq("Nothing was installed: main's services file or Ansible roles changed after its request was approved. Check and approve checks main as it is now and " \
+    expect(card("Docker").last).to eq("Nothing was installed: its services changed after its request was approved. Check and approve checks main as it is now and " \
                                       "applies it once you approve.")
     expect(page.css("li.c-sv form").map { _1["action"] }.uniq).to eq([ check_approve_services_instance_path(fleet) ])
     post install_services_instance_path(fleet)
@@ -390,10 +390,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     install.update!(failure_reason: "needs_approval")
     get instance_path(fleet, tab: "services")
     dump("services-check-approve")
-    expect(card("Docker")).to eq([ "Docker", "Install failed", "Nothing was installed: main's services file or Ansible roles changed after its request was approved. " \
-                                                               "Check and approve checks main as it is now and applies it once you approve." ])
+    expect(card("Docker")).to eq([ "Docker", "Install failed", "Nothing was installed: its services changed after its request was approved. " \
+                                                               "Check and approve tries again, once you approve it." ])
     expect(page.at_css("#service_docker form button").text).to eq("Check and approve")
-    expect(page.css("#services_check form").map { _1.at_css("button").text }).to eq([ "Check now" ]) # offered once, on the card
+    expect(page.css("#services_check form").map { _1.at_css("button").text }).to be_empty # offered once, on the card
 
     post check_approve_services_instance_path(fleet)
     expect(flash[:alert]).to eq("Nothing was opened. Set up Instance access in Settings, Integrations first.")
@@ -409,7 +409,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
     # While it is open: the card links to it, and another is refused.
     get instance_path(fleet, tab: "services")
-    expect(card("Docker").last).to end_with("Change ##{change.id} checks main as it is now and is being opened.")
+    expect(card("Docker").last).to end_with("Change ##{change.id} puts it right and is being checked.")
     expect(page.at_css("#service_docker .act a")["href"]).to eq(change_request_path(change))
     expect { post check_approve_services_instance_path(fleet) }.not_to change(ChangeRequest, :count) # not offered while it is open
     expect(flash[:alert]).to eq("Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: fleet needs neither now.")
@@ -428,7 +428,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     post approve_change_request_path(change), params: { plan_hash: change.plan_hash }
     expect(change.reload.state).to eq("waiting_for_approval")
     post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
-    expect(flash[:notice]).to eq("Approved. The worker applies main with Ansible.")
+    expect(flash[:notice]).to eq("Approved. Bringing fleet's services up to date.")
     expect(change.reload).to have_attributes(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: "a" * 40)
     expect(Run.last).to have_attributes(job_type: "service_apply", parameters: { "tenant" => "fleet", "change_request" => change.id })
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_APPROVED).last.changeset).to include("plan_hash" => change.plan_hash, "commit" => "a" * 40, "pull_request" => nil)
@@ -438,7 +438,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id }, summary: "Ansible didn't finish",
          lines: [ "TASK [docker : Install Docker] ***", "fatal: [fleet-vm.example.net]: FAILED! => {}" ])
     get instance_path(fleet, tab: "services")
-    expect(card("Docker").last).to eq("Ansible stopped at \"Install Docker\": Ansible didn't finish. Check and approve checks main as it is now and applies it once you approve.")
+    expect(card("Docker").last).to eq("Ansible stopped at \"Install Docker\": Ansible didn't finish. Check and approve tries again, once you approve it.")
     expect(page.at_css("#service_docker form")["action"]).to eq(check_approve_services_instance_path(fleet))
     get change_request_path(change)
     expect(page.text.squish).to include("Approved by #{operator.email},", "Not done", "Ansible didn't finish on fleet (1 unreachable, 0 failed)", "fleet's Services tab")
@@ -475,7 +475,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(flash[:alert]).to eq("Set up the ESXi host in Settings, Integrations first.")
     Integration.transaction { Integration.for("vsphere").change!(settings: { server: "esxi.lan", user: "svc-console" }, secret: "p" * 20, actor: operator) }
     post restart_services_instance_path(sandbox)
-    expect(flash[:alert]).to eq("sandbox has no Docker on main.")
+    expect(flash[:alert]).to eq("sandbox has no Docker.")
     expect(Run.where(job_type: "services_restart")).to be_empty
 
     expect { post restart_services_instance_path(fleet) }.to change(Run, :count).by(1)
@@ -495,7 +495,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     retry_button = page.at_css("#retry_services_restart")
     expect(retry_button.text).to eq("Try again")
     expect(retry_button.ancestors("form").first["action"]).to eq(restart_services_instance_path(fleet))
-    expect(retry_button.ancestors("form").first["data-turbo-confirm"]).to start_with("Restart Docker and the long-lived containers on fleet?")
+    expect(retry_button.ancestors("form").first["data-turbo-confirm"]).to start_with("Restart Docker and the containers on fleet?")
     expect(page.text.squish).to include("Restarts them again. A move it followed stays done.")
     expect { post restart_services_instance_path(fleet) }.to change(Run, :count).by(1)
     expect(response).to redirect_to(instance_path(fleet, tab: "docker"))
@@ -531,7 +531,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       get instance_path(fleet, tab: "services", install: "fleet_agent")
       dialog = page.at_css("dialog#service_dialog")
       expect(dialog.at_css("h2").text).to eq("Install Fleet agent on fleet")
-      expect(dialog.text.squish).to include("Adds the fleet agent to fleet. The worker gets a one-time token from fleet-cmdb when it applies. fleet-cmdb's rollouts upgrade and roll it back after that.",
+      expect(dialog.text.squish).to include("Adds the fleet agent to fleet. fleet-cmdb upgrades it after that.",
                                             "fleet's tenant needs outbound to raw.githubusercontent.com and fleet-cmdb's agent API in a protected or private posture. " \
                                             "Add them on the tenant's Access tab first, or the install fails.")
       expect(dialog.at_css(".svc-callout").text).to eq("The fleet agent needs fleet-cmdb set up in Settings, Integrations.") # said before anything is typed
@@ -635,8 +635,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       dump("fleet-agent-remove")
       dialog = page.at_css("dialog#service_dialog")
       expect(dialog.at_css("h2").text).to eq("Remove Fleet agent from fleet?")
-      expect(dialog.text.squish).to include("This uninstalls the agent and retires fleet's host in fleet-cmdb.", "Ansible stops and uninstalls the agent, then the worker retires the host",
-                                            "For an older one, the run says so and you retire it in fleet-cmdb by hand.", "Type fleet to confirm")
+      expect(dialog.text.squish).to include("This uninstalls the agent and retires fleet's host in fleet-cmdb.",
+                                            "A host that fleet-cmdb had before the console added it is retired there by hand.", "Type fleet to confirm")
       expect(dialog.at_css("button[type=submit]").text).to eq("Uninstall and retire")
       expect(dialog.at_css("a.x")["href"]).to eq(instance_path(fleet, tab: "services"))
       post remove_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" }, confirm_name: "flee" }

@@ -13,7 +13,7 @@
     <div class="svc-db">
       <div class="docker-logs-top">
         <label class="hint text-[13px]">Show <%= select_tag :lines, options_for_select(Runs::ContainerLogsJob::LINES.map { [ "Last #{number_with_delimiter(_1)} lines", _1 ] }, ContainerLogs.lines(params[:lines])), id: "logs_lines", data: { action: "logs#ask" } %></label>
-        <% if logs && !logs.problem %><span class="hint text-[13px]">Read <%= docker_when(logs.read_at) %></span><% end %>
+        <% if logs && !logs.problem %><span class="hint text-[13px]"><%= read_line(logs.read_at) %></span><% end %>
       </div>
       <p class="docker-logs-note reading" role="status"><span class="setting-spin" aria-hidden="true"></span>Reading…</p>
       <% if logs&.problem %><p class="docker-logs-note text-[#a50e0e]" role="alert" id="logs_problem"><%= status(:fail, "") %><%= logs.problem %></p>
@@ -25,8 +25,8 @@
       <% end %>
     </div>
     <div class="svc-df">
-      <button type="submit" class="btn-outline gap-1.5" data-logs-target="button"><%= icon(:refresh, size: 15) %><%= logs ? "Read again" : "Show logs" %></button>
-      <%= link_to "Close", back, class: "btn", data: { action: "drawer#close" } %>
+      <%= link_to "Close", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn gap-1.5" data-logs-target="button"><%= icon(:refresh, size: 15) %><%= logs ? "Read again" : "Show logs" %></button>
     </div>
   <% end %>
 </dialog>

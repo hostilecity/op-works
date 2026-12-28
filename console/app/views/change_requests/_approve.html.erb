@@ -23,7 +23,7 @@
   <% if rejectable %>
     <%# The Reject button above submits this form, so it sits in the row of the form it isn't part of.
         Its own data-turbo keeps the confirmation: Turbo looks at what is around the button too, and Approve's form is outside Turbo. %>
-    <%= button_to "Reject", reject_change_request_path(change), form: { id: "reject_change", data: { turbo_confirm: "Reject this change? #{page.reject_words}" } } %>
+    <%= button_to "Reject", reject_change_request_path(change), form: { id: "reject_change", data: ask("Reject this change?", page.reject_words) } %>
   <% elsif change.detach? && change.merged? %>
     <p class="chg-small" id="detach_started">It has started, so it can only be finished.</p>
   <% elsif change.moves_data? && change.merged? %>

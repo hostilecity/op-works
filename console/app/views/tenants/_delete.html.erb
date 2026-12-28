@@ -7,7 +7,7 @@
              unassign: "The worker unassigns #{tenant.interface_name} in OPNsense and takes it out of Kea's interfaces.",
              remove: tenant.root_on_main? ? "A change removes its VLAN device (network project), then its port group (host root), and deletes its root's files in #{tenant.root}/, under one approval. The worker first checks that the root's state holds no resource." :
                                             "A change removes its VLAN device (network project), then its port group (host root), under one approval.",
-             retry: "Its change ##{tenant.delete_change_request_id} is merged, but its apply stopped part way: Plan again it from its page, and approve the new plan.",
+             retry: "Its change ##{tenant.delete_change_request_id} is merged, but it stopped part way: press Try again on its page, then approve it.",
              clear: step == :clear ? "Nothing of it is on main: the row goes at once, and its changes' pull requests still open on GitHub are closed." :
                                      "The row goes, and its changes' pull requests still open on GitHub are closed." } %>
 <section class="card stack gone" id="delete" aria-labelledby="delete_heading">
@@ -17,15 +17,19 @@
     <% if (dropping = tenant.delete_change_request) || step == :retry %><p>Deleting<% if dropping %>: <%= link_to "change ##{dropping.id}", change_request_path(dropping), class: "lk" %> (<%= dropping.state.humanize(capitalize: false) %>)<% end %>.<%= " Next: #{steps.fetch(step)}" if step == :retry %></p><% end %>
   <% else %>
     <p>
-      <%= { "ready" => "Takes the tenant away: its rules and DHCP, its OPNsense interface, its VLAN device and its port group#{", and its root folder #{tenant.root}/" if tenant.root_on_main?}.",
-            "awaiting_assignment" => "Gives up on the assignment OPNsense refused: what change 1 made goes again.",
-            "creating" => "Clears a tenant whose creation stopped: what its changes left on main goes again." }.fetch(tenant.state) %>
-      Its VLAN <%= tenant.vlan_id %> and <span class="mono"><%= tenant.cidr %></span> are free again once it's done.<% if tenant.root_on_main? %> The empty state object stays in the bucket.<% end %>
+      <%= { "ready" => "Removes its network and its rules.",
+            "awaiting_assignment" => "Gives up on creating it: what was made so far goes again.",
+            "creating" => "Clears a tenant whose creation stopped: what was made so far goes again." }.fetch(tenant.state) %>
+      Its VLAN <%= tenant.vlan_id %> and <span class="mono"><%= tenant.cidr %></span> are free again once it's done.
     </p>
   <% end %>
-  <% unless step == :retry %><ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
-    <% %i[drop unassign remove clear].drop_while { _1 != step }.each do |s| %><li<%= " aria-current=step".html_safe if s == step %>><%= steps.fetch(s) %></li><% end %>
-  </ol><% end %>
+  <% unless step == :retry %>
+    <%# Its steps, from the one it is at: what is left of a deletion under way, or how it would go, in closed Details. %>
+    <% left = capture do %><ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
+      <% %i[drop unassign remove clear].drop_while { _1 != step }.each do |s| %><li<%= " aria-current=step".html_safe if s == step %>><%= steps.fetch(s) %></li><% end %>
+    </ol><% if tenant.root_on_main? %><p class="note">The empty state object stays in the bucket.</p><% end %><% end %>
+    <% if tenant.state == "deleting" %><%= left %><% else %><%= render layout: "shared/details", locals: { id: "delete_details" } do %><%= left %><% end %><% end %>
+  <% end %>
   <% if tenant.note.present? && tenant.state == "deleting" %>
     <div class="notice-alert" role="note"><p><%= tenant.note %></p></div>
     <% if tenant.unassign_by_hand? %>
@@ -35,7 +39,7 @@
     <% end %>
   <% end %>
   <% if tenant.root_resources.to_i.positive? %>
-    <p class="hint" id="root_state">Its root's state held <%= pluralize(tenant.root_resources, "resource") %> when the worker last checked it (<%= local_time(tenant.root_checked_at) %>): retire or move them out, then <%= verb.downcase %> it again.</p>
+    <p class="hint" id="root_state">It still held <%= pluralize(tenant.root_resources, "resource") %> when it was last checked (<%= local_time(tenant.root_checked_at) %>): retire or move them out, then <%= verb.downcase %> it again.</p>
   <% end %>
   <% if (refusal = deletion.refusal) %>
     <p><%= status(:warn, "Can't #{verb.downcase} now") %></p>
@@ -45,7 +49,7 @@
       <div class="notice-alert" role="alert"><% deletion.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
     <%= form_with url: delete_tenant_path(tenant.name), method: :post, data: { turbo: false } do %>
-      <%= render "shared/confirm_name", name: tenant.name, button: "#{verb} tenant #{tenant.name}", id: "confirm_tenant_name", action: "destroy" %>
+      <%= render layout: "shared/confirm_name", locals: { name: tenant.name, button: "#{verb} tenant #{tenant.name}", id: "confirm_tenant_name", action: "destroy" } do %><%= needs_approval if step.in?(%i[drop remove]) %><% end %>
     <% end %>
   <% end %>
 </section>

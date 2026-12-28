@@ -45,7 +45,7 @@
       <% end %>
     </div>
     <div class="svc-df">
-      <span class="l"><%= "Needs approval" if open.any? %></span>
+      <%= needs_approval if open.any? %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <button type="submit" class="btn" data-move-target-target="button"<% if open.empty? %> disabled<% end %>><%= open.one? ? "Move to #{DataMovePage.disk(open.sole.volume)}" : "Move" %></button>
     </div>

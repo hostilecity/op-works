@@ -13,12 +13,11 @@
     <div class="drawer-body">
       <p class="refuse"><%= icon(:warning, size: 16) %><span><%= html_sentence(using.map { link_to(_1.name, tenant_access_url(card.tenant, drawer: "edit", rule: _1.id)) }) %> <%= using.one? ? "uses" : "use" %> this port. Remove it from the <%= using.one? ? "rule" : "rules" %> first.</span></p>
     </div>
-    <div class="drawer-foot"><span class="note2"></span><%= link_to "Close", close_url, class: "btn-outline", data: { action: "drawer#close" } %></div>
+    <div class="drawer-foot"><%= link_to "Close", close_url, class: "btn-outline", data: { action: "drawer#close" } %></div>
   <% else %>
     <% if (attempt = @expose_attempt)&.errors&.any? %><div class="drawer-body"><div class="notice-alert mt-3.5" role="alert"><%= attempt.errors.full_messages.to_sentence %></div></div><% end %>
     <%= form_with url: unexpose_instance_path(instance), method: :post, scope: :expose_request, class: "drawer-foot", data: { turbo: false } do |f| %>
       <%= f.hidden_field :name, value: port.name %>
-      <span class="note2"></span>
       <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
       <button type="submit" class="btn-danger">Stop exposing</button>
     <% end %>

@@ -25,7 +25,20 @@ RSpec.describe "Tenant access", type: :system do
   it "asks before it removes an outbound rule, and does nothing when that is refused" do
     visit tenant_path("shop", tab: "access")
     find_by_id("menu_button_e000001").click
-    expect { dismiss_confirm(/Remove the rule to Sentry/) { click_on "Remove" } }.not_to change(ChangeRequest, :count)
+    before = ChangeRequest.count
+    click_on "Remove"
+    within("#ask_dialog") do
+      expect(page).to have_css("h2", text: "Remove the rule to Sentry?")
+      expect(page).to have_text("shop's instances can't reach it").and have_text("Needs approval").and have_css("button.btn-danger", text: "Remove")
+    end
+    page.send_keys(:escape)
+    expect(page).to have_no_css("#ask_dialog[open]")
+    expect(ChangeRequest.count).to eq(before)
+    find_by_id("menu_button_e000001").click if page.has_no_button?("Remove", wait: 0)
+    click_on "Remove"
+    within("#ask_dialog") { click_on "Remove" }
+    expect(page).to have_text("It needs your approval once it is ready.")
+    expect(ChangeRequest.count).to eq(before + 1)
   end
 
   it "opens a menu and its drawer without script" do

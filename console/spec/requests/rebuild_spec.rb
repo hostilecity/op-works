@@ -237,7 +237,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       grow = ChangeRequest.create!(root: "legacy/fleet", title: "Grow data", kind: "volume_grow", state: "waiting_for_approval", volume_path: data["path"],
                                    files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
       post rebuild_volumes_instance_path(instance), params: { change_request: change.id }
-      expect(flash[:alert]).to eq("Change ##{grow.id} (Grow data) is open on db-1: run the volumes step once it is done.")
+      expect(flash[:alert]).to eq("Change ##{grow.id} (Grow data) is open on db-1: try again once it is done.")
       grow.update_columns(state: "rejected")
       change.update_columns(state: "failed", failure: "the plan would update module.db-1")
       settings

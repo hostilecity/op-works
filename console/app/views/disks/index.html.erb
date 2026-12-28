@@ -5,7 +5,7 @@
 <% content_for :own_header, "1" %>
 <div class="tl">
   <%= render layout: "shared/page_top", locals: { title: "Disks", facts_id: "disks_total",
-        facts: with_times("%s. %s", disks_facts(@disks.rows), @measured_at ? with_times("Measured %s", local_time(@measured_at)) : "Not measured yet") } do %>
+        facts: with_times("%s. %s", disks_facts(@disks.rows), @measured_at ? with_times("Measured %s", time_ago(@measured_at)) : "Not measured yet") } do %>
     <% if @measured_at %><%= link_to disks_path(@filters.merge(format: :csv).compact), class: "bo" do %><%= icon(:download, size: 17) %>Download CSV<% end %><% end %>
   <% end %>
   <%= render "shared/filter_row", url: disks_path, id: "disk_filters", keep: @filters.slice(:kind, :show),

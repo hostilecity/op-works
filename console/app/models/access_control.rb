@@ -107,7 +107,7 @@ class AccessControl
   def refusal
     return nil unless Tenants::Roots.legacy?(instance.tenant)
 
-    "Cloudflare Access is generated in a new tenant's root: move #{instance.name} into a tenant first"
+    "It needs a new tenant: move #{instance.name} into one first"
   end
 
   # The marketplace card's state (ServiceMarketplace).

@@ -169,17 +169,17 @@ RSpec.describe TenantAccessRequest do
       expect(request("unegress", id: "e000009").tap(&:valid?).errors.full_messages).to eq([ "That outbound rule isn't there any more" ])
     end
 
-    it "joins the open change while it waits for approval, and says so on its button" do
+    it "joins the open change while it waits for approval" do
       change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
       change.update!(state: "waiting_for_approval", pr_number: 74, head_sha: "a" * 40, plan_hash: "p" * 64)
       form = request("edit_rule", id: "r000001", targets: [ "stg-shadetree/https", "prod-shadetree/https" ])
-      expect(form.submit_label).to eq("Add to change ##{change.id}")
+      expect(form).to be_joining
       expect(form.submit!(actor: operator)).to eq(change)
       expect(change.reload).to have_attributes(state: "proposing", title: "Edit a note in shadetree's rules; edit lb's rule in shadetree")
       expect(state_of(change)["egress"].sole["reason"]).to eq("Errors") # the change's file, not main's
       expect(change.joined_from).to eq("operations" => [ "Edit a note in shadetree's rules", "Edit lb's rule in shadetree" ])
       expect(AuditEvent.where(action: Audit::Actions::CHANGE_JOINED).count).to eq(1)
-      expect(request("note").submit_label).to eq("Add to change ##{change.id}") # and while it is prepared again
+      expect(request("note")).to be_joining # and while it is prepared again
 
       change.update!(state: "waiting_for_approval", joined_from: nil, title: "y" * 110)
       expect(request("note", id: "r000001", reason: "z").submit!(actor: operator).title).to eq("Change tenant shadetree's rules")

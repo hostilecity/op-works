@@ -14,7 +14,7 @@
   <div class="ask" role="status" id="migration">
     <span class="q" aria-hidden="true"><%= icon(:branch, size: 17) %></span>
     <span><strong>These rules are still in <%= rules.form.unmigrated.to_sentence %>'s own access <%= rules.form.unmigrated.one? ? "file" : "files" %>.</strong>
-      <small>Move them into <%= name %>'s file: one change whose plan only moves and updates in place.</small><% if (why = migration.refusal) %> <small><%= why %></small><% end %></span>
+      <small>Move them into <%= name %>'s file: no rule changes.</small><% if (why = migration.refusal) %> <small><%= why %></small><% end %></span>
     <% unless migration.refusal %><%= button_to "Move into #{name}'s file", migrate_tenant_access_path(tenant.name), class: "bs" %><% end %>
   </div>
 <% end %>
@@ -72,8 +72,9 @@
       <p class="sync-failed" id="alias_sync_failed"><%= status(:warn, "") %><span>Reading OPNsense's aliases failed <%= time_ago(failed.finished_at || failed.created_at) %>: <%= OpnsenseAlias.why_failed(failed) %>. <%= link_to "See the run", run_path(failed), class: "lk" %></span></p>
     <% end %>
     <div class="more synced">
-      <span><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases synced from OPNsense #{time_ago_in_words(synced)} ago" : "OPNsense's aliases haven't been read yet" %></span>
-      <%= button_to "Sync now", sync_aliases_path, method: :post, params: { tenant_key: tenant.key }, class: "lk" %>
+      <span><%= (synced = OpnsenseAlias.last_synced_at) ? with_times("OPNsense's aliases read %s", time_ago(synced)) : "OPNsense's aliases haven't been read yet" %></span>
+      <% if (needed = needs_integrations(:opnsense)) %><span class="act-why" id="alias_sync_needs"><%= needed %></span>
+      <% else %><%= button_to "Sync now", sync_aliases_path, method: :post, params: { tenant_key: tenant.key }, class: "lk" %><% end %>
     </div>
   <% end %>
 </section>

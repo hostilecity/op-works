@@ -77,9 +77,8 @@ module ServicesHelper
         color, kind, away = AGENT_ROWS[marketplace.instance.fleet_liveness] || [ color, kind ]
         words = away || words
         away ? "In fleet-cmdb" : fleet_liveness_words(marketplace.instance)
-      elsif card.entry.terraform? then "Applied by Terraform"
       end
-    when :installing then card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it"
+    when :installing then card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : nil
     when :removing then "Change ##{card.change.id} #{service_change_words(card.change)}"
     when :not_offered then service_not_offered_words(card)
     end
@@ -116,20 +115,32 @@ module ServicesHelper
 
     case check.state
     when "in_sync" then [ :check, :grn, "As they should be" ]
-    when "drifted" then [ :warning, :amb, "Drifted: #{pluralize(check.changed_tasks, 'task')} would change" ]
+    when "drifted" then [ :warning, :amb, "Not as they should be: #{pluralize(check.changed_tasks, 'difference')}" ]
     else [ :alert, :red, "Check failed" ]
     end
   end
 
   # Why a card isn't offered, in one line: the GitHub runner links to the GitHub integration (RUNNER-REGISTRATION-SCOPE).
   def service_not_offered_words(card)
-    card.message == ServiceMarketplace::RUNNER_NEEDS ? runner_integration_words : card.message || "Ansible doesn't install it"
+    return access_integration_words if card.entry.terraform? && card.message.nil?
+    card.message == ServiceMarketplace::RUNNER_NEEDS ? runner_integration_words : card.message || "The console can't install it"
+  end
+
+  # The same for Cloudflare Access: what its token or its account still needs.
+  def access_integration_words
+    check = Integrations::Cloudflare.access
+    cloudflare = ->(words) { link_to(words, edit_integration_path("cloudflare"), class: "text-primary") }
+    if check.nil? then safe_join([ "Test ", cloudflare.("Cloudflare"), " first" ])
+    elsif check.missing.any? then safe_join([ cloudflare.("Cloudflare's token"), " needs #{check.missing.to_sentence}" ])
+    elsif check.unlisted then safe_join([ "Test ", cloudflare.("Cloudflare"), " again: its access apps couldn't be listed" ])
+    else safe_join([ "Add One-time PIN in Cloudflare, under #{Integrations::CloudflareAccess::LOGIN_METHODS}, then test ", cloudflare.("Cloudflare"), " again" ])
+    end
   end
 
   def runner_integration_words = safe_join([ "Set up the ", link_to("GitHub integration", edit_integration_path(Integrations::GithubApp::KEY), class: "text-primary"), " first" ])
 
   def service_change_words(change)
-    { "proposing" => "is being opened", "waiting_for_approval" => "waits for your approval", "applying" => "is being applied" }.fetch(change.state, "is open")
+    { "proposing" => "is being checked", "waiting_for_approval" => "waits for your approval", "applying" => "is under way" }.fetch(change.state, "is open")
   end
 
   # What stopped a service's install, and how to go on: Retry while the request's own install may run again, Check and
@@ -138,14 +149,14 @@ module ServicesHelper
   def service_failure_words(card, marketplace)
     settings = card.entry.settings.any?
     if card.run.failure_reason == "needs_approval" && card.run.job_type == "service_install"
-      return "Nothing was installed: main's services file or Ansible roles changed after its request was approved. #{service_check_fix(marketplace, settings)}."
+      return "Nothing was installed: its services changed after its request was approved. #{service_check_fix(marketplace, settings)}."
     end
 
-    stopped = card.task ? "Ansible stopped at \"#{card.task}\"" : "Ansible didn't finish"
+    stopped = card.task ? "It stopped at \"#{card.task}\"" : "It didn't finish"
     fix = if marketplace.retry_install?
-      settings ? "If a setting is wrong (an expired token, say), Edit settings opens a services change with new ones; otherwise Retry" : "Retry runs it again"
+      settings ? "If a setting is wrong (an expired token, say), change it with Edit settings; otherwise Retry" : "Retry runs it again"
     elsif card.run.job_type == "service_apply" && !marketplace.check_and_approve? && !marketplace.check_change
-      "Plan again on its change#{', or change its settings with Edit settings' if settings}"
+      "Try again on its change#{', or change its settings with Edit settings' if settings}"
     else service_check_fix(marketplace, settings)
     end
     "#{stopped}: #{card.message&.delete_suffix('.') || 'see the run'}. #{fix}."
@@ -154,9 +165,9 @@ module ServicesHelper
   # Check and approve's words on a failed card: what it does, or where its open change stands.
   def service_check_fix(marketplace, settings)
     if (change = marketplace.check_change)
-      "Change ##{change.id} checks main as it is now and #{service_change_words(change)}"
+      "Change ##{change.id} puts it right and #{service_change_words(change)}"
     elsif marketplace.check_and_approve?
-      "Check and approve checks main as it is now and applies it once you approve#{'; Edit settings opens a services change with new settings instead' if settings}"
+      "Check and approve tries again, once you approve it#{'; Edit settings changes its settings instead' if settings}"
     else
       settings ? "Edit settings opens a services change that installs it again" : "A services change installs it again"
     end
@@ -187,8 +198,8 @@ module ServicesHelper
     return tag.span("Not checked yet", class: "hint") unless check
 
     case check.state
-    when "in_sync" then status(:ok, "In sync")
-    when "drifted" then status(:warn, "Drifted: #{pluralize(check.changed_tasks, 'task')} would change")
+    when "in_sync" then status(:ok, "As they should be")
+    when "drifted" then status(:warn, "Not as they should be: #{pluralize(check.changed_tasks, 'difference')}")
     else status(:fail, "Check failed")
     end
   end

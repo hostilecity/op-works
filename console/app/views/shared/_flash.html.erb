@@ -1,5 +1,5 @@
 <% if flash[:alert] %>
-  <div role="alert" class="notice-alert"><%= status(:fail, "") %><span><%= flash[:alert] %></span></div>
+  <div role="alert" class="notice-alert"><%= status(:fail, "") %><span><%= with_settings_link(flash[:alert]) %></span></div>
 <% end %>
 <%# How many recovery codes are left, after one was used: beside what the action itself says, and once. %>
 <% if flash[:recovery] %>

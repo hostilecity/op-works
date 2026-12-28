@@ -339,7 +339,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       post resume_change_request_path(change), params: { second_factor_code: "000000" }
       expect(response).to have_http_status(:forbidden)
       post resume_change_request_path(change), params: { second_factor_code: totp_code(totp_secret) }
-      expect(flash[:notice]).to eq("Resuming from step 4. The worker re-plans what's left and applies it.")
+      expect(flash[:notice]).to eq("Resuming from step 4. What's left is checked and carried out.")
       expect(change.reload).to have_attributes(state: "applying", failure: nil)
       expect(change.apply_run.parameters).to eq("root" => "ci", "change_request" => change.id, "resume" => "move")
       expect(response).to redirect_to(change_request_path(change)) # its steps, live (CHANGE-STEPS)

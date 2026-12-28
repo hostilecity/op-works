@@ -28,7 +28,7 @@
   <% when "services_restart" %>
     <% if instance && restarts_services?(instance) %>
       <%= button_to "Try again", restart_services_instance_path(instance), class: "btn",
-                    form: { data: { turbo_confirm: "Restart Docker and the long-lived containers on #{instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
+                    form: { data: ask("Restart Docker and the containers on #{instance.name}?", "Every app on it is unreachable until they're back, and open connections drop.", button: "Restart") } %>
       <span class="chg-small">The move stays done.</span>
     <% end %>
   <% when "service_install" %>

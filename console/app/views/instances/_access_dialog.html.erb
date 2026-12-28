@@ -18,7 +18,7 @@
       <%= yield %>
     </div>
     <div class="svc-df">
-      <% if opens_change %><span class="mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"><%= icon(:activity, size: 14) %> Opens a change for you to approve</span><% end %>
+      <%= needs_approval if opens_change %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <button type="submit" class="<%= danger ? 'btn-danger' : 'btn' %>"<%= " disabled" if disabled %><%= ' data-confirm-name-target="button"'.html_safe if confirm %>><%= button %></button>
     </div>

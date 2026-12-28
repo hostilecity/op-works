@@ -286,8 +286,8 @@ RSpec.describe "Activity", :signed_in, type: :request do
       get other_activity_path
       expect(links).to eq([ drift, failed, asked ].map { run_path(_1) })
       expect(rows.map { said(_1) }).to eq([
-        [ "Checked for drift in fleet (Legacy)", "No changes", "Done 41s", "Automatic", "16:40 UTC" ],
-        [ "Couldn't restore a test copy of db-1's backup", "Not enough free disk on db-1", "Didn't finish 1m 0s", "Schedule", "16:39 UTC" ],
+        [ "Checked for drift in fleet (Legacy)", "No changes", "Done 41 s", "Automatic", "16:40 UTC" ],
+        [ "Couldn't restore a test copy of db-1's backup", "Not enough free disk on db-1", "Didn't finish 1 min", "Schedule", "16:39 UTC" ],
         [ "Back up db-1", nil, "Queued", "operator", "16:40 UTC" ]
       ])
       expect(days).to eq("Today" => 2, "Yesterday" => 1)

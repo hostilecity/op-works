@@ -12,10 +12,10 @@
       <div class="flex items-baseline justify-between gap-3">
         <span class="<%= 'font-medium' unless stacked %> text-ink"><%= use.label %></span>
         <span class="tabular-nums"><span class="font-medium <%= use.warn? ? 'text-warn-text' : 'text-ink' %>"><%= use.percent %>%</span>
-          <% unless stacked %><span class="hint text-xs"><%= "#{use.reserved} of #{use.total}#{use.unit}" %></span><% end %></span>
+          <% unless stacked %><span class="hint text-xs"><%= capacity_words(use) %></span><% end %></span>
       </div>
       <svg role="meter" aria-label="<%= use.label %> reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%= [ use.percent, 100 ].min %>"
-           aria-valuetext="<%= "#{use.reserved} of #{use.total}#{use.unit}, #{use.percent}%#{', past the 80% warning' if use.warn?}" %>" class="block <%= stacked ? 'h-2' : 'h-1.5' %> w-full overflow-visible" width="100%" height="<%= height %>">
+           aria-valuetext="<%= "#{capacity_words(use)}, #{use.percent}%#{', past the 80% warning' if use.warn?}" %>" class="block <%= stacked ? 'h-2' : 'h-1.5' %> w-full overflow-visible" width="100%" height="<%= height %>">
         <rect x="0" y="0" width="100%" height="<%= height %>" rx="<%= height / 2 %>" class="fill-line-soft"/>
         <% if fill.positive? %><rect x="0" y="0" width="<%= fill %>%" height="<%= height %>" rx="<%= height / 2 %>" class="<%= use.warn? ? 'fill-warn' : 'fill-primary' %>"/><% end %>
         <line x1="80%" x2="80%" y1="-2" y2="<%= height + 2 %>" class="stroke-muted" stroke-width="1" opacity="0.45"/>

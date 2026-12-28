@@ -56,7 +56,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, network: "tenant")
     get tenant_path("fleet", tab: "settings")
     expect(card.at_css("h2").text).to eq("Cancel tenant fleet")
-    expect(card.text).to include("Gives up on the assignment OPNsense refused", "sandbox is in tenant fleet")
+    expect(card.text).to include("Gives up on creating it", "sandbox is in tenant fleet")
     post delete_tenant_path("fleet"), params: { confirm_name: "fleet" }
     expect(response).to have_http_status(:unprocessable_content)
     expect(card.text).to include("sandbox is in tenant fleet")

@@ -16,9 +16,9 @@
       <%= render "access/plan", form:, lines: [ tag.li(tag.span("−", class: "sg") + " " + tag.span(safe_join([ "Remove rule ", tag.b(row.label), " → ", row.targets.map { "#{_1.vm} · #{_1.port}" }.join(", ") ])), class: "del") ] %>
     </div>
     <div class="drawer-foot">
-      <span class="note2"></span>
+      <%= needs_approval(form.joining? && form.pending_change) %>
       <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
-      <button type="submit" class="btn-danger"><%= form.joining? ? "Remove and add to change ##{form.pending_change.id}" : "Remove and open change" %></button>
+      <button type="submit" class="btn-danger">Remove</button>
     </div>
   <% end %>
 </dialog>

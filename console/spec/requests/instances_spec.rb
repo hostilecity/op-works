@@ -23,9 +23,9 @@ RSpec.describe "Instances", :signed_in, type: :request do
     Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(operator))
     expect { post refresh_instances_path }.to change(Run, :count).by(3)
     expect(Run.where(state: "queued").pluck(:root)).to contain_exactly("legacy/homealert", "legacy/shadetree", "legacy/platform")
-    expect(flash[:notice]).to eq("Planning homealert (Legacy), platform (Legacy), and shadetree (Legacy). This page reloads when each plan ends.")
+    expect(flash[:notice]).to eq("Reading your instances again.")
     expect { post refresh_instances_path(tenant: "legacy/shadetree") }.not_to change(Run, :count)
-    expect(flash[:notice]).to eq("Each root is already planning.")
+    expect(flash[:notice]).to eq("Already being read.")
     expect(response).to redirect_to(instances_path(tenant: "legacy/shadetree"))
     expect { post refresh_instances_path(tenant: "web") }.not_to change(Run, :count)
   end
@@ -47,7 +47,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
                                 [ "Whole resourcemodule.fleet.cloudflare_record.www", "Deleted outside the console" ] ])
       expect(tables[1]).to eq([ [ "Setting", "Should be", "Is now" ], [ "vCPU", "4", "2" ] ])
       expect(page.text).to include("Changed outside the console: 4 differences", "Not applied yet",
-                                   "Checked 4 Dec 14:02 UTC by plan ##{run.id}")
+                                   "Read ")
       expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size 2 vCPU, 4 GB40 GB disk")
       expect(page.at_css("a[href='#{run_path(run)}']")).to be_present
     end
@@ -57,10 +57,10 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(page.at_css("#health_configuration").text.squish).to eq("ConfigurationNothing changed outside the console")
       expect(page.css("#drift_heading, table")).to be_empty
       get instance_path(instance(name: "newbox", address: "module.newbox", in_state: false, power_state: nil, num_cpus: nil, ipv4: nil, dns_name: nil, os: nil))
-      expect(page.text).to include("Not created yet: in git, not in vSphere")
+      expect(page.text).to include("Not created yet")
       expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size Unknown", "Address None yet", "System Unknown")
       get instance_path(instance(name: "orphan", address: "module.orphan[\"a\"]", in_git: false, protected: true))
-      expect(page.text).to include("No longer in git: in vSphere, not in git", "It is protected, so no plan may remove it.")
+      expect(page.text).to include("Still on the host, but not the console's any more", "It is protected, so nothing removes it.")
     end
 
     it "refreshes the instance's project from its page and comes back to it, and hides removed instances" do

@@ -1,15 +1,15 @@
 <%# Typing the name to confirm a destructive action (FR-S.3; mockup account.html, card F). The button is enabled by the
     confirm-name controller once the text matches; the server checks it again (ConfirmsName). Without script the button
     stays enabled and only the server check applies. A page with two such forms gives each its own id, and only the form
-    whose action refused shows the refusal. %>
+    whose action refused shows the refusal. In a dialog, button: nil leaves the button to its foot, and the
+    controller to its form. %>
 <%# locals: (name:, button:, id: "confirm_name", action: nil, button_class: "btn-danger") %>
 <% error = @confirm_name_error if action.nil? || @confirm_name_action.nil? || @confirm_name_action == action.to_s %>
-<div class="flex flex-col gap-2" data-controller="confirm-name" data-confirm-name-expected-value="<%= name %>">
+<%= tag.div class: "flex flex-col gap-2", data: ({ controller: "confirm-name", confirm_name_expected_value: name } if button) do %>
   <label for="<%= id %>">Type <code class="font-mono text-xs"><%= name %></code> to confirm</label>
   <%= text_field_tag ConfirmsName::PARAM, nil, id:, class: "field-input", autocomplete: "off", spellcheck: false, required: true,
         **field_error_attributes(error, id),
         data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
   <%= field_error(error, id) %>
-  <p class="hint">The button stays off until the name matches, and the server checks it again.</p>
-  <div><button type="submit" class="<%= button_class %>" data-confirm-name-target="button"><%= button %></button></div>
-</div>
+  <% if button %><div class="flex flex-wrap items-center gap-3"><button type="submit" class="<%= button_class %>" data-confirm-name-target="button"><%= button %></button><%= yield %></div><% end %>
+<% end %>

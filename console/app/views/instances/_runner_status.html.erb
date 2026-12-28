@@ -6,14 +6,11 @@
 <% reading = nil if reading&.finished? %>
 <% restarting = runner_run(instance, "runner_restart") %>
 <%= turbo_stream_from :runs if request.get? && (reading || (restarting && !restarting.finished?)) %>
-<%= render layout: "instances/asof", locals: { id: "runner_asof", url: refresh_runner_instance_path(instance), button_id: "refresh_runner", reading: reading.present? } do %>
+<%= render layout: "instances/asof", locals: { id: "runner_asof", url: refresh_runner_instance_path(instance), button_id: "refresh_runner", reading: reading.present?, blocked: needs_integrations(:vm_access, :github_app) } do %>
   <% if read %>
-    As of <%= local_time(read.read_at) %>: status from the instance, jobs from GitHub<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk", id: "runner_read_run" %><% end %>.<% if read.stale? %> <b class="late">Older than <%= RunnerRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
+    <%= read_line(read.read_at, run: read.run_id, late: read.stale?, id: "runner_read_run") %>
     <% if read.unreachable? %><b class="late">The instance couldn't be reached.</b><% elsif read.failed? %><b class="late">The last read failed.</b><% end %>
-  <% else %>
-    Not read yet.
-  <% end %>
-  <% if reading %>Reading now: <%= link_to "#{reading.job_type.humanize} ##{reading.id}", run_path(reading), class: "lk" %>.<% else %>Read every <%= RunnerRead::EVERY.in_minutes.to_i %> minutes.<% end %>
+  <% else %>Not read yet<% end %>
 <% end %>
 <% vm = read&.vm || {} %>
 <% runners = read ? read.runners : [] %>

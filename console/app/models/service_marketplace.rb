@@ -137,8 +137,16 @@ class ServiceMarketplace
 
   def services_changes = changes_of { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services")
 
+  # Cloudflare Access's: not offered, with no message, while the token or the account can't be used for it, which its row
+  # says with where to put it right (ServicesHelper#access_integration_words).
+  def access_card
+    state = access.card_state
+    state = :not_offered if state == :available && AccessControlRequest.new(instance:, operation: "install").token_refusal
+    Card.new(entry: AccessControl::ENTRY, state:, change: access.pending_change, message: access.refusal)
+  end
+
   def card_for(entry)
-    return Card.new(entry:, state: access.card_state, change: access.pending_change, message: access.refusal) if entry.terraform?
+    return access_card if entry.terraform?
     return Card.new(entry:, state: :not_offered) unless entry.ansible?
 
     name = entry.name

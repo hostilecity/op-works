@@ -1,6 +1,6 @@
 <%# Install or Edit a service (SERVICES-MARKETPLACE; mockup services-v3-install.html): what is added with it, its
-    settings, and, for PostgreSQL's install, its backups (pg_dump weekly at 03:00 unless chosen otherwise). Open change
-    opens the change of the VM's services file; its diff is seen only in the pull request. A dialog drawn open by the
+    settings, and, for PostgreSQL's install, its backups (pg_dump weekly at 03:00 unless chosen otherwise). Its
+    button opens the change of the VM's services file; its diff is seen only in the pull request. A dialog drawn open by the
     server, which the drawer controller makes modal; without script, Close and Cancel are links back to the tab. %>
 <%# locals: (instance:, marketplace:, entry:, operation:) %>
 <% refused = @services_request if @services_request&.operation == operation && @services_request.service == entry.name %>
@@ -30,7 +30,7 @@
       <% if refused&.errors&.any? %>
         <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
       <% elsif refusal %>
-        <p class="svc-callout"><%= refusal %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
+        <p class="svc-callout"><%= with_settings_link(refusal) %><% if form.pending_change %> <%= link_to "Review change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
       <% end %>
       <% added.each do |name| %>
         <% needed = catalog.fetch(name) %>
@@ -51,7 +51,7 @@
           <% if with_inputs.size > 1 %><p class="text-[13px] font-medium"><%= shown.title %></p><% end %>
           <% values = form.services[shown.name].to_h %>
           <% values = { "tunnel_name" => Tenants::Roots.name_of(instance.tenant) }.merge(values) if shown.tunnel? && operation == "install" %>
-          <% if shown.agent? %><p class="text-[13px]">Adds the fleet agent to <%= instance.name %>. The worker gets a one-time token from fleet-cmdb when it applies. fleet-cmdb's rollouts upgrade and roll it back after that.</p><% end %>
+          <% if shown.agent? %><p class="text-[13px]">Adds the fleet agent to <%= instance.name %>. fleet-cmdb upgrades it after that.</p><% end %>
           <%= render "service_inputs", entry: shown, values:, releases: (releases if shown.agent?) %>
         <% end %>
       <% end %>
@@ -102,8 +102,9 @@
       <% end %>
     </div>
     <div class="svc-df">
+      <%= needs_approval %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <button type="submit" class="btn"<%= " disabled" if refusal %>>Open change</button>
+      <button type="submit" class="btn"<%= " disabled" if refusal %>><%= operation == "install" ? "Install" : "Save" %></button>
     </div>
   <% end %>
 </dialog>

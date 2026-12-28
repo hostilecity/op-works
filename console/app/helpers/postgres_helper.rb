@@ -32,16 +32,7 @@ module PostgresHelper
     time_ago(time)
   end
 
-  def pg_duration(seconds)
-    seconds = seconds.to_i
-    return "#{seconds} s" if seconds < 60
-
-    minutes, rest = seconds.divmod(60)
-    return "#{minutes} min#{" #{rest} s" if rest.positive? && minutes < 10}" if minutes < 60
-
-    hours, minutes = minutes.divmod(60)
-    "#{hours} h#{" #{minutes} min" if minutes.positive?}"
-  end
+  def pg_duration(seconds) = duration_words(seconds)
 
   # The restore dialog's time: as typed, or the moment that the confirmation carries back, in the zone the field is in.
   def restore_time_field(text)

@@ -26,7 +26,7 @@
       <% if owed %><div class="act-line" role="status" id="power_owed"><span class="msg"><%= owed %></span></div><% end %>
       <% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
       <% if @planning_run %>
-        <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
+        <p id="updating" class="notice-info text-sm" role="status">Reading <%= @instance.name %> again. <%= link_to "Details", run_path(@planning_run), class: "text-primary" %></p>
       <% end %>
     </div>
   <% end %>

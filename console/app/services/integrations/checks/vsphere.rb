@@ -1,7 +1,7 @@
 module Integrations
   module Checks
     # A standalone ESXi host through its vSphere SOAP API (/sdk): signs in, refuses root, and reads the account's own
-    # privileges on the host's root folder. It must hold what Terraform needs to manage VMs and nothing that changes the
+    # privileges on the host's root folder. It must hold what Terraform needs to manage instances and nothing that changes the
     # host's configuration or its permissions (NFR-1). A standalone host has no folders or pools to fence.
     #
     # How the privileges are read depends on what the host supports: FetchUserPrivilegeOnEntities (vCenter; a standalone
@@ -29,7 +29,7 @@ module Integrations
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).
       KNOWN_FORBIDDEN = %w[Authorization.ModifyPermissions Authorization.ModifyRoles Host.Config.Settings Host.Config.Network Host.Config.Storage
                            Global.Settings Global.Licenses Sessions.TerminateSession].freeze
-      HOLDS = "Holds the privileges Terraform needs to manage VMs".freeze
+      HOLDS = "Holds the privileges Terraform needs to manage instances".freeze
       LIMITED = "Can't change the host's configuration or its permissions".freeze
       NO_ACCESS_ROLE = "-5"
       NS = { "soapenv" => "http://schemas.xmlsoap.org/soap/envelope/", "vim25" => "urn:vim25" }.freeze

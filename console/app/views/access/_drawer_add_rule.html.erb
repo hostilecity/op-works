@@ -51,6 +51,6 @@
                                                                                                          " → ", tag.span(ticked.any? ? ticked.join(", ").tr("/", " ") : "the ports you tick", data: { tenant_rule_target: "targetNames" }) ]))) ] %>
       </div>
     </div>
-    <%= render "access/foot", form:, close_url: %>
+    <%= render "access/foot", form:, close_url:, label: "Add rule" %>
   <% end %>
 <% end %>

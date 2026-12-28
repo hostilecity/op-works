@@ -36,7 +36,7 @@
       <p id="volume_powers_off">An instance's first volume turns it off and on again, and one that is off is turned on.</p>
     </div>
     <div class="svc-df">
-      <span class="l">Needs approval</span>
+      <%= needs_approval %>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
       <button type="submit" class="btn">Attach</button>
     </div>
