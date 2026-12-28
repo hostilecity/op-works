@@ -90,6 +90,9 @@ module InstancesHelper
     [ [ instance.num_cpus, "vCPU" ], [ "#{instance.memory_gb} GB", "Memory" ], [ instance.disk_gb ? "#{instance.disk_gb} GB" : "—", "Disk" ] ]
   end
 
+  # Whether it runs an older image than new instances of its system use.
+  def older_image?(instance) = instance.older_image?(@current_image_paths ||= Image.current_paths)
+
   # What it runs, and under it how old its image is, or that its support ends soon or has ended. newer: whether its family's current
   # image is a newer one, where the page knows, as its Settings tab says.
   def instance_system(instance, images, newer: false)

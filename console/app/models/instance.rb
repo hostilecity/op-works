@@ -56,6 +56,10 @@ class Instance < ApplicationRecord
 
   def drifted? = drift.any? || !in_git || !in_state
 
+  # Whether new instances of its family use a newer image than the one it was made from, as its Settings tab says
+  # (UX-CONSISTENCY). current: Image.current_paths.
+  def older_image?(current) = ovf_path.present? && current[family].present? && ovf_path != current[family]
+
   def drift_of(kind) = drift.select { _1["kind"] == kind }
 
   # Where git declares it, by the convention instance files follow (ADR 0004); nil for a for_each or count instance.

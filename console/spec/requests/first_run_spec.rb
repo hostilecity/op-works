@@ -37,37 +37,40 @@ RSpec.describe "A new console", :new_console, :signed_in, type: :request do
   end
 
   def ready!
+    enrol_second_factor(operator)
     connect!(*%w[vsphere github_app state_bucket cloudflare vm_access opnsense vsphere_network])
     totals!
     image!(promoted_at: Time.current)
     new_tenant!("shop", root_written: true)
   end
 
-  it "has eleven steps in order, the next with a button, and opens every one that is left" do
+  it "has twelve steps in order, the next with a button, and opens every one that is left" do
     get root_path
-    expect([ page.at_css("h1").text, page.at_css("#setup_done").text ]).to eq([ "Set up your console", "0 of 11 done" ])
-    expect(steps.map(&:first)).to eq(%w[vsphere github_app state_bucket cloudflare vm_access totals image opnsense vsphere_network tenant instance])
-    expect(steps.map(&:last)).to eq([ *%w[vsphere github_app state_bucket cloudflare vm_access].map { edit_integration_path(_1) }, sizes_path, images_path,
+    expect([ page.at_css("h1").text, page.at_css("#setup_done").text ]).to eq([ "Set up your console", "0 of 12 done" ])
+    expect(steps.map(&:first)).to eq(%w[authenticator vsphere github_app state_bucket cloudflare vm_access totals image opnsense vsphere_network tenant instance])
+    expect(steps.map(&:last)).to eq([ setup_second_factor_path, *%w[vsphere github_app state_bucket cloudflare vm_access].map { edit_integration_path(_1) }, sizes_path, images_path,
                                       *%w[opnsense vsphere_network].map { edit_integration_path(_1) }, new_tenant_path, new_vm_request_path ])
-    expect(page.css("#setup_steps a.btn").map { _1["aria-label"] }).to eq([ "Set up: ESXi host" ])
-    expect(page.at_css("[aria-current=step]")["id"]).to eq("setup_vsphere")
+    expect(page.css("#setup_steps a.btn").map { _1["aria-label"] }).to eq([ "Set up: Your authenticator app" ])
+    expect(page.at_css("[aria-current=step]")["id"]).to eq("setup_authenticator")
     expect(page.css("#needs_you, .stage, #capacity_heading")).to be_empty
 
+    enrol_second_factor(operator)
     connect!("vsphere", "github_app", "state_bucket")
     totals!
     get root_path
     dump("first-run")
-    expect(page.at_css("#setup_done").text).to eq("4 of 11 done")
-    expect(steps.select { _1[1].nil? }.map { [ _1.first, _1.last ] }).to eq([ [ "vsphere", nil ], [ "github_app", nil ], [ "state_bucket", nil ], [ "totals", nil ] ])
+    expect(page.at_css("#setup_done").text).to eq("5 of 12 done")
+    expect(steps.select { _1[1].nil? }.map { [ _1.first, _1.last ] }).to eq([ [ "authenticator", nil ], [ "vsphere", nil ], [ "github_app", nil ], [ "state_bucket", nil ], [ "totals", nil ] ])
     expect(page.at_css("[aria-current=step]")["id"]).to eq("setup_cloudflare")
   end
 
   it "says how a connection's test is going, and counts it only once it passed" do
+    enrol_second_factor(operator)
     connect!("vsphere", state: "failed", check_results: [ { "ok" => false, "text" => "No." } ])
     connect!("github_app", state: nil)
     connect!("cloudflare", last_check_run: Run.create!(job_type: "integration_check", parameters: {}, state: "running", **Run.starter_columns(Audit::SYSTEM)))
     get root_path
-    expect(page.at_css("#setup_done").text).to eq("0 of 11 done")
+    expect(page.at_css("#setup_done").text).to eq("1 of 12 done")
     expect([ step("vsphere"), step("github_app"), step("cloudflare") ].map(&:first)).to eq([ "Its test failed", "Not tested yet", "Testing" ])
     expect(page.at_css("#setup_steps a.btn").text).to eq("Open")
 
@@ -120,7 +123,7 @@ RSpec.describe "A new console", :new_console, :signed_in, type: :request do
   it "follows the first instance, and gives way to the Overview once it is there" do
     ready!
     get root_path
-    expect(page.at_css("#setup_done").text).to eq("10 of 11 done")
+    expect(page.at_css("#setup_done").text).to eq("11 of 12 done")
     expect(step("instance")).to eq([ nil, new_vm_request_path ])
     change!("request", state: "rejected")
     change = change!("request", state: "waiting_for_approval")

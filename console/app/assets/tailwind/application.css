@@ -234,6 +234,8 @@
     .tl .ax .btn { flex: 1; justify-content: center; }
     .tl .top.one { flex-wrap: nowrap; align-items: center; gap: 16px; }
     .tl .top.one .ax { margin-left: auto; flex: none; }
+    /* Its menu opens to the left, so it stays at the right, also with no button beside it. */
+    .tl .top .ax .mr { margin-left: auto; }
     .tl .tabs { gap: 20px; }
     .tl .tools { gap: 10px; }
     .tl .find { flex-basis: 100%; max-width: none; }
@@ -1625,6 +1627,11 @@
     .chg-tech .kv dd { @apply mb-2; }
     .chg-tech .runs { @apply gap-x-3; }
   }
+}
+
+/* An iPhone zooms in on a field whose words are smaller than 16 px, and stays there (UX-CONSISTENCY). Outside the layers, over each screen's own. */
+@media (width < 760px), (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], .code-field, .hn-name), select, textarea { font-size: 16px; }
 }
 
 /* A link inside text is underlined: its color alone doesn't tell it apart (QA-ACCESSIBILITY). Outside the layers, over each screen's own links. */

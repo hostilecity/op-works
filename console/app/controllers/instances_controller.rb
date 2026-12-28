@@ -56,7 +56,7 @@ class InstancesController < ApplicationController
     instances = Instance.current.in_tenant(tenant).to_a
     @planning = planning(roots)
     @filters = { tenant:, q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
-                 power: params[:show] == "stopped" ? "off" : params[:power].presence_in(POWER), show: ("attention" if params[:show] == "attention"), sort: params[:sort].presence_in(SORTS.keys) }
+                 power: params[:show] == "stopped" ? "off" : params[:power].presence_in(POWER), show: ("attention" if params[:show] == "attention"), image: ("older" if params[:image] == "older"), sort: params[:sort].presence_in(SORTS.keys) }
     @filters[:dir] = "desc" if params[:dir] == "desc"
     all = InstancesList.new(helpers.instance_rows(instances, planning: @planning)).rows
     @total, @tenants_total = all.size, instances.map(&:tenant).uniq.size
@@ -64,7 +64,9 @@ class InstancesController < ApplicationController
     @counts = { nil => found.size, "on" => found.count(&:running?), "off" => found.count(&:stopped?) }
     found = found.select { @filters[:power] == "on" ? _1.running? : _1.stopped? } if @filters[:power]
     @needing_attention = found.count { _1.status.needs_you? }
-    @rows = sorted(@filters[:show] ? found.select { _1.status.needs_you? } : found)
+    @on_older_image = found.count { helpers.older_image?(_1.instance) }
+    found = found.select { _1.status.needs_you? } if @filters[:show]
+    @rows = sorted(@filters[:image] ? found.select { helpers.older_image?(_1.instance) } : found)
     @images = Image.where(ova_path: @rows.filter_map { _1.instance.ovf_path }.uniq).index_by(&:ova_path)
   end
 

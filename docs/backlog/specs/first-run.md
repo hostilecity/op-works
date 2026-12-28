@@ -16,6 +16,8 @@ The console is meant for other people's homelabs too. A new one shows "Nothing n
 - **Every step that is left can be opened,** where it is done. Only the next one has a button.
 - **There are 11 steps:** ESXi host, GitHub, state bucket, Cloudflare, instance access, host totals, first image, OPNsense, ESXi host networking, first tenant, first instance. OPNsense and ESXi host networking are there because a tenant's network needs both.
 
+**Added on 2026-12-27** (approved with [UX-CONSISTENCY](ux-consistency.md)): your authenticator app is a twelfth step, and the first, since saving any connection asks for its code. It is each person's own, and no other page waits for it. After its recovery codes one is back at the steps.
+
 ## As built (2026-12-26)
 
 `FirstRun` (`console/app/models/first_run.rb`) has the steps and what each page needs, read from what the console has recorded.
