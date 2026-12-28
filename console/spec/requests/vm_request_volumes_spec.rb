@@ -7,7 +7,7 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
   let(:image) { { label: "debian13-2026-w47", ovf_path: "/rails/storage/images/debian13-2026-w47.ova" } }
   let!(:small) { InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 40) }
 
-  let(:defaults) { { tenant: "orchard", name: "web-2", size: small.id.to_s } }
+  let(:defaults) { { family: "debian13", tenant: "orchard", name: "web-2", size: small.id.to_s } }
 
   # The Volumes step, sent these new rows and attached volumes, or one of its buttons.
   def volumes(*rows, attach: [], button: {}) = press("volumes", volume_rows(*rows, *attach.map { { volume_id: _1.id.to_s } }), button:)

@@ -164,9 +164,9 @@ RSpec.describe "After a tenant is deleted", :signed_in, type: :request do
   it "asks for another tenant in a request begun before, with no link to the one that is gone", :request_steps do
     shop = new_tenant!("shop", posture: "public", root_written: true)
     open_step("instance", tenant: "shop")
-    press("instance", { tenant: "shop", fixed: "1", name: "web-1", size: "custom", vcpus: "2", memory_gb: "4", disk_gb: "40" })
+    press("instance", { family: "debian13", tenant: "shop", fixed: "1", name: "web-1", size: "custom", vcpus: "2", memory_gb: "4", disk_gb: "40" })
     shop.destroy!
-    press("instance", { tenant: "shop", fixed: "1", name: "web-1", size: "custom", vcpus: "2", memory_gb: "4", disk_gb: "40" })
+    press("instance", { family: "debian13", tenant: "shop", fixed: "1", name: "web-1", size: "custom", vcpus: "2", memory_gb: "4", disk_gb: "40" })
     follow
     expect(page.at_css("#vm_request_tenant_error").text.squish).to eq("Tenant shop was deleted. Choose another tenant")
     expect(page.at_css("#vm_request_tenant option").text).to eq("Choose a tenant")

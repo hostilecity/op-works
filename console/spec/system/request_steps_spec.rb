@@ -27,6 +27,7 @@ RSpec.describe "Request instance's steps", type: :system do
 
   def fill_instance
     visit new_vm_request_path(tenant: "shop")
+    choose "Debian 13"
     at "Instance"
     fill_in "Hostname", with: "web-1"
     choose "Custom"
@@ -117,8 +118,9 @@ RSpec.describe "Request instance's steps", type: :system do
 
   it "presses Continue on Enter, and never Back or Remove" do
     visit new_vm_request_path
+    choose "Debian 13"
     select "shop", from: "Tenant"
-    choose "S"
+    choose "S1 vCPU"
     fill_in "Hostname", with: "web-1"
     find_field("Hostname").send_keys(:enter)
     at "Volumes"
@@ -135,6 +137,7 @@ RSpec.describe "Request instance's steps", type: :system do
     InstanceDraft.delete_all
     click_on "Add volume"
     at "Instance"
+    choose "Debian 13"
     select "shop", from: "Tenant"
     fill_in "Hostname", with: "web-1"
     choose "M"
@@ -148,6 +151,12 @@ RSpec.describe "Request instance's steps", type: :system do
   it "does the whole request with JavaScript off" do
     script_off!
     visit new_vm_request_path(tenant: "shop")
+    expect(page).to have_field("Hostname", disabled: true)
+    choose "Debian 13"
+    go_on # which opens the rest, and finds nothing wrong with it yet
+    at "Instance"
+    expect(page).to have_checked_field("Debian 13")
+    expect(page).to have_no_css(".field-error")
     click_on "Change" # the tenant's list, by a post
     select "shop", from: "Tenant"
     fill_in "Hostname", with: "web-1"
@@ -181,5 +190,41 @@ RSpec.describe "Request instance's steps", type: :system do
     click_on "Request instance"
     expect(page).to have_text("It needs your approval once it is ready.")
     expect(ChangeRequest.sole.services_file["services"]).to eq("docker" => { "data_root_volume" => "shop-data" }, "plausible" => { "hostname" => "stats.example.net", "data_volume" => "shop-data" })
+  end
+
+  # UBI-REQUEST (FR-8.5): nothing is chosen for the person, and what the system doesn't have can't be ticked.
+  it "opens the rest once an operating system is chosen, and takes away what it doesn't have" do
+    family!("ubuntu2604", enabled: true, fleet_agent_since: nil)
+    family_image!("ubuntu2604")
+    visit new_vm_request_path(tenant: "shop")
+    at "Instance"
+    expect(page).to have_no_checked_field("Debian 13").and have_no_checked_field("Ubuntu 26.04 LTS")
+    expect(page).to have_field("Hostname", disabled: true)
+    expect(accessibility_problems).to eq([])
+    go_on
+    expect(page).to have_css("#vm_request_family_error", text: "Choose an operating system")
+    expect(page).to have_css(".field-error", count: 1)
+    choose "Debian 13"
+    expect(page).to have_no_css(".field-error, .rs-steps .bad")
+    fill_in "Hostname", with: "web-1"
+    choose "S1 vCPU"
+    2.times { go_on && has_no_css?("#vm_request_family") }
+    at "Services"
+    check "Docker"
+    check "Fleet agent"
+    within(".rs-steps") { click_on "Instance" }
+    choose "Ubuntu 26.04 LTS"
+    go_on
+    at "Volumes"
+    go_on
+    at "Services"
+    expect(page).to have_css("#services_dropped", text: "Fleet agent was removed: it isn’t available on Ubuntu 26.04 LTS yet.")
+    expect(page).to have_field("Fleet agent", disabled: true, checked: false) # which the script leaves alone
+    expect(page).to have_checked_field("Docker")
+    expect(accessibility_problems).to eq([])
+    within(".rs-steps") { click_on "Instance" }
+    choose "Debian 13"
+    go_on
+    at "Volumes"
   end
 end

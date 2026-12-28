@@ -18,6 +18,31 @@ module VmRequestsHelper
     end
   end
 
+  # Under an operating system's name on its card: its image and how old that is, or why it can't be chosen, and its support.
+  def request_system_lines(family)
+    warning = family.support_warning
+    support = warning ? tag.span("Support #{warning}", class: ("ends" if family.supported?)) : tag.span("Supported until #{local_time_words(family.support_ends, :month)}")
+    image = VmRequest.image(family.key)
+    version = image && (image[:label].presence || File.basename(image[:ovf_path])).delete_prefix("#{family.key}-")
+    safe_join([ tag.span(image ? [ version, image_age(image[:built_at]) ].compact.join(", ") : "No image yet"), support ])
+  end
+
+  # "3 days old", "2 weeks old", or nil when it isn't known.
+  def image_age(built)
+    return unless built
+
+    days = ((Time.current - built) / 1.day).floor
+    return "built today" if days.zero?
+
+    "#{days < 7 ? pluralize(days, 'day') : pluralize(days / 7, 'week')} old"
+  end
+
+  # What the system chosen took away: "Plausible was removed: it isn’t available on Ubuntu 26.04 LTS yet."
+  def request_dropped_words(entries)
+    one = entries.one?
+    "#{and_list(entries.map(&:title))} #{one ? 'was' : 'were'} removed: #{one ? 'it isn’t' : 'they aren’t'} available on #{ImageFamilies[@request.family].label} yet."
+  end
+
   # The errors of a field, or of a card or row: those whose options are exactly these.
   def request_problems(attribute, **where) = @request.errors.where(attribute).select { |error| error.options.slice(:row, :field, :service, :input) == where }
 
@@ -47,7 +72,7 @@ module VmRequestsHelper
     ask = request_ask(error) and return ask
 
     # A name's problem may be a sentence of its own ("web-1 is already an instance"), or go on from the field's name ("must be").
-    whole = %i[volumes services capacity accept_warning accept_volumes image access dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is) /))
+    whole = %i[volumes services capacity accept_warning accept_volumes image family access dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is) /))
     message = whole ? error.message : error.full_message
     text, path, otherwise = request_fix(error.options[:fix])
     return message unless text

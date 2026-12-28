@@ -100,6 +100,7 @@ RSpec.describe "A form's errors", type: :system do
       cloudflare_checked!("example.net", "example.com")
       Integration.for("vm_access").update!(settings: { user: "engineer" }, credential_box: "box", credential_set_at: Time.current)
       visit new_vm_request_path(tenant: "shop")
+      choose "Debian 13"
       choose "Custom"
       { "vCPU" => 2, "Memory" => 4, "System disk" => 40 }.each { |field, value| fill_in field, with: value }
     end

@@ -56,8 +56,9 @@ RSpec.describe "Small things", type: :system do
     cloudflare_checked!("example.net")
     Integration.for("vm_access").update!(settings: { user: "engineer" }, credential_box: "box", credential_set_at: Time.current)
     visit new_vm_request_path(tenant: "shop")
+    choose "Debian 13"
     fill_in "Hostname", with: "shop-1"
-    choose "S"
+    choose "S1 vCPU"
     find_by_id("continue").click
     click_on "Add volume"
     fill_in "Name", with: "data"

@@ -293,6 +293,21 @@ RSpec.describe "Rebuild runs" do
     end
   end
 
+  # UBI-REQUEST (review of #632): said since the approval, whatever let it be.
+  it "is refused before the merge when the instance is said to run another system than its image's, and waits again" do
+    change = approved(plan)
+    instance.update!(family: "ubuntu2604", family_by_hand: true)
+    apply!(change)
+    expect(change).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil, merged_at: nil,
+                                      failure: "db-1 is said to run Ubuntu 26.04 LTS, and this rebuild would put Debian 13 on it. Reject this change. Nothing was merged")
+    expect(merge).not_to have_been_requested
+    instance.update!(family: "debian13")
+    expect(change.rebuild_system_refusal).to be_nil
+    instance.update!(family: "ubuntu2604")
+    change.merge_sha = merge_sha # main has its image: only finishing it is left
+    expect(change.rebuild_system_refusal).to be_nil
+  end
+
   # The volumes run is the first contact with the new VM, which trusts its new host key (review of #359).
   it "starts the volumes run for an instance without volumes or services too" do
     values.delete("volumes")

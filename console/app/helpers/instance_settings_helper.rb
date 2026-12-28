@@ -34,6 +34,9 @@ module InstanceSettingsHelper
     own.with(short: "[Finish the open change] first", target: change)
   end
 
+  # The same for the System line's Choose or Change (Instance#choose_system!), which only a rebuild holds up.
+  def system_blocked = (after(SETTING_WORDS.fetch(:rebuild)) if RebuildRequest.rebuild_refusal(@instance))
+
   def setting_offered?(action, request) = instance_settings.under_way.nil? && setting_blocked(action, request).nil?
 
   # A dialog is open when asked for (?dialog=) and offered, or on a refused form's answer.

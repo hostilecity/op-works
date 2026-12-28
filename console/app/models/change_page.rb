@@ -200,7 +200,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal || change.put_back_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal || change.put_back_refusal || change.system_refusal
   end
 
   def power_off_at = change.volume_powered_off_at

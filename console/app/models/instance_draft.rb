@@ -6,7 +6,7 @@
 # form holds only the keys below. No secret is typed in the form: a secret input takes the name of one, and text that
 # can't be a name (a pasted password) isn't kept (not_names says which field it was in).
 #
-#   tenant, fixed, name, dns_zone, size, vcpus, memory_gb, disk_gb: as typed. accepted_for: the size that may go past 80%
+#   family, tenant, fixed, name, dns_zone, size, vcpus, memory_gb, disk_gb: as typed. accepted_for: the size that may go past 80%
 #   volumes_accepted_for: the same for its disk with its volumes
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
 #   gone: the names of volumes a request made again had and that are no more, until Volumes is saved
@@ -19,7 +19,7 @@
 class InstanceDraft < ApplicationRecord
   STEPS = %w[instance volumes services review].freeze
   KEPT = 1.week
-  FIELDS = %w[tenant name dns_zone size vcpus memory_gb disk_gb].freeze
+  FIELDS = %w[family tenant name dns_zone size vcpus memory_gb disk_gb].freeze
   MAX_TEXT = 1_000
   MAX_BYTES = 32.kilobytes
   # More rows than an instance takes, so a retired instance's volumes can be attached beside others and the step says so.
@@ -77,7 +77,7 @@ class InstanceDraft < ApplicationRecord
     volumes = Array(asked["volumes"])
     kept = Volume.unattached.where(path: volumes.pluck("path")).index_by(&:path)
     added, gone = volumes.reject { kept.key?(_1["path"]) }.partition { _1["path"].to_s.start_with?("volumes/#{asked['name']}/") }
-    { "tenant" => change.root, "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
+    { "family" => Image.family_of(asked["image_ovf"]), "tenant" => change.root, "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
       "memory_gb" => (asked["memory_mb"] / 1024).to_s, "disk_gb" => asked["disk_gb"].to_s,
       "volumes" => added.each_with_index.to_h { |volume, i| [ i.to_s, { "name" => volume["name"], "size_gb" => volume["size_gb"].to_s } ] },
       "attach_ids" => volumes.filter_map { kept[_1["path"]]&.id&.to_s }, "gone" => gone.pluck("name"),

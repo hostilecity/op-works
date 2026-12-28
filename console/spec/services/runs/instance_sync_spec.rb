@@ -103,6 +103,19 @@ RSpec.describe Runs::InstanceSync do
     plan = Struct.new(:instances).new([ vm.("fromimage", "/rails/storage/images/u.ova"), vm.("early", "/rails/storage/images/first.ova"), vm.("byhand", "/elsewhere/x.ova") ])
     sync(with: plan)
     expect(Instance.where(name: %w[fromimage early byhand]).pluck(:name, :family).to_h).to eq("fromimage" => "ubuntu2604", "early" => "debian13", "byhand" => nil)
+    # Kept as said by hand (UBI-REQUEST), until another one is made under its name.
+    byhand = Instance.find_by!(name: "byhand")
+    byhand.choose_system!("debian13", actor: operator)
+    sync(with: plan)
+    expect(byhand.reload.family).to eq("debian13")
+    byhand.update!(removed_at: Time.current)
+    sync(with: plan)
+    expect(byhand.reload).to have_attributes(family: nil, family_by_hand: false)
+    # Its image tells better, once the console knows it.
+    byhand.choose_system!("debian13", actor: operator)
+    Image.create!(family: "ubuntu2604", version: "ubuntu2604-2026-w51", build_run: build, ova_path: "/elsewhere/x.ova")
+    sync(with: plan)
+    expect(byhand.reload).to have_attributes(family: "ubuntu2604", family_by_hand: false)
   end
 
   it "protects the console's own VM when it first sees it" do

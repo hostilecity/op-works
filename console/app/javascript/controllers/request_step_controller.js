@@ -4,15 +4,17 @@ import { Controller } from "@hotwired/stimulus"
 // - Add volume, Attach, Remove and a tenant's Change put their answer in place of the form, so each isn't one more page
 //   for the browser's Back;
 // - Services' button says Skip while nothing is ticked;
+// - the Instance step's other fields open once an operating system is chosen;
 // - the step's red mark goes with the last problem on its page;
 // - a page the browser brings back whole from its memory is read again: another page may have saved since.
 export default class extends Controller {
-  static targets = ["forward"]
+  static targets = ["forward", "later"]
 
   connect() {
     this.restored = (event) => { if (event.persisted) location.reload() }
     window.addEventListener("pageshow", this.restored)
     this.name()
+    if (this.hasLaterTarget && this.element.querySelector('[name="vm_request[family]"]:checked')) this.system()
   }
 
   disconnect() {
@@ -21,6 +23,11 @@ export default class extends Controller {
 
   name() {
     if (this.hasForwardTarget) this.forwardTarget.textContent = this.element.querySelector(".pk-top input:checked") ? "Continue" : "Skip"
+  }
+
+  system() {
+    this.laterTarget.disabled = false
+    this.laterTarget.removeAttribute("aria-disabled")
   }
 
   cleared() {

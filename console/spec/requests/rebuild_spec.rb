@@ -349,6 +349,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(card.at_css("#rebuild_blocked a")["href"]).to eq(images_path)
       open = ChangeRequest.create!(root: "legacy/fleet", title: "Resize db-1", kind: "resize", state: "waiting_for_approval", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
       Image.find_by!(version: "debian13-2026-w51").update!(promoted_at: Time.current)
+      allow(VmRequest).to receive(:image).and_call_original
       settings
       expect(text("#rebuild_blocked")).to eq("After the resize")
       open.update_columns(kind: "volume_grow", volume_path: data["path"])
@@ -415,6 +416,83 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       InstanceService.delete_all
       settings
       expect(card.at_css(".setting-foot")).to be_nil
+    end
+  end
+
+  # UBI-REQUEST: its image isn't one the console knows, so its guest ID picks the rebuild's (review of #632).
+  describe "and the system said by hand" do
+    let(:chosen) { ->(family) { post(choose_system_instance_path(instance), params: { family: }) && instance.reload.family } }
+    let(:change) { ChangeRequest.find_by!(kind: "rebuild") }
+
+    before { instance.update!(ovf_path: "/rails/storage/images/other/other.ova") }
+
+    def held!
+      settings
+      expect(text("#system_blocked")).to eq("After the rebuild")
+      get instance_path(instance, tab: "settings", dialog: "system")
+      expect(page.at_css("#system_open, #system_dialog")).to be_nil
+      expect(chosen.("ubuntu2604")).to be_nil
+      expect(flash[:alert]).to eq("Nothing was saved: db-1 is being rebuilt. Try again after the rebuild.")
+    end
+
+    it "can't be said from the backup before a rebuild until its last run is done" do
+      services!({ "postgres" => { "data_volume" => "data" }, "backup_agent" => { "method" => "pg_dump", "databases" => [ "app" ], "interval" => "weekly", "at" => "03:00" } })
+      integrations!
+      rebuild(confirm_name: "db-1")
+      backup = Run.find_by!(job_type: "backup_now")
+      held!
+      backup.update!(state: "succeeded", finished_at: Time.current)
+      RebuildRequest.new(instance: instance.reload, confirm_name: "db-1", confirmed: RebuildRequest.new(instance:).data_on_system_disk).submit!(actor: operator)
+      %w[proposing waiting_for_approval applying].each do |state|
+        change.update_columns(state:, approved_plan_hash: ("f" * 64 if state == "applying"))
+        held!
+      end
+      change.update_columns(state: "failed", merge_sha: "d" * 40, merged_at: Time.current) # finished by Plan again
+      held!
+      change.update_columns(state: "applied")
+      Run.create!(job_type: "volumes", state: "queued", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "change_request" => change.id }, **Run.starter_columns(operator))
+      held!
+      Run.find_by!(job_type: "volumes").update!(state: "succeeded", finished_at: Time.current)
+      expect(chosen.("ubuntu2604")).to eq("ubuntu2604")
+    end
+
+    it "waits its turn behind a request being opened" do
+      steps = []
+      allow(RequestLock).to receive(:take).and_wrap_original { |original| (steps << :lock) && original.call }
+      allow(RebuildRequest).to receive(:rebuild_refusal).and_wrap_original { |original, *args| (steps << :look) && original.call(*args) }
+      expect(instance.choose_system!("ubuntu2604", actor: operator)).to be(true)
+      expect(steps).to eq(%i[lock look])
+      rebuild
+      expect(ChangeRequest.where(kind: "rebuild")).to be_empty
+    end
+
+    it "stops a rebuild that was checked before the system was said, and opens once that was done" do
+      request = RebuildRequest.new(instance: Instance.find(instance.id))
+      allow(RequestLock).to receive(:take).and_wrap_original do |original|
+        original.call
+        instance.update_columns(family: "ubuntu2604", family_by_hand: true) # by the request it waited for
+      end
+      expect(request.submit!(actor: operator)).to be_nil
+      expect(request.errors[:base]).to eq([ "db-1 is said to run Ubuntu 26.04 LTS, but its guest ID is Debian 13's: it can't be rebuilt until they agree." ])
+      expect(ChangeRequest.where(kind: "rebuild")).to be_empty
+    end
+
+    it "stops a failed rebuild that is planned again, at its approval" do
+      rebuild
+      change.update_columns(state: "failed", pr_number: 42, replan_head_sha: "b" * 40)
+      expect(chosen.("ubuntu2604")).to eq("ubuntu2604")
+      expect(change.reload.plan_again!(actor: operator)).to be(true)
+      change.update_columns(state: "waiting_for_approval", plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40)
+      said = "db-1 is said to run Ubuntu 26.04 LTS, and this rebuild would put Debian 13 on it. Reject this change."
+      get change_request_path(change)
+      expect(text("#change_notice")).to include(said)
+      post approve_change_request_path(change), params: { plan_hash: "f" * 64, second_factor_code: totp_code(secret) }
+      expect(flash[:alert]).to eq("Nothing was approved: #{said}")
+      expect(change.reload.approve!(actor: operator, plan_hash: "f" * 64)).to be(false)
+      change.update_columns(state: "rejected")
+      expect(chosen.("debian13")).to eq("debian13")
+      change.update_columns(state: "waiting_for_approval")
+      expect(change.reload.approve!(actor: operator, plan_hash: "f" * 64)).to be(true)
     end
   end
 end

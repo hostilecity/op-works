@@ -89,6 +89,13 @@ class Image < ApplicationRecord
   # The same for what may be made from it: nil while the family is off.
   def self.offered(family) = (default(family) if ImageFamilies[family]&.enabled?)
 
+  # The family of the image at a path: its build's, or for console.yml's default_image, Debian 13's; else nil.
+  def self.family_of(path)
+    return if path.blank?
+
+    where(ova_path: path).pick(:family) || (ImageFamilies::DEFAULT_IMAGE if path == Rails.configuration.x.console[:default_image].to_h.symbolize_keys[:ovf_path])
+  end
+
   # How long an unused build is kept (console.yml image_retention_weeks, default 8).
   def self.retention = Rails.configuration.x.console.fetch(:image_retention_weeks, 8).to_i.weeks
 

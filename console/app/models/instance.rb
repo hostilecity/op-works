@@ -74,6 +74,26 @@ class Instance < ApplicationRecord
     end
   end
 
+  # Whether a person may say what it runs (UBI-REQUEST): where the console doesn't know, or to correct what was said by
+  # hand (owner, 2026-12-27). Never where its image tells.
+  def system_choosable? = ImageFamilies[family].nil? || (family_by_hand && Image.family_of(ovf_path).nil?)
+
+  # Says it, audited. False, with nothing changed, where it may not be said or isn't a family, or while a rebuild holds the
+  # instance, whose image was picked by what it ran then. Under the request lock, so none opens at the same moment.
+  def choose_system!(family, actor:)
+    transaction do
+      RequestLock.take
+      lock!
+      next false unless system_choosable? && ImageFamilies[family] && RebuildRequest.rebuild_refusal(self).nil?
+      next true if self.family == family
+
+      before = ImageFamilies[self.family]&.label
+      update!(family:, family_by_hand: true)
+      Audit.record(actor:, action: Audit::Actions::INSTANCE_SYSTEM_CHOSEN, target: self, changes: { "system" => [ before, ImageFamilies.fetch(family).label ] })
+      true
+    end
+  end
+
   # The records keyed by tenant that follow a VM moved into another tenant (ADR 0023 point 5, step 5): besides its row.
   MOVED_RECORDS = [ "InstanceService", "BackupCheck", "ServiceCheck", "SizeSample", "PostgresRead" ].freeze
 

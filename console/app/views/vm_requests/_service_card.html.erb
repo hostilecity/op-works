@@ -1,7 +1,7 @@
 <%# A service's card on the Services step. needed_by: the titles of the ticked services that need it, or nil. closed: the
     tenant lets nothing out by itself. %>
 <%# locals: (entry:, needed_by:, closed:) %>
-<% gated = VmRequest.gated(entry) %>
+<% gated = @request.gated(entry) %>
 <% id = "vm_request_services_#{entry.name}" %>
 <% on = ->(input) { request_problems(:services, **{ service: entry.name, input: }.compact) } %>
 <div class="pk<%= " gated" if gated %>" id="card_<%= entry.name %>" data-service-picker-target="card" data-name="<%= entry.name %>" data-title="<%= entry.title %>" data-category="<%= entry.category %>"

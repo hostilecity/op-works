@@ -19,7 +19,7 @@
       <dt>Tenant</dt><dd><%= @request.tenant.present? ? tenant_label(@request.tenant) : unset %></dd>
       <dt>Size</dt><dd><%= review.facts[:size] || unset %></dd>
       <dt>System disk</dt><dd><%= review.facts[:disk_gb] ? "#{review.facts[:disk_gb]} GB" : unset %></dd>
-      <dt>Image</dt><dd><%= review.facts[:system] %> <span class="hint"><%= review.facts[:image].to_s.delete_prefix("#{VmRequest::FAMILY}-") %></span></dd>
+      <dt>Image</dt><dd id="review_system"><%= review.facts[:system] || unset %><% if review.facts[:image] %> <span class="hint"><%= review.facts[:image].delete_prefix("#{@request.family}-") %></span><% end %></dd>
     </dl>
   </section>
   <section class="rs-sec<%= " bad" if wrong.include?("volumes") %>" id="review_volumes" aria-label="Volumes">
@@ -36,6 +36,7 @@
   </section>
   <section class="rs-sec<%= " bad" if wrong.include?("services") %>" id="review_services" aria-label="Services">
     <% head.("services") %>
+    <% if (dropped = @request.dropped).any? %><p id="review_dropped"><%= request_dropped_words(dropped) %></p><% end %>
     <% if review.services.empty? %><p class="hint">None</p><% else %>
       <ul class="rs-services">
         <% review.services.each do |service| %>
