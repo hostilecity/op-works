@@ -14,6 +14,13 @@ class TenantDifferences
 
   def any? = instances.any? || others.any? || waiting.any?
 
+  # Whether putting the tenant back would put this hostname's tunnel record right: main sets it again, and nothing in the
+  # root would be replaced or deleted, which its plan is refused for.
+  def restores_record?(hostname)
+    others.any? { Runs::TerraformPlan.record_hostname(_1["resource"]) == hostname } &&
+      (others + Instance.current.where(tenant: @tenant.key).flat_map(&:drift)).none? { NEVER.include?(_1["change"]) }
+  end
+
   # How many differences there are to see.
   def size = instances.values.sum(&:size) + others.size
 

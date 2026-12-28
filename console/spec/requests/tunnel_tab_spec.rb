@@ -146,7 +146,11 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:)
     expect(page.at_css("#tunnel_asof").text.squish).to eq("Not read yet Reading…")
     expect(page.at_css("#refresh_tunnel")["disabled"]).to eq("disabled")
-    expect(rows.map(&:second)).to eq([ "Changed outside the console The next change puts it back", "Pending Not applied yet" ])
+    expect(rows.map(&:second)).to eq([ "Changed outside the console Open apps", "Pending Not applied yet" ])
+    TunnelRead.sole.update!(dns: { "shadetree.hostilecity.net" => "differs" })
+    get instance_path(vm, tab:)
+    expect(rows.first.second).to eq("Not as it should be Open apps")
+    expect(page.at_css("#route_shadetree-hostilecity-net .stt")["class"].split).to include("warn")
     reading.update!(state: "succeeded")
 
     TunnelRead.delete_all
@@ -173,6 +177,31 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:)
     expect(tiles.values_at(0, 2, 3)).to eq([ [ "Connections", "2 of 4", "" ], [ "Requests, last hour", "0", "No requests · since cloudflared started" ], [ "cloudflared", "—", "" ] ])
     expect(page.at_css("#tunnel_card").text).to match(/Created\s*9 Dec · change #\d+/)
+  end
+
+  it "leads from a record that isn't right to Put it back, only where its tenant's page offers it and it would do it" do
+    installed!(routes: routes.first(1))
+    TunnelRead.create!(tenant: "apps", name: "cloudflared", dns: { "shadetree.hostilecity.net" => "differs" }, dns_run: run!("plan", "succeeded", parameters: { "root" => "apps" }))
+    row = { "kind" => "unapplied", "resource" => 'module.tunnel_cloudflared.cloudflare_record.route["shadetree.hostilecity.net"]', "setting" => "Other settings", "names" => %w[content] }
+    replaced = row.merge("setting" => "Whole resource", "change" => "Would be replaced")
+    fix = lambda do |*drift|
+      tenant.update!(drift:)
+      get instance_path(vm, tab:)
+      page.at_css("#route_shadetree-hostilecity-net .sta").then { [ _1.text.squish, _1.at_css("small a")["href"] ] }
+    end
+    offered = [ "Not as it should be Put it back on apps's page", tenant_path("apps", anchor: "drift_heading") ]
+    opened = [ "Not as it should be Open apps", tenant_path("apps") ]
+    expect(fix.(row)).to eq(offered)
+    get tenant_path("apps")
+    expect(page.at_css("#put_back").text).to eq("Put it back")
+    expect(fix.(row.merge("resource" => "cloudflare_record.route_shadetree_hostilecity_net"))).to eq(offered) # one taken over
+    expect(fix.(row, replaced)).to eq(opened)
+    expect(fix.(row.merge("resource" => "module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this"))).to eq(opened) # another difference
+    expect(fix.()).to eq(opened)
+    TunnelRead.sole.update!(dns: { "shadetree.hostilecity.net" => "drifted" })
+    expect(fix.(row.merge("kind" => "outside"))).to eq([ "Changed outside the console Put it back on apps's page", offered.last ])
+    ChangeRequest.propose!(root: "apps", kind: "put_back", title: "Put apps back as it should be", files: [ { "put_back" => { "name" => nil } } ], actor: operator)
+    expect(fix.(row)).to eq([ "Changed outside the console Open apps", opened.last ]) # it is on its way: the page says so
   end
 
   it "has no routes yet: says so, and offers Remove, which stops cloudflared and destroys the tunnel in one change" do

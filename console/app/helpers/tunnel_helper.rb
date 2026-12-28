@@ -8,10 +8,20 @@ module TunnelHelper
 
     case read&.dns&.dig(hostname)
     when "in_place" then [ "In place", "", "Proxied CNAME to this tunnel" ]
-    when "drifted" then [ "Changed outside the console", "warn", "The next change puts it back" ]
+    when "drifted" then [ "Changed outside the console", "warn", tunnel_dns_fix(read, hostname) ]
+    when "differs" then [ "Not as it should be", "warn", tunnel_dns_fix(read, hostname) ]
     when "pending" then [ "Pending", "off", "Not applied yet" ]
     else [ "Not read yet", "off", nil ]
     end
+  end
+
+  # Where a record is put right: Put it back on its tenant's page, where that has the button and it would do it; else the page.
+  def tunnel_dns_fix(read, hostname)
+    tenant = Tenant.current.find_by(key: read.tenant) or return
+    form = PutBackRequest.new(tenant:)
+    return link_to("Open #{tenant.label}", tenant_page_path(tenant), class: "lk") unless form.offered? && form.stop.nil? && TenantDifferences.new(tenant).restores_record?(hostname)
+
+    safe_join([ link_to("Put it back", tenant_page_path(tenant, anchor: "drift_heading"), class: "lk"), " on #{tenant.label}'s page" ])
   end
 
   # The Connections tile: [words, dot class, detail].

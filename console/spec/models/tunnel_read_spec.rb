@@ -61,9 +61,9 @@ RSpec.describe TunnelRead do
       "resource_changes" => [ { "address" => "cloudflare_record.route_b_example_net", "mode" => "managed", "change" => { "actions" => [ "update" ], "importing" => { "id" => "z/r" } } },
                               { "address" => "cloudflare_record.route_d_example_net", "mode" => "managed", "change" => { "actions" => [ "update" ] } } ]
     )
-    expect(taken.tunnel_records).to eq("edge" => { "a.example.net" => "in_place", "b.example.net" => "pending", "c.example.net" => "drifted", "d.example.net" => "pending" })
+    expect(taken.tunnel_records).to eq("edge" => { "a.example.net" => "in_place", "b.example.net" => "pending", "c.example.net" => "drifted", "d.example.net" => "differs" })
     records = plan.tunnel_records
-    expect(records).to eq("cloudflared" => { "a.hostilecity.net" => "in_place", "b.hostilecity.net" => "drifted", "c.hostilecity.net" => "pending", "d.hostilecity.net" => "pending",
+    expect(records).to eq("cloudflared" => { "a.hostilecity.net" => "in_place", "b.hostilecity.net" => "drifted", "c.hostilecity.net" => "differs", "d.hostilecity.net" => "pending",
                                             "e.hostilecity.net" => "pending" }, "edge" => {})
     described_class.create!(tenant: "apps", name: "gone", dns: { "x.hostilecity.net" => "in_place" })
     described_class.record_dns!(tenant: "apps", records: records.merge("edge" => { "e.hostilecity.net" => "nonsense" }), run:, now:)
@@ -71,6 +71,16 @@ RSpec.describe TunnelRead do
       [ "cloudflared", records["cloudflared"], run.id ], [ "edge", {}, run.id ], [ "gone", {}, run.id ]
     ])
     expect(described_class.find_by(name: "cloudflared")).to have_attributes(state: nil, read?: false, dns_read_at: now)
+  end
+
+  it "tells a record that isn't as main says from one not made yet, being taken over or being deleted" do
+    record = { "address" => 'module.tunnel_edge.cloudflare_record.route["a.example.net"]', "mode" => "managed" }
+    state = lambda do |actions, made: true, **change|
+      Runs::TerraformPlan.new("prior_state" => { "values" => { "root_module" => { "child_modules" => [ { "resources" => made ? [ record ] : [] } ] } } },
+                              "resource_changes" => [ record.merge("change" => { "actions" => actions, **change }) ]).tunnel_records.dig("edge", "a.example.net")
+    end
+    expect([ %w[update], %w[delete create], %w[create delete] ].map { state.(_1) }).to all(eq("differs"))
+    expect([ state.(%w[create], made: false), state.(%w[update], "importing" => { "id" => "z/r" }), state.(%w[delete]) ]).to all(eq("pending"))
   end
 
   it "doesn't call a route's new record drifted because its tags, which nobody set, are read as an empty list" do
