@@ -142,7 +142,7 @@ RSpec.describe "Rules by rail" do
     web.update_columns(ipv4: "10.27.192.2")
     expect(RailClosing.of(change)["pairs"].sole).to include("vm" => "web-1", "from" => shop.all_rails.first.cidr)
     Instance.where(name: "web-1").update_all(ipv4: nil)
-    expect(RailClosing.of(change)).to eq("pairs" => [], "lasts" => true) # an address that isn't known: never said to be ended
+    expect(RailClosing.of(change)).to eq("pairs" => [], "lasts" => true, "some" => true) # an address that isn't known: never said to be ended
   end
 
   it "knows both ends of what a change closes, whoever the rule let in, and says so when it doesn't" do
@@ -163,21 +163,28 @@ RSpec.describe "Rules by rail" do
   it "ends nothing that another rule still lets in when one is closed" do
     ci = railed_tenant!("ci", "public")
     edge.update_columns(ipv4: "10.28.192.9")
-    vms = { "edge-1" => { "host" => "edge-1.example.net", "rail" => "shop/public", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" }, "ssh" => { "ports" => [ "22" ], "protocol" => "TCP" } } } }
+    vms = { "edge-1" => { "host" => "edge-1.example.net", "rail" => "shop/public", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" }, "ssh" => { "ports" => [ "22" ], "protocol" => "TCP" },
+                                                                                                                       "web" => { "ports" => [ "400:500" ], "protocol" => "TCP/UDP" }, "quic" => { "ports" => [ "443" ], "protocol" => "UDP" }, "all" => { "ports" => %w[22 443], "protocol" => "TCP" } } } }
     rule = ->(id, from, source, port) { { "id" => "r#{id}", "from" => from, "source" => source, "targets" => [ { "id" => "t#{id}", "vm" => "edge-1", "port" => port, **(from == "internet" ? { "wan_port" => 8443 + id.to_i } : {}) } ] }.compact }
     closing = lambda do |port, *kept|
       before = { "tenant" => "shop", "vms" => vms, "rules" => [ rule.("000001", "internet", nil, port), *kept ] }
       allow(ChangeRequest).to receive(:tenant_access_state).with("shop").and_return(before)
       RailClosing.of(ChangeRequest.new(kind: "access", files: [ { "tenant_access" => { "tenant" => "shop", "state" => before.merge("rules" => kept) } } ]))
     end
-    expect(closing.("https", rule.("000002", "tenant", "ci/public", "https"), rule.("000003", "network", "private", "ssh"))["pairs"].sole).to include("from" => nil, "address" => "10.28.192.9", "except" => [ ci.rail.cidr ])
+    expect(closing.("https", rule.("000002", "tenant", "ci/public", "https"), rule.("000003", "network", "private", "ssh"))["pairs"].sole).to include("from" => nil, "address" => "10.28.192.9", "except" => [ { "net" => ci.rail.cidr, "ports" => [ "443" ], "protocol" => "TCP" } ])
+    # By the numbers, whatever the port is called.
+    expect(closing.("https", rule.("000002", "tenant", "ci/public", "web"))["pairs"].sole["except"]).to eq([ { "net" => ci.rail.cidr, "ports" => [ "400:500" ], "protocol" => "TCP/UDP" } ])
+    expect(closing.("https", rule.("000002", "tenant", "ci/public", "quic"))["pairs"].sole).not_to have_key("except")
     expect(closing.("https")["pairs"].sole).not_to have_key("except")
-    expect(closing.("https", rule.("000002", "tenant", "gone/public", "https"))).to eq("pairs" => [], "lasts" => true) # whose network isn't known
-    expect(closing.("ssh")).to eq("pairs" => [], "lasts" => true) # nor where SSH is always let in from
+    expect(closing.("https", rule.("000002", "tenant", "gone/public", "https"))).to eq("pairs" => [], "lasts" => true, "some" => true) # whose network isn't known
+    expect(closing.("ssh")).to eq("pairs" => [], "lasts" => true, "some" => true) # nor where SSH is always let in from
     NetworkSetting.create!(management: { "vpn" => { "interface" => "opt1", "net" => "10.27.0.0/24" } }, baseline: {}, read_at: Time.current)
-    expect(closing.("ssh")["pairs"].sole["except"]).to eq([ "10.27.0.0/24" ])
+    spared = [ { "net" => "10.27.0.0/24", "ports" => [ "22" ], "protocol" => "TCP" } ]
+    expect([ closing.("ssh"), closing.("all") ].map { _1["pairs"].sole["except"] }).to eq([ spared, spared ])
     change = ChangeRequest.new(state: "waiting_for_approval", closing: { "pairs" => [ {} ], "lasts" => true, "clears" => true })
     expect(RailClosing.new(change).words).to eq("Connections to a closed port are ended too. Others stay open until they end.")
+    change.closing["some"] = true
+    expect(RailClosing.new(change).words).to eq("Some connections that are open stay open until they end.")
   end
 
   it "warns of the rail with the least room" do
