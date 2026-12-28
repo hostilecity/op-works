@@ -2,8 +2,8 @@
 # something needs saying, one sentence with the reason under it. The spec's table of states is this class; the change's
 # own states and what each allows stay ChangeRequest's.
 class ChangePage
-  # tone: "bad", "warn" or "info". now: the sentence. why: the failure's own words, whole. cause: why the run failed, when that says only how its tool ended (Runs::Why). It leads, unless
-  # what state something was left in matters more (leads: false).
+  # tone: "bad", "warn" or "info". now: the sentence. why: the failure's own words, whole. cause: why the run failed, when those
+  # say only how its tool ended (FAILURE-WHY; Runs::Why). It leads, unless the state something was left in matters more.
   Notice = Data.define(:tone, :now, :why, :cause, :leads) do
     def initialize(tone:, now:, why:, cause: nil, leads: true) = super
   end
@@ -213,9 +213,8 @@ class ChangePage
   def cause
     return @cause if defined?(@cause)
 
-    run = stopped ? stopped.run : (change.latest_run if change.failure.present?)
-    said = run&.failure_said if run&.why
-    @cause = (run.why if said && (stopped || change.failure.downcase.include?(said.downcase)))
+    why = (stopped ? stopped.run : (@history.last_run(change) if change.failure.present?))&.why
+    @cause = (why if why && (stopped || change.failure.downcase.include?(why.message.downcase)))
   end
 
   # Why it stopped, in one sentence, for a list.

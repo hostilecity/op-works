@@ -3,7 +3,7 @@ module Runs
   # failure has no words of its own but how the tool ended: what the console wrote itself is a sentence already.
   #
   # It is worked out once, as the run ends, and kept on the run (runs.cause) as a kind, what it names and the lines that say it.
-  # No text of the log is kept there: the tool's own line is read from the log when it is shown, through LogQuote.
+  # No text of a tool's is kept there: its own line is read from the log when it is shown, through LogQuote.
   class Why
     # How a tool ended, as the worker writes it, and what is around that says no more.
     ENDED = /\b[\w-]+(?: (?:plan|clone|build))? exited with status \d+|\d+ unreachable, \d+ failed(?:, exit status \d+)?|(?<=: )\d+ failed\b|\bno recap\b|\AIt didn't finish on \S+\.\z/
@@ -52,8 +52,9 @@ module Runs
       def record!(run, message)
         return unless wordless?(message)
 
-        found = Finder.new(run, message.to_s).find
-        run.update_columns(cause: found) if found
+        found = Finder.new(run, message.to_s).find or return
+        # What the run said, as its log has it, to tell whether its change still says the same.
+        run.update_columns(cause: found.merge("message" => run.failure_said.to_s.first(1_000)))
       rescue StandardError => e
         Rails.logger.error("[runs] why run #{run.id} failed couldn't be read: #{e.class}")
         Rails.error.report(e, handled: true, source: "runs", context: { job_type: run.job_type })
@@ -70,6 +71,7 @@ module Runs
     end
 
     def kind = @cause["kind"]
+    def message = @cause["message"].to_s
 
     # The instance that it is about, or nil: the console itself, or neither.
     def instance = @cause["instance"]

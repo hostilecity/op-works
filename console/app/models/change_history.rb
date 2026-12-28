@@ -42,6 +42,9 @@ class ChangeHistory
   # The latest run that checked the change, by id, or nil.
   def last_check(change) = checks[change.id.to_s]
 
+  # The latest run started for the change, as ChangeRequest#latest_run has it, or nil: asked only of one that says it failed.
+  def last_run(change) = last_runs[change.id.to_s]
+
   # Whether an instance or another change holding its name (ChangeRequest.holding), in any tenant, has it now.
   # The change's own retired instance, listed until the next plan, hasn't.
   def name_in_use?(change)
@@ -113,6 +116,11 @@ class ChangeHistory
 
   def taken
     @taken ||= ChangeStep.where(run_id: Run::TENANT_STEPS.keys.flat_map { runs(_1) }.map(&:id)).pluck(:run_id, :change_request_id).group_by(&:first).transform_values { |rows| rows.map(&:last) }
+  end
+
+  def last_runs
+    @last_runs ||= Run.where("parameters->>'change_request' IN (?)", @changes.select { _1.failure.present? }.map { _1.id.to_s }.presence || [ "" ])
+                      .select("DISTINCT ON (parameters->>'change_request') runs.*").order(Arel.sql("parameters->>'change_request', id DESC")).index_by { _1.parameters["change_request"].to_s }
   end
 
   def checks
