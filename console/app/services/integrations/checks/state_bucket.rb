@@ -48,7 +48,7 @@ module Integrations
         if outside.status == 403
           passed("Refused a listing outside #{named}")
         elsif outside.ok?
-          failed("Can also list outside #{named}: limit the account to #{prefixes.one? ? 'the prefix' : 'those prefixes'} (NFR-1)")
+          failed("Can also list outside #{named}: limit the account to #{prefixes.one? ? 'the prefix' : 'those prefixes'}")
         else
           failed("The listing outside #{named} gave #{said(outside, 'error', 'message')}, not a refusal")
         end

@@ -316,20 +316,20 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     run!("service_install", "failed", params, lines: [ "TASK [Wait for SSH] ***", "fatal: [fleet-vm.example.net]: UNREACHABLE!" ])
     get instance_path(fleet, tab: "services")
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1[1] }).to eq([ "Install failed", "Install failed" ])
-    expect(card("Docker")[2]).to eq("Ansible stopped at \"Wait for SSH\": see the run. Retry runs it again.")
+    expect(card("Docker")[2]).to eq("It stopped at \"Wait for SSH\": see the run. Retry runs it again.")
 
     # Refused because main's file or roles changed since the approval: no Retry, Check and approve instead
     # (SERVICES-CHECK-APPROVE), the only way on for Docker, which has no settings to edit.
     Run.where(job_type: "service_install").where("parameters->>'change_request' = ?", request.id.to_s).delete_all
     run!("service_install", "failed", params, lines: [ "Failed: fleet's services file or Ansible roles on main aren't the ones its request approved" ]).update!(failure_reason: "needs_approval")
     get instance_path(fleet, tab: "services")
-    expect(card("GitHub Actions runner").last).to eq("Nothing was installed: its services changed after its request was approved. Check and approve checks main as it " \
-                                                     "is now and applies it once you approve; Edit settings opens a services change with new settings instead.")
-    expect(card("Docker").last).to eq("Nothing was installed: its services changed after its request was approved. Check and approve checks main as it is now and " \
-                                      "applies it once you approve.")
+    expect(card("GitHub Actions runner").last).to eq("Nothing was installed: its services changed after its request was approved. " \
+                                                     "Check and approve tries again, once you approve it; Edit settings changes its settings instead.")
+    expect(card("Docker").last).to eq("Nothing was installed: its services changed after its request was approved. " \
+                                      "Check and approve tries again, once you approve it.")
     expect(page.css("li.c-sv form").map { _1["action"] }.uniq).to eq([ check_approve_services_instance_path(fleet) ])
     post install_services_instance_path(fleet)
-    expect(flash[:alert]).to eq("There is no failed first install of fleet's services to retry: Check and approve checks main as it is now and applies it once approved.")
+    expect(flash[:alert]).to eq("There is no failed first install of fleet's services to retry: press Check and approve.")
     # Not while another change of its services is open: that change goes on instead.
     open_change = ChangeRequest.propose!(root: "fleet", title: "Services on fleet", kind: "services", actor: operator,
                                          files: [ { "services" => { "name" => "fleet", "services" => { "docker" => {}, "github_runner" => runner.merge("labels" => %w[other]) } } } ])
@@ -347,14 +347,14 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
          lines: [ "TASK [github_runner : Register the runner] ***", "failed: [fleet-vm.example.net] (item=x)" ])
     get instance_path(fleet, tab: "services")
     expect(card("GitHub Actions runner")[1]).to eq("Install failed")
-    expect(card("GitHub Actions runner").last).to end_with("Plan again on its change, or change its settings with Edit settings.")
+    expect(card("GitHub Actions runner").last).to end_with("Try again on its change, or change its settings with Edit settings.")
     expect(page.css("#service_github_runner .act a").map { _1["href"] }).to eq([ change_request_path(change), instance_path(fleet, tab: "github_runner", edit: "github_runner") ])
     run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id }, summary: "the change has no approval")
     get instance_path(fleet, tab: "services")
     expect(page.css("a.ask.bad").map { _1.text.squish }).to eq([ "Change didn't finish Change services on fleet Look into it" ]) # said once
     change.update!(dismissed_at: Time.current)
     get instance_path(fleet, tab: "services")
-    expect(page.at_css("a.ask.bad").text.squish).to include("The last apply of fleet's services didn't finish", "the change has no approval", "Open run")
+    expect(page.at_css("a.ask.bad").text.squish).to include("The last change to fleet's services didn't finish", "the change has no approval", "Open run")
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1[1] }).to eq(%w[Installed Installed])
     # Once a services change has applied, the request's install is no longer retried.
     change.update!(state: "applied")
@@ -441,7 +441,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id }, summary: "Ansible didn't finish",
          lines: [ "TASK [docker : Install Docker] ***", "fatal: [fleet-vm.example.net]: FAILED! => {}" ])
     get instance_path(fleet, tab: "services")
-    expect(card("Docker").last).to eq("Ansible stopped at \"Install Docker\": Ansible didn't finish. Check and approve tries again, once you approve it.")
+    expect(card("Docker").last).to eq("It stopped at \"Install Docker\": Ansible didn't finish. Check and approve tries again, once you approve it.")
     expect(page.at_css("#service_docker form")["action"]).to eq(check_approve_services_instance_path(fleet))
     get change_request_path(change)
     expect(page.text.squish).to include("Approved by #{operator.email},", "Needs attention", "Ansible didn't finish on fleet (1 unreachable, 0 failed)", "fleet's Services tab")

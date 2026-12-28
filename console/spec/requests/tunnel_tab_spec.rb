@@ -186,7 +186,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     TunnelRead.update_all(state: "degraded", vm: vm_read.merge("connections" => 2, "protocol" => nil, "locations" => [], "active_since" => nil, "version" => nil), samples: [ [ (now - 2.minutes).iso8601, 0, 0 ] ])
     get instance_path(vm, tab:)
     expect(tiles.values_at(0, 2, 3)).to eq([ [ "Connections", "2 of 4", "" ], [ "Requests, last hour", "0", "No requests · since cloudflared started" ], [ "cloudflared", "—", "" ] ])
-    expect(page.at_css("#tunnel_card").text).to include("Terraform, 9 Dec")
+    expect(page.at_css("#tunnel_card").text).to match(/Created\s*9 Dec · change #\d+/)
   end
 
   it "has no routes yet: says so, and offers Remove, which stops cloudflared and destroys the tunnel in one change" do

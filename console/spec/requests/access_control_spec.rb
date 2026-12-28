@@ -214,7 +214,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(page.text).to include("2, one per path", "op-works: owner-only (reusable)", "Open in Cloudflare")
       expect(page.at_css("a[href^='https://one.dash.cloudflare.com/#{account}']")).to be_present
       get tab_path(hostname: "app.shadetree.example.com")
-      expect(page.text).to include("Drifted", "None")
+      expect(page.text).to include("Changed outside the console", "None")
       get tab_path(hostname: "nowhere.example.com")
       expect(page.at_css("#access_hosts")).to be_present # back to the list
 

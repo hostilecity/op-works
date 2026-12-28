@@ -51,7 +51,7 @@ module Integrations
         answers = UNWANTED.transform_values { get(_1).status }
         reached = answers.select { |_, status| status == 200 }.keys
         unclear = answers.reject { |_, status| [ 200, 403 ].include?(status) }
-        return failed("The key can also read #{reached.to_sentence}: limit its user to #{PRIVILEGES} (NFR-1)") if reached.any?
+        return failed("The key can also read #{reached.to_sentence}: limit its user to #{PRIVILEGES}") if reached.any?
         return failed("Couldn't tell whether the key reaches #{unclear.keys.to_sentence}: OPNsense answered HTTP #{unclear.values.uniq.join(', ')}") if unclear.any?
 
         passed("Refused the system and firmware APIs")
