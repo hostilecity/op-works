@@ -257,6 +257,39 @@ RSpec.describe "Moving an instance between rails" do
       expect(web.reload.ipv4).to eq("10.29.192.4")
     end
 
+    it "the address, which no other instance may have, first read or read again" do
+      other = on_rail!(shop, "db-2", "private", ipv4: "10.29.192.3")
+      change = stopped { nil }
+      expect(change).to have_attributes(move_step: "restarted", failure: "web-1 reports 10.29.192.3, which db-2 has: nothing more was changed; see which of them really has it, refresh, then resume")
+      expect(change.rail_move).not_to have_key("new_address")
+      other.update!(ipv4: "10.29.192.5")
+      expect(resume(change, shop: [ record_plan(ttl: 60) ])).to have_attributes(state: "failed", move_step: "addressed")
+      addresses.replace([ "10.29.192.2" ]) # db-1's
+      expect(resume(change, network: [ opens(change) ], shop: [ record_plan(content: "10.29.192.2") ])).to have_attributes(state: "failed", move_step: "addressed", failure: include("reports 10.29.192.2, which db-1 has"))
+      expect(change.rail_move["new_address"]).to eq("10.29.192.3")
+      expect(tool_calls("terraform", "apply").map { File.basename(_1["dir"]) }).to eq(%w[network shop])
+    end
+
+    it "the opening, after its record and the whole ten minutes again when it has another address by then" do
+      change = stopped { show("network", 3, rail_plan(*opening_changes("o0000ff", shop.rail_for("public"), "create"))) }
+      expect(change.move_step).to eq("dns")
+      travel(20.minutes)
+      clock[:waited].clear
+      addresses.replace([ "10.29.192.2" ])
+      expect(resume(change)).to have_attributes(state: "failed", move_step: "dns", failure: include("which db-1 has"))
+      addresses.replace([ nil ])
+      expect(resume(change)).to have_attributes(state: "failed", move_step: "dns", failure: "web-1 has no address on its new rail now: nothing more was changed; resume once it has")
+      allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "down")
+      expect(resume(change)).to have_attributes(state: "failed", move_step: "dns", failure: include("couldn't read web-1 over the vSphere API"))
+      expect(clock[:waited]).to be_empty
+      allow(guest).to receive(:ipv4).and_return("10.29.192.6")
+      done = resume(change, network: [ opens(change) ], shop: [ record_plan(content: "10.29.192.6") ])
+      expect(done).to have_attributes(state: "applied", failure: nil)
+      expect(clock[:waited].sum).to be_between(10.minutes - 5, 10.minutes + 5)
+      expect(tool_calls("terraform", "apply").last(2).map { File.basename(_1["dir"]) }).to eq(%w[shop network])
+      expect(web.reload.ipv4).to eq("10.29.192.6")
+    end
+
     it "the record, which may change nothing but its address" do
       change = stopped { show("shop", 3, record_plan(ttl: 60)) }
       expect(change).to have_attributes(move_step: "addressed", failure: include("the plan for web-1's DNS record also changes"))

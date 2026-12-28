@@ -33,6 +33,7 @@ module Runs
           main = clone(log, workspace, depth: resume ? nil : self.class::HISTORY)
           run.update_columns(commit_sha: main)
           resume ? resumed(change, workspace, log) : approved_plans(change, run, log, workspace, main, merged_now)
+          back_to_dns(change, log) if resume && change.move_step == "dns"
           (change.move_step_number..4).each { send(RAIL_ORDER.fetch(_1), change, log, resume) }
           rail_moved!(change, log)
           steps.done
@@ -87,6 +88,22 @@ module Runs
       rail_step(change, change.root, log, :card)
       change.move_step!("carded")
       log.console("#{change.instance_name}'s network card is on #{change.target_rail.interface_name}.")
+    end
+
+    # Resumed at the last step: the address it had then may be another's by now, and its own another. Then its record comes first again,
+    # and the time that OPNsense takes to follow it.
+    def back_to_dns(change, log)
+      name, rail = change.instance_name, change.target_rail
+      address = rail && moved_address(guest_reader, name, rail)
+      raise Runs::Failure.new("error", "#{name} has no address on its new rail now: nothing more was changed; resume once it has") unless address
+      return if address == change.rail_move["new_address"]
+
+      note_new_address!(change, name, address)
+      change.note_rail_move!(dns_at: nil)
+      change.move_step!("addressed")
+      log.console("#{name} has #{address} now: its DNS record is updated again first.")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "the worker couldn't read #{name} over the vSphere API (#{log.mask(e.message)}): resume once it can")
     end
 
     def open_rules(change, log, _resume)

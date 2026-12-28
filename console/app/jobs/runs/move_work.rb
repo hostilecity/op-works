@@ -215,7 +215,7 @@ module Runs
         steps.start(:new_address)
         address ||= wait_for_address(guest, name, rail, log)
         log.console("#{name} has #{address} on tenant #{rail.tenant_name}'s #{rail.cidr}.")
-        change.note_rail_move!(new_address: address) if change.moves_rail?
+        note_new_address!(change, name, address) if change.moves_rail?
         change.move_step!("addressed")
       end
       read_address_again(change, name, rail) if change.moves_rail? && change.move_step == "addressed"
@@ -260,7 +260,15 @@ module Runs
     # A resume may come long after the address was read, and DHCP may have given it another since.
     def read_address_again(change, name, rail)
       address = moved_address(guest_reader, name, rail)
-      change.note_rail_move!(new_address: address) if address
+      note_new_address!(change, name, address) if address
+    end
+
+    # What lets others in to it would let them in to the other one, if both had it.
+    def note_new_address!(change, name, address)
+      other = Instance.current.where(ipv4: address).where.not(tenant: change.root, name:).order(:name).first
+      raise Runs::Failure.new("error", "#{name} reports #{address}, which #{other.name} has: nothing more was changed; see which of them really has it, refresh, then resume") if other
+
+      change.note_rail_move!(new_address: address)
     end
 
     def guest_reader = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
