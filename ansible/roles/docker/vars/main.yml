@@ -37,3 +37,6 @@ docker_placed_settings: >-
 
 # Containerd's image store as daemon.json sets it: false when turned off, as a placed Docker must have it.
 docker_snapshotter: "{{ (docker_daemon_settings.get('features') or {}).get('containerd-snapshotter') }}"
+
+# A check of an instance without Docker: apt knows no such package yet, and there is no docker group and no service.
+docker_first_check: "{{ ansible_check_mode and not docker_installed.stat.exists }}"

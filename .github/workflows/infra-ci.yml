@@ -296,6 +296,33 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends lvm2 xfsprogs
       - run: sudo OPW_NEED_LVM=1 python3 ansible/tests/real_system_disk.py
 
+  # A service checked before its first install, as the worker does it (FR-4.2): Ansible's check must finish on an instance that has
+  # none of it. In a container with systemd, thrown away after.
+  first_check:
+    name: First check, ${{ matrix.image }}
+    needs: changes
+    if: needs.changes.outputs.real == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:26.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ansible-core and the collection
+        run: |
+          python3 -m venv /tmp/ansible
+          /tmp/ansible/bin/pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
+          commit=$(sed -n 's/^ARG COMMUNITY_DOCKER_COMMIT=//p' console/Dockerfile) # as ansible-lint's job does, not from Galaxy
+          /tmp/ansible/bin/ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
+      - name: Check each service
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: PATH="/tmp/ansible/bin:$PATH" /tmp/ansible/bin/python -u ansible/tests/real_first_check.py "$IMAGE"
+
   # PostgreSQL's data moved to a volume and back for real (MOUNT-MOVE): Docker, systemd and a loop device, on the runner itself.
   postgres:
     name: PostgreSQL moved for real, ${{ matrix.part }}
@@ -363,7 +390,7 @@ jobs:
 
   result:
     name: Infra CI
-    needs: [changes, terraform, providers, packer, harden, inventory, ansible, volumes, postgres, reboot, wording]
+    needs: [changes, terraform, providers, packer, harden, inventory, ansible, volumes, first_check, postgres, reboot, wording]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -375,7 +402,7 @@ jobs:
           (needs.changes.outputs.packer != 'false' && (needs.packer.result != 'success' || needs.harden.result != 'success')) ||
           (needs.changes.outputs.inventory != 'false' && needs.inventory.result != 'success') ||
           (needs.changes.outputs.ansible != 'false' && needs.ansible.result != 'success') ||
-          (needs.changes.outputs.real != 'false' && (needs.volumes.result != 'success' || needs.postgres.result != 'success' || needs.reboot.result != 'success')) ||
+          (needs.changes.outputs.real != 'false' && (needs.volumes.result != 'success' || needs.first_check.result != 'success' || needs.postgres.result != 'success' || needs.reboot.result != 'success')) ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
       - run: echo "Infra CI passed (or nothing it checks changed)."

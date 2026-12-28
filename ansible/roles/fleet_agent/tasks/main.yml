@@ -146,6 +146,12 @@
             state: absent
           when: fleet_agent_work.path is defined
 
+    - name: Report the agent would be installed
+      ansible.builtin.debug:
+        msg: The fleet agent would be installed and enrolled.
+      changed_when: true
+      when: not fleet_agent_config_file.stat.exists and ansible_check_mode
+
     # What images/check-clone.sh checked of a first-boot enrollment, now the role's own check: the agent runs.
     - name: Check the agent runs
       ansible.builtin.command:

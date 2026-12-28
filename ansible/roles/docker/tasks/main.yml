@@ -13,6 +13,19 @@
         update_cache: true
         cache_valid_time: 3600
 
+    # What a first check can't look at, as only an apply makes it, is reported as a change instead (docker_first_check).
+    - name: Look for an installed Docker
+      ansible.builtin.stat:
+        path: /usr/bin/dockerd
+      register: docker_installed
+
+    # Ansible needs it to read and write the repository, in a check too.
+    - name: Install Python's library for the repository
+      ansible.builtin.apt:
+        name: python3-debian
+        state: present
+      register: docker_repository_library
+
     - name: Add repository
       ansible.builtin.deb822_repository:
         name: docker
@@ -27,7 +40,14 @@
         signed_by: "{{ docker_repository_url }}/gpg"
         state: present
       register: docker_repository
+      when: not (ansible_check_mode and docker_repository_library is changed)
       notify: Restart Docker
+
+    - name: Report the repository would be added
+      ansible.builtin.debug:
+        msg: Docker's repository would be added.
+      changed_when: true
+      when: ansible_check_mode and docker_repository_library is changed
 
     # Its data root on a volume (VOLUME-ROLES): set before Docker is first installed, only while that volume's own
     # filesystem is mounted at /srv/<volume>, in its own folder there (the catalog's), and Docker starts at boot only
@@ -74,11 +94,6 @@
           changed_when: false
           failed_when: false
           check_mode: false
-
-        - name: Look for an installed Docker
-          ansible.builtin.stat:
-            path: /usr/bin/dockerd
-          register: docker_installed
 
         - name: Stop unless the volume is mounted at the catalog's path
           ansible.builtin.assert:
@@ -195,13 +210,27 @@
         # A repository just added or changed needs its lists now, however fresh the cache is (R116-2).
         update_cache: true
         cache_valid_time: "{{ 0 if docker_repository.changed else 3600 }}"
+      when: not docker_first_check
       notify: Restart Docker
+
+    - name: Report Docker Engine would be installed
+      ansible.builtin.debug:
+        msg: Docker Engine would be installed and started.
+      changed_when: true
+      when: docker_first_check
 
     - name: Add the remote user to the docker group
       ansible.builtin.user:
         name: "{{ ansible_facts['user_id'] }}"
         groups: docker
         append: true
+      when: not docker_first_check
+
+    - name: Report the remote user would join the docker group
+      ansible.builtin.debug:
+        msg: "{{ ansible_facts['user_id'] }} would be added to the docker group."
+      changed_when: true
+      when: docker_first_check
 
     # Docker starts after network-online.target (docker-ce's docker.service), which ifupdown reaches through
     # ifupdown-wait-online.service, but only for "auto" interfaces: the Debian installer writes "allow-hotplug <nic>",

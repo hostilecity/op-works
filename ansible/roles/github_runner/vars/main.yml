@@ -11,3 +11,6 @@ github_runner_records: /usr/local/lib/op-works/github-runner
 # On an instance with docker, past this percentage of the root disk the Docker clean-up after each job (and daily)
 # removes every unused image and all build cache, not only those over three days old.
 github_runner_disk_limit: 80
+
+# A check of an instance whose docker group is only made by the same apply.
+github_runner_group_later: "{{ ansible_check_mode and ((ansible_facts.getent_group | default({})).docker | default(none)) is none }}"

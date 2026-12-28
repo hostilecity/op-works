@@ -2,8 +2,8 @@ module Runs
   # Opens a services change's pull request and checks it (P4-INSTALL, FR-4.2, FR-S.2; ADR 0009): writes the instance's
   # services file on a new branch from main, pushes it, opens the pull request, then runs Ansible in check mode from that
   # branch against the instance, which changes nothing. The approval binds to the file's bytes (ServicesPlan). A role
-  # that isn't installed yet often can't be checked past its first tasks, so a check that doesn't finish is shown, not
-  # refused. One that never got into the instance, or can't use sudo there, says nothing: it fails the change, with nothing
+  # checks an instance that never had it to the end (ansible/tests/real_first_check.py), but a check that doesn't finish is
+  # still shown, not refused. One that never got into the instance, or can't use sudo there, says nothing: it fails the change, with nothing
   # merged, and Plan again checks its pull request's head again (Runs::Reach). For a change merged but not applied, it checks main instead ("Plan again"), as it does for Check and approve,
   # whose file is main's already (SERVICES-CHECK-APPROVE).
   #
