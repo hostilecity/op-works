@@ -1866,3 +1866,31 @@
   done:
   - "Each row of the spec's table is done."
   - "Pictures at 1400 and 390 px before and after, for the owner."
+
+- key: FAILURE-WHY
+  title: "FR-S.1, FR-S.6: a failure says why, in plain words"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-S.1, FR-S.6]
+  spec: specs/failure-why.md
+  goal: "A change, a run, a service's card and an alert each say why something failed, what was and wasn't done, and the one next step."
+  done:
+  - "A host that can't be reached, a full disk, a lock, a name that is taken, a refused sign-in and a wait that ran out each have a plain sentence and a next step; any other failure names the step it stopped at."
+  - "The tool's own error line is quoted from the masked log, and no secret is in it: not one the run was given, a signed link's, or a no_log task's result."
+
+- key: SERVICE-REACH
+  title: "FR-4.1, FR-6.5: every service says what it must reach, and allows it in the same change"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  covers: [FR-4.1, FR-6.5]
+  spec: specs/service-reach.md
+  goal: "Installing a service, or requesting an instance with one, lists what its tenant can't reach yet and allows it with one approval."
+  done:
+  - "Each catalog entry lists its destinations with hosts, port and aliases, checked by installing it in a protected tenant that has only those rules."
+  - "One change adds the missing outbound rules and then the service; if the service fails the rules stay and the page says so; a public tenant is shown only what its posture doesn't give."
+  - "A destination whose alias OPNsense doesn't have names the alias to make, and another can be chosen; the console makes none."

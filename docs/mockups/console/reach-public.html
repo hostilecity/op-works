@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Install PostgreSQL in a public tenant: nothing to allow</title><link href="service-reach.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<a class="skip" href="#main">Skip to content</a>
+<template><div class="field-error"><span><svg aria-hidden="true" height="18" viewbox="0 0 24 24" width="18"><circle cx="12" cy="12" fill="var(--color-fail)" r="10"></circle><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="2.4"></path></svg><span></span></span></div></template>
+<div class="flex min-h-screen flex-col">
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<form accept-charset="UTF-8" class="find-any" method="get" role="search">
+<label><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input aria-label="Search the console" autocomplete="off" id="find_q" maxlength="100" name="q" placeholder="Search" type="search"/></label>
+<div class="find-pop" hidden=""></div>
+<div class="sr-only" role="status"></div>
+</form> <div class="ml-auto flex items-center gap-1">
+<a aria-label="Search" class="find-open" href="#"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+<details class="bell">
+<summary aria-label="Needs you: 1 item">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+<span aria-hidden="true" class="bell-badge">1</span>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">1 item</span>
+<a href="activity-v3.html">All activity</a>
+</div>
+<section aria-labelledby="bell_instances" class="bell-group">
+<h3 id="bell_instances">Instances needing attention (1)</h3>
+<ul>
+<li>
+<a class="bell-item" href="#">
+<span class="bell-mark warn"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5M12 16h.01"></path></svg><span class="sr-only">Warning: </span></span>
+<span class="bell-text">
+<b>app-1's state isn't known</b>
+<span>fleet<span class="sr-only"> (Legacy)</span> <span aria-hidden="true" class="pill off">Legacy</span></span>
+</span>
+<span class="bell-go">Look into it</span>
+</a> </li>
+</ul>
+</section>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+Each item goes once it's dealt with.
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a aria-current="page" class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7" id="main" tabindex="-1">
+<div class="tl">
+<a class="back" href="instances-v3.html"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>Instances</a>
+<div class="top hv">
+<span class="ico grn big"><svg aria-hidden="true" fill="none" height="27" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="27"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+<div>
+<h1>web-2</h1>
+<p><span id="instance_state">Running</span> in <a href="#">shop</a></p>
+</div>
+<div class="ax">
+<a class="bo" href="#" id="reboot_open"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"></path></svg>Reboot</a>
+<details class="mr"><summary aria-label="Actions for web-2"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#" id="stop_open">Stop</a></li>
+<li><form class="contents" method="post"><button type="submit">Refresh</button></form></li>
+</ul></details></div>
+</div>
+<dl class="facts">
+<div><dt>Address</dt><dd>
+<span><span>web-2.example.net</span><button aria-label="Copy web-2.example.net" class="cp" type="button"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><rect height="12" rx="2" width="12" x="8" y="8"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button><span class="sr-only" role="status"></span></span>
+<small>No IP known</small>
+</dd></div>
+<div><dt>Size</dt><dd>2 vCPU, 4 GB<small>40 GB disk</small></dd></div>
+<div><dt>System</dt><dd>Unknown</dd></div>
+<div><dt>Tenant</dt><dd><a href="#">shop</a><small>Public network</small></dd></div>
+</dl>
+<nav aria-label="web-2" class="tabs">
+<a href="#">Overview</a><a aria-current="page" href="#">Services</a><a href="#">Docker</a><a href="#">Disks</a><a href="#">Settings</a>
+</nav>
+<div class="flex flex-col gap-5">
+<section aria-labelledby="services_heading" class="tl in">
+<h2 class="sr-only" id="services_heading">Services on web-2</h2>
+<div class="card checked" id="services_check">
+<div class="who">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
+<span><strong>Not checked yet</strong>
+</span>
+</div>
+<div class="do">
+<form class="button_to" method="post"><button class="bs" type="submit">Check now</button></form>
+</div>
+</div>
+<form accept-charset="UTF-8" class="tools" id="service_filters" method="get">
+<label class="find"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input aria-label="Find a service" id="services_q" name="q" placeholder="Find a service" type="search"/></label>
+<nav aria-label="Show" class="segs">
+<a aria-current="true" href="#">All<b>7</b></a>
+<a href="#">Installed<b>1</b></a>
+<a href="#">Available<b>6</b></a>
+</nav>
+<label class="sel"><span class="sr-only">Category</span><select id="services_category" name="category"><option value="">Any category</option>
+<option value="runtime">Runtime (1)</option>
+<option value="databases">Databases (1)</option>
+<option value="security">Security (1)</option>
+<option value="ci">CI/CD (1)</option>
+<option value="networking">Networking (1)</option>
+<option value="monitoring">Monitoring (1)</option>
+<option value="agents">Agents (1)</option></select></label>
+</form>
+<h3 class="sh" id="services_installed">Installed</h3>
+<ul aria-labelledby="services_installed" class="list" role="list"><li class="tn c-sv" id="service_docker">
+<a aria-label="Open Docker" class="hit" href="#"></a>
+<div class="who">
+<span class="ico grn"><svg aria-hidden="true" fill="none" height="21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="21"><rect height="4" width="5" x="3" y="10"></rect><rect height="4" width="5" x="9" y="10"></rect><rect height="4" width="5" x="15" y="10"></rect><rect height="4" width="5" x="9" y="5"></rect><path d="M2 17c1.5 2.5 4.5 3.5 9 3.5 5.5 0 9-2.5 10.5-7"></path></svg></span>
+<span><strong>Docker</strong><small class="desc">Docker Engine and its compose plugin, from Docker's own repository.</small></span>
+</div>
+<div class="ce">Runtime</div>
+<div class="sta"><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Installed</span></span></div>
+<div class="act">
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</div>
+</li></ul>
+<h3 class="sh" id="services_available">Available</h3>
+<ul aria-labelledby="services_available" class="list" role="list"><li class="tn c-sv" id="service_postgres">
+<div class="who">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="21"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"></ellipse><path d="M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13"></path><path d="M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8"></path></svg></span>
+<span><strong>PostgreSQL</strong><small class="desc">A PostgreSQL 17 container with the app's user and databases, and their backups.</small></span>
+</div>
+<div class="ce">Databases<small>Needs Docker</small></div>
+<div class="sta"><span class="stt off"><span aria-hidden="true" class="dt"></span><span>Available</span></span></div>
+<div class="act">
+<a aria-label="Install PostgreSQL" class="bs" href="#" id="install_postgres">Install</a>
+</div>
+</li><li class="tn c-sv" id="service_cloudflare_access">
+<div class="who">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="21"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg></span>
+<span><strong>Cloudflare Access</strong><small class="desc">Sign-in in front of this instance's hostnames: a one-time PIN to allowed email addresses, with paths that skip it.</small></span>
+</div>
+<div class="ce">Security</div>
+<div class="sta"><span class="stt off"><span aria-hidden="true" class="dt"></span><span>Available</span></span></div>
+<div class="act">
+<a aria-label="Install Cloudflare Access" class="bs" href="#" id="install_cloudflare_access">Install</a>
+</div>
+</li><li class="tn c-sv" id="service_github_runner">
+<div class="who">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="21"><circle cx="12" cy="12" r="9"></circle><path d="M10 8.5v7l6-3.5z"></path></svg></span>
+<span><strong>GitHub Actions runner</strong><small class="desc">Self-hosted GitHub Actions runners for one organization or repository.</small></span>
+</div>
+<div class="ce">CI/CD</div>
+<div class="sta"><span class="stt off"><span aria-hidden="true" class="dt"></span><span>Available</span></span></div>
+<div class="act">
+<a aria-label="Install GitHub Actions runner" class="bs" href="#" id="install_github_runner">Install</a>
+</div>
+</li><li class="tn c-sv" id="service_cloudflare_tunnel">
+<div class="who">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="21"><path d="M7.5 18.5h9.75a3.75 3.75 0 0 0 .6-7.45A5.5 5.5 0 0 0 7.3 9.6 4.5 4.5 0 0 0 7.5 18.5z"></path><path d="M10 14.5h5M13 12.5l2 2-2 2"></path></svg></span>
+<span><strong>Cloudflare Tunnel</strong><small class="desc">cloudflared: publishes hostnames on Cloudflare to ports on instances, with no port open to the internet.</small></span>
+</div>
+<div class="ce">Networking</div>
+<div class="sta"><span class="stt off"><span aria-hidden="true" class="dt"></span><span>Available</span></span></div>
+<div class="act">
+<a aria-label="Install Cloudflare Tunnel" class="bs" href="#" id="install_cloudflare_tunnel">Install</a>
+</div>
+</li><li class="tn c-sv" id="service_plausible">
+<div class="who">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="21"><rect height="12" rx="1.5" width="18" x="3" y="4"></rect><path d="M7 12l3-3 2 2 4-4M9 20h6M12 16v4"></path></svg></span>
+<span><strong>Plausible</strong><small class="desc">Privacy-friendly web analytics for your sites, with its own databases.</small></span>
+</div>
+<div class="ce">Monitoring<small>Needs Docker</small></div>
+<div class="sta"><span class="stt off"><span aria-hidden="true" class="dt"></span><span>Available</span></span></div>
+<div class="act">
+<a aria-label="Install Plausible" class="bs" href="#" id="install_plausible">Install</a>
+</div>
+</li><li class="tn c-sv" id="service_fleet_agent">
+<div class="who">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewbox="0 0 24 24" width="21"><path d="M3 12h4l3-7 4 14 3-7h4"></path></svg></span>
+<span><strong>Fleet agent</strong><small class="desc">fleet-cmdb's agent: inventory and posture for this instance, reported to fleet-cmdb.</small></span>
+</div>
+<div class="ce">Agents</div>
+<div class="sta"><span class="stt off"><span aria-hidden="true" class="dt"></span><span>Available</span></span></div>
+<div class="act">
+<a aria-label="Install Fleet agent" class="bs" href="#" id="install_fleet_agent">Install</a>
+</div>
+</li></ul>
+<p class="more note">Installing or removing a service opens a change for you to approve.</p>
+</section>
+</div>
+</div>
+<div aria-hidden="true" class="svc-scrim"></div>
+<dialog aria-labelledby="service_dialog_title" class="svc-dialog rc-shown" id="service_dialog" open="">
+<form accept-charset="UTF-8" method="post">
+<div class="svc-dh">
+<h2 id="service_dialog_title">Install PostgreSQL on web-2</h2>
+<a aria-label="Close" class="x" href="#"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+</div>
+<div class="svc-db">
+<p id="service_dialog_what">A PostgreSQL 17 container with the app's user and databases, and their backups. Its data is in /opt/postgres/data on the system disk, or on a volume chosen at install.</p>
+<h3>Settings</h3>
+<div class="svc-grid2"><div class="svc-f"><label for="services_request_inputs_postgres_app_user">Application user (required)</label><input aria-describedby="services_request_inputs_postgres_app_user_hint" autocomplete="off" class="fld font-mono" id="services_request_inputs_postgres_app_user" name="services_request[inputs][postgres][app_user]" spellcheck="false" type="text" value="shop"/><span class="sr-only" id="services_request_inputs_postgres_app_user_hint"></span></div><div class="svc-f"><label for="services_request_inputs_postgres_app_databases">Databases (required)</label><input aria-describedby="services_request_inputs_postgres_app_databases_hint" autocomplete="off" class="fld font-mono" id="services_request_inputs_postgres_app_databases" name="services_request[inputs][postgres][app_databases]" spellcheck="false" type="text" value="shop_production"/><span id="services_request_inputs_postgres_app_databases_hint">Names separated by commas.</span></div><div class="svc-f sm:col-span-2"><label for="services_request_inputs_postgres_app_password">Application user's password (required)</label><input aria-describedby="services_request_inputs_postgres_app_password_hint" autocomplete="off" class="fld font-mono" id="services_request_inputs_postgres_app_password" name="services_request[inputs][postgres][app_password]" spellcheck="false" type="text" value="SHOP_DB_PASSWORD"/><span id="services_request_inputs_postgres_app_password_hint">The name of a service secret (Settings, Service secrets), never the value.</span></div></div>
+<details>
+<summary class="cursor-pointer text-[12.5px] text-primary">Optional settings</summary>
+<div class="svc-grid2 mt-2"><div class="svc-f"><label for="services_request_inputs_postgres_kamal_network">Kamal network</label><input aria-describedby="services_request_inputs_postgres_kamal_network_hint" autocomplete="off" class="fld font-mono" id="services_request_inputs_postgres_kamal_network" name="services_request[inputs][postgres][kamal_network]" spellcheck="false" type="text"/><span id="services_request_inputs_postgres_kamal_network_hint">The Docker network a Kamal-deployed app runs on; PostgreSQL joins it. Set with its subnet.</span></div><div class="svc-f"><label for="services_request_inputs_postgres_kamal_subnet">Kamal network's subnet</label><input aria-describedby="services_request_inputs_postgres_kamal_subnet_hint" autocomplete="off" class="fld font-mono" id="services_request_inputs_postgres_kamal_subnet" name="services_request[inputs][postgres][kamal_subnet]" spellcheck="false" type="text"/><span id="services_request_inputs_postgres_kamal_subnet_hint">A private /24, such as 172.30.5.0/24.</span></div></div>
+</details>
+<h3>Backups</h3>
+<fieldset class="flex flex-col gap-2">
+<legend class="sr-only">Backups</legend>
+<label class="svc-opt"><input checked="checked" id="services_request_backups_method_pg_dump" name="services_request[backups][method]" type="radio" value="pg_dump"/><b>pg_dump</b><span>For small databases: a dump on a schedule, encrypted with age before it leaves the instance.</span></label>
+<label class="svc-opt"><input id="services_request_backups_method_pgbackrest" name="services_request[backups][method]" type="radio" value="pgbackrest"/><b>pgBackRest</b><span>For large databases: restores to any moment. Encrypted (AES-256).</span></label>
+<label class="svc-opt"><input id="services_request_backups_method_none" name="services_request[backups][method]" type="radio" value="none"/><b>None</b><span>Not recommended for data you keep.</span></label>
+</fieldset>
+<div class="svc-grid2">
+<div class="svc-f">
+<label for="services_request_backups_at">At</label>
+<input aria-describedby="services_request_backups_clocks" autocomplete="off" class="fld font-mono" id="services_request_backups_at" name="services_request[backups][at]" placeholder="HH:MM" type="text" value="03:00"/>
+<span class="h" id="services_request_backups_clocks">Stays at 03:00 when the clocks change</span>
+</div>
+<div class="svc-f"><label for="services_request_backups_interval">How often (pg_dump)</label><select class="fld" id="services_request_backups_interval" name="services_request[backups][interval]"><option value="daily">Daily</option>
+<option selected="selected" value="weekly">Weekly</option>
+<option value="monthly">Monthly</option></select></div>
+</div>
+</div>
+<div class="svc-df">
+<a class="btn-outline" href="#">Cancel</a>
+<button class="btn" type="submit">Open change</button>
+</div>
+</form></dialog>
+</main>
+</div>
+</div>
+</body></html>
