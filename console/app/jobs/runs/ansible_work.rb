@@ -222,14 +222,14 @@ module Runs
       raise ArgumentError, "Docker and PostgreSQL are only ever checked on the console's own instance" if kept && !check
 
       services = file == "playbook.yml"
-      extra_vars = Maintenance.playbook_vars.merge(extra_vars.to_h) if services && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
+      extra_vars = Maintenance.playbook_vars(Array(@hostvars["cloudflare_tunnel_routes"]).map { _1["vm"] }).merge(extra_vars.to_h) if services && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
       tags = KEPT_ON_CONSOLE if kept
       skipped = KEPT_ON_CONSOLE if services && console_host? && !kept
       extra_vars = { "backup_agent_keep_postgres" => true }.merge(extra_vars.to_h) if skipped
       argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--skip-tags", skipped.join(",") ] if skipped), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
                "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       after = @run.log_lines.maximum(:position) || 0
-      status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
+      status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true, shown: argv.map { MaintenanceAnswer.brief(_1) })
       @reach_problem = Runs::Reach.problem(@run, after:)
       recap(host, after:, status:) || (NOTHING_LEFT if file == "playbook.yml" && @nothing_listed && status.to_i.zero? && no_hosts_left?(after))
     end

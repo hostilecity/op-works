@@ -33,6 +33,7 @@ module Audit
     # INSTANCE-MAINTENANCE: on or off for visitors, once it is so, and by whom; and ended without anyone asking.
     MAINTENANCE_TURNED_ON = "maintenance.turned_on"
     MAINTENANCE_TURNED_OFF = "maintenance.turned_off"
+    MAINTENANCE_CHANGED = "maintenance.changed"
     MAINTENANCE_ENDED = "maintenance.ended"
     # SERVICE-TABS-DOCKER: who was shown a container's logs, and how many lines. Never a line.
     CONTAINER_LOGS_SHOWN = "container.logs_shown"
@@ -103,6 +104,7 @@ module Audit
       INSTANCE_START_REQUESTED => "Start requested",
       MAINTENANCE_TURNED_ON => "Maintenance turned on",
       MAINTENANCE_TURNED_OFF => "Maintenance turned off",
+      MAINTENANCE_CHANGED => "Maintenance changed",
       MAINTENANCE_ENDED => "Maintenance ended",
       CONTAINER_LOGS_SHOWN => "Container logs shown",
       CHANGE_PROPOSED => "Change proposed",

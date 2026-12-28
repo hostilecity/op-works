@@ -32,10 +32,14 @@ cloudflare_tunnel_metrics: 127.0.0.1:20241
 # while an instance this tunnel routes to is in maintenance (files/tunnel_state.py keeps the names on the instance).
 cloudflare_tunnel_page: /usr/local/share/op-works/maintenance.html
 cloudflare_tunnel_page_server: /usr/local/lib/op-works/maintenance_page.py
+# What the server sends in the page's place, by hostname (MAINTENANCE-JSON), where files/tunnel_state.py writes it.
+cloudflare_tunnel_answers: /etc/op-works-maintenance/answers.json
 
-# From the console's worker only: the names it has in maintenance, used for an instance's first route on this tunnel and
+# From the console's worker only: the names it has in maintenance, and the JSON of those that send it, {name: {code, body}}, the
+# body in base64 (MAINTENANCE-JSON), used for an instance's first route on this tunnel and
 # when the instance has no record of its own; and its renames of instances, oldest first, [{at, from, to}]. A run from a
 # laptop has neither. It leaves who is in maintenance as it is, and stops where it can't tell a renamed instance from
 # another one.
 cloudflare_tunnel_maintenance: null
+cloudflare_tunnel_maintenance_answers: null
 cloudflare_tunnel_renamed: null

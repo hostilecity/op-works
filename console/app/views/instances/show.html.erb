@@ -68,5 +68,6 @@
 <% end %>
 <%= content_for :dialogs %>
 <% if params[:dialog] == "maintenance" %><%= render "maintenance_dialog", instance: @instance, maintenance: maintenance_request %><% end %>
+<% if params[:dialog] == "maintenance_json" && instance_maintenance.answer %><%= render "maintenance_json_dialog", instance: @instance, status: instance_maintenance %><% end %>
 <% if params[:dialog] == "stop" %><%= render "stop_dialog", instance: @instance, power: power_request("off") %><% end %>
 <% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: reboot_request %><% end %>

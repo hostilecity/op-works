@@ -40,14 +40,14 @@ RSpec.describe Runs::MaintenanceJob do
     fake.join("out").write("ok: [tunnel-1.example.net] => {\n#{line}}\nPLAY RECAP ****\n#{%w[tunnel-1 tunnel-2].map { "#{_1}.example.net : #{recap}\n" }.join}")
   end
 
-  def press(turn, name = "web-1") = MaintenanceRequest.new(name:, turn:).submit!(actor: operator)
+  def press(turn, name = "web-1", **) = MaintenanceRequest.new(name:, turn:, **).submit!(actor: operator)
 
   def work(*runs)
     runs.flatten.each { described_class.perform_now(_1.id) }
     runs.flatten.map(&:reload)
   end
 
-  def switch(turn, name = "web-1") = work(press(turn, name)).last
+  def switch(turn, name = "web-1", **) = work(press(turn, name, **)).last
 
   # A read of the tunnel, as the worker's minute finds it.
   def read(names, on: tunnel, **holds)
@@ -65,20 +65,109 @@ RSpec.describe Runs::MaintenanceJob do
     expect(run).to have_attributes(state: "succeeded", root: "edge", commit_sha: "a" * 40, summary: "web-1 is in maintenance on tunnel-1's tunnel.",
                                    parameters: { "tenant" => "edge", "instance" => "tunnel-1", "app" => "web-1", "turn" => "on" })
     play = calls("ansible-playbook").sole
-    expect(play.first(5)).to eq([ "maintenance.yml", "--limit", "tunnel-1.example.net", "--extra-vars", { maintenance_app: "web-1", maintenance_turn: "on", maintenance_renamed: [] }.to_json ])
+    expect(play.first(5)).to eq([ "maintenance.yml", "--limit", "tunnel-1.example.net", "--extra-vars", { maintenance_app: "web-1", maintenance_turn: "on", maintenance_answer: nil, maintenance_renamed: [] }.to_json ])
     expect(play).not_to include("--check", "playbook.yml")
     expect(copy).to have_attributes(on: true, tunnels: [ tunnel.id ], changed_by_label: operator.email, changed_at: epoch)
     expect(status).to have_attributes(state: :on, hostnames: %w[app.example.net www.example.net])
-    expect(audited).to eq([ [ "maintenance.turned_on", "web-1 in app", { "tunnel" => "tunnel-1", "hostnames" => %w[app.example.net www.example.net], "run" => run.id } ] ])
+    expect(audited).to eq([ [ "maintenance.turned_on", "web-1 in app", { "tunnel" => "tunnel-1", "hostnames" => %w[app.example.net www.example.net], "sends" => "the maintenance page", "run" => run.id } ] ])
     expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(state: "queued", root: "edge") # a look at once
 
     travel 1.minute
     run = switch("off")
-    expect(calls("ansible-playbook").last[4]).to eq({ maintenance_app: "web-1", maintenance_turn: "off", maintenance_renamed: [] }.to_json)
+    expect(calls("ansible-playbook").last[4]).to eq({ maintenance_app: "web-1", maintenance_turn: "off", maintenance_answer: nil, maintenance_renamed: [] }.to_json)
     expect(run.summary).to eq("web-1 is out of maintenance on tunnel-1's tunnel.")
     expect(copy).to have_attributes(on: false, tunnels: [], changed_by_label: operator.email)
     expect(status.state).to eq(:off)
     expect(audited.map(&:first)).to eq(%w[maintenance.turned_on maintenance.turned_off])
+  end
+
+  # MAINTENANCE-JSON: what visitors get goes along with the press, and is the console's once a tunnel has it.
+  describe "with JSON" do
+    let(:busy) { { "code" => 503, "body" => %({"error": "{{ soon }}"}) } }
+    let(:other) { { "code" => 200, "body" => "[]" } }
+
+    def json(answer) = { choice: "json", code: answer["code"], body: answer["body"] }
+
+    def digest(answer) = MaintenanceAnswer.load(answer).digest
+
+    it "gives the play the code and the JSON in base64, and nothing else of it, and remembers it for the next time" do
+      run = switch("on", sends: json(busy))
+      given = JSON.parse(calls("ansible-playbook").sole[4])
+      expect(given["maintenance_answer"]).to eq("code" => 503, "body" => Base64.strict_encode64(busy["body"]))
+      expect(calls("ansible-playbook").to_json).not_to include("soon")
+      logged = run.log_lines.pluck(:text).join
+      expect(logged).to include(%("maintenance_answer":{"code":503,"body":"…"}))
+      expect(logged).not_to include(given["maintenance_answer"]["body"])
+      expect(run.parameters.keys).to match_array(%w[tenant instance app turn])
+      expect(copy).to have_attributes(on: true, answer: busy, last_json: busy)
+      expect(status).to have_attributes(state: :on, json?: true)
+      expect(audited.sole.last).to include("sends" => "JSON with code 503", "json" => busy["body"])
+      expect(Maintenance.playbook_vars(%w[web-1 db-1])["cloudflare_tunnel_maintenance_answers"]).to eq("web-1" => given["maintenance_answer"])
+      expect(Maintenance.playbook_vars(%w[db-1])["cloudflare_tunnel_maintenance_answers"]).to eq({}) # another tunnel's
+      travel 1.minute
+      switch("off")
+      expect(copy).to have_attributes(on: false, answer: nil, last_json: busy)
+    end
+
+    it "is changed while it is on, with who turned it on kept, and is what it was when that fails" do
+      switch("on", sends: json(busy))
+      travel 1.minute
+      run = press("on", sends: json(other)).sole
+      expect(status.state).to eq(:changing)
+      expect(copy.answer).to eq(busy) # until a tunnel has the new one
+      expect(work(run).sole.summary).to eq("Visitors to web-1 get JSON with code 200 now.")
+      expect(RunTitle.new(run.reload).to_s).to eq("Changed what visitors to web-1 get")
+      expect(copy).to have_attributes(answer: other, changed_at: epoch)
+      expect(status.state).to eq(:on)
+      expect(audited.last).to match([ "maintenance.changed", "web-1 in app", a_hash_including("sends" => "JSON with code 200", "json" => "[]") ])
+
+      travel 1.minute
+      { "put_back" => "What visitors get didn't change.", "no_route" => "What visitors get didn't change: its route isn't live yet.", "unreadable" => "What visitors get didn't change: tunnel-1's own record of it can't be read." }.each do |outcome, words|
+        says(outcome)
+        expect(switch("on", sends: { choice: "page" }).summary).to eq(words)
+        expect(status.state).to eq(:change_failed)
+        expect(copy.answer).to eq(other)
+      end
+      travel 11.minutes
+      found!(tunnel, [ "web-1" ], answers: { "web-1" => digest(other) })
+      expect(status.state).to eq(:on)
+      says("switched")
+      switch("on", sends: { choice: "page" })
+      expect(copy).to have_attributes(answer: nil, last_json: other)
+      expect(status).to have_attributes(state: :on, json?: false)
+    end
+
+    it "is settled by the next read after a run that couldn't say, by what the tunnel sends" do
+      switch("on")
+      [ [ digest(other), "switched", other ], [ digest(other), "put_back", other ] ].each_with_index do |(found, outcome, sent), index|
+        travel 1.minute
+        says(nil)
+        run = switch("on", sends: json(index.zero? ? other : busy))
+        expect(status.state).to eq(:unknown)
+        read([ "web-1" ], answers: { "web-1" => found })
+        expect(MaintenanceSwitch.new(run.reload).outcome).to eq(outcome)
+        expect(copy.answer).to eq(sent)
+      end
+      expect(audited.map(&:first)).to eq(%w[maintenance.turned_on maintenance.changed])
+    end
+
+    it "isn't on as asked where a tunnel sends something else" do
+      switch("on", sends: json(busy))
+      [ { answers: {} }, { answers: { "web-1" => digest(other) } }, { answers: { "web-1" => digest(busy) }, wrong: [ "web-1" ] } ].each do |found|
+        travel 1.minute
+        found!(tunnel, [ "web-1" ], **found)
+        expect(status.state).to eq(:other)
+      end
+      found!(tunnel, [ "web-1" ], answers: { "web-1" => digest(busy) })
+      expect(status.state).to eq(:on)
+    end
+
+    it "isn't a new instance's, once it has the name" do
+      switch("on", sends: json(busy))
+      Maintenance.end_for_new!("web-1")
+      expect(copy.last_json).to be_nil
+      expect(switches.last.maintenance).not_to have_key("answer")
+    end
   end
 
   it "is switched even when the read after it can't start: the next one is within five minutes" do
@@ -187,7 +276,7 @@ RSpec.describe Runs::MaintenanceJob do
       read([ "web-1" ])
       expect(status.state).to eq(:on)
       expect(copy).to have_attributes(on: true, tunnels: [ tunnel.id ], changed_by_label: operator.email)
-      expect(audited).to eq([ [ "maintenance.turned_on", "web-1 in app", { "tunnel" => "tunnel-1", "hostnames" => %w[app.example.net www.example.net], "run" => run.id } ] ])
+      expect(audited).to eq([ [ "maintenance.turned_on", "web-1 in app", { "tunnel" => "tunnel-1", "hostnames" => %w[app.example.net www.example.net], "sends" => "the maintenance page", "run" => run.id } ] ])
       read([ "web-1" ])
       expect(audited.size).to eq(1) # once
     end

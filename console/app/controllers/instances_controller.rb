@@ -33,8 +33,8 @@ class InstancesController < ApplicationController
 
   # Maintenance (INSTANCE-MAINTENANCE): the same.
   before_action :refuse_stopped_maintenance, only: :maintenance
-  require_second_factor "change_maintenance", only: :maintenance, words: -> { "turn #{@maintenance.turn} maintenance for #{@maintenance.name}" }, button: -> { "Turn #{@maintenance.turn}" },
-                        back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab turn app]
+  require_second_factor "change_maintenance", only: :maintenance, words: -> { @maintenance.change? ? "change what visitors to #{@maintenance.name} get" : "turn #{@maintenance.turn} maintenance for #{@maintenance.name}" },
+                        button: -> { @maintenance.change? ? "Change" : "Turn #{@maintenance.turn}" }, back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: [ :tab, :turn, :app, :change, { maintenance: %i[answer code json] } ]
 
   # The list (NEW-LOOK, mockup instances-v3.html): the most pressing status first, then name, unless a head sorts it. The
   # filters are query parameters, so a filtered list can be linked.
@@ -404,7 +404,8 @@ class InstancesController < ApplicationController
   end
 
   # Maintenance (INSTANCE-MAINTENANCE, FR-6.8; mockups instance-maintenance*.html): turned on or off by the worker, with no
-  # change. From a tunnel's Routes it is another instance's (app), which may be retired.
+  # change. From a tunnel's Routes it is another instance's (app), which may be retired. On is with what visitors get, which the
+  # same form changes while it is on (MAINTENANCE-JSON).
   def maintenance
     return show_stopped_maintenance unless @maintenance.submit!(actor: Current.operator)
 
@@ -497,7 +498,8 @@ class InstancesController < ApplicationController
     render(:show, status: :unprocessable_content)
   end
 
-  def refuse_stopped_maintenance = @maintenance.stop && show_stopped_maintenance
+  # With no code asked for: what can't be done now, or can't be sent.
+  def refuse_stopped_maintenance = (@maintenance.stop || @maintenance.mistyped?) && show_stopped_maintenance
 
   def show_stopped_maintenance
     params[:dialog] = "maintenance"
@@ -508,7 +510,9 @@ class InstancesController < ApplicationController
   # tunnel has nothing of, as its route went meanwhile, is refused, and never taken for this instance.
   def asked_maintenance
     app = params[:app].to_s.presence_in([ @instance.name, "" ]) ? @instance.name : params[:app].to_s
-    MaintenanceRequest.new(name: app, turn: params[:turn].to_s, from: (@instance unless app == @instance.name))
+    given = params[:maintenance]
+    sends = given.permit(:answer, :code, :json).then { { choice: _1[:answer], code: _1[:code], body: _1[:json] } } if given.is_a?(ActionController::Parameters)
+    MaintenanceRequest.new(name: app, turn: params[:turn].to_s, from: (@instance unless app == @instance.name), sends:, change: params[:change].present?)
   end
 
   def matches?(instance)

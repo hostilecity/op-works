@@ -403,6 +403,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_230000) do
     t.datetime "changed_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.jsonb "answer"
+    t.jsonb "last_json"
     t.index ["instance_id"], name: "index_maintenances_on_instance_id", unique: true
     t.check_constraint "\"on\" OR tunnels = '{}'::bigint[]", name: "maintenances_off_on_no_tunnel"
   end

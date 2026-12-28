@@ -35,6 +35,9 @@ class MaintenanceBoard
   # The names its own record has, as the instances are called now.
   def names_on(tunnel) = (@names_on ||= {})[tunnel] ||= Maintenance.current_names(tunnel.found, instance_names)
 
+  # What each of those sends there (Maintenance.current_answers).
+  def answers_on(tunnel) = (@answers_on ||= {})[tunnel] ||= Maintenance.current_answers(tunnel.found, instance_names)
+
   # The console's copy for a name: one that is on goes before one that isn't.
   def copy(name) = copies[name]&.max_by { [ _1.on? ? 1 : 0, _1.changed_at.to_f ] }
 
