@@ -87,8 +87,9 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(page.css("a[href*='image=older']")).to be_empty
   end
 
-  # As its Settings tab: by its own image or guest ID, and by when each was built.
-  it "calls no image older that isn't known to be: one's own, or a newer build than the one promoted since" do
+  # As its Settings tab: by the family its image or guest ID names, and by when both were built. Where either date is missing,
+  # any image but the current one counts as older.
+  it "calls an image older than the current one unless it was built later or its system isn't known" do
     older, newer = image!("debian13-2026-w50", 9.days.ago), image!("debian13-2026-w51", 2.days.ago)
     instance("web-1", ovf_path: newer)
     instance("by-hand", ovf_path: "/images/mine.ova", guest_id: nil)
@@ -103,6 +104,12 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(text("#rebuild_image_state")).to eq("Up to date")
     get instance_path(Instance.find_by!(name: "by-hand"), tab: "settings")
     expect(page.at_css("#rebuild_image_state")).to be_nil
+
+    Instance.find_by!(name: "by-hand").update!(guest_id: ImageFamilies.fetch("debian13").guest_id) # its system is known now, its image's date isn't
+    get instances_path
+    expect([ text("#older_image"), item("by-hand").text.squish ]).to match([ "Update available1", include("Update available") ])
+    get instance_path(Instance.find_by!(name: "by-hand"), tab: "settings")
+    expect(text("#rebuild_image_state")).to eq("Update available")
   end
 
   it "is as drawn: what each instance is, its size, its address, its system and one status, the most pressing first" do

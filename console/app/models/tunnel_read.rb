@@ -16,7 +16,7 @@ class TunnelRead < ApplicationRecord
   # The request counters kept, a little over the hour the tab shows.
   KEPT = 70.minutes
   WINDOW = 1.hour
-  DNS_STATES = %w[in_place pending drifted].freeze
+  DNS_STATES = %w[in_place pending drifted differs].freeze
 
   belongs_to :run, optional: true
   belongs_to :dns_run, class_name: "Run", optional: true

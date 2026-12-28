@@ -147,6 +147,10 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(page.at_css("#tunnel_asof").text.squish).to eq("Not read yet Reading…")
     expect(page.at_css("#refresh_tunnel")["disabled"]).to eq("disabled")
     expect(rows.map(&:second)).to eq([ "Changed outside the console The next change puts it back", "Pending Not applied yet" ])
+    TunnelRead.sole.update!(dns: { "shadetree.hostilecity.net" => "differs" })
+    get instance_path(vm, tab:)
+    expect(rows.first.second).to eq("Not as it should be The next change puts it right")
+    expect(page.at_css("#route_shadetree-hostilecity-net .stt")["class"].split).to include("warn")
     reading.update!(state: "succeeded")
 
     TunnelRead.delete_all
