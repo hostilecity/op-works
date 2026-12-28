@@ -150,7 +150,7 @@
   .tl .sel { position: relative; display: inline-flex; align-items: center; height: 40px; box-sizing: border-box; border: 1px solid #d3d9e0; border-radius: 8px; background: #fff; color: #3c4043; }
   .tl .sel select { font: inherit; color: inherit; background-color: transparent; border: 0; outline: 0; height: 100%; width: 100%; max-width: 190px; padding: 0 0 0 13px; border-radius: 8px; cursor: pointer; text-overflow: ellipsis; }
   .tl .need { background: #fff; border: 1px solid #d3d9e0; border-radius: 8px; height: 40px; }
-  .tl .tools > .need:not(.need ~ .need) { margin-left: auto; }
+  .tl .needs { display: flex; gap: 12px; margin-left: auto; } /* they go to a second line together */
   .tl .need .d { width: 8px; height: 8px; border-radius: 50%; background: #e37400; }
   .tl .need .d.off { background: #9aa5b1; }
   .tl .need[aria-current=true] { background: #e8f0fe; color: #174ea6; border-color: #1967d2; }
@@ -243,8 +243,8 @@
     .tl .segs a { flex: 1 1 auto; justify-content: center; padding: 0 4px; gap: 5px; height: 32px; }
     .tl .sel { flex: 1 1 40%; }
     .tl .sel select { max-width: none; }
-    .tl .tools > .need:not(.need ~ .need) { margin: 0; }
-    .tl .sel ~ .need { flex: 1 1 40%; justify-content: center; }
+    .tl .needs { display: contents; }
+    .tl .sel ~ .needs .need { flex: 1 1 40%; justify-content: center; }
     .tl .cols { display: none; }
     .tl .list { background: none; border: 0; display: flex; flex-direction: column; gap: 10px; }
     .tl .tn { background: #fff; border: 1px solid #dde2e8 !important; border-radius: 12px !important; padding: 14px 15px; display: flex; flex-direction: column; align-items: stretch; gap: 9px; }
