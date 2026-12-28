@@ -173,7 +173,7 @@ RSpec.describe "Rules by rail" do
                          openings: [ { "id" => "o000001", "from" => "shop/public", "vm" => "web-1", "port" => "https" } ])
     blocked = MoveRequest.new(instance: web).send(:blocked_by_rules)
     expect(blocked.short).to eq("Stop exposing its [ports] first")
-    expect(ApplicationController.helpers.send(:blocked_path, web, blocked.target)).to eq("/instances/#{web.id}#network_heading")
+    expect(blocked.target).to eq(:network)
     expect(MoveRequest.new(instance: db).send(:blocked_by_rules)).to be_nil
   end
 
@@ -181,5 +181,11 @@ RSpec.describe "Rules by rail" do
     allow(ChangeRequest).to receive(:propose!).and_raise(ArgumentError, "the file is no use")
     form = ExposeRequest.new(instance: web, operation: "expose", params: { "name" => "https", "ports" => "443", "protocol" => "TCP" })
     expect([ form.submit!(actor: operator), form.errors.full_messages ]).to eq([ nil, [ "The file is no use." ] ])
+  end
+
+  describe InstanceSettingsHelper, type: :helper do
+    it "leads to the exposed ports" do
+      expect(helper.send(:blocked_path, web, :network)).to eq("/instances/#{web.id}#network_heading")
+    end
   end
 end
