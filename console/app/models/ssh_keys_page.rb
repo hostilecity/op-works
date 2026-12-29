@@ -3,9 +3,9 @@
 # hand.
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
-  # instance: whose deploy key it is, nil for one that is on every instance.
-  Row = Data.define(:name, :fingerprint, :instances, :instance) do
-    def initialize(instance: nil, **) = super
+  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own.
+  Row = Data.define(:name, :fingerprint, :instances, :instance, :key) do
+    def initialize(instance: nil, key: nil, **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
@@ -23,11 +23,19 @@ class SshKeysPage
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
   def everywhere
-    [ *SshKey.personal.map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:) },
+    [ *SshKey.personal.map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:, key: _1) },
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
-  def deploy = instances.select(&:deploy_key).map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key["fingerprint"], instances: [ instance ], instance:) }
+  def addable? = SshKey.addable?
+
+  # The open change that adds one to them, or nil.
+  def adding = @adding ||= SshKey.adding_change
+
+  # One that was taken off is there until it is known to be off.
+  def deploy
+    instances.select { _1.deploy_key || _1.deploy_key_owed? }.map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key&.fetch("fingerprint") || instance.old_deploy_keys.last, instances: [ instance ], instance:) }
+  end
 
   # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
   # says nothing of a line added since.
@@ -55,5 +63,5 @@ class SshKeysPage
 
   def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
 
-  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint)
 end

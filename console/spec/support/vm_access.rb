@@ -1,5 +1,8 @@
 # Instance access (SSH), saved with a real key as its last test left it: passed, unless told, with its public key shown.
 module VmAccessSupport
+  # The owner's key, as main lists it.
+  OWNER = "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "o" * 32 ].pack("Na*Na*") ].pack("m0")} owner".freeze
+
   # One pair for the whole run, and another to replace it with: [private, "type body"].
   def self.pair(name)
     @pairs ||= {}
@@ -9,6 +12,9 @@ module VmAccessSupport
       [ File.read(path), File.read("#{path}.pub").split.first(2).join(" ") ]
     end
   end
+
+  # The keys on every instance, as the console writes them to main: nothing is planned without the file.
+  def personal_keys_file(*lines) = Generated::PersonalKeysFile.new(lines: lines.presence || [ OWNER ]).content
 
   def public_key(name = :first) = VmAccessSupport.pair(name).last
 

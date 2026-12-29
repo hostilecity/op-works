@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-S.5. Decisions: [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md). It changes [SSH-KEYS](ssh-keys.md), which has all that isn't said here.
 
-**The owner approved the drawings and this page on 2026-12-28 (#710).** Steps 1 and 2 are built.
+**The owner approved the drawings and this page on 2026-12-28 (#710).** It is all built.
 
 ## Decided by the owner, 2026-12-28
 
@@ -50,12 +50,12 @@ One run does both, in one write of the instance's file: the new key's line in, e
 | Rebuilt before the run | New | New | New |
 
 - **It resumes from git's key.** The run is started again after a start from the console, by the daily run, or with Try again on the key's line. It needs no second approval, and running it twice changes nothing.
-- **The old key is known by its fingerprint,** which the same change puts with the removed ones in git. So an instance that comes back late loses it, also after the console's database was restored.
+- **The old key is known by its fingerprint,** which the same change puts with the instance's removed ones in git. So an instance that comes back late loses it, also after the console's database was restored.
 - **A second Replace waits for the first.** While one waits for his approval, the buttons' place has a link to that change. While the new key waits for an instance that is off, no button is shown, as drawn: that is meant. Once it is merged and the instance runs, he can replace or remove again: only the newest goes on, and every earlier one comes off.
 - **What is still owed is the instance's own,** not its tenant's: which key goes on and which come off are recorded by the instance, so a rename or a move takes them along. The run that is under way, and the change, hold the instance until they end.
 - **A key that was taken off and is pasted again** on the same instance goes on: its file wins, and the change takes its entry off the removed list.
 - **Remove takes off every deploy key that the instance has or is owed,** the new and the old.
-- **A removal counts for one instance.** The list of removed keys in git names the instance beside the fingerprint. The change that renames or moves the instance writes its entries again, and the one that retires it drops them. So a key that both have, pasted or a tenant's from before the switch, stays on web-2 when it is taken off web-1.
+- **A removal counts for one instance.** The list of removed keys in git is a file of the instance's own, `instance_web-1.deploy.old`, beside its key's: a fingerprint and a date on each line. A rename or a move takes it along, and a retire deletes it. So a key that both have, pasted or a tenant's from before the switch, stays on web-2 when it is taken off web-1.
 - **In that time** the key's line says that the new key waits. On an instance that is off it says no more, as no key works there. On one that runs, where the run failed or couldn't reach it, it says why, and that the old key still works. If he has saved the new one in GitHub already, deploys fail until the run is confirmed.
 
 **What happens to the instance:**
@@ -70,11 +70,11 @@ One run does both, in one write of the instance's file: the new key's line in, e
 
 **In git,** the public half is a file beside the instance's own: `instance_web-1.deploy.pub`, one line. A new or rebuilt instance's file reads it, **only if it is there**: without that, removing a key would break every plan of its tenant, as Terraform stops at a file that is gone. Terraform ignores that part of an instance that exists, so an instance's file needs no change before its next rebuild. Six older instances have no such line until then. `tf-config/generated/ssh_keys/` and what `bin/tf` does for it go. A plan stays empty when the key comes, changes or goes: `modules/vm`'s `tests/deploy_key.tftest.hcl` shows it.
 
-**An edit by hand is seen by the key's fingerprint.** The file is one line without a checksum, so the console records the fingerprint of the key that was approved. When main has another one, or a file that isn't one plain public key, no plan makes or rebuilds that instance and no run puts keys on it. Its Settings says that nobody made that key here. He keeps it with a code, or replaces it. The same is asked once when the console's database was restored from before the key was made.
+**An edit by hand is seen by the key's fingerprint.** The file is one line without a checksum, so the console records the fingerprint of the key that was approved. When main has another one, or a file that isn't one plain public key, no plan makes or rebuilds that instance and no run puts keys on it. Its Settings says that nobody made that key here. He keeps it with a code, or replaces it. The console remembers the approved key that it took the place of, so a Replace or a Remove takes both off. The same is asked once when the console's database was restored from before the key was made.
 
-**Remove needs ADR 0001's exception** (a pull request that only removes a key is merged with the code given for it). It waits for the owner's approval, so Remove is built last, and not before that.
+**Remove needs ADR 0001's exception** (a pull request that only removes a key is merged with the code given for it). The owner approved it on 2026-12-28. The key leaves git first, then the instance, as with Replace. The code counts for that key, that change and that person, for a day; a rejected or failed change needs a new one. A key that was its tenant's and has no file of its own yet waits for an approval instead, as no key leaves git.
 
-**Ours, not the owner's:** that a rename carries the key, that a runner or a tunnel shows none, that a removal counts for one instance, that Remove takes off both the new and the old key, that the key's file is read only if it is there, and what is said here of a second Replace and of an edit by hand.
+**Ours, not the owner's:** that a rename carries the key, that a runner or a tunnel shows none, that a removal counts for one instance and is listed in a file of its own (so two instances' changes never write the same file, where the drawn-up page had one list with the instance's name), that Remove takes off both the new and the old key, that the key's file is read only if it is there, and what is said here of a second Replace and of an edit by hand.
 
 **What goes:** Also goes on, a key kept after a move, the tenant's Settings' part, and the tenant's own Not needed.
 
@@ -84,5 +84,5 @@ One run does both, in one write of the instance's file: the new key's line in, e
 
 1. **The key's file, and the line that reads it,** with the proof that they plan nothing for an instance that exists. **Built.**
 2. **The switch.** Request instance, the approval, a rebuild, a rename, a move and a retire, the run that puts keys on, the instance's Settings and Settings, SSH keys. No tenant key any more. The file goes into first boot's data as it is, so a plan that makes or rebuilds an instance is refused unless its file is one plain public key: one line, no options, no link. The worker and `bin/tf` both check it. **Built.** What stays for changes from before it, `tf-config/generated/ssh_keys/` and the database's tenant keys, goes once none of those waits.
-3. **Replace.**
-4. **Remove,** once ADR 0001's exception is approved.
+3. **Replace.** **Built.**
+4. **Remove,** with ADR 0001's exception, approved on 2026-12-28. **Built.**

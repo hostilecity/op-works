@@ -35,6 +35,8 @@ RSpec.describe Runs::ImageBuildJob do
     fake.join("files/images/http/preseed.cfg.pkrtpl").write("d-i passwd/username string packer\nd-i passwd/user-password-crypted password ${build_password_hash}\n")
     FileUtils.mkdir_p(fake.join("files/tf-config"))
     fake.join("files/tf-config/shared.tfvars").write(%(admin_user = "engineer"\n))
+    fake.join("files/tf-config/generated").mkpath
+    fake.join("files", Generated::PersonalKeysFile::PATH).write(personal_keys_file)
     # The release the test boot verifies: the latest fleet-cmdb serves (owner, 2026-12-17; FleetReleases has its own spec).
     allow(Integrations::FleetReleases).to receive(:versions).and_return(%w[0.4.2 0.4.1])
     # Packer: init, then build writes what the real template does: the OVA, its SHA-256, the package list and the manifest.
@@ -116,7 +118,7 @@ RSpec.describe Runs::ImageBuildJob do
     apply, destroy = tool_calls("terraform", "apply").sole, tool_calls("terraform", "destroy").sole
     expect(apply["dir"]).to end_with("/repo/tf-config/test-boot")
     expect(apply["args"]).to include("-auto-approve", "-var=name=test-debian13-2026-w48", "-var=image_ovf=#{ova}", "-var=disk_gb=20", "-var=fleet_agent_version=0.4.2", "-var=vsphere_server=esxi.lan")
-    expect(apply["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars])
+    expect(apply["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/ssh_keys.tfvars])
     expect(log).to include("Fleet agent 0.4.2: the latest release fleet-cmdb serves, which the test boot verifies.")
     expect(destroy["args"].grep(/\A-var/)).to eq(apply["args"].grep(/\A-var/))
     expect(apply["env"]).to include("TF_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")

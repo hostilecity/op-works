@@ -36,7 +36,7 @@ module Runs
     end
 
     # Its deploy key goes with it too (InstanceKey).
-    FLEET_HOST_CLEARED = { fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil, deploy_key: nil }.freeze
+    FLEET_HOST_CLEARED = { fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil, deploy_key: nil, old_deploy_keys: [] }.freeze
 
     private
 
