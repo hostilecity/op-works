@@ -68,7 +68,7 @@ RSpec.describe Generated::TenantRoot do
       expect(fixture.join(file.file).read).to eq(file.content), "#{file.file} differs: render it again with " \
                                                                  "bin/rails runner 'Generated::TenantRoot.files(tenant: \"example\", bucket: \"tf-state-example\").each { File.write(\"../tf-config/test-tenant-root/example/\#{_1.file}\", _1.content) }'"
     end
-    expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-tenant-root/*/")
+    expect(Rails.root.join("../.github/actions/terraform/action.yml").read).to include("tf-config/test-tenant-root/*/")
   end
 
   # A tenant with rails of its own (RAILS-CREATE, ADR 0026).

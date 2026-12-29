@@ -66,6 +66,13 @@ inputs:
     default_path: /opt/postgres/data
     folder: postgresql/17
     description: The disk its data is on, set at install. On a volume, it is in its own folder there.
+  # Without it, apps on its own instance alone (POSTGRES-LISTEN). The console sets it with what it opens, not as a field.
+  used_by:
+    label: Who uses it
+    type: choice
+    required: false
+    choices: [other_instances]
+    description: With other_instances, port 5432 is published, and the app's user can sign in from other instances. PostgreSQL's own superuser can't.
 ports: []
 check: The container, its compose file, the user, its password and every database are present, checked with --check.
 uninstall: >-

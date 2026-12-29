@@ -1,0 +1,118 @@
+---
+# Who may connect from other instances (POSTGRES-LISTEN), settled before main.yml writes the compose file that publishes the port.
+# PostgreSQL itself says whether it can read the lines, so it has to run: one that doesn't yet, a new one above all, is started
+# here without its port. Over a pg_hba.conf that it can't read, its port isn't published: that makes the container again, and
+# PostgreSQL doesn't start on such a file.
+- name: Look for PostgreSQL as it is
+  community.docker.docker_container_info:
+    name: postgres
+  register: postgres_before
+  when: not postgres_docker_later
+
+- name: Start PostgreSQL without its port first
+  when: not ansible_check_mode and not postgres_runs_before
+  block:
+    - name: Write its compose file without the port
+      ansible.builtin.template:
+        src: postgres-compose.yml.j2
+        dest: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.yml
+        mode: '0644'
+      changed_when: false # the file with the port says so
+      vars:
+        postgres_port_held: true
+
+    - name: Look for the pgBackRest compose file beside it
+      ansible.builtin.stat:
+        path: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.pgbackrest.yml
+      register: postgres_pgbackrest_before
+
+    - name: Deploy it without the port
+      community.docker.docker_compose_v2:
+        project_name: postgres
+        project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
+        files: "{{ ['postgres.yml'] + (['postgres.pgbackrest.yml'] if postgres_pgbackrest_before.stat.exists else []) }}"
+        state: present
+      changed_when: false # as is the deploy with it
+
+# Over TCP: the image's first start answers on its socket alone until it is done.
+- name: Wait for PostgreSQL to take connections
+  community.docker.docker_container_exec:
+    container: postgres
+    user: postgres
+    argv: [pg_isready, -h, 127.0.0.1, -U, "{{ postgres_user }}"]
+  register: postgres_ready_before
+  retries: 40
+  delay: 3
+  until: postgres_ready_before.rc == 0
+  changed_when: false
+  check_mode: false
+  when: postgres_runs_before or not ansible_check_mode
+
+- name: Let only the app's user in from other instances
+  ansible.builtin.command:
+    argv: "{{ postgres_hba }}"
+  register: postgres_hba_opened
+  changed_when: postgres_hba_opened.stdout == 'changed'
+  failed_when: postgres_hba_opened.rc != 0 or (postgres_hba_opened.stdout == 'later' and not ansible_check_mode)
+  check_mode: false
+  vars:
+    postgres_hba_step: open
+
+# The file as it is now, not as the server last read it.
+- name: Ask PostgreSQL for lines it can't read
+  community.docker.docker_container_exec:
+    container: postgres
+    user: postgres
+    argv: "{{ postgres_hba_errors }}"
+  register: postgres_hba_unread
+  changed_when: false
+  failed_when: postgres_hba_unread.rc != 0
+  check_mode: false
+  when: postgres_runs_before or not ansible_check_mode
+
+- name: Put the file back as it was
+  ansible.builtin.command:
+    argv: "{{ postgres_hba }}"
+  register: postgres_hba_undone
+  changed_when: false
+  vars:
+    postgres_hba_step: undo
+  when: not ansible_check_mode and postgres_hba_unread.stdout | trim | length > 0
+
+- name: Stop if PostgreSQL can't read who may connect
+  ansible.builtin.assert:
+    that:
+      - postgres_hba_unread.stdout | default('') | trim | length == 0
+    fail_msg: >-
+      PostgreSQL can't read its pg_hba.conf ({{ postgres_hba_unread.stdout | default('') | trim }}), so its port wasn't opened. Correct
+      those lines, or take them out, then run this again.
+    quiet: true
+
+# Every time: a run that was cut off may have written the lines and not said so.
+- name: Have PostgreSQL read who may connect
+  community.docker.docker_container_exec:
+    container: postgres
+    user: postgres
+    argv: [psql, -X, -v, ON_ERROR_STOP=1, -U, "{{ postgres_user }}", -d, "{{ postgres_db }}", -tAc, SELECT pg_reload_conf()]
+  register: postgres_reloaded
+  changed_when: false
+  failed_when: postgres_reloaded.rc != 0
+  when: not ansible_check_mode
+
+- name: Ask PostgreSQL again once it has read them
+  community.docker.docker_container_exec:
+    container: postgres
+    user: postgres
+    argv: "{{ postgres_hba_errors }}"
+  register: postgres_hba_read
+  changed_when: false
+  failed_when: postgres_hba_read.rc != 0 or postgres_hba_read.stdout | trim | length > 0
+  when: not ansible_check_mode
+
+- name: Forget the file as it was
+  ansible.builtin.command:
+    argv: "{{ postgres_hba }}"
+  changed_when: false
+  vars:
+    postgres_hba_step: done
+  when: not ansible_check_mode

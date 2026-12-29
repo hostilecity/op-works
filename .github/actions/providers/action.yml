@@ -1,0 +1,15 @@
+# The providers that the roots lock, installed with no network as the console's worker does: a step of infra-ci.yml's one job and of
+# infra-ci-full.yml's "Providers without a network". TERRAFORM_VERSION is the workflow's.
+name: Providers without a network
+description: Fetches each locked provider once, then installs them in a network namespace that has no way out
+runs:
+  using: composite
+  steps:
+    - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        terraform_wrapper: false
+    - shell: bash
+      run: console/bin/provider-mirror-check fetch "$RUNNER_TEMP/providers"
+    - shell: bash
+      run: sudo unshare --net sudo -u "$USER" env "PATH=$PATH" console/bin/provider-mirror-check offline "$RUNNER_TEMP/providers"
