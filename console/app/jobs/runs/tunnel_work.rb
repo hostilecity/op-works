@@ -15,7 +15,7 @@ module Runs
   #   (Runs::TunnelCredential), once Terraform has created it.
   #
   # The root's credentials (vSphere, Cloudflare, the state bucket) are opened only for such a change. A services change
-  # of anything else on an instance with the tunnel opens the state bucket's key alone, to read its credential; on any
+  # of anything else on an instance with the tunnel opens the state bucket's key, to read its credential, and Cloudflare's token, to look at sign-ins (Runs::SignInFirst); on any
   # other instance, none of them.
   module TunnelWork
     include CloudflareRecords

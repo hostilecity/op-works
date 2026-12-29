@@ -40,7 +40,7 @@ module Runs
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 16.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name))) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name), cloudflare_secrets(change_request(run).root, change_request(run).instance_name))) }
 
     # Its containers could take a volume that is being detached (VOLUME-DELETE-ATTACHED).
     def refuse_detaching!(change)
@@ -100,6 +100,7 @@ module Runs
             raise Runs::Failure.new("needs_approval", "main's services file#{', rules' if rules}#{', sign-in' if sign_in}#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
+          refuse_unsigned_routes!(workspace, content, change)
           open_reach!(change, log) # first: what is installed needs them
           set_up_sign_in!(change, sign_in, log) # before its hostname
           terraform = planned_after_sign_in(change, terraform, log, workspace)

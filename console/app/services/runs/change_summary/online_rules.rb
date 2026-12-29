@@ -10,6 +10,7 @@ module Runs
         row("Goes online", said["hostname"], note: "To #{said['instance']}, #{said['port']}#{' over HTTP' if said['scheme'] == 'http'}")
         about_sign_in(said["sign_in"])
         name = @services.after.dig(ServiceCatalog::TUNNEL, "tunnel_name")
+        effect("note", "#{said['hostname']} asks for the sign-in on its other tunnel too, until it has moved") if said["sign_in"] && @change.takes_over.key?(said["hostname"])
         said["new_tunnel"] ? row("Tunnel", "A new one, on #{@name}", note: "Named #{name} in Cloudflare") : row("Tunnel", "#{name}, on #{@name}")
       end
 

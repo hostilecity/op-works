@@ -107,7 +107,13 @@ module Runs
     def tunnels_refusal(change, log, workspace)
       return unless change.dns_changes?
 
+      change.rename_tunnels.each { |tenant, name| refuse_unsigned_tunnel!(workspace, tenant, name) }
       change.rename_tunnels.lazy.filter_map { |tenant, name| rename_ansible.update_tunnel(change, log, workspace, tenant, name, check: true) }.first
+    end
+
+    def refuse_unsigned_tunnel!(workspace, tenant, name)
+      file = workspace.join("repo", Generated::ServicesFile.path_for(tenant, name))
+      refuse_unsigned_routes!(workspace, file.read) if file.file?
     end
 
     def rename_ansible = (@rename_ansible ||= RenameAnsible.new(run: @run, integrations: @integrations, credentials: @credentials, ssh_user: @ssh_user))
@@ -199,7 +205,7 @@ module Runs
         return change.rename_done!(tunnels: [ [ tenant, name ] ]) && nil
       end
 
-      why = left_undone { rename_ansible.update_tunnel(change, log, workspace, tenant, name) } and return "#{name}'s tunnel wasn't updated: #{why}"
+      why = left_undone { refuse_unsigned_tunnel!(workspace, tenant, name) || rename_ansible.update_tunnel(change, log, workspace, tenant, name) } and return "#{name}'s tunnel wasn't updated: #{why}"
       change.rename_done!(tunnels: [ [ tenant, name ] ])
       log.console("#{name} now reaches #{change.dns_to}.")
       nil

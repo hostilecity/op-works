@@ -45,8 +45,13 @@ module Integrations
       list("identity_providers", IDP_PERMISSION).find { _1["type"] == ONE_TIME_PIN }&.fetch("id", nil)
     end
 
-    # Every Access application's hostname (its domain), as Cloudflare has them, lowercase.
-    def app_domains = list("apps", APPS_PERMISSION).filter_map { _1["domain"].to_s.downcase.presence }
+    # Whether an application's domain is the hostname, or a path of it, for which Cloudflare then asks only that application.
+    def self.covers?(hostname, domain) = domain == hostname || domain.start_with?("#{hostname}/")
+
+    # What the Access applications are for, as Cloudflare has them, lowercase: each hostname, with its path where it has one.
+    def app_domains
+      list("apps", APPS_PERMISSION).flat_map { |app| [ app["domain"], *app["self_hosted_domains"], *Array(app["destinations"]).grep(Hash).pluck("uri") ] }.map { _1.to_s.downcase }.compact_blank.uniq
+    end
 
     private
 

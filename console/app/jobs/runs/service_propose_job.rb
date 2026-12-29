@@ -28,7 +28,7 @@ module Runs
       "ansible:#{ChangeRequest.find(run.parameters.fetch('change_request')).instance_name}"
     end
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(cloudflare_secrets(change_request(run).root, change_request(run).instance_name))) }
 
     def execute(run, log)
       change = change_request(run)
@@ -111,6 +111,7 @@ module Runs
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       refuse_console_restart!(change, YAML.safe_load(content) || {})
+      refuse_unsigned_routes!(workspace, content, change)
       rules = reach_plan(change, log, workspace)
       @sign_in = sign_in_plan(change, log, workspace)
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
