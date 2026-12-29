@@ -37,7 +37,7 @@ mkdir -p out
 cat > spike.tfvars <<'TFVARS'
 image_ovf = "/absolute/path/to/op-works-<version>.ova"
 TFVARS
-tfs() { r=$1 c=$2; shift 2; terraform -chdir="$r" "$c" -var-file=../../shared.tfvars -var-file=../../terraform.tfvars -var-file=../spike.tfvars "$@"; }
+tfs() { r=$1 c=$2; shift 2; terraform -chdir="$r" "$c" -var-file=../../shared.tfvars -var-file=../../generated/ssh_keys.tfvars -var-file=../../terraform.tfvars -var-file=../spike.tfvars "$@"; }
 for r in source target forget; do terraform -chdir=$r init; done
 ```
 

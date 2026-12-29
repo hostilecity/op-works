@@ -9,9 +9,12 @@ class SshKey < ApplicationRecord
   # Said to whoever pasted or made it. Never has what was typed.
   class Refused < StandardError; end
 
-  PRIVATE = /PRIVATE KEY/
+  PRIVATE = /PRIVATE KEY|PuTTY-User-Key-File/ # the last is PuTTY's own form
   NOT_A_KEY = "That isn't a public key. Paste the whole line, such as ssh-ed25519 AAAA…".freeze
   ITS_PRIVATE_HALF = "That's a private key. It wasn't kept. Paste the one that ends in .pub".freeze
+
+  # The console's own lines on the instances and the page.
+  RESERVED = [ Runs::ConsoleKey::COMMENT, "console" ].freeze
 
   validates :kind, inclusion: { in: %w[personal deploy] }
   validates :fingerprint, format: { with: %r{\ASHA256:[A-Za-z0-9+/]{43}\z} }
@@ -20,6 +23,103 @@ class SshKey < ApplicationRecord
   scope :personal, -> { where(kind: "personal").order(:name, :id) }
 
   class << self
+    # The keys on every instance that are approved for those that are there too.
+    def everywhere = personal.where.not(everywhere_at: nil).to_a
+
+    # The tenant's instances that aren't known to have a key approved for them: their own deploy key, or one that is on every instance.
+    def owed(tenant) = (InstanceKey.owed(tenant) | everywhere.flat_map(&:missing).select { _1.tenant == tenant }).sort_by(&:name)
+
+    # Asks to add a key to every instance: its change, which waits for an approval, or Refused.
+    def add!(name:, public_key:, actor:)
+      raise Refused, "No key can be added yet" unless addable?
+
+      key = read(public_key)
+      named = name.to_s.strip
+      raise Refused, "Give it a name of letters, digits, spaces and . _ @ -" unless Generated::PersonalKeysFile::NAME.match?(named)
+
+      raise Refused, "That name is the console's own. Give it another" if RESERVED.include?(named.downcase)
+
+      transaction do
+        RequestLock.take
+        refuse_twice!(Integrations::InstanceAccess.fingerprint(key))
+        raise Refused, "That was the console's own key. Use another" if earlier_console?(Integrations::InstanceAccess.fingerprint(key))
+        raise Refused, "#{named} is another key's name. Give it one of its own" if personal.exists?([ "lower(name) = ?", named.downcase ])
+        raise Refused, "Change ##{adding_change.id} adds a key already. Finish or reject it first" if adding_change
+        raise Refused, "There is no tenant yet" if (roots = Tenants::Roots.vm).empty?
+
+        # The worker writes main's own list with it (Runs::ProposeJob#list_personal_key!).
+        ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "ssh_key", title: "Add SSH key #{named}", files: [ { "personal_keys" => { "add" => { "name" => named, "public_key" => key }, "roots" => roots, "lines" => [ "#{key} #{named}" ] } } ], actor:)
+      end
+    rescue ChangeRequest::Held => e
+      raise Refused, e.message
+    end
+
+    # The open change that adds one, or nil.
+    def adding_change = ChangeRequest.pending.where(kind: "ssh_key").order(:id).first
+
+    # Whether main's list was taken here once (Runs::SshKeysSync), so that whatever comes on it later was added here or is a stranger's.
+    # In the audit log, since no key's own row lasts: they go when main no longer lists them.
+    def taken? = AuditEvent.exists?(action: Audit::Actions::SSH_KEYS_TAKEN)
+
+    # The keys main listed then that weren't the console's by name: a person's, also one the console signed in with at some time.
+    def taken = AuditEvent.where(action: Audit::Actions::SSH_KEYS_TAKEN).order(:id).pick(:changeset)&.fetch("fingerprints")
+
+    def taken!(fingerprints) = Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::SSH_KEYS_TAKEN, target_label: "SSH keys", changes: { "fingerprints" => fingerprints })
+
+    # Whether one can be added: main has the list in one file, as Runs::SshKeysSync saw. While shared.tfvars has it too, no change adds to it.
+    def addable? = AuditEvent.exists?(action: Audit::Actions::SSH_KEYS_ADDABLE)
+
+    def addable! = addable? || Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::SSH_KEYS_ADDABLE, target_label: "SSH keys")
+
+    # Whether a key is, or once was, the one the console signs in with: main listed it then, an instance was made with it, or a change was approved with it.
+    def console_was?(fingerprint)
+      AuditEvent.where(action: Audit::Actions::SSH_KEYS_CONSOLE).exists?([ "changeset ->> 'fingerprint' = ?", fingerprint ]) ||
+        Instance.exists?(console_key: fingerprint) || ChangeRequest.exists?(console_key: fingerprint)
+    end
+
+    def console_seen!(fingerprint)
+      return if AuditEvent.where(action: Audit::Actions::SSH_KEYS_CONSOLE).exists?([ "changeset ->> 'fingerprint' = ?", fingerprint ])
+
+      Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::SSH_KEYS_CONSOLE, target_label: "SSH keys", changes: { "fingerprint" => fingerprint })
+    end
+
+    # Whether it is a key the console had before own, the one it has now: replaced, so it goes on no instance again. Never one that was a
+    # person's already when main's list was taken, nor any before that.
+    def earlier_console?(fingerprint, own: Integrations::InstanceAccess.current)
+      fingerprint != own && console_was?(fingerprint) && taken&.exclude?(fingerprint) == true
+    end
+
+    # Main's lines without those.
+    def without_earlier(lines, own: Integrations::InstanceAccess.current)
+      lines.reject do |line|
+        line.split(" ")[1] && earlier_console?(Integrations::InstanceAccess.fingerprint(line), own:)
+      end
+    end
+
+    # The change that put a key on main, or nil: it was approved, so its key is nobody else's. An applied one counts for a day, in which a
+    # plan of main from before it may still have dropped the key's row: a key put back on main long after it was taken off isn't known.
+    def merged_with(public_key) = ChangeRequest.where(kind: "ssh_key").where.not(merge_sha: nil).where("state <> 'applied' OR merged_at > ?", 1.day.ago).where("files @> ?", [ { "personal_keys" => { "add" => { "public_key" => public_key } } } ].to_json).order(:id).last
+
+    # The first of these lines, as main lists them, whose key nobody added here, or nil. A new console's are taken as they are.
+    def unknown(lines)
+      known = personal.where(stranger: false).pluck(:public_key)
+      return if known.empty? && !taken?
+
+      own = Integrations::InstanceAccess.current
+      without_earlier(lines, own:).find do |line|
+        key = line.split(" ").first(2).join(" ")
+        known.exclude?(key) && Integrations::InstanceAccess.fingerprint(key) != own && merged_with(key).nil?
+      end
+    end
+
+    # The key an applied change added, approved for every instance.
+    def added_by(change)
+      key = change.files.first["personal_keys"]["add"]
+      personal.find_or_initialize_by(fingerprint: Integrations::InstanceAccess.fingerprint(key["public_key"])).tap do |row|
+        row.update!(kind: "personal", name: key["name"], public_key: key["public_key"], made_by_label: change.requested_by_label, made_at: change.created_at, main_at: Time.current, everywhere_at: Time.current, stranger: false)
+      end
+    end
+
     # "type body" of what was typed, or Refused. Its comment goes, and a line with options isn't taken.
     def read(typed)
       text = typed.to_s.strip
@@ -35,5 +135,32 @@ class SshKey < ApplicationRecord
 
       "#{type} #{body}"
     end
+
+    private
+
+    def refuse_twice!(found)
+      other = personal.find_by(fingerprint: found)&.name || Instance.current.where("deploy_key ->> 'fingerprint' = ?", found).pick(:name)&.then { "#{_1}'s deploy key" }
+      raise Refused, "That key is #{other} already" if other
+      raise Refused, "That is the console's own key" if found == Integrations::InstanceAccess.current
+    end
   end
+
+  # The instances that aren't known to have it. It belongs on all of them.
+  def missing = Instance.current.where(in_git: true, in_state: true).order(:name).reject { _1.opened_by?(fingerprint) }
+
+  # Puts it on those, once it is approved for them: a run for each tenant that has one which is on, after one that is under
+  # way, which may have begun before the approval. Returns the first.
+  def put! = everywhere_at && missing.map(&:tenant).uniq.filter_map { Runs.put_owed_keys!(_1, behind: true) }.first
+
+  # A key that main lists and nobody added here is one of the owner's after all: he gave a code for it. It goes on the instances that
+  # are there too, as one added here does.
+  def known!(actor:)
+    transaction do
+      update!(stranger: false, made_by_label: actor.email, made_at: Time.current, everywhere_at: Time.current)
+      Audit.record(actor:, action: Audit::Actions::SSH_KEY_KNOWN, target_label: "SSH key #{name}", changes: { "fingerprint" => fingerprint })
+    end
+  end
+
+  # Whether it is one the console had before the key it has now. Main lists it still.
+  def earlier_console? = self.class.earlier_console?(fingerprint)
 end

@@ -43,7 +43,8 @@ RSpec.describe SamePlans do
     stub_const("SamePlans::PLUGIN_CACHE", -> { workspaces.join("plugins") })
     stub_const("SamePlans::PROVIDER_PACKAGES", -> { workspaces.join("packages") })
     git("init", "--quiet", "--initial-branch", "main")
-    commit(planned("projects/network").merge(planned("projects/host"), planned("tenants/shop"), planned("tenants/ci", acted("module.old.record", "update"))))
+    commit(planned("projects/network").merge(planned("projects/host"), planned("tenants/shop"), planned("tenants/ci", acted("module.old.record", "update")),
+                                                Generated::PersonalKeysFile::PATH => personal_keys_file)) # nothing is planned without it
     fake.join("git").write(<<~SH)
       #!/bin/sh
       if [ "$1" = clone ]; then exec /usr/bin/git clone --quiet --depth 1 --branch main "file://#{github}" repo; fi

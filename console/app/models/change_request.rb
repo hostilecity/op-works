@@ -71,7 +71,9 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key ssh_key].freeze
+  # An ssh_key change (SSH-KEYS) adds a key to the ones on every instance ([{ "personal_keys" => { "add", "roots", "lines" } }]). Its
+  # plans are every instance root's, as each takes the list; its own root, for the pull request's place in the queue, is the network.
   # A deploy_key change (DEPLOY-KEY-INSTANCE) adds the deploy key of an instance that is there ([InstanceKey.file]): Terraform has nothing
   # to do for it, and Runs::SshKeysJob puts it on the instance after the merge. One from before a key was one instance's has no name
   # in it: it is its tenant's, which it goes on as it was approved (gives_tenant_key?).
@@ -101,7 +103,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key ssh_key].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -122,7 +124,7 @@ class ChangeRequest < ApplicationRecord
   # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
   # Checked when the change is made, or its root changes: a change keeps its root once that root's legacy tenant is deleted
   # (LEGACY-TENANT-DELETE), so its later updates (a retire's fleet-cmdb step, a pull request closed) still save.
-  validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
+  validates :root, inclusion: { in: ->(change) { (NETWORK_KINDS + %w[ssh_key]).include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
   validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
   validates :volume_path, format: { with: Generated::InstanceFile::VOLUME_PATH }, if: -> { VOLUME_PATH_KINDS.include?(kind) }
@@ -154,12 +156,35 @@ class ChangeRequest < ApplicationRecord
   def puts_key_on = Array(plan_facts&.fetch("puts_key_on", nil))
 
   # The deploy key it gives its instance (InstanceKey), as its file has it, or nil. A rename or a move only takes one along.
-  def instance_key = (key_files.first&.fetch("deploy_key")&.then { _1 if _1["name"] } if %w[request rebuild deploy_key].include?(kind) && files_shaped?)
+  def instance_key = (key_files.first&.fetch("deploy_key", nil)&.then { _1 if _1["name"] } if %w[request rebuild deploy_key].include?(kind) && files_shaped?)
+
+  # The fingerprint of the key whose place that one takes, or nil.
+  def replaces_key = instance_key&.fetch("replaces", nil)
+
+  # With those that one took the place of by hand, which its instance may still have.
+  def replaced_keys
+    return [] unless replaces_key
+
+    has = Instance.current.find_by(tenant: root, name: instance_name)
+    has&.deploy_key&.fetch("fingerprint") == replaces_key ? InstanceKey.going(has) : [ replaces_key ]
+  end
+
+  # Whether it takes its instance's deploy key off main (InstanceKey.remove!): its file deleted, where main has one, and its fingerprint
+  # with those that were taken off.
+  def removes_key? = kind == "deploy_key" && files_shaped? && files.none? { _1.key?("deploy_key") }
+
+  # The fingerprint of the key it takes off, once its run read main, or nil.
+  def removes = (old_keys&.last if removes_key?)
+
+  after_update(if: -> { saved_change_to_state?(to: "rejected") && removes_key? }) { InstanceKey.kept!(self) }
+
+  # The fingerprints of the deploy keys that are taken off its instance, as it writes them, or nil when it doesn't.
+  def old_keys = files.find { _1.key?("old_keys") }&.then { _1["old_keys"]["keys"].pluck("fingerprint") }
 
   # Whether its instance was to get its tenant's deploy key, from before a key was one instance's: it asked for it, or its approval says
   # so. It still does, so what was approved is what is applied.
   def gives_tenant_key?
-    return false unless %w[request rebuild deploy_key].include?(kind) && files_shaped? && instance_key.nil?
+    return false unless %w[request rebuild deploy_key].include?(kind) && files_shaped? && instance_key.nil? && !removes_key?
 
     key_files.any? || Array(ssh_keys).any? { _1["kind"] == "deploy" && _1["name"] != Runs::InstanceKeys::OWN }
   end
@@ -198,7 +223,11 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("deploy_key")
         values = file.fetch("deploy_key")
-        [ :write, (values["name"] ? Generated::InstanceKeyFile : Generated::DeployKeyFile).new(**values.slice("tenant", "name", "public_key").symbolize_keys) ]
+        [ :write, (values["name"] ? Generated::InstanceKeyFile : Generated::DeployKeyFile).new(**values.slice("tenant", "name", "public_key", "replaces").symbolize_keys) ]
+      elsif file.key?("old_keys")
+        [ :write, Generated::OldKeysFile.new(**file.fetch("old_keys").slice("tenant", "name", "keys").symbolize_keys) ]
+      elsif file.key?("personal_keys")
+        [ :write, Generated::PersonalKeysFile.new(lines: file.fetch("personal_keys").fetch("lines")) ]
       elsif file.key?("tenant_root")
         [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails", "first").symbolize_keys) ]
       elsif file.key?("access_control")
@@ -240,6 +269,13 @@ class ChangeRequest < ApplicationRecord
 
   def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
+  # Why no instance can be made now, or nil: its first boot would get a key that main lists and nobody added here (SSH-KEYS).
+  def stranger_refusal
+    return unless %w[request rebuild].include?(kind) && !merged?
+
+    SshKey.personal.find_by(stranger: true)&.then { "Main lists the SSH key #{_1.name}, which nobody added here, and a new instance would get it. Look at it in Settings, SSH keys." }
+  end
+
   # Why a request can't be approved for its operating system, or nil (UBI-REQUEST): it was switched off, or its support
   # ended, since it was requested. Its image is kept until then (Image.paths_in_use).
   def system_refusal
@@ -275,6 +311,7 @@ class ChangeRequest < ApplicationRecord
     return [ root, source_root, Tenants::Roots::NETWORK ] if %w[move revert].include?(kind)
     return rename_roots if kind == "rename"
     return files.first.fetch("access_list").fetch("roots") if kind == "access_list"
+    return files.first.fetch("personal_keys").fetch("roots") if kind == "ssh_key"
     return [ root, *AccessControl.entries(self).map { AccessControl.owner(_1.first).first } ].uniq if kind == "access_control"
     return [ root, source_root ] if kind == "tidy"
     return [ root ] unless kind == "tenant"
@@ -319,7 +356,7 @@ class ChangeRequest < ApplicationRecord
   # The instance this change is for, by its file's name: also the VM's hostname.
   # A put_back's is the one it was asked for on, or "" for its whole tenant.
   # A tenant's deploy key, from before a key was one instance's, is its whole tenant's.
-  def instance_name = kind == "deploy_key" && instance_key.nil? ? "" : puts_back? ? files.first["put_back"]["name"].to_s : File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.deploy\.pub|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
+  def instance_name = kind == "ssh_key" || (kind == "deploy_key" && gives_tenant_key?) ? "" : puts_back? ? files.first["put_back"]["name"].to_s : File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.deploy\.(?:pub|old)|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
 
   # Whether the volume a Grow or Delete acts on is attached: its instance's file is the change's.
   def attached_volume? = VOLUME_CHANGE_KINDS.include?(kind) && files.first.to_h.key?("write")
@@ -771,7 +808,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal || reach_refusal
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal || stranger_refusal || reach_refusal
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -882,7 +919,7 @@ class ChangeRequest < ApplicationRecord
 
   # The instance's pending change (open, or merged and not applied), or nil: its file's, or its rename, whose file is the
   # new name's (INSTANCE-RENAME).
-  def self.pending_for(instance) = instance.instance_file && (pending.find_by(target_path: [ instance.instance_file, Generated::InstanceKeyFile.path_for(instance.tenant, instance.name) ]) || pending.find_by(kind: "rename", root: instance.tenant, renamed_from: instance.name))
+  def self.pending_for(instance) = instance.instance_file && (pending.find_by(target_path: [ instance.instance_file, *[ Generated::InstanceKeyFile, Generated::OldKeysFile ].map { _1.path_for(instance.tenant, instance.name) } ]) || pending.find_by(kind: "rename", root: instance.tenant, renamed_from: instance.name))
 
   # The change that writes or deletes a retired instance's volumes file (VOLUME-DISKS) and isn't finished with it, or
   # nil: a retire of that name, or an Attach of one of its volumes.
@@ -1275,6 +1312,7 @@ class ChangeRequest < ApplicationRecord
       drop_first_copy!(actor: Audit::SYSTEM)
     end
     reopen_taken_back! if failed
+    InstanceKey.kept!(self) if failed && !merged? && removes_key?
     failed
   end
 
@@ -1292,6 +1330,8 @@ class ChangeRequest < ApplicationRecord
     when "removed" then Generated::MoveFiles::RemovedFile.path_for(source_root, name)
     when "tenants" then Generated::TenantsFile::PATH
     when "deploy_key" then name ? Generated::InstanceKeyFile.path_for(tenant, name) : Generated::DeployKeyFile.path_for(tenant)
+    when "old_keys" then Generated::OldKeysFile.path_for(tenant, name)
+    when "personal_keys" then Generated::PersonalKeysFile::PATH
     when "tenant_root" then [ Tenants::Roots.path(tenant), values["file"] ].compact.join("/") # none: the whole folder
     when "access_control" then Generated::AccessControlFile.path_for(tenant, name)
     when "access" then Generated::AccessFile.path_for(name)
@@ -1364,7 +1404,12 @@ class ChangeRequest < ApplicationRecord
   def files_match_kind
     return unless files_shaped? && errors[:files].none?
 
-    return if kind == "deploy_key" && files.map(&:keys) == [ [ "deploy_key" ] ] && files.first["deploy_key"]["tenant"] == root
+    return deploy_key_files_match if kind == "deploy_key"
+    if kind == "ssh_key"
+      return if files.map(&:keys) == [ [ "personal_keys" ] ] && files.first["personal_keys"]["add"].is_a?(Hash) && files.first["personal_keys"]["roots"].present?
+
+      return errors.add(:files, "must add one key to the list of those on every instance")
+    end
     return errors.add(:files, "can only give the instance it makes its deploy key, once") unless key_files_match?
 
     shape = (own_files - key_files).map(&:keys)
@@ -1393,8 +1438,26 @@ class ChangeRequest < ApplicationRecord
     tenant_file_matches if kind == "tenant"
   end
 
+  # Its key, or its file's deletion, then those that are taken off (the worker adds that file from main, Runs::ProposeJob#list_old_keys!), all one instance's.
+  def deploy_key_files_match
+    return removal_files_match if removes_key?
+
+    key, old = files.map { |file| file.values.first if file.one? }
+    return if [ [ [ "deploy_key" ] ], [ [ "deploy_key" ], [ "old_keys" ] ] ].include?(files.map(&:keys)) && key["tenant"] == root && (old.nil? || old.values_at("tenant", "name") == key.values_at("tenant", "name"))
+
+    errors.add(:files, "must be one instance's deploy key, then those that were taken off it")
+  end
+
+  def removal_files_match
+    names = paths.filter_map { |path| [ Generated::InstanceKeyFile, Generated::OldKeysFile ].filter_map { _1::PATH.match(path) }.first }
+    shapes = [ [ [ "delete" ] ], [ [ "delete" ], [ "old_keys" ] ], [ [ "old_keys" ] ] ]
+    return if shapes.include?(files.map(&:keys)) && names.size == paths.size && names.map { _1[:name] }.uniq.one? && names.all? { Tenants::Roots.key_at(_1[:root]) == root }
+
+    errors.add(:files, "must delete one instance's deploy key, and list it with those that were taken off it")
+  end
+
   # The instance's deploy key, which a request writes, and a rebuild while main hasn't got it (InstanceKey).
-  def key_files = files.select { _1.key?("deploy_key") }
+  def key_files = files.select { _1.key?("deploy_key") || _1.key?("old_keys") }
 
   def key_files_match?
     return true if key_files.empty? || %w[rename move revert].include?(kind) # which take it along (Runs::ProposeJob#carry_key_file!)
@@ -1418,6 +1481,7 @@ class ChangeRequest < ApplicationRecord
       rest = rest[0...-1]
     end
     rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::InstanceKeyFile.path_for(root, instance_name)
+    rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::OldKeysFile.path_for(root, instance_name)
     rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::ServicesFile.path_for(root, instance_name)
     rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::TunnelFile.path_for(root, instance_name)
     had_access = rest.first.to_h["delete"] == access
@@ -1518,9 +1582,9 @@ class ChangeRequest < ApplicationRecord
   # removed file; its access file, if it has one. Every file names the one VM. A tidy change deletes the import and removed
   # files; a revert writes the source's files back first.
   MOVE_SHAPES = {
-    "move" => [ [ "write" ], [ "import" ], [ "services" ], [ "deploy_key" ], [ "delete" ], [ "removed" ], [ "access" ] ],
+    "move" => [ [ "write" ], [ "import" ], [ "services" ], [ "deploy_key" ], [ "old_keys" ], [ "delete" ], [ "removed" ], [ "access" ] ],
     "tidy" => [ [ "delete" ] ],
-    "revert" => [ %w[write tenant], [ "services" ], [ "deploy_key" ], [ "delete" ], [ "access" ] ]
+    "revert" => [ %w[write tenant], [ "services" ], [ "deploy_key" ], [ "old_keys" ], [ "delete" ], [ "access" ] ]
   }.freeze
 
   def move_files_match
@@ -1626,9 +1690,9 @@ class ChangeRequest < ApplicationRecord
   # A move deletes the VM's instance and services files in its source; a tidy change its import and removed files; a
   # revert the target's instance, services and import files and the source's removed file.
   def move_delete_allowed(path)
-    allowed = { "move" => { source_root => [ Generated::Writer::PATH, Generated::ServicesFile::PATH, Generated::InstanceKeyFile::PATH ] },
+    allowed = { "move" => { source_root => [ Generated::Writer::PATH, Generated::ServicesFile::PATH, Generated::InstanceKeyFile::PATH, Generated::OldKeysFile::PATH ] },
                 "tidy" => { root => [ Generated::MoveFiles::ImportFile::PATH ], source_root => [ Generated::MoveFiles::RemovedFile::PATH ] },
-                "revert" => { root => [ Generated::Writer::PATH, Generated::ServicesFile::PATH, Generated::InstanceKeyFile::PATH, Generated::MoveFiles::ImportFile::PATH ],
+                "revert" => { root => [ Generated::Writer::PATH, Generated::ServicesFile::PATH, Generated::InstanceKeyFile::PATH, Generated::OldKeysFile::PATH, Generated::MoveFiles::ImportFile::PATH ],
                               source_root => [ Generated::MoveFiles::RemovedFile::PATH ] } }.fetch(kind)
     ok = allowed.any? { |key, patterns| patterns.any? { (match = _1.match(path)) && Tenants::Roots.key_at(match[:root]) == key } }
     errors.add(:files, "can't delete #{path} in a #{kind}") unless ok
@@ -1642,6 +1706,7 @@ class ChangeRequest < ApplicationRecord
 
     file_operations.each do |operation, target|
       next unless operation == :delete # a tenant_root change's folder is checked with its kind (root_deletion_matches)
+      next if kind == "deploy_key" # its instance's own (removal_files_match)
 
       if kind == "access"
         errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s) || Generated::TenantAccessFile::PATH.match?(target.to_s)
@@ -1662,7 +1727,7 @@ class ChangeRequest < ApplicationRecord
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
-              ((Generated::ServicesFile::PATH.match(target.to_s) || Generated::InstanceKeyFile::PATH.match(target.to_s)) if kind == "retire") ||
+              ([ Generated::ServicesFile, Generated::InstanceKeyFile, Generated::OldKeysFile ].filter_map { _1::PATH.match(target.to_s) }.first if kind == "retire") ||
               (Generated::VolumesFile::PATH.match(target.to_s) if %w[volume_attach volume_delete request].include?(kind))
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
