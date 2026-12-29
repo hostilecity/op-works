@@ -548,6 +548,15 @@ RSpec.describe Runs::ChangeSummary do
       expect(same).to include("rows" => [], "complete" => false)
     end
 
+    it "says a destination turned round, and lists one that is turned round from anywhere" do
+      to = ->(net, invert) { firewall_rule(source: "opw_lab", to: net, port: "123").tap { _1["filter"]["destination"]["invert"] = invert } }
+      facts = describe_rules(rule("t1", "update", before: to.("any", false), after: to.("opw_web", true)), rule("t2", "update", before: to.("opw_web", true), after: to.("opw_web", false)))
+      web, but = "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net), TCP 123", "tenant lab (198.51.100.0/28) → anywhere but web-1 (web-1-vm.example.net), TCP 123"
+      expect(rows(facts)).to eq([ [ "Rule changed", "tenant lab (198.51.100.0/28) → anywhere, TCP 123", but ], [ "Rule changed", but, web ] ])
+      expect(facts["complete"]).to be(true)
+      expect(describe_rules(rule("t1", "create", after: to.("any", true)))["also"].sole["changes"]).to include("name" => "filter.destination.invert", "value" => "true")
+    end
+
     it "lists another tenant's rule as from outside the request, and describes an old file's that it deletes" do
       theirs = 'module.access_tenant_lab.opnsense_firewall_filter.targets["t1"]'
       facts = describe_rules(planned(theirs, "create", after: firewall_rule(source: "opw_lab", to: "opw_web", port: "22")), rule("t2", "create", after: firewall_rule(source: "opw_lab", to: "opw_web", port: "443")))
@@ -647,6 +656,19 @@ RSpec.describe Runs::ChangeSummary do
       expect(effects(dropped)).to include("shop's network stops working")
       expect(dropped).to include("complete" => true, "destroys" => true)
       expect(summary(tenant_change("assign"), plan_of(planned('module.tenant["shop"].opnsense_kea_subnet.this[0]', "create", after: kea.merge("next_server" => "x"))))["complete"]).to be(false)
+    end
+
+    # RAILS-WALL (ADR 0026 section 4).
+    it "says that a new tenant never reaches the private networks, and where time leads and doesn't" do
+      own = { 'module.tenant["shop"].opnsense_firewall_alias.net[0]' => net, "opnsense_firewall_alias.private_networks" => firewall_alias("opw_private_networks", %w[203.0.113.0/25 203.0.113.128/26], type: "network"),
+              "opnsense_firewall_alias.tenant_networks" => firewall_alias("opw_tenant_networks", %w[198.51.100.0/24 203.0.113.0/24], type: "network") }
+      rules = { "wall[0]" => { to: "opw_private_networks", protocol: "any", action: "block", sequence: 4105 }, 'time_gateway["ntp"]' => { to: "198.51.100.1", port: "123", protocol: "UDP", sequence: 4108 },
+                'time["ntp"]' => { to: "opw_tenant_networks", port: "123", protocol: "UDP", sequence: 4110 } }
+      made = rules.map { |name, rule| planned(%(module.tenant["shop"].opnsense_firewall_filter.#{name}), "create", after: firewall_rule(source: "opw_t_shop", on: "opt7", **rule).tap { _1["filter"]["destination"]["invert"] = name.start_with?("time[") }) }
+      facts = summary(tenant_change("assign"), plan_of(*made, held: own))
+      expect(rows(facts).sole.drop(2)).to eq([ "Block tenant shop (198.51.100.0/28) → the private networks (203.0.113.0/25, 203.0.113.128/26), Everything", "tenant shop (198.51.100.0/28) → 198.51.100.1, UDP 123",
+                                               "tenant shop (198.51.100.0/28) → anywhere but the tenants' networks (198.51.100.0/24, 203.0.113.0/24), UDP 123" ])
+      expect(facts).to include("complete" => true, "also" => [])
     end
 
     it "says each address a network tells its instances to use, and lists a switch the console has the other way" do
