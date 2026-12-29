@@ -26,7 +26,7 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
    - **Private key:** the contents of `console-worker`.
 
    Save, and the test shows the public key.
-3. **Put the public key on the VMs that exist already.** The console puts it on each instance it makes or rebuilds by itself. `tf-config/shared.tfvars` doesn't need it. Listed there, it isn't added twice, but remove it when you replace the key: new instances get every key listed. A VM you make yourself with `tf-config/bin/tf` gets only the keys listed there.
+3. **Put the public key on the VMs that exist already.** The console puts it on each instance it makes or rebuilds by itself. `tf-config/generated/ssh_keys.tfvars` doesn't need it. Listed there, it isn't added twice, but remove it when you replace the key: new instances get every key listed. A VM you make yourself with `tf-config/bin/tf` gets only the keys listed there.
    - Append the key to `~engineer/.ssh/authorized_keys` on each one, for example with `ssh-copy-id -f -i console-worker.pub engineer@<vm>`.
    - **VMs not made by the console** (imported, such as `shadetree`): the user also needs passwordless sudo, or Ansible stops with "Missing sudo password". On the VM: `echo 'engineer ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/90-op-works >/dev/null && sudo chmod 0440 /etc/sudoers.d/90-op-works && sudo visudo -cf /etc/sudoers.d/90-op-works`.
 4. **Settings → Service secrets.** Set each name the page lists as "Not set", such as `SHADETREE_DB_PASSWORD`, to the value the service uses today. Values must be 8 characters or more, on one line. They're sealed to the worker and never shown again.

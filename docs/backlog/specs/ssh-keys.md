@@ -1,6 +1,6 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1 and 2a to 2d are built.
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1 and 2a to 2e are built.
 
 ## Decided by the owner, 2026-12-28
 
@@ -214,7 +214,8 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
    - **2b, seen.** Settings, SSH keys: where each key is, as a daily run reads it on each instance (`ssh_keys_read`), keys added by hand, and a deploy key that an instance kept when it moved to another tenant. It changes nothing on them. **Built.**
    - **2c, off a moved instance.** The run that takes a key off, with the same undo, and Remove for a deploy key that an instance kept when it moved. Nothing of it is in git: main's lists say already who belongs there. **Built.**
    - **2d, a deploy key off for good.** Remove in the tenant's Settings, with the list of removed keys in git. **Built.**
-   - **2e, personal keys.** Their own file, Add and Remove.
+   - **2e, Add for a key on every instance,** and those keys' own file. A key on main that nobody added here stops the run and is asked about. **Built.**
+   - **2f, Remove for one.**
 3. **Rotating** the laptop's and the console's key, and Replace and download for a deploy key in use.
 
 A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.

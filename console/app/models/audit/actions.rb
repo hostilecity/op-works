@@ -56,6 +56,7 @@ module Audit
     DEPLOY_KEY_TAKEN_OFF = "tenant.deploy_key_taken_off"
     DEPLOY_KEY_REMOVED = "tenant.deploy_key_removed"
     DEPLOY_KEY_NOT_NEEDED = "tenant.deploy_key_not_needed"
+    SSH_KEY_KNOWN = "ssh_key.known"
     TENANT_DELETING = "tenant.deleting"
     TENANT_DELETED = "tenant.deleted"
     # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
@@ -128,6 +129,7 @@ module Audit
       DEPLOY_KEY_TAKEN_OFF => "Deploy key removed from instances",
       DEPLOY_KEY_REMOVED => "Deploy key removed",
       DEPLOY_KEY_NOT_NEEDED => "Deploy key not needed",
+      SSH_KEY_KNOWN => "SSH key kept",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",
       TENANTS_RENAMED => "Projects became tenants",

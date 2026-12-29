@@ -86,6 +86,17 @@ module Runs
         @carries_on = true
       end
 
+      # A key that goes on every instance. Its plans have nothing of its own.
+      def about_ssh_key
+        key = @change.files.first["personal_keys"]["add"]
+        row("New SSH key", key["name"], lines: [ Integrations::InstanceAccess.fingerprint(key["public_key"]) ])
+        there = Instance.current.where(in_git: true, in_state: true).order(:name).to_a
+        off = there.select { _1.power_state == "off" }.map(&:name)
+        row("Goes on", there.any? ? there.map(&:name).to_sentence : "Every new instance", note: ("#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?))
+        effect("note", "Whoever has it can do anything on every instance")
+        @carries_on = true
+      end
+
       def removed_deploy_key
         gone("Deploy key", Tenants::Roots.label(@change.root))
         effect("note", "Deploys with it stop working")

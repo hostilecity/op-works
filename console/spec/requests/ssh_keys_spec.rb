@@ -113,6 +113,89 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
     expect(page.at_css("#keys_left form")).to be_nil
   end
 
+  describe "Add key" do
+    let(:added) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "n" * 32 ].pack("Na*Na*") ].pack('m0')}" }
+
+    def add(name: "laptop-2", public_key: added) = post(ssh_keys_path, params: { name:, public_key: })
+
+    before do
+      vm_access!
+      key!("laptop", laptop)
+      Tenant.find_by!(key: "shop").update!(root_written: true)
+    end
+
+    it "opens a change to approve, which the page shows until it is done" do
+      get ssh_keys_path(dialog: "add")
+      expect(page.at_css("#add_key_dialog").text.squish).to eq("Add key Name Public key Needs approval Cancel Add")
+      add
+      change = ChangeRequest.sole
+      expect(change).to have_attributes(kind: "ssh_key", root: "network", instance_name: "", paths: [ "tf-config/generated/ssh_keys.tfvars" ])
+      expect(response).to redirect_to(change_request_path(change))
+      follow_redirect!
+      expect(page.at_css("h1").text).to include("SSH key laptop-2")
+      get ssh_keys_path
+      expect([ rows.last, page.at_css("#add_key") ]).to eq([ [ "laptop-2", "Being added" ], nil ])
+      change.update_columns(state: "waiting_for_approval")
+      get ssh_keys_path
+      expect(rows.last).to eq([ "laptop-2", "Waits for your approval" ])
+      add(name: "third", public_key: public_key(:second))
+      expect(page.at_css("#ssh_key_error").text).to eq("Change ##{change.id} adds a key already. Finish or reject it first")
+      get activity_path(type: "access")
+      expect(page.text).to include("laptop-2")
+    end
+
+    it "says why a key isn't taken, and never draws what was typed" do
+      secret = VmAccessSupport.pair(:second).first
+      { { public_key: secret } => SshKey::ITS_PRIVATE_HALF, { public_key: "nonsense" } => SshKey::NOT_A_KEY, { public_key: public_key } => "That key is laptop already", { name: "a\"b" } => "Give it a name of letters, digits, spaces and . _ @ -",
+        { name: "Laptop" } => "Laptop is another key's name. Give it one of its own" }.each do |typed, why|
+        SshKey.personal.first.update_columns(fingerprint: typed[:public_key] == public_key ? console_key : laptop)
+        add(**typed)
+        expect([ response.status, page.at_css("#ssh_key_error").text ]).to eq([ 422, why ])
+        expect(page.at_css("#ssh_key_public_key").text.strip).to eq("")
+      end
+      Tenant.update_all(root_written: false)
+      add
+      expect(page.at_css("#ssh_key_error").text).to eq("There is no tenant yet")
+      allow(ChangeRequest).to receive(:propose!).and_raise(ChangeRequest::Held, "The network project is held by move #7 (web-1): resume or finish it first.")
+      Tenant.update_all(root_written: true)
+      add
+      expect(page.at_css("#ssh_key_error").text).to include("held by move #7")
+      expect(ChangeRequest.count).to eq(0)
+    end
+
+    it "says where one is still being added, why it isn't on one, and tries again" do
+      row = SshKey.personal.sole.tap { _1.update!(everywhere_at: Time.current) }
+      web = instance!("web-1", console_key, ssh_keys_note: "Can't reach web-1")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Not on web-1 Can't reach web-1" ])
+      post try_ssh_key_again_path(row)
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Being added to web-1 On 0 of 1" ])
+      Run.delete_all
+      web.update!(power_state: "off")
+      get ssh_keys_path
+      expect(page.at_css(".c-key form")).to be_nil
+      post try_ssh_key_again_path("999")
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "asks about one that main lists and nobody added here, and keeps it for a code" do
+      secret = enrol_second_factor(operator).first
+      row = SshKey.personal.sole.tap { _1.update!(stranger: true) }
+      instance!("web-1", laptop, console_key)
+      get ssh_keys_path
+      expect(rows.first.last).to eq("Nobody added it here No key goes on an instance until you keep it")
+      post keep_ssh_key_path(row)
+      expect(response).to have_http_status(:forbidden)
+      expect(page.text.squish).to include("keep the SSH key laptop")
+      post keep_ssh_key_path(row), params: { second_factor_code: totp_code(secret) }
+      expect(row.reload).to have_attributes(stranger: false, made_by_label: operator.email)
+      expect(AuditEvent.where(action: Audit::Actions::SSH_KEY_KNOWN).sole.target_label).to eq("SSH key laptop")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "On web-1" ])
+    end
+  end
+
   it "says which keys options limit" do
     vm_access!
     key!("laptop", laptop)

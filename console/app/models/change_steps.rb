@@ -404,7 +404,7 @@ class ChangeSteps
 
   PLANS = {
     "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
-    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold], "put_back" => %w[put_back], "deploy_key" => %w[save_key put_key]
+    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold], "put_back" => %w[put_back], "deploy_key" => %w[save_key put_key], "ssh_key" => %w[save_key]
   }.freeze
   TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
                    "remove" => %w[delete_firewall_network delete_host_network] }.freeze

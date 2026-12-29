@@ -216,7 +216,7 @@ module Runs
 
     # A deploy key it waited for while it was off, and one that is to go (SSH-KEYS).
     def put_keys
-      SshKey.deploy_of(@run.root)&.then { |key| Runs.put_owed_keys!(key) }
+      SshKey.approved_for(@run.root).each { |key| Runs.put_owed_keys!(key) }
       Runs.take_keys_off!(tenant: @run.root, actor: Audit::SYSTEM) if SshKeyRemoval.owed_tenants.include?(@run.root)
     rescue StandardError => e
       say("Couldn't start changing its SSH keys (#{e.class.name.demodulize}): the daily run does.")

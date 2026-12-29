@@ -29,6 +29,40 @@ class SshKey < ApplicationRecord
   class << self
     def deploy_of(tenant) = deploy.find_by(tenant:)
 
+    # The keys approved for the instances of a tenant that were there: its deploy key, and those on every instance.
+    def approved_for(tenant) = where.not(everywhere_at: nil).and(where(kind: "deploy", tenant:).or(where(kind: "personal"))).order(:kind, :id).to_a
+
+    # Asks to add a key to every instance: its change, which waits for an approval, or Refused.
+    def add!(name:, public_key:, actor:)
+      key = read(public_key)
+      named = name.to_s.strip
+      raise Refused, "Give it a name of letters, digits, spaces and . _ @ -" unless Generated::PersonalKeysFile::NAME.match?(named)
+
+      transaction do
+        RequestLock.take
+        refuse_twice!(Integrations::InstanceAccess.fingerprint(key), everywhere: true)
+        raise Refused, "#{named} is another key's name. Give it one of its own" if personal.exists?([ "lower(name) = ?", named.downcase ])
+        raise Refused, "Change ##{adding_change.id} adds a key already. Finish or reject it first" if adding_change
+        raise Refused, "There is no tenant yet" if (roots = Tenants::Roots.vm).empty?
+
+        # The worker writes main's own list with it (Runs::ProposeJob#list_personal_key!).
+        ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "ssh_key", title: "Add SSH key #{named}", files: [ { "personal_keys" => { "add" => { "name" => named, "public_key" => key }, "roots" => roots, "lines" => [ "#{key} #{named}" ] } } ], actor:)
+      end
+    rescue ChangeRequest::Held => e
+      raise Refused, e.message
+    end
+
+    # The open change that adds one, or nil.
+    def adding_change = ChangeRequest.pending.where(kind: "ssh_key").order(:id).first
+
+    # The key an applied change added, approved for every instance.
+    def added_by(change)
+      key = change.files.first["personal_keys"]["add"]
+      personal.find_or_initialize_by(fingerprint: Integrations::InstanceAccess.fingerprint(key["public_key"])).tap do |row|
+        row.update!(kind: "personal", name: key["name"], public_key: key["public_key"], made_by_label: change.requested_by_label, made_at: change.created_at, main_at: Time.current, everywhere_at: Time.current, stranger: false)
+      end
+    end
+
     # "type body" of what was typed, or Refused. Its comment goes, and a line with options isn't taken.
     def read(typed)
       text = typed.to_s.strip
@@ -139,9 +173,9 @@ class SshKey < ApplicationRecord
       open = row.carried_by and raise Refused, "Change ##{open.id} has this key. Finish or reject it first"
     end
 
-    def refuse_twice!(found)
+    def refuse_twice!(found, everywhere: false)
       other = find_by(fingerprint: found)
-      raise Refused, "That key is #{other.tenant ? "#{other.tenant}'s deploy key" : other.name} already. Each app needs one of its own" if other
+      raise Refused, "That key is #{other.tenant ? "#{other.tenant}'s deploy key" : other.name} already#{". Each app needs one of its own" if other.tenant || !everywhere}" if other
       raise Refused, "That is the console's own key" if found == Integrations::InstanceAccess.current
     end
   end
@@ -152,8 +186,16 @@ class SshKey < ApplicationRecord
   # The run that is putting it on the tenant's instances, or is about to.
   def adding = Run.where(job_type: "ssh_keys", root: tenant, state: %w[queued running]).last
 
-  # The tenant's instances that aren't known to have it.
-  def missing = spread(Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).to_a).last
+  # The instances it belongs on that aren't known to have it: its tenant's, or everyone's.
+  def missing = spread(Instance.current.where({ tenant: }.compact).where(in_git: true, in_state: true).order(:name).to_a).last
+
+  # A key that main lists and nobody added here is one of the owner's after all: he gave a code for it.
+  def known!(actor:)
+    transaction do
+      update!(stranger: false, made_by_label: actor.email, made_at: Time.current)
+      Audit.record(actor:, action: Audit::Actions::SSH_KEY_KNOWN, target_label: "SSH key #{name}", changes: { "fingerprint" => fingerprint })
+    end
+  end
 
   # The change that put it on the instances that were there, or that tried to, or nil: approved with a code by itself.
   def put_by = ChangeRequest.where(root: tenant, state: "applied").where("plan_summary ->> 'puts_key' = ?", fingerprint).order(:id).last
@@ -277,6 +319,9 @@ class SshKey < ApplicationRecord
   rescue ChangeRequest::Held => e
     raise Refused, e.message
   end
+
+  # What a run calls it.
+  def said = tenant ? "#{tenant}'s deploy key" : name
 
   # Its private half's file, as the browser names it.
   def file_name = "#{tenant}-deploy-key"

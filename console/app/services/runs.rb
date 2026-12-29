@@ -264,7 +264,10 @@ module Runs
 
   # The same as put_keys! for what approved instances still wait for: only where one of them is on.
   def put_owed_keys!(key)
-    put_keys!(tenant: key.tenant, actor: Audit::SYSTEM, change: key.put_by) if key.everywhere_at && key.missing.any? { _1.power_state != "off" }
+    return unless key.everywhere_at
+
+    started = key.missing.reject { _1.power_state == "off" }.map(&:tenant).uniq.map { |tenant| put_keys!(tenant:, actor: Audit::SYSTEM, change: (key.put_by if key.tenant)) }
+    started.compact.first
   end
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
