@@ -73,6 +73,45 @@ RSpec.describe DeployPause do
       Operator.where(id: operator.id).delete_all
     end
 
+    def elsewhere(&) = Thread.new { described_class.connection_pool.with_connection(&) }
+
+    # Holds the claims' side of the lock until told.
+    def holding
+      held, release = Queue.new, Queue.new
+      holder = elsewhere { described_class.transaction { described_class.take_lock(shared: true) && held.push(true) && release.pop } }
+      held.pop
+      yield release
+    ensure
+      release << true
+      holder.join
+    end
+
+    # Until so many wait for an advisory lock.
+    def waiting(count)
+      Timeout.timeout(5) { sleep 0.01 until described_class.connection.select_value("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") == count }
+    end
+
+    it "makes a resume wait behind a pause that already waits, and removes what it set" do
+      pausing = resuming = nil
+      holding do |release|
+        pausing = elsewhere { described_class.pause!(revision: nil).paused }
+        waiting(1)
+        resuming = elsewhere { described_class.resume! }
+        waiting(2)
+        release << true
+        expect([ pausing.value, resuming.value ]).to eq([ true, true ])
+      end
+      expect(described_class.count).to eq(0)
+    end
+
+    it "resumes all the same when the lock isn't free in time, and changes no later wait" do
+      stub_const("DeployPause::RESUME_WAIT", 0.2.seconds)
+      described_class.pause!(revision: nil)
+      holding { expect(Timeout.timeout(5) { described_class.resume! }).to be(true) }
+      expect(described_class.count).to eq(0)
+      expect(described_class.connection.select_value("SHOW lock_timeout")).to eq("0")
+    end
+
     it "makes a pause wait for a real claim, so no run starts between the pause's check and its flag (R74-11)" do
       queued = run("apply", "queued")
       inside = Queue.new

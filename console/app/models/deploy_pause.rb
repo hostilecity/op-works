@@ -7,6 +7,9 @@
 # can start between the pause's check for busy runs and the flag being set. A flag older than the longest a deploy can
 # take (stale_after: the worker's stop timeout plus 30 minutes, review R74-8) is ignored and cleared by the worker, so a
 # deploy that died before resuming can't stop the console for good.
+#
+# A resume takes the pause's side of the lock too: a cancelled deploy's pause may still wait for it, and must be there to be removed,
+# not come after. Each takes the lock before anything else that another could wait for, so they can't wait for each other.
 class DeployPause < ApplicationRecord
   # The job types that change nothing. Every other type changes infrastructure, so a deploy is refused while one runs
   # (FR-1.1, review R74-4): a new job type is busy until it is listed here, and the spec asks for it to be put in one
@@ -15,6 +18,8 @@ class DeployPause < ApplicationRecord
   # earlier run powered off for a Grow (ProposeJob#execute), which the old worker finishes as it stops.
   READ_ONLY_JOB_TYPES = %w[plan propose service_check service_propose integration_check alias_sync repository_read size_check backup_check postgres_read runner_read tunnel_read docker_read container_logs ssh_keys_read].freeze
   LOCK = "console:deploy-pause".freeze
+  # How long a resume waits for the lock, and again for the flag: both within the 30 seconds that bin/deploy-pause gives the call.
+  RESUME_WAIT = 10.seconds
 
   Result = Data.define(:paused, :busy)
 
@@ -32,7 +37,19 @@ class DeployPause < ApplicationRecord
     end
   end
 
-  def self.resume! = where(id: 1).delete_all.positive?
+  # Whether there was one to remove. When something holds the lock for longer than RESUME_WAIT, the flag that is there goes all the
+  # same: the clean-up of every deploy depends on this.
+  def self.resume!
+    transaction do
+      connection.execute("SET LOCAL lock_timeout = #{RESUME_WAIT.in_milliseconds.to_i}")
+      begin
+        transaction(requires_new: true) { take_lock(shared: false) }
+      rescue ActiveRecord::LockWaitTimeout
+        Rails.logger.warn("Resuming without the deploy pause's lock: something held it for #{RESUME_WAIT.inspect}")
+      end
+      where(id: 1).delete_all.positive?
+    end
+  end
 
   # WORKER_STOP_TIMEOUT reaches both roles (config/deploy.yml): a deploy may wait that long for the old worker.
   def self.stale_after = Integer(ENV.fetch("WORKER_STOP_TIMEOUT", "10800")).seconds + 30.minutes
