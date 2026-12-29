@@ -127,17 +127,35 @@ RSpec.describe "bin/deploy-pause" do
       expect(slept).to eq([])
     end
 
-    # Whether a process ends within a few seconds: on a busy machine it isn't gone the moment its shell is.
+    # Whether a process ends within a few seconds: on a busy machine it isn't gone the moment its shell is. One that is dead and only
+    # waits to be collected has ended: in CI's container process 1 is "tail -f /dev/null", which never collects what its shell left it.
     def gone?(pid, within: 5)
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + within
       loop do
         Process.kill(0, pid)
+        return true if dead?(pid)
         return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
 
         sleep 0.05
       end
     rescue Errno::ESRCH
       true
+    end
+
+    # On Linux; elsewhere process 1 collects them.
+    def dead?(pid)
+      File.read("/proc/#{pid}/stat")[/\) (\S)/, 1] == "Z"
+    rescue Errno::ENOENT, Errno::ESRCH
+      false
+    end
+
+    it "tells a dead process that nobody collected from one that goes on" do
+      pid = Process.spawn("sleep", "300")
+      expect(gone?(pid, within: 0)).to be(false)
+      Process.kill(:KILL, pid)
+      expect(gone?(pid)).to be(true)
+    ensure
+      Process.wait(pid)
     end
 
     # GitHub signals only the step's shell on a cancel: what survived it paused runs again after the clean-up.
@@ -174,6 +192,37 @@ RSpec.describe "bin/deploy-pause" do
       ensure
         Process.kill(:KILL, started) if started && !gone?(started, within: 0)
       end
+    end
+
+    # Before the script has its trap, bash leaves a SIGINT to the program it waits for, and goes on (2026-12-29).
+    it "ends at once when it is cancelled while the first program it runs is running" do
+      %w[mktemp mkdir cat mkfifo].each do |name|
+        File.write("#{dir}/#{name}", "#!/bin/sh\n[ -e '#{dir}/sent' ] || { touch '#{dir}/sent'; kill -\"$SIGNAL\" \"$PPID\"; }\nPATH=/usr/bin:/bin exec #{name} \"$@\"\n")
+        File.chmod(0o755, "#{dir}/#{name}")
+      end
+      %w[INT TERM].each do |signal|
+        FileUtils.rm_f("#{dir}/sent")
+        expect(Timeout.timeout(20) { call("pause", SIGNAL: signal, TMPDIR: dir) }).to eq([ "Stopped.\n", 130 ])
+        expect(File.exist?("#{dir}/sent")).to be(true)
+        expect(File.exist?("#{dir}/log")).to be(false) # nothing was asked
+        expect(Dir["#{dir}/deploy-pause.*"]).to eq([])
+      end
+    end
+
+    # A signal that comes as bash's wait begins is acted on only once that is over: too seldom to try here.
+    it "never waits for what still runs" do
+      File.write("#{dir}/curl", "#!/bin/sh\nsleep 0.3\nprintf 200\n")
+      File.write("#{dir}/env", %(wait() { [ -z "$(jobs -pr)" ] || touch "#{dir}/waited"; builtin wait "$@"; }\n))
+      expect(call("pause", BASH_ENV: "#{dir}/env")).to match([ /Runs paused/, 0 ])
+      expect(File.exist?("#{dir}/waited")).to be(false)
+    end
+
+    # bash loses a signal now and then that comes during one (67 of 1,500 SIGINTs, 12 of 1,500 SIGTERMs): too seldom, too.
+    it "has no command substitution where a cancel must be answered" do
+      script = Rails.root.join("bin/deploy-pause").read
+      cancellable = script[/^trap stop INT TERM\n.*?^done$/m].lines.grep_v(/^\s*#/).join + script[/^stoppable\(\) \{.*?^\}$/m]
+      expect(cancellable).to include("while true; do", "stoppable curl", "stoppable sleep")
+      expect(cancellable).not_to match(/\$\((?!\()|`/)
     end
 
     it "asks once without a wait, as Kamal's hook does, or to resume" do
