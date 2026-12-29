@@ -73,8 +73,17 @@ case "$cmd" in
     shared="-var-file=$here/shared.tfvars"
     tenant_vars="-var-file=$here/generated/tenants.tfvars"
     [ -f "$here/generated/tenants.tfvars" ] && [ "$reads_tenants" = 1 ] || tenant_vars="-var-file=/dev/null"
-    keys_vars="-var-file=$here/generated/ssh_keys.tfvars" # who may sign in to every instance (SSH-KEYS)
-    [ -f "$here/generated/ssh_keys.tfvars" ] || keys_vars="-var-file=/dev/null"
+    # Who may sign in to every instance (SSH-KEYS): never without the list, as the console wrote it. shared.tfvars had it, and keeps
+    # it for the console's release before this one; a commit from before the file has it there alone.
+    everyone="$here/generated/ssh_keys.tfvars"
+    keys_vars="-var-file=$everyone"
+    before="$([ ! -f "$here/shared.tfvars" ] || items "$here/shared.tfvars" admin_ssh_public_keys)"
+    if [ -e "$everyone" ] || [ -L "$everyone" ] || [ -z "$before" ]; then
+      now=""
+      if [ -f "$everyone" ] && [ ! -L "$everyone" ] && intact "$everyone"; then now="$(items "$everyone" admin_ssh_public_keys)"; fi
+      if [ -z "$now" ]; then echo "$everyone is missing, empty or not as the console wrote it: put it back as it was first" >&2; exit 2; fi
+      if [ -n "$before" ] && [ "$before" != "$now" ]; then echo "$here/shared.tfvars and $everyone list different SSH keys: make them the same first" >&2; exit 2; fi
+    else keys_vars="-var-file=/dev/null"; fi
     project_vars="-var-file=$root/terraform.auto.tfvars"
     local_vars="-var-file=$here/terraform.tfvars"
     [ -f "$here/shared.tfvars" ] || shared="-var-file=/dev/null"

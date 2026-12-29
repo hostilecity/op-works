@@ -213,7 +213,7 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
    - **2a, on.** The run, which only adds. A deploy key goes on the tenant's instances with the approval of a new instance (**Also goes on**), with a change of its own (kind `deploy_key`, when main hasn't got the key), or from the tenant's Settings with a code (when main has it and it was approved before). Settings says where it is, where it isn't and why, with Try again. An instance that is off gets it after a start from the console, or at the daily run. **Built.**
    - **2b, seen.** Settings, SSH keys: where each key is, as a daily run reads it on each instance (`ssh_keys_read`), keys added by hand, and a deploy key that an instance kept when it moved to another tenant. It changes nothing on them. **Built.**
    - **2c, off.** Remove: for a deploy key, for the one a moved instance kept, and for a personal key.
-   - **2e, Add for a key on every instance,** and those keys' own file. A key on main that nobody added here stops the run and is asked about. **Built.**
+   - **2e, Add for a key on every instance,** and those keys' own file. The list also stays in `shared.tfvars` until this release is live; a pull request after that takes it out there, and only then can a key be added. A key on main that nobody added here stops the run and is asked about. **Built.**
 3. **Rotating** the laptop's and the console's key, and Replace and download for a deploy key in use.
 
 A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.

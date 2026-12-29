@@ -58,7 +58,7 @@ RSpec.describe Runs::ProposeJob do
       FileUtils.mkdir_p(fake.join("files/tf-config"))
       root = fake.join("files/tf-config/projects/fleet").tap(&:mkpath)
       root.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
-      fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{owners}\",\n]\n")
+      fake.join("files", Generated::PersonalKeysFile::PATH).write(personal_keys_file(owners))
     end
 
     def given = tool_calls("terraform", "plan").sole["args"].grep(/admin_ssh_public_keys/)

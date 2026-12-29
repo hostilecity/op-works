@@ -20,6 +20,7 @@ class SshKeysController < ApplicationController
   # A key that main lists and nobody added here is the owner's: with a code.
   def keep
     @key.known!(actor: Current.operator)
+    Runs.put_owed_keys!(@key)
     redirect_to ssh_keys_path
   end
 

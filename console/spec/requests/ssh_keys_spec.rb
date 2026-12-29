@@ -130,7 +130,8 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
 
     it "says why a key isn't taken, and never draws what was typed" do
       secret = VmAccessSupport.pair(:second).first
-      { { public_key: secret } => SshKey::ITS_PRIVATE_HALF, { public_key: "nonsense" } => SshKey::NOT_A_KEY, { public_key: public_key } => "That key is laptop already", { name: "a\"b" } => "Give it a name of letters, digits, spaces and . _ @ -",
+      { { public_key: secret } => SshKey::ITS_PRIVATE_HALF, { public_key: "nonsense" } => SshKey::NOT_A_KEY, { public_key: public_key } => "That key is laptop already", { public_key: "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none" } => SshKey::ITS_PRIVATE_HALF, { name: "Homelab-Console-Worker" } => "Homelab-Console-Worker is what the console calls its own key. Give it another name",
+        { name: "console" } => "console is what the console calls its own key. Give it another name", { name: "a\"b" } => "Give it a name of letters, digits, spaces and . _ @ -",
         { name: "Laptop" } => "Laptop is another key's name. Give it one of its own" }.each do |typed, why|
         SshKey.personal.first.update_columns(fingerprint: typed[:public_key] == public_key ? console_key : laptop)
         add(**typed)
@@ -167,8 +168,9 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       secret = enrol_second_factor(operator).first
       row = SshKey.personal.sole.tap { _1.update!(stranger: true) }
       instance!("web-1", laptop, console_key)
+      instance!("web-2", console_key, power_state: "on")
       get ssh_keys_path
-      expect(rows.first.last).to eq("Nobody added it here No key goes on an instance until you keep it")
+      expect(rows.first.last).to eq("Nobody added it here Until you keep it, no instance is made and no key goes on one")
       post keep_ssh_key_path(row)
       expect(response).to have_http_status(:forbidden)
       expect(page.text.squish).to include("keep the SSH key laptop")
@@ -176,7 +178,8 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(row.reload).to have_attributes(stranger: false, made_by_label: operator.email)
       expect(AuditEvent.where(action: Audit::Actions::SSH_KEY_KNOWN).sole.target_label).to eq("SSH key laptop")
       get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "On web-1" ])
+      expect(rows.first).to eq([ "laptop", "Being added to web-2 On 1 of 2" ])
+      expect(row.everywhere_at).to be_present
     end
   end
 

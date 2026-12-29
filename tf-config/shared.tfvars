@@ -3,7 +3,13 @@
 # credential-bound variable (vsphere_server, vsphere_user, vsphere_password, vsphere_allow_unverified_ssl,
 # cloudflare_api_token, opnsense_url, opnsense_api_key, opnsense_api_secret) fails the console's runs.
 
-# Who may sign in over SSH to every instance is in tf-config/generated/ssh_keys.tfvars, which the console writes (SSH-KEYS).
+# Who may sign in over SSH to every instance is in tf-config/generated/ssh_keys.tfvars, which the console writes and which wins
+# (SSH-KEYS). The same list stays here for the console's release before that, which reads only this one: it goes once the new
+# release is live. Until then both must have the same keys, or nothing is planned.
+admin_ssh_public_keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICsm881UmEuQzfqYGMH66uBO7CpvxLk/85M0ltx2FEF6 op-works-admin",
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPSvj3lPQC9QkDPBE9knHoUesDChT9ALbuefU4NKqALE homelab-console-worker",
+]
 
 # The Cloudflare account Cloudflare Access's applications and policies are in (CLOUDFLARE-ACCESS-SERVICE, ADR 0025): read
 # by the roots with an access_control_<vm>.tf, and by the console's worker for its Access reads. Not a secret. It

@@ -20,7 +20,8 @@ module Runs
     private
 
     def personal
-      files = [ "tf-config/shared.tfvars", Generated::PersonalKeysFile::PATH ].map { @repo.join(_1) }.select(&:file?)
+      Generated::PersonalKeysFile.check!(@repo)
+      files = [ Generated::PersonalKeysFile::SHARED, Generated::PersonalKeysFile::PATH ].map { @repo.join(_1) }.select(&:file?)
       own = Integrations::InstanceAccess.current
       found = ConsoleKey.listed(files).to_h do |line|
         key, comment = SshKey.read(line), line.split(" ", 3)[2]
@@ -28,11 +29,15 @@ module Runs
       end.except(own)
       SshKey.transaction do
         RequestLock.take
+        taken = SshKey.taken?
+        first = !taken && SshKey.personal.none? # a new console takes main's list as it is, once: asked before any goes
+        SshKey.taken!(found.keys) unless taken
         SshKey.personal.where.not(fingerprint: found.keys).delete_all
-        first = SshKey.personal.none? # a new console takes main's list as it is
         found.each do |fingerprint, values|
           row = SshKey.personal.find_or_initialize_by(fingerprint:)
+          approved = SshKey.merged_with(values[:public_key]) if row.new_record? || row.stranger
           row.stranger = !first if row.new_record?
+          row.assign_attributes(stranger: false, made_by_label: approved.requested_by_label, made_at: approved.created_at) if approved # its apply isn't done, or failed
           row.update!(kind: "personal", main_at: @now, **values)
         end
       end

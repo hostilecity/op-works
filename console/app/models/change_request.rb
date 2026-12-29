@@ -229,6 +229,13 @@ class ChangeRequest < ApplicationRecord
 
   def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
+  # Why no instance can be made now, or nil: its first boot would get a key that main lists and nobody added here (SSH-KEYS).
+  def stranger_refusal
+    return unless %w[request rebuild].include?(kind) && !merged?
+
+    SshKey.personal.find_by(stranger: true)&.then { "Main lists the SSH key #{_1.name}, which nobody added here, and a new instance would get it. Look at it in Settings, SSH keys." }
+  end
+
   # Why a request can't be approved for its operating system, or nil (UBI-REQUEST): it was switched off, or its support
   # ended, since it was requested. Its image is kept until then (Image.paths_in_use).
   def system_refusal
@@ -744,7 +751,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal || reach_refusal
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal || stranger_refusal || reach_refusal
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal

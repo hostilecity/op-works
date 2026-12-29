@@ -16,7 +16,7 @@ RSpec.describe "A deploy key's change" do
     root = fake.join("files/tf-config/tenants/fleet").tap(&:mkpath)
     root.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
     fake.join("files/tf-config/generated").mkpath
-    fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n]\n")
+    fake.join("files/tf-config/generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines: [ laptop ]).content)
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
     plans(given)
   end
@@ -50,6 +50,46 @@ RSpec.describe "A deploy key's change" do
     old.update!(ssh_keys: [ { "fingerprint" => Integrations::InstanceAccess.fingerprint(laptop) } ])
     summary = Runs::ChangeSummary.new(change, Runs::TerraformPlan.new(fleet_plan_with("web-1", "create"))).to_h
     expect(summary["rows"].find { _1["label"] == "Also goes on" }.to_h["note"]).to be_nil
+  end
+
+  # A first boot gives an instance every key that main lists.
+  describe "while main lists a key that nobody added here" do
+    let(:other) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "n" * 32 ].pack("Na*Na*") ].pack('m0')}" }
+    let!(:known) { SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop)) }
+
+    def listed!(*lines) = fake.join("files/tf-config/generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines:).content)
+
+    it "makes no instance, and does again once the key is kept" do
+      listed!(laptop, "#{other} who")
+      expect(proposed).to have_attributes(state: "failed", plan_again?: true, failure: "the plan would make module.web-1.vsphere_virtual_machine.this, and main lists a key that nobody added in this console (who): look at it in Settings, SSH keys. Nothing was changed")
+      row = SshKey.create!(kind: "personal", name: "who", public_key: other, fingerprint: Integrations::InstanceAccess.fingerprint(other), stranger: true)
+      row.known!(actor: operator)
+      again = ChangeRequest.propose!(root: "fleet", title: "Request web-1", files: [ write ], actor: operator)
+      Runs::ProposeJob.perform_now(again.latest_run.id)
+      expect(again.reload.failure).to be_nil
+    end
+
+    it "can't be approved, nor merged when it was before the key came" do
+      expect(proposed.state).to eq("waiting_for_approval")
+      row = SshKey.create!(kind: "personal", name: "who", public_key: other, fingerprint: Integrations::InstanceAccess.fingerprint(other), stranger: true)
+      said = "Main lists the SSH key who, which nobody added here, and a new instance would get it. Look at it in Settings, SSH keys."
+      expect([ change.stranger_refusal, ChangePage.new(change).blocked, change.approve!(actor: operator, plan_hash: change.plan_hash) ]).to eq([ said, said, false ])
+      row.update!(stranger: false)
+      stub_ci(ci_passed, branch: change.branch)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      row.update!(stranger: true)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "#{said} Nothing was merged")
+    end
+
+    it "lets the change that adds a key be planned while another's instance isn't made yet" do
+      listed!(laptop)
+      SshKey.taken!([])
+      Tenants::Roots.vm.each { fake.join("files", Tenants::Roots.path(_1)).mkpath }
+      adding = SshKey.add!(name: "laptop-2", public_key: other, actor: operator)
+      Runs::ProposeJob.perform_now(adding.latest_run.id)
+      expect(adding.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
+    end
   end
 
   it "is just one of the keys once it was on an instance" do
@@ -217,7 +257,21 @@ RSpec.describe "A deploy key's change" do
       expect(change.failure).to include("main has that key already: nothing was pushed")
       list.write("admin_ssh_public_keys = []\n")
       change.update_columns(state: "rejected")
-      expect(propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator)).failure).to include("isn't as the console wrote it, so its keys can't be changed here").and include("Nothing was pushed")
+      expect(propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator)).failure).to include("isn't as the console wrote it, so nobody knows which keys belong on the instances").and include("Nothing was pushed")
+    end
+
+    it "waits until shared.tfvars has no list of its own, which the console can't write" do
+      fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{public_key} homelab-console-worker\",\n]\n")
+      change = propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator))
+      expect(change.failure).to eq("tf-config/shared.tfvars still lists the keys too, for the console's last release: take the list out there first. Nothing was pushed")
+      expect(change.pr_number).to be_nil
+    end
+
+    it "plans nothing with a list that isn't the console's" do
+      list.write("admin_ssh_public_keys = []\n")
+      change = SshKey.make!(tenant: Tenant.find_by!(key: "fleet"), public_key: public_key(:second), actor: operator, replaces: SshKey.deploy_of("fleet")&.fingerprint).propose!(actor: operator)
+      expect(propose!(change).failure).to eq("tf-config/generated/ssh_keys.tfvars isn't as the console wrote it, so nobody knows which keys belong on the instances. Put it back as it was in a pull request. Nothing was planned")
+      expect(tool_calls("terraform", "plan")).to be_empty
     end
 
     it "takes no other shape" do

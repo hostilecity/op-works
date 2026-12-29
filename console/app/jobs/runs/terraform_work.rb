@@ -470,12 +470,26 @@ module Runs
     # tenants from it, and a new tenant's root finds its port group in it; a legacy root only while it still declares the
     # tenants variable, the exception of ADR 0023 point 1, as tf-config/bin/tf has it), then the root's own again so they
     # win (review R76-2). The worker's -var flags come after. The fleet agent version file went on 2026-12-17 (owner).
+    # Never without the list of who may sign in, as the console wrote it (Generated::PersonalKeysFile): an instance would be made that
+    # the owner can't get into.
     def var_files(workspace, root)
+      Generated::PersonalKeysFile.check!(workspace.join("repo"))
       key = root_key(workspace, root).to_s
       reads = Tenants::Roots.reads_tenants?(key) || Tenants::Roots.declares_tenants?(root.join("variables.tf"))
       tenants = workspace.join("repo", Generated::TenantsFile::PATH) if reads
       [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::PersonalKeysFile::PATH), tenants, root.join("terraform.auto.tfvars") ]
         .compact.select(&:file?).map { "-var-file=#{_1}" }
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was planned")
+    end
+
+    # The keys that main lists for a root's instances.
+    def listed_keys(workspace, root) = ConsoleKey.listed(var_files(workspace, root).map { _1.delete_prefix("-var-file=") })
+
+    # What a run says of a key that main lists and nobody added in this console, or nil: someone may have put it there (SSH-KEYS).
+    def stranger_among(lines)
+      line = SshKey.unknown(lines) or return
+      "main lists a key that nobody added in this console (#{line.split(' ', 3)[2].to_s.first(64).presence || 'unnamed'}): look at it in Settings, SSH keys"
     end
 
     # The ESXi host's certificate, checked before Terraform sends it the password (review R76-1). With a pin, the

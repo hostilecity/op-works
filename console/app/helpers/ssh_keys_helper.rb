@@ -6,7 +6,7 @@ module SshKeysHelper
     count = "On #{row.on.size} of #{all}"
     limited = "Limited on #{few_instances(row.limited)}" if row.limited.any?
     if row.elsewhere.any? then [ :warn, "Also on #{few_instances(row.elsewhere)}", "Not #{row.name}'s" ]
-    elsif row.key&.stranger then [ :warn, "Nobody added it here", "No key goes on an instance until you keep it" ]
+    elsif row.key&.stranger then [ :warn, "Nobody added it here", "Until you keep it, no instance is made and no key goes on one" ]
     elsif all.zero? then [ :idle, "No instances", nil ]
     elsif row.missing.any? && row.key&.everywhere_at && (run = Run.where(job_type: "ssh_keys", root: row.missing.map(&:tenant), state: %w[queued running]).last) then [ :run, "Being added to #{few_instances(row.missing)}", count, run_path(run) ]
     elsif row.missing.any? then [ :warn, "Not on #{few_instances(row.missing)}", [ (row.missing.first.ssh_keys_note if row.missing.one? && row.key&.everywhere_at) || count, limited ].compact.join(". ") ]

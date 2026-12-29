@@ -55,7 +55,8 @@ RSpec.describe Runs::ConsoleKey do
   describe "main's own files" do
     it "has a list it can read" do
       shared, keys = Rails.root.join("../tf-config/shared.tfvars").to_s, Rails.root.join("../tf-config/generated/ssh_keys.tfvars")
-      expect(described_class.listed([ shared ])).to eq([]) # its line left for the console's own file (SSH-KEYS)
+      expect(described_class.listed([ shared ])).to eq(described_class.listed([ keys ])) # for the release before the file (SSH-KEYS)
+      expect { Generated::PersonalKeysFile.check!(Pathname(keys).join("../../..")) }.not_to raise_error
       expect(key.arguments([ shared, keys.to_s ]).sole).to include("op-works-admin", own)
       expect(Generated::Header.state(keys.read)).to eq(:intact)
       expect(Generated::PersonalKeysFile.new(lines: described_class.listed([ keys ])).content).to eq(keys.read)

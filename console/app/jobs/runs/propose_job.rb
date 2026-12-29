@@ -595,6 +595,11 @@ module Runs
     def list_personal_key!(change, repo)
       return unless change.kind == "ssh_key"
 
+      # The console never edits shared.tfvars, and the two lists must stay the same while both are there.
+      if Generated::PersonalKeysFile.shared_lines(repo)
+        raise Runs::Failure.new("refused", "#{Generated::PersonalKeysFile::SHARED} still lists the keys too, for the console's last release: take the list out there first. Nothing was pushed")
+      end
+
       values = change.files.first["personal_keys"]
       lines = Generated::PersonalKeysFile.read(repo)
       key = values["add"]["public_key"]

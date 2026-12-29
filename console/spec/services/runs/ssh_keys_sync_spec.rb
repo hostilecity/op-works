@@ -25,7 +25,8 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(SshKey.personal.pluck(:name)).to eq([ "jane@laptop" ])
       repo.join("tf-config/shared.tfvars").delete
       sync
-      expect(SshKey.personal).to be_empty
+      expect(SshKey.personal.count).to eq(1) # no list says nothing of who is gone
+      expect(log).to have_received(:console).with(/weren't recorded: .*ssh_keys\.tfvars is missing/)
     end
 
     it "leaves what it had when main's list can't be read, and says why" do
@@ -41,7 +42,7 @@ RSpec.describe "SSH keys from main and from plans" do
 
     it "knows since when main has the tenant's deploy key, and takes one that nobody made here for what it is" do
       tenant = new_tenant!("shop")
-      shared
+      shared("#{laptop} laptop")
       key = SshKey.make!(tenant:, public_key:, actor: create(:operator))
       sync
       expect(key.reload.main_at).to be_nil
@@ -74,6 +75,51 @@ RSpec.describe "SSH keys from main and from plans" do
     SshKey.personal.last.update!(stranger: false)
     sync
     expect(SshKey.personal.where(stranger: true)).to be_empty
+  end
+
+  describe "what is a new console's list" do
+    let(:operator) { create(:operator) }
+
+    def list(*lines) = repo.join("tf-config/generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines:).content)
+
+    def keys = SshKey.personal.map { [ _1.name, _1.stranger ] }
+
+    it "is taken once, so another key in place of every one there is still nobody's" do
+      list("#{public_key} laptop")
+      sync
+      expect(AuditEvent.where(action: "ssh_keys.taken").sole).to have_attributes(actor_label: "system", changeset: { "fingerprints" => [ console_key ] })
+      list("#{public_key(:second)} laptop")
+      sync
+      expect(keys).to eq([ [ "laptop", true ] ])
+      expect(SshKey.unknown([ "#{public_key(:second)} laptop" ])).to eq("#{public_key(:second)} laptop")
+      expect(AuditEvent.where(action: "ssh_keys.taken").count).to eq(1)
+    end
+
+    it "isn't what a console has that recorded keys before there was a mark" do
+      SshKey.create!(kind: "personal", name: "laptop", public_key:, fingerprint: console_key)
+      list("#{public_key(:second)} other")
+      sync
+      expect(keys).to eq([ [ "other", true ] ])
+      expect(SshKey).to be_taken
+    end
+
+    it "knows a key that a merged change carries, until that is applied" do
+      list("#{public_key} laptop")
+      sync
+      new_tenant!("shop", root_written: true)
+      change = SshKey.add!(name: "second", public_key: public_key(:second), actor: operator)
+      list("#{public_key} laptop", "#{public_key(:second)} second")
+      sync
+      expect(keys.last).to eq([ "second", true ]) # not merged, so someone else put it there
+      change.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: Time.current)
+      expect(SshKey.unknown([ "#{public_key(:second)} second" ])).to be_nil
+      sync
+      expect(SshKey.personal.last).to have_attributes(name: "second", stranger: false, made_by_label: operator.email, everywhere_at: nil)
+      change.update_columns(state: "applied")
+      SshKey.personal.last.destroy!
+      sync
+      expect(keys.last).to eq([ "second", true ]) # taken off since, and put back by hand
+    end
   end
 
   describe Runs::InstanceKeys do

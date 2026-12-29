@@ -37,6 +37,8 @@ RSpec.describe Runs::PlanJob do
         rev-parse) echo "#{'a' * 40}" ;;
       esac
     SH
+    fake.join("files/tf-config/generated").mkpath
+    fake.join("files", Generated::PersonalKeysFile::PATH).write(personal_keys_file)
     fake.join("terraform").write(<<~SH)
       #!/bin/sh
       FAKE="#{fake}/x"; export FAKE
@@ -109,7 +111,7 @@ RSpec.describe Runs::PlanJob do
       described_class.perform_now(plan(root).id)
       calls.reverse.find { _1["tool"] == "terraform" && _1["args"].first == "plan" }.then { [ _1["dir"][%r{projects/\w+}], _1["args"].grep(/admin_ssh_public_keys/) ] }
     end
-    expect(given.("legacy/fleet")).to eq([ "projects/fleet", [ "-var=admin_ssh_public_keys=#{[ "#{public_key} homelab-console-worker" ].to_json}" ] ])
+    expect(given.("legacy/fleet")).to eq([ "projects/fleet", [ "-var=admin_ssh_public_keys=#{[ VmAccessSupport::OWNER, "#{public_key} homelab-console-worker" ].to_json}" ] ])
     expect(given.("legacy/homealert")).to eq([ "projects/homealert", [] ])
     save("vsphere_network", { server: "esxi.lan", user: "svc-network" }, vsphere_password)
     expect(given.("host")).to eq([ "projects/host", [] ])
@@ -184,7 +186,7 @@ RSpec.describe Runs::PlanJob do
     files = args.grep(/\A-var-file=/)
     # A legacy root no longer reads the tenants file (TENANT-CREATE's hand edit, ADR 0023 point 1), and no root reads a
     # fleet agent version file, which went on 2026-12-17 (owner).
-    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
+    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/ssh_keys.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
     expect(args.index(files.last)).to be < args.index("-var=vsphere_server=esxi.lan")
   end
 

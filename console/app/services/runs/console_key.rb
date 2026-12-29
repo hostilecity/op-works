@@ -46,10 +46,13 @@ module Runs
       [ "-var=#{VARIABLE}=#{JSON.generate([ *listed, *missing ])}" ]
     end
 
+    # Whether a tfvars file sets the list.
+    def self.sets?(path) = File.read(path).match?(/^\s*"?#{VARIABLE}"?\s*=/)
+
     # The keys git lists: the last file that sets them wins, as in Terraform. A list the console can't read is refused,
     # never replaced: the owner's own key would be left off.
     def self.listed(var_files)
-      text = var_files.map { File.read(_1) }.reverse.find { _1.match?(/^\s*"?#{VARIABLE}"?\s*=/) } or return []
+      text = var_files.reverse.find { sets?(_1) }&.then { File.read(_1) } or return []
       found = LIST.match(text) or raise Failure.new("refused", "#{VARIABLE} isn't a plain list of keys in git, so the console can't add its own: nothing was planned")
 
       found[:items].scan(ITEM).flatten.compact

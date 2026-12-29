@@ -50,28 +50,21 @@ module Runs
     # The tenant's deploy key and those on every instance, each approved for the instances that are there, as main has them.
     def approved_keys!(tenant, workspace)
       keys = SshKey.approved_for(tenant)
-      raise Runs::Failure.new("refused", "#{tenant}'s deploy key isn't approved for its instances: nothing was changed") if keys.empty?
+      raise Runs::Failure.new("refused", "no key is approved for #{tenant}'s instances: nothing was changed") if keys.empty?
 
-      refuse_strangers!(tenant, workspace)
+      # A key that main lists and nobody added here goes on no instance.
+      stranger_among(main_keys(workspace, tenant))&.then { raise Runs::Failure.new("refused", "#{_1}. Nothing was changed") }
       keys.select(&:tenant).each do |key|
         main = deploy_key(workspace, tenant)
         next if main == key.public_key
 
         raise Runs::Failure.new("refused", "main has #{main ? "another deploy key for #{tenant} than the one approved here" : "no deploy key for #{tenant}"}: nothing was changed")
       end
-      listed = listed_keys(workspace, tenant).map { _1.split(" ").first(2).join(" ") }
+      listed = main_keys(workspace, tenant).map { _1.split(" ").first(2).join(" ") }
       keys.select { _1.tenant || listed.include?(_1.public_key) }
     end
 
-    # A key that main lists and nobody added in this console goes on no instance (SSH-KEYS): someone may have put it there.
-    def refuse_strangers!(tenant, workspace)
-      known = SshKey.personal.where(stranger: false).pluck(:public_key)
-      return if known.empty? # a new console: main's list is taken as it is (Runs::SshKeysSync)
-
-      own = Integrations::InstanceAccess.fingerprint(console_public_key)
-      stranger = listed_keys(workspace, tenant).find { |line| known.exclude?(line.split(" ").first(2).join(" ")) && Integrations::InstanceAccess.fingerprint(line) != own } or return
-      raise Runs::Failure.new("refused", "main lists a key that nobody added in this console (#{stranger.split(' ', 3)[2].to_s.first(64).presence || 'unnamed'}): look at it in Settings, SSH keys. Nothing was changed")
-    end
+    def main_keys(workspace, tenant) = listed_keys(workspace, root_dir(workspace, tenant))
 
     # Asked again before each instance: the run may be long, and the key another by now.
     def still!(key)
@@ -84,7 +77,7 @@ module Runs
     def wanted_keys(tenant, workspace, keys)
       console = console_public_key
       @console_fingerprint = Integrations::InstanceAccess.fingerprint(console)
-      [ *listed_keys(workspace, tenant), console_line(console), *keys.select(&:tenant).map { "#{_1.public_key} #{_1.file_name}" } ].uniq { _1.split(" ").first(2) }
+      [ *main_keys(workspace, tenant), console_line(console), *keys.select(&:tenant).map { "#{_1.public_key} #{_1.file_name}" } ].uniq { _1.split(" ").first(2) }
     end
 
     # Whether the instance has them now.
@@ -124,13 +117,14 @@ module Runs
 
     def summary(keys, done, off, failed)
       names = ->(list) { list.map(&:name).to_sentence }
-      what = keys.map { _1.tenant ? "the deploy key" : _1.name }.to_sentence.upcase_first
+      what = keys.map { _1.tenant ? "the deploy key" : _1.name }.to_sentence
+      first = what.sub(/\Athe /, "The ") # a key's own name stays as it was given
       many = keys.many?
       parts = []
-      parts << "#{what} #{many ? 'are' : 'is'} on #{names.(done)} now." if done.any?
+      parts << "#{first} #{many ? 'are' : 'is'} on #{names.(done)} now." if done.any?
       parts << "#{names.(off)} #{off.one? ? 'is' : 'are'} off: #{many ? 'they go' : 'it goes'} on once #{off.one? ? "it's" : "they're"} back." if off.any?
       parts << "#{many ? "They aren't" : "It isn't"} on #{names.(failed)}: #{failed.map(&:ssh_keys_note).uniq.join('; ')}." if failed.any?
-      parts.join(" ").presence || "Every instance had #{what.downcase_first} already."
+      parts.join(" ").presence || "Every instance had #{what} already."
     end
   end
 end

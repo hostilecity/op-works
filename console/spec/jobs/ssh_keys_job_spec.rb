@@ -132,7 +132,7 @@ RSpec.describe Runs::SshKeysJob do
       key.update!(everywhere_at: nil)
       web = instance!("web-1")
       answer("web-1", "put", { changed: false, token: nil, keys: listed("#{added} x") })
-      expect(run!.summary).to eq("Laptop-2 is on web-1 now.")
+      expect(run!.summary).to eq("laptop-2 is on web-1 now.")
       expect(JSON.parse(plays.sole[4])["ssh_keys_wanted"]).to eq([ laptop, "#{added} laptop-2", "#{public_key} homelab-console-worker" ])
       key.update!(everywhere_at: Time.current)
       web.update!(ssh_keys: nil)
@@ -159,7 +159,14 @@ RSpec.describe Runs::SshKeysJob do
       own.update!(stranger: true)
       expect(lines(run!).last).to include("main lists a key that nobody added in this console (who): look at it in Settings, SSH keys. Nothing was changed")
       expect(plays).to be_empty
+      SshKey.taken!([])
+      SshKey.personal.where.not(id: own.id).delete_all # nor when it took every other's place
+      own.update!(everywhere_at: Time.current)
+      expect(lines(run!).last).to include("main lists a key that nobody added in this console")
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+      own.update!(everywhere_at: nil)
       own.known!(actor: operator)
+      expect(own.everywhere_at).to be_present
       answer("web-1", "put", { changed: false, token: nil, keys: listed("#{added} x", "#{public_key(:second)} y") })
       expect(run!.state).to eq("succeeded")
     end
@@ -220,7 +227,7 @@ RSpec.describe Runs::SshKeysJob do
     fake.join("shop.tfvars").delete
     expect(lines(run!).last).to include("main has no deploy key for shop: nothing was changed")
     key.update!(everywhere_at: nil)
-    expect(lines(run!).last).to include("shop's deploy key isn't approved for its instances: nothing was changed")
+    expect(lines(run!).last).to include("no key is approved for shop's instances: nothing was changed")
     key.update!(everywhere_at: Time.current)
     on_main(Generated::DeployKeyFile.new(tenant: "shop", public_key: public_key(:second)).content)
     allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return(nil)

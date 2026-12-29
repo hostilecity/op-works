@@ -72,6 +72,7 @@ module Runs
         recheck_removable!(change, run, log)
         refuse_taken_names!(change, log)
         change.put_back_refusal&.then { refuse_unmerged!(change, "#{_1.delete_suffix('.')}. Nothing was done") }
+        change.stranger_refusal&.then { refuse_unmerged!(change, "#{_1} Nothing was merged") }
         change.rebuild_system_refusal&.then { refuse_unmerged!(change, "#{_1} Nothing was merged") }
         refuse_stuck_request!(change) unless change.merged?
         refuse_stuck_disk!(change, run, log) unless change.merged?

@@ -6,14 +6,39 @@ module Generated
     NAME = /\A[A-Za-z0-9][A-Za-z0-9 ._@-]{0,62}\z/
     LINE = %r{\A[a-z0-9@.-]+ [A-Za-z0-9+/]+=* [A-Za-z0-9][A-Za-z0-9 ._@-]{0,62}\z}
 
-    # The lines ("type body name") in main's file. One the console didn't write is refused, and so is none at all: a list is never made
-    # up here, since whoever is left off can't sign in.
+    SHARED = "tf-config/shared.tfvars".freeze
+
+    # The lines ("type body name") in main's file. One the console didn't write is refused, and so is none at all, or an empty one: a
+    # list is never made up here, since whoever is left off can't sign in.
     def self.read(repo)
       path = Pathname(repo).join(PATH)
       text = path.read if path.file? && !path.symlink?
-      raise Refused.new(:edited, PATH, "#{PATH} isn't as the console wrote it, so its keys can't be changed here. Put it back as it was in a pull request.") unless Header.state(text) == :intact
+      lines = Runs::ConsoleKey.listed([ path ]) if Header.state(text) == :intact
+      return lines if lines.present? && lines.all? { LINE.match?(_1) } && Header.wraps?(text, body_of(lines))
 
-      Runs::ConsoleKey.listed([ path ])
+      raise Refused.new(:edited, PATH, "#{PATH} #{text ? "isn't as the console wrote it" : 'is missing'}, so nobody knows which keys belong on the instances. Put it back as it was in a pull request.")
+    end
+
+    # Before anything is planned with a checkout: its list is there and the console's own, and shared.tfvars, which had the list and
+    # keeps it for the release before this one, says the same. A commit from before the file has it in shared.tfvars alone.
+    def self.check!(repo)
+      shared = shared_lines(repo)
+      return if shared.present? && !Pathname(repo).join(PATH).then { _1.exist? || _1.symlink? }
+
+      return if read(repo) == shared || shared.nil?
+
+      raise Refused.new(:edited, SHARED, "#{SHARED} and #{PATH} list different SSH keys. Make them the same in a pull request.")
+    end
+
+    # The list in shared.tfvars, or nil once it is gone from there.
+    def self.shared_lines(repo)
+      path = Pathname(repo).join(SHARED)
+      Runs::ConsoleKey.listed([ path ]) if path.file? && Runs::ConsoleKey.sets?(path)
+    end
+
+    def self.body_of(lines)
+      "# Who may sign in to every instance over SSH (SSH-KEYS, ADR 0013): the owner's keys and the console's own. A new instance's first\n" \
+        "# boot has them; the console puts them on the others. Change them in Settings, SSH keys.\n#{Runs::ConsoleKey::VARIABLE} = [\n#{lines.map { "  #{_1.to_json},\n" }.join}]\n"
     end
 
     attr_reader :lines
@@ -35,9 +60,6 @@ module Generated
 
     def content = Header.wrap(body)
 
-    def body
-      "# Who may sign in to every instance over SSH (SSH-KEYS, ADR 0013): the owner's keys and the console's own. A new instance's first\n" \
-        "# boot has them; the console puts them on the others. Change them in Settings, SSH keys.\n#{Runs::ConsoleKey::VARIABLE} = [\n#{lines.map { "  #{_1.to_json},\n" }.join}]\n"
-    end
+    def body = self.class.body_of(lines)
   end
 end
