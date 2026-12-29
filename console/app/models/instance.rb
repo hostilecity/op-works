@@ -74,6 +74,9 @@ class Instance < ApplicationRecord
     (power_state == "off" ? "It's off" : "Not read lately") if ssh_keys_read_at&.before?(SSH_KEYS_CURRENT.ago)
   end
 
+  # Whether the last try to read its keys, or to change them, was refused at the door (Runs::Reach).
+  def refuses_console? = [ ssh_keys_note, ssh_keys_unread ].compact.any? { Runs::Reach.said("#{_1}.") == :sign_in }
+
   def stopped_here? = power_state == "off" && stopped_at.present?
 
   # Those a scheduled check can reach: [tenant, name] of every current instance that wasn't stopped from the console.

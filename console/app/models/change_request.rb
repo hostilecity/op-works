@@ -180,12 +180,19 @@ class ChangeRequest < ApplicationRecord
   # Whether it takes a key off every instance (SshKey#remove!), and that key's fingerprint, or nil.
   def removes_common_key? = removes_common.present?
 
+  # Whether it rotates the console's own key, or takes one of a rotation's two keys off main (ConsoleKeyRotation).
+  def rotates_consoles_key? = kind == "ssh_key" && files_shaped? && files.first["personal_keys"]&.dig("add", "console") == true
+
+  def removes_consoles_key? = kind == "ssh_key" && files_shaped? && files.first["personal_keys"]&.dig("remove", "console") == true
+
   # The fingerprint of the key that the one it adds to every instance takes the place of (Rotate), or nil.
   def rotates_key = (files.first["personal_keys"]&.dig("add", "rotates") if kind == "ssh_key" && files_shaped?)
 
   def removes_common = (files.first["personal_keys"]&.dig("remove", "fingerprint") if kind == "ssh_key" && files_shaped?)
 
   after_update(if: -> { saved_change_to_state?(to: "rejected") && removes_common_key? }) { merged? ? SshKey.removed!(self) : SshKey.kept!(self) }
+
+  after_update(if: -> { saved_change_to_state?(to: "rejected") && (rotates_consoles_key? || removes_consoles_key?) }) { ConsoleKeyRotation.settle!(self) }
 
   # The fingerprint of the key it takes off, once its run read main, or nil.
   def removes = (old_keys&.last if removes_key?)
@@ -1375,6 +1382,7 @@ class ChangeRequest < ApplicationRecord
     reopen_taken_back! if failed
     InstanceKey.kept!(self) if failed && !merged? && removes_key?
     SshKey.kept!(self) if failed && !merged? && removes_common_key?
+    ConsoleKeyRotation.settle!(self) if failed && (rotates_consoles_key? || removes_consoles_key?)
     failed
   end
 

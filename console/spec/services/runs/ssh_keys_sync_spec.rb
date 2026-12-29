@@ -46,6 +46,16 @@ RSpec.describe "SSH keys from main and from plans" do
       expect([ SshKey.personal.pluck(:name), RemovedSshKey.count ]).to eq([ %w[laptop], 0 ])
     end
 
+    it "takes neither of the console's two keys for a person's while its key is being rotated" do
+      vm_access!
+      shared("#{laptop} laptop", "#{public_key} homelab-console-worker")
+      sync
+      ConsoleKeyRotation.create!(state: "putting", old_public_key: public_key, old_fingerprint: console_key, new_public_key: public_key(:second), new_fingerprint: console_key(:second))
+      shared("#{laptop} laptop", "#{public_key} homelab-console-worker", "#{public_key(:second)} homelab-console-worker")
+      sync
+      expect(SshKey.personal.pluck(:name, :stranger)).to eq([ [ "laptop", false ] ])
+    end
+
     it "leaves what it had when main's list can't be read, and says why" do
       shared("#{laptop} laptop")
       sync

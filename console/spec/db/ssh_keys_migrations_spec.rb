@@ -3,6 +3,7 @@ require Rails.root.join("db/migrate/20261228230000_put_deploy_keys_on_instances.
 require Rails.root.join("db/migrate/20261229000000_read_ssh_keys.rb").to_s
 require Rails.root.join("db/migrate/20261229003000_add_personal_ssh_keys.rb").to_s
 require Rails.root.join("db/migrate/20261229004000_give_instances_their_deploy_keys.rb").to_s
+require Rails.root.join("db/migrate/20261229009000_rotate_the_consoles_key.rb").to_s
 
 # Each migration of SSH-KEYS adds its own types to the lists the database checks, whatever they hold by then, and takes only those
 # off again: another branch's migration may run before it, after it or between the two.
@@ -10,7 +11,8 @@ RSpec.describe "The migrations of SSH-KEYS" do
   # What each adds, by table.
   added = { PutDeployKeysOnInstances => { change_requests: %w[deploy_key], runs: %w[ssh_keys] },
             ReadSshKeys => { runs: %w[ssh_keys_read] },
-            AddPersonalSshKeys => { change_requests: %w[ssh_key] } }
+            AddPersonalSshKeys => { change_requests: %w[ssh_key] },
+            RotateTheConsolesKey => { runs: %w[console_key] } }
 
   let(:constraints) { { change_requests: %w[kind change_requests_kind], runs: %w[job_type runs_job_type_listed] } }
 
@@ -27,7 +29,7 @@ RSpec.describe "The migrations of SSH-KEYS" do
   around do |example|
     ActiveRecord::Migration.new.suppress_messages { example.run }
   ensure
-    [ ChangeRequest, Run, Instance, SshKey ].each(&:reset_column_information)
+    [ ChangeRequest, Run, Instance, SshKey, ConsoleKeyRotation ].each(&:reset_column_information)
   end
 
   added.each do |migration, lists|
@@ -40,6 +42,13 @@ RSpec.describe "The migrations of SSH-KEYS" do
       migration.new.migrate(:up)
       lists.each { |table, own| expect(listed(table)).to match_array([ *before[table], "later" ]).and include(*own) }
     end
+  end
+
+  it "isn't rolled back while the console's key is being rotated, whose sealed halves would go with it" do
+    rotation = ConsoleKeyRotation.create!(old_public_key: public_key, old_fingerprint: console_key)
+    expect { RotateTheConsolesKey.new.migrate(:down) }.to raise_error(ActiveRecord::IrreversibleMigration)
+    rotation.update!(state: "stopped")
+    expect { RotateTheConsolesKey.new.migrate(:down) }.not_to raise_error
   end
 
   # DEPLOY-KEY-INSTANCE: an instance keeps the key it has. The release before this one goes on with its tenant's meanwhile.

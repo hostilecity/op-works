@@ -24,6 +24,9 @@ module Runs
       raise Runs::Failure.new("check_failed", unread.map(&:ssh_keys_unread).uniq.join("; ")) if on.any? && unread.size == on.size
     end
 
+    # What the console was shut out of may go on with a rotation of its key.
+    def perform(_run_id) = super.tap { ConsoleKeyRotation.go_on_later! }
+
     private
 
     # Those it couldn't read.
@@ -34,7 +37,7 @@ module Runs
         host = ansible_host(log, workspace, instance.tenant, instance.name)
         found = play!(instance.name, host, log, workspace, failed: "Its keys can't be read: the run's log says why", "ssh_keys_user" => @ssh_user, "ssh_keys_only_read" => true)
         keys = named(found["keys"], console:, deploy: instance.deploy_key)
-        instance.update_columns(ssh_keys: keys, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
+        instance.update_columns(ssh_keys: keys, ssh_keys_read_at: Time.current, ssh_keys_unread: nil, ssh_keys_note: (instance.ssh_keys_note unless instance.refuses_console?)) # it is let in again
         InstanceKey.carry_over!(instance.tenant)
         true
       rescue Runs::Failure => e
