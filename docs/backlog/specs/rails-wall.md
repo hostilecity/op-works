@@ -67,7 +67,7 @@ Anything else in it was there before: stop, and look at that first. Then:
 tf-config/bin/tf network apply /tmp/wall.tfplan; rm /tmp/wall.tfplan
 ```
 
-**If the apply stops partway,** what it did stays, and every step of it is safe to stop at: the gateway's time rules come before the others are narrowed. The saved plan can't be used again. Make a new one with the same two commands, `plan` and `apply`. It has **fewer than 27 to add and 18 to change, and still 0 to destroy**. Once nothing is left it says "No changes".
+**If the apply stops partway,** what it did stays, and every step of it is safe to stop at: the gateway's time rules come before the others are narrowed. The saved plan can't be used again. Make a new one with the same two commands, `plan` and `apply`. It has **at most 27 to add and 18 to change, and still 0 to destroy**. Once nothing is left it says "No changes".
 
 **Between the merge and this,** a change of access rules is refused and says that the network rules have to be put back as main has them first. A new tenant is refused too. So apply it right after the merge, with no such change under way.
 
