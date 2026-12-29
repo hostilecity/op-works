@@ -18,7 +18,7 @@ class DeployPause < ApplicationRecord
   # earlier run powered off for a Grow (ProposeJob#execute), which the old worker finishes as it stops.
   READ_ONLY_JOB_TYPES = %w[plan propose service_check service_propose integration_check alias_sync repository_read size_check backup_check postgres_read runner_read tunnel_read docker_read container_logs ssh_keys_read].freeze
   LOCK = "console:deploy-pause".freeze
-  # How long a resume waits for the lock, and again for the flag: both within the 30 seconds that bin/deploy-pause gives the call.
+  # How long a resume waits for the lock, and only for that: well within the 30 seconds that bin/deploy-pause gives the call.
   RESUME_WAIT = 10.seconds
 
   Result = Data.define(:paused, :busy)
@@ -47,6 +47,7 @@ class DeployPause < ApplicationRecord
       rescue ActiveRecord::LockWaitTimeout
         Rails.logger.warn("Resuming without the deploy pause's lock: something held it for #{RESUME_WAIT.inspect}")
       end
+      connection.execute("SET LOCAL lock_timeout = 0") # what follows, here and in the caller's transaction, waits as it always did
       where(id: 1).delete_all.positive?
     end
   end

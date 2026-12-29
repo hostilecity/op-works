@@ -102,6 +102,8 @@ RSpec.describe DeployPause do
         expect([ pausing.value, resuming.value ]).to eq([ true, true ])
       end
       expect(described_class.count).to eq(0)
+    ensure
+      [ pausing, resuming ].compact.each(&:join) # a failure mustn't leave a pause for the specs after it
     end
 
     it "resumes all the same when the lock isn't free in time, and changes no later wait" do
@@ -110,6 +112,23 @@ RSpec.describe DeployPause do
       holding { expect(Timeout.timeout(5) { described_class.resume! }).to be(true) }
       expect(described_class.count).to eq(0)
       expect(described_class.connection.select_value("SHOW lock_timeout")).to eq("0")
+    end
+
+    it "limits only the wait for the lock: a flag that is held for longer is still removed" do
+      stub_const("DeployPause::RESUME_WAIT", 0.2.seconds)
+      described_class.pause!(revision: nil)
+      held, release = Queue.new, Queue.new
+      holder = elsewhere { described_class.transaction { described_class.lock.find(1) && held.push(true) && release.pop } }
+      held.pop
+      resuming = elsewhere { described_class.resume! }
+      resuming.report_on_exception = false
+      expect(resuming.join(0.6)).to be_nil # three times the limit, and it waits
+      release << true
+      expect(resuming.value).to be(true)
+      expect(described_class.count).to eq(0)
+    ensure
+      release << true
+      holder.join
     end
 
     it "makes a pause wait for a real claim, so no run starts between the pause's check and its flag (R74-11)" do
