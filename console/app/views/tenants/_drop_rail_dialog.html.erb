@@ -1,0 +1,15 @@
+<%# Drop a rail (RAILS-ADD-DROP; mockup rails-drop.html). %>
+<%# locals: (tenant:, drop:) %>
+<% back = tenant_path(tenant.name, tab: "settings") %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="drop_rail_dialog" class="svc-dialog" open aria-labelledby="drop_rail_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>" data-drawer-opener-value="drop_<%= drop.rail.posture %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: drop_tenant_rail_path(tenant.name, drop.rail.posture), method: :post, data: { turbo: false } do %>
+    <div class="svc-dh"><h2 id="drop_rail_title">Drop <%= tenant.name %>'s <%= drop.rail.posture %> rail?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+    <div class="svc-db">
+      <% if drop.errors.any? %><div class="notice-alert" role="alert"><p>Nothing was dropped. <%= drop.errors.full_messages.to_sentence %></p></div>
+      <% else %><p>No instance is on it. Its network and its outbound rules are removed.</p><% end %>
+    </div>
+    <div class="svc-df"><% if drop.errors.none? %><%= needs_approval %><% end %><%= link_to drop.errors.any? ? "Close" : "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %><% if drop.errors.none? %><button type="submit" class="btn-danger">Drop rail</button><% end %></div>
+  <% end %>
+</dialog>

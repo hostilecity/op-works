@@ -304,6 +304,9 @@ RSpec.describe ConsoleKeyRotation do
       described_class.go_on!
       expect(rotation.reload).to have_attributes(state: "clearing", old_box: "old", note: "web-1 doesn't have the new key")
       rotation.reload.update!(next_try_at: nil)
+      web.update!(ssh_keys: has(new, old))
+      described_class.go_on!
+      expect(rotation.reload).to have_attributes(state: "clearing", note: nil) # that is over, and it still has the old one
       web.update!(ssh_keys: has(new, old), power_state: "off") # it has the new one, and loses the old one when it is back
       described_class.go_on!
       expect(rotation.reload).to have_attributes(state: "finished", old_box: nil, new_box: nil, note: nil)

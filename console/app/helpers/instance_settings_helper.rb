@@ -2,7 +2,7 @@
 # action's button, or the short reason in its place, its one status line, and what its dialog says. Rebuild's own words
 # are RebuildsHelper's. Nothing here decides anything: the requests' refusals do, again when a form is posted.
 module InstanceSettingsHelper
-  SETTING_WORDS = { rename: "rename", resize: "resize", rebuild: "rebuild", move: "move", retire: "retire" }.freeze
+  SETTING_WORDS = { rename: "rename", resize: "resize", rebuild: "rebuild", move: "move", rail_move: "move", retire: "retire" }.freeze
 
   def instance_settings = (@instance_settings ||= InstanceSettings.new(instance: @instance, rebuild: @rebuild))
 
@@ -25,7 +25,7 @@ module InstanceSettingsHelper
   # only in what is shown: a merged retire, whose instance would read as managed by hand, and the change that failed and
   # left the instance off.
   def setting_reason(action, request)
-    own = (action == :move ? request.card_blocked : request.blocked) or return
+    own = (%i[move rail_move].include?(action) ? request.card_blocked : request.blocked) or return
     if (change = instance_settings.removal)
       return own.with(short: change.pending? && @instance.in_git ? "[Finish the open change] first" : "[Already being removed]", target: change, lasting: false)
     end
@@ -60,7 +60,7 @@ module InstanceSettingsHelper
 
     return renaming_words(status) if status.action == :rename
 
-    doing = { resize: "Resizing…", move: "Moving to #{status.change.target_label}…", retire: "Retiring…" }.fetch(status.action)
+    doing = { resize: "Resizing…", move: "Moving to #{status.change.target_label}…", retire: "Retiring…" }.fetch(status.action) { "Moving to the #{status.change.rail_to} rail…" }
     status.state == :proposing ? "#{doing} getting ready" : doing
   end
 
@@ -78,6 +78,7 @@ module InstanceSettingsHelper
     case status.action
     when :rename then rename_failure(change)
     when :resize then "The resize failed, and #{name} may be off."
+    when :rail_move then rail_move_failure(name, change)
     when :retire then "The retire failed partway, and #{name} may be gone."
     else move_failure(name, change)
     end
@@ -184,6 +185,12 @@ module InstanceSettingsHelper
     left = [ ("#{and_list(change.left_hostnames)} may not work" if change.left_tunnels.any?), ("its hostname is still #{change.other_hostname}" if change.other_hostname) ].compact
     left << "its hostname isn't finished" if left.empty?
     "#{done}, but #{left.join(' and ')}."
+  end
+
+  def rail_move_failure(name, change)
+    return "#{name} runs on the #{change.rail_to} rail, but what is new there may not be open yet." if change.move_step == "dns"
+
+    "The move to the #{change.rail_to} rail stopped partway, and #{name} may be unreachable."
   end
 
   def move_failure(name, change)

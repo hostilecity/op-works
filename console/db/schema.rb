@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -149,6 +149,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
     t.jsonb "ssh_keys"
     t.jsonb "exposure"
     t.jsonb "closing"
+    t.jsonb "rail_move"
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -163,8 +164,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
     t.check_constraint "detach_step IS NULL OR (detach_step::text = ANY (ARRAY['unmounting'::character varying, 'unmounted'::character varying, 'merging'::character varying, 'detaching'::character varying, 'detached'::character varying]::text[]))", name: "change_requests_detach_step_known"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying, 'rebuild'::character varying, 'rename'::character varying, 'volume_detach'::character varying, 'put_back'::character varying, 'deploy_key'::character varying, 'ssh_key'::character varying]::text[])", name: "change_requests_kind"
-    t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying, 'rebuild'::character varying, 'rename'::character varying, 'volume_detach'::character varying, 'put_back'::character varying, 'deploy_key'::character varying, 'ssh_key'::character varying, 'rail_move'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying, 'closed'::character varying, 'carded'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "plan_summary IS NULL OR jsonb_typeof(plan_summary) = 'object'::text", name: "change_requests_plan_summary_is_object"
     t.check_constraint "rename_facts IS NULL OR jsonb_typeof(rename_facts) = 'object'::text", name: "change_requests_rename_facts_is_object"
@@ -725,7 +726,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
     t.text "note"
     t.datetime "unassigned_at"
     t.bigint "assign_change_request_id"
+    t.bigint "change_request_id"
+    t.bigint "drop_change_request_id"
+    t.datetime "held_until"
     t.index ["assign_change_request_id"], name: "index_tenant_rails_on_assign_change_request_id"
+    t.index ["change_request_id"], name: "index_tenant_rails_on_change_request_id"
+    t.index ["drop_change_request_id"], name: "index_tenant_rails_on_drop_change_request_id"
     t.index ["key"], name: "index_tenant_rails_on_key", unique: true
     t.index ["subnet"], name: "index_tenant_rails_on_subnet", unique: true
     t.index ["tenant_id", "posture"], name: "index_tenant_rails_on_tenant_id_and_posture", unique: true
@@ -855,6 +861,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
   add_foreign_key "service_checks", "runs"
   add_foreign_key "size_samples", "runs", on_delete: :nullify
   add_foreign_key "tenant_rails", "change_requests", column: "assign_change_request_id", on_delete: :nullify
+  add_foreign_key "tenant_rails", "change_requests", column: "drop_change_request_id", on_delete: :nullify
+  add_foreign_key "tenant_rails", "change_requests", on_delete: :nullify
   add_foreign_key "tenant_rails", "tenants", on_delete: :cascade
   add_foreign_key "tenants", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "delete_change_request_id", on_delete: :nullify

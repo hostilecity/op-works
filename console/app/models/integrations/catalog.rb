@@ -99,7 +99,7 @@ module Integrations
       ),
       Provider.new(
         key: "cloudflare", label: "Cloudflare", purpose: "Names, tunnels and access", checker_name: "Integrations::Checks::Cloudflare",
-        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones instances' records may go in, separated by commas: Request instance offers each one the test reaches") ],
+        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones instances' and tunnel routes' records may go in, separated by commas: Request instance and Add route offer each one the test reaches") ],
         secret: Secret.new(name: "api_token", label: "API token",
                            hint: "Zone Read and DNS Edit on these zones only, and on their account Cloudflare Tunnel Edit, for Cloudflare Tunnel, and Access: Apps and Policies Edit " \
                                  "and Access: Identity Providers Read, for Cloudflare Access"),

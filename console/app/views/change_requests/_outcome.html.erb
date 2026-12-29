@@ -43,7 +43,7 @@
   <%# What follows the apply isn't finished: its steps say how far it is, and the notice what stopped. %>
 <% elsif page.ungrown? %>
   <section class="chg-card chg-say"><p><%= page.name %> is off. The filesystem grows once it's running.</p></section>
-<% elsif change.kind == "move" && change.applied? %>
+<% elsif %w[move rail_move].include?(change.kind) && change.applied? %>
   <%= render "move_done", change:, page: %>
 <% end %>
 <% if (kept_on = page.old_copy_on) %>

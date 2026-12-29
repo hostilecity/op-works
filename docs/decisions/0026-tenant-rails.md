@@ -1,6 +1,6 @@
 # ADR 0026: A tenant has one to three rails, each its own VLAN, /28 and posture
 
-- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". TENANT-RAILS (every tenant has the one rail it had) and RAILS-CREATE (a tenant with several, and what is open between them) are built.
+- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". TENANT-RAILS (every tenant has the one rail it had), RAILS-CREATE (a tenant with several, and what is open between them), RAILS-ADD-DROP (one added or dropped) and RAILS-MOVE (an instance moved between them) are built.
 - Decision issue: DEC-26 (TENANT-RAILS)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`
 - Amends:

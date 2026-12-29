@@ -38,7 +38,7 @@ class NetworkCard
       end
       own = instance.port_exposures.to_a
       named = rows.flat_map(&:targets).select { _1.vm == instance.name && _1.mark != :rm }.uniq(&:port).reject { |t| own.any? { _1.name == t.port } }
-      reached = RailOpenings.of(tenant.key, instance.name).to_h { [ _1["port"], _1["from"].split("/").last ] } if tenant&.several_rails?
+      reached = RailOpenings.of(tenant.key, instance.name).to_h { [ _1["port"], tenant.posture_of(_1["from"]) ] } if tenant&.several_rails?
       own.map { Port.new(name: _1.name, ports: _1.label, sources: reaching.(_1.name), exposed: true, rail: reached.to_h[_1.name], change: (exposing if exposing&.exposure.to_h["name"] == _1.name)) } + coming +
         named.map { Port.new(name: _1.port, ports: _1.ports, sources: reaching.(_1.port), exposed: false) } +
         (tenant ? [] : legacy_unreached(rows))
@@ -53,7 +53,7 @@ class NetworkCard
     said = exposing&.exposure
     return [] unless said && said["operation"] == "expose" && instance.port_exposures.none? { _1.name == said["name"] }
 
-    [ Port.new(name: said["name"], ports: PortExposure.new(said.slice("ports", "protocol")).label, sources: [], exposed: false, rail: said["opens"].first["from"].split("/").last, change: exposing) ]
+    [ Port.new(name: said["name"], ports: PortExposure.new(said.slice("ports", "protocol")).label, sources: [], exposed: false, rail: tenant.posture_of(said["opens"].first["from"]), change: exposing) ]
   end
 
   # SSH from the management network, which its tenant's rules have built in (AccessPosture), or none on a legacy /24.

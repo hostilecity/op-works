@@ -70,6 +70,7 @@ class MoveRequest
         left = Tenants::VM_ADDRESSES - (tenant.several_rails? ? held.fetch(rail.posture, []).size : held.values.sum(&:size))
         reason = if !rail.ready? then rail.state.humanize(capitalize: false)
         elsif !tenant.root_written? then "not ready yet"
+        elsif rail.held? then "free again at #{rail.held_until.utc.strftime('%H:%M')} UTC"
         elsif left <= 0 then "full"
         end
         Target.new(tenant:, rail:, left: [ left, 0 ].max, reason:)
@@ -80,8 +81,8 @@ class MoveRequest
   # The tenant picked, when it's a current new tenant.
   def target = (@target ||= target_key && Tenant.current.networked.find_by(key: target_key))
 
-  # The rail of it: the one picked, of several.
-  def target_rail = (target.several_rails? ? target.all_rails.find { _1.posture == @posture } : target.rail if target)
+  # The rail of it: the one picked, of several. One with the tenant's name is picked by that.
+  def target_rail = target&.rail_for(@posture)
 
   # As the form's select has it.
   def target_choice = target&.several_rails? ? target_rail&.key : target_key
@@ -128,7 +129,11 @@ class MoveRequest
     return block("#{name} can't move into #{target_key}: there's no such tenant.", "There is no such tenant") unless target
     return block("#{name} can't move into #{target.name}: it's already its tenant.", "It is in #{target.name} already") if target.key == instance.tenant
     return block("Choose which of #{target.name}'s rails #{name} goes onto.", "Choose a rail") unless target_rail
+    return block("#{name} can't move onto #{target.name}'s #{target_rail.posture} rail: it is being dropped.", "[#{target.name}]'s #{target_rail.posture} rail is being dropped", [ :tenant, target.key ]) if target.ready? && target_rail.dropping?
     return block("#{name} can't move onto #{target.name}'s #{target_rail.posture} rail: it isn't ready.", "[#{target.name}]'s #{target_rail.posture} rail isn't ready yet", [ :tenant, target.key ]) if target.ready? && !target_rail.ready?
+    if target_rail.held?
+      return block("#{name} can't move onto #{target.name}'s #{target_rail.posture} rail: an instance left it just now. It is free again at #{target_rail.held_until.utc.strftime('%H:%M')} UTC.", "Try again at #{target_rail.held_until.utc.strftime('%H:%M')} UTC")
+    end
     unless target.ready?
       return block("#{name} can't move into #{target.name}: its tenant is #{target.state.humanize(capitalize: false)}.", "[#{target.name}] isn't ready yet", [ :tenant, target.key ])
     end
@@ -234,7 +239,7 @@ class MoveRequest
 
   # The target's file, in the one shape: the source's values, without an image, on the tenant's port group, with the
   # import's disk label.
-  def target_values = generated_values.slice(*KEPT).merge("network" => Generated::InstanceFile::TENANT, "disk_label" => IMPORTED_DISK_LABEL, **(target.railed? ? { "rail" => target_rail.posture } : {}))
+  def target_values = generated_values.slice(*KEPT).merge("network" => Generated::InstanceFile::TENANT, "disk_label" => IMPORTED_DISK_LABEL, **(target_rail.long_key? ? { "rail" => target_rail.posture } : {}))
 
   def files
     name = instance.name

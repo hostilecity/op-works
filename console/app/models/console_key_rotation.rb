@@ -345,6 +345,8 @@ class ConsoleKeyRotation < ApplicationRecord
     there = holding
     return end!(ended) if there.empty?
 
+    update!(note: nil, next_try_at: nil) if note # what it said is over
+
     in_turn(there).select { _1.ssh_keys_note.nil? }.map(&:tenant).uniq.each { Runs.put_owed_keys!(_1) } unless Run.exists?(job_type: "ssh_keys", state: %w[queued running])
   end
 
@@ -358,7 +360,7 @@ class ConsoleKeyRotation < ApplicationRecord
     entry = { "fingerprint" => fingerprint, "name" => name, "on" => Date.current.iso8601 }
     stays = state == "clearing" ? new_public_key : old_public_key
     files = [ { "personal_keys" => { "remove" => entry.slice("fingerprint", "name").merge("console" => true), "roots" => Tenants::Roots.vm, "lines" => [ "#{stays} #{Runs::ConsoleKey::COMMENT}" ] } }, { "removed_keys" => { "keys" => [ entry ] } } ]
-    update!(removal_change_id: ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "ssh_key", title: "Take the #{name.sub("Console's", "console's")} off main", files:, actor: by).id)
+    update!(removal_change_id: ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "ssh_key", title: "Take the #{name.sub("Console's", "console's")} off main", files:, actor: by).id, note: nil, next_try_at: nil)
   rescue ChangeRequest::Held => e
     failed!(e.message)
   end

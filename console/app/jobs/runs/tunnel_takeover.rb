@@ -25,7 +25,7 @@ module Runs
       taking = found.to_h do |host, records|
         why = takeover_refusal(change, workspace, host, records) and raise Runs::Failure.new("refused", why)
 
-        [ host, takeover_of(records.first, change) ]
+        [ host, takeover_of(host, records.first, change) ]
       end
       return if taking.empty? && change.takes_over.empty?
 
@@ -34,9 +34,9 @@ module Runs
       taking.each { |host, record| log.console("#{host}'s DNS record points to #{record['from']}. This change moves it here.") }
     end
 
-    def takeover_of(record, change) = { "record" => "#{zone_id(change)}/#{record['id']}", "from" => record["content"] }
+    def takeover_of(host, record, change) = { "record" => "#{zone_id(change, host)}/#{record['id']}", "from" => record["content"] }
 
-    def zone_id(change) = Integrations::Cloudflare.zones.find { _1.name == change.tunnel_values.fetch("dns_zone") }.id
+    def zone_id(change, host) = Integrations::Cloudflare.zones.find { _1.name == change.tunnel_zone(host) }.id
 
     def movable?(records) = records.one? && records.first["type"] == "CNAME" && records.first["proxied"] == true && TARGET.match?(records.first["content"].to_s)
 
@@ -50,15 +50,20 @@ module Runs
 
         return "#{host} already has a DNS record that points at this tunnel. Remove it in Cloudflare first."
       end
-      path = declared_in(workspace.join("repo"), host, change.tunnel_values.fetch("dns_zone")) and return "#{host}'s DNS record is managed in #{path}. Take it out there first."
+      path = declared_in(workspace.join("repo"), host) and return "#{host}'s DNS record is managed in #{path}. Take it out there first."
     end
 
-    # The Terraform file on main that names the hostname, in full or as a record's short name, or nil.
-    def declared_in(repo, host, zone)
-      full, short = [ host, host.delete_suffix(".#{zone}") ].map(&:to_json)
+    # The Terraform file on main that names the hostname, or nil: in full, or as a record's short name in any zone it could be in. A
+    # tunnel file as the console wrote it says which hostname each of its records is, so another zone's same short name isn't taken for it.
+    def declared_in(repo, host)
+      full = host.to_json
+      own = %(resource "cloudflare_record" "#{Generated::TunnelFile.record_name(host)}")
+      short = Integrations::Cloudflare.zones.map(&:name).select { host.end_with?(".#{_1}") }.map { host.delete_suffix(".#{_1}").to_json }
       repo.join("tf-config").glob("{projects,tenants}/**/*.tf").sort.reject(&:symlink?).find do |file|
         text = file.read
-        text.include?(full) || (text.include?(short) && text.match?(/^\s*resource\s+"cloudflare_record"/))
+        next text.include?(full) || text.include?(own) if Generated::TunnelFile::PATH.match?(file.relative_path_from(repo).to_s) && Generated::Header.state(text) == :intact
+
+        text.include?(full) || (short.any? { text.include?(_1) } && text.match?(/^\s*resource\s+"cloudflare_record"/))
       end&.relative_path_from(repo)
     end
 
@@ -70,8 +75,8 @@ module Runs
       now = records_now(change, change.takes_over.keys, nothing: "nothing was changed")
       taken = change.takes_over.to_h do |host, was|
         records = now.fetch(host)
-        next [ host, was ] if ours?(change, was, records)
-        raise gone_record(change, host, records) unless movable?(records) && takeover_of(records.first, change)["record"] == was["record"]
+        next [ host, was ] if ours?(change, host, was, records)
+        raise gone_record(change, host, records) unless movable?(records) && takeover_of(host, records.first, change)["record"] == was["record"]
 
         [ host, was.merge("from" => records.first["content"]) ]
       end
@@ -93,8 +98,8 @@ module Runs
       now = records_now(change, change.takes_over.keys, nothing:)
       change.takes_over.each do |host, was|
         records = now.fetch(host)
-        next if ours?(change, was, records)
-        next if movable?(records) && takeover_of(records.first, change) == was
+        next if ours?(change, host, was, records)
+        next if movable?(records) && takeover_of(host, records.first, change) == was
 
         raise Changed.new("#{host}'s DNS record changed in Cloudflare since this was planned: #{nothing}")
       end
@@ -102,15 +107,19 @@ module Runs
 
     # The records of the routes the change removes: each is deleted only while it points here. By where it points, not by its
     # ID, as Terraform makes one again that was deleted in Cloudflare. One that is gone is as it was decided.
+    # One in a zone that the token can't edit any more can't be read or deleted: it is left as it is, which Terraform does unread.
     # first: decides it, for the file and the page; else holds the change to what was decided.
     def look_at_leaving!(change, nothing:, first: false)
       return if change.leaves_records.empty?
 
-      now = records_now(change, change.leaves_records.keys, nothing:)
+      unreached = change.leaves_records.keys.select { |host| first ? unreached?(change, host) : change.leaves_records.dig(host, "unreached") }
+      now = records_now(change, change.leaves_records.keys - unreached, nothing:)
       found = change.leaves_records.to_h do |host, was|
+        next [ host, was.except("here", "now").merge("kept" => true, "unreached" => true) ] if unreached.include?(host)
+
         records = now.fetch(host)
         kept = records.any? ? !points_here?(change, records) : was["kept"] == true
-        [ host, was.except("here").merge("kept" => kept, "now" => (records.first["content"] if kept && records.any?), "here" => (true if records.any? && !kept)).compact ]
+        [ host, was.except("here", "unreached").merge("kept" => kept, "now" => (records.first["content"] if kept && records.any?), "here" => (true if records.any? && !kept)).compact ]
       end
       return tunnel_values!(change, "leaving" => found) if first
 
@@ -120,10 +129,16 @@ module Runs
       raise Changed.new("#{moved.first}'s DNS record points #{moved.last['kept'] ? 'to another tunnel' : 'here'} now, which isn't what was planned: #{nothing}. Put its target back in Cloudflare, then Plan again")
     end
 
-    def records_now(change, hosts, nothing:) = records_of(change.tunnel_values.fetch("dns_zone"), hosts, nothing:)
+    # Whether the route's zone is another than the tunnel's and not one of the token's now. A check that hasn't passed says nothing of it.
+    def unreached?(change, host) = change.tunnel_values["zones"].to_h.key?(host) && Integrations::Cloudflare.zones&.none? { _1.name == change.tunnel_zone(host) }
+
+    def records_now(change, hosts, nothing:) = zoned_records(change, hosts, nothing:)
+
+    # Each of the hostnames with the records Cloudflare has of it, asked in its own zone.
+    def zoned_records(change, hosts, **words) = hosts.group_by { change.tunnel_zone(_1) }.map { |zone, names| records_of(zone, names, **words) }.reduce({}, :merge).slice(*hosts)
 
     # Whether the record is the one taken over, and points at this tunnel by now.
-    def ours?(change, was, records) = points_here?(change, records) && takeover_of(records.first, change)["record"] == was["record"]
+    def ours?(change, host, was, records) = points_here?(change, records) && takeover_of(host, records.first, change)["record"] == was["record"]
 
     def points_here?(change, records) = records.one? && records.first["content"] == "#{own_tunnel_id(change)}.cfargotunnel.com"
 

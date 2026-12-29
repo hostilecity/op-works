@@ -172,6 +172,18 @@ class TenantAccessRequest
     entry_of(state)
   end
 
+  # The same without what is from a rail: its own outbound rules, and what it reaches behind it. nil when there is none.
+  def without_rail(rail)
+    named = rail.key if rail.long_key?
+    state = base.deep_dup.except("moved")
+    left = { "egress" => state["egress"].reject { _1["rail"] == named }, "openings" => state["openings"].to_a.reject { _1["from"] == rail.key } }
+    return if left == { "egress" => state["egress"], "openings" => state["openings"].to_a }
+
+    state.merge!(left)
+    state["vms"] = declared(state)
+    entry_of(state)
+  end
+
   # Why its file can't be written beside its open change, or at all.
   def own_rules_refusal = pending_change ? pending_refusal : refusal
 

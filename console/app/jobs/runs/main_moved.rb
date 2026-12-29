@@ -18,7 +18,7 @@ module Runs
   module MainMoved
     READS = [ "tf-config/modules", "tf-config/shared.tfvars", Generated::PersonalKeysFile::PATH, "ansible/roles/volumes/files/opw-volume.sh" ].freeze
     PLAYS = "ansible".freeze
-    NO_PLAYS = %w[access access_control access_list access_migrate tenant tidy revert retire put_back deploy_key ssh_key].freeze
+    NO_PLAYS = %w[rail_move access access_control access_list access_migrate tenant tidy revert retire put_back deploy_key ssh_key].freeze
     SERVICES = "tf-config/**/*.services.yml".freeze
     INSTANCES = %w[tf-config/projects/*/instance_*.tf tf-config/tenants/*/instance_*.tf].freeze
     # One entry of the tenants file, as Generated::TenantsFile writes it: a rail's, under its key (TenantRail), which starts

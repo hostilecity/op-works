@@ -22,5 +22,5 @@
     <%= render "shared/confirm_name", name:, button: "Abandon", id: "confirm_abandon_name", action: "abandon" %>
   <% end %>
 <% elsif change.move_step_number.to_i >= 2 %>
-  <p class="chg-small" id="move_no_way_back"><%= Tenants::Roots.legacy?(change.source_root) ? "#{change.source_label} takes no instances back." : "To put #{name} back, finish this, then move it again." %></p>
+  <p class="chg-small" id="move_no_way_back"><%= change.source_root && Tenants::Roots.legacy?(change.source_root) ? "#{change.source_label} takes no instances back." : "To put #{name} back, finish this, then move it again." %></p>
 <% end %>

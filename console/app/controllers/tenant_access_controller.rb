@@ -45,7 +45,7 @@ class TenantAccessController < ApplicationController
 
     key, target = rest.to_s.split(":", 2)
     other = Tenant.current.networked.find_by(key: key.to_s) || @tenant
-    [ other, "allow_from", values.slice("reason").merge("source_tenant" => (@tenant.rail_for(values["rail"]) || @tenant).key, "target" => target.to_s) ]
+    [ other, "allow_from", values.slice("reason").merge("source_tenant" => ((@tenant.rail_for(values["rail"]) if values["rail"].present?) || @tenant).key, "target" => target.to_s) ]
   end
 
   # The page it came from, with the drawer that sent it open and the reasons at its top.
