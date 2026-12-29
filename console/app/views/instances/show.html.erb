@@ -65,7 +65,9 @@
   <% when "rail_move" %>
     <% if @rail_move.offered? && setting_dialog?(:rail_move, @rail_move) %><%= render "rail_move_dialog", instance: @instance, move: @rail_move %><% end %>
   <% when "deploy_key" %>
-    <% if deploy_key_line?(@instance) && @instance.deploy_key.nil? && ChangeRequest.pending_for(@instance).nil? %><%= render "deploy_key_dialog", instance: @instance %><% end %>
+    <% if deploy_key_line?(@instance) && !InstanceKey.goes_on?(@instance) && ChangeRequest.pending_for(@instance).nil? %><%= render "deploy_key_dialog", instance: @instance %><% end %>
+  <% when "deploy_key_remove" %>
+    <% if @instance.deploy_key && !InstanceKey.goes_on?(@instance) && ChangeRequest.pending_for(@instance).nil? %><%= render "deploy_key_remove_dialog", instance: @instance %><% end %>
   <% when "retire" %>
     <% if setting_dialog?(:retire, @retire) %><%= render "retire_dialog", instance: @instance, retire: @retire %><% end %>
   <% end %>

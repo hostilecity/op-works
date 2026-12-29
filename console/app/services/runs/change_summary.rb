@@ -86,7 +86,7 @@ module Runs
 
     # Each kind's rules, by the module that has them. A kind that isn't here describes nothing.
     ABOUT = { "services" => :about_services, "move" => :about_move, "rename" => :about_rename, "rail_move" => :about_rail_move, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
-              "access_migrate" => :about_migration, "put_back" => :about_put_back, "deploy_key" => :about_deploy_key }.freeze
+              "access_migrate" => :about_migration, "put_back" => :about_put_back, "deploy_key" => :about_deploy_key, "ssh_key" => :about_ssh_key }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
               "volume_delete" => :volume_deleted?, "volume_detach" => :volume_detached?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
               "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rename" => :rename?, "rail_move" => :rail_move?, "rebuild" => :rebuild?, "put_back" => :put_back? }.freeze

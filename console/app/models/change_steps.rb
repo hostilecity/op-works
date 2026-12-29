@@ -404,7 +404,7 @@ class ChangeSteps
 
   PLANS = {
     "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
-    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold], "put_back" => %w[put_back], "deploy_key" => %w[save_key put_key]
+    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold], "put_back" => %w[put_back], "deploy_key" => %w[save_key put_key], "ssh_key" => %w[save_key]
   }.freeze
   TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
                    "remove" => %w[delete_firewall_network delete_host_network] }.freeze
@@ -413,6 +413,7 @@ class ChangeSteps
 
   def kind_plan
     case @change.kind
+    when "deploy_key" then @change.removes_key? ? %w[drop_key take_key_off] : PLANS.fetch("deploy_key")
     when "request" then [ "create_instance", ("install_services" if @change.services_file), ("check_volumes" if Array(@change.files.first.dig("write", "volumes")).any?), ("put_key" if @change.puts_key_on.any?) ].compact
     when "rebuild" then [ "shut_down", "replace_instance", "check_volumes", ("install_services" if services?), ("put_key" if @change.puts_key_on.any?) ].compact
     when "resize" then [ "resize_instance", ("grow_root" if @change.grows_system_disk?) ].compact
@@ -529,7 +530,7 @@ class ChangeSteps
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "check_tunnel" => [ "Check that the tunnel is connected" ],
     "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],
-    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ], "put_back" => [ "Put it back" ], "save_key" => [ "Save the key" ], "put_key" => [ "Add the deploy key", "add the deploy key to every instance" ]
+    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ], "put_back" => [ "Put it back" ], "save_key" => [ "Save the key" ], "drop_key" => [ "Take the key off the list" ], "take_key_off" => [ "Take the deploy key off", "take the deploy key off the instance" ], "put_key" => [ "Add the deploy key", "add the deploy key to every instance" ]
   }.freeze
 
   def tenant_words(name)

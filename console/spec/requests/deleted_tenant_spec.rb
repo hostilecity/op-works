@@ -100,7 +100,7 @@ RSpec.describe "After a tenant is deleted", :signed_in, type: :request do
 
       it "opens each kind of change in each state it is left in, and its run" do
         applicable = kinds_of(tenant)
-        expect(applicable.keys | %w[tenant_root]).to match_array(ChangeRequest::KINDS) unless tenant.legacy?
+        expect(applicable.keys | %w[tenant_root ssh_key]).to match_array(ChangeRequest::KINDS) unless tenant.legacy?
         made = applicable.flat_map { |kind, (columns, files, paths)| ENDED.map { |state| [ change!(kind, key, columns, files, state), paths ] } }
         delete!(tenant)
         failures = made.flat_map do |change, paths|

@@ -5,8 +5,9 @@
 class DeployKeysController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :load_draft, only: %i[request_key not_needed]
-  before_action :load_instance, only: %i[create keep try_again]
+  before_action :load_instance, only: %i[create keep try_again remove]
   require_second_factor "add_ssh_key", only: :keep, words: -> { "keep #{@instance.name}'s deploy key" }, button: "Keep it", back: -> { back }
+  require_second_factor "remove_ssh_key", only: :remove, words: -> { "remove #{@instance.name}'s deploy key" }, button: "Remove", back: -> { back }, carry: %i[seen]
 
   def request_key
     key = made
@@ -26,8 +27,8 @@ class DeployKeysController < ApplicationController
 
   def create
     key = made
-    change = InstanceKey.propose!(instance: @instance, key:, actor: Current.operator)
-    answer(key, "Adding #{@instance.name}'s deploy key. It needs your approval once it is ready.", change:)
+    change = InstanceKey.propose!(instance: @instance, key:, actor: Current.operator, replaces: params[:replaces].presence&.to_s)
+    answer(key, "#{params[:replaces].present? ? 'Replacing' : 'Adding'} #{@instance.name}'s deploy key. It needs your approval once it is ready.", change:)
   rescue SshKey::Refused => e
     refuse(e)
   end
@@ -36,6 +37,14 @@ class DeployKeysController < ApplicationController
   def keep
     InstanceKey.keep!(@instance, actor: Current.operator)
     redirect_to back
+  end
+
+  # Off main and off the instance, with a new code, which approves the change (InstanceKey.removal_allows).
+  def remove
+    InstanceKey.remove!(instance: @instance, actor: Current.operator, seen: params[:seen].to_s)
+    redirect_to back
+  rescue SshKey::Refused => e
+    redirect_to back, alert: e.message
   end
 
   # Once more what was approved.

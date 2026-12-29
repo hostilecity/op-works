@@ -1,6 +1,7 @@
 ---
 # Public keys on an instance that exists (SSH-KEYS): the console's ssh_keys run, limited to the instance, twice:
-#   ansible-playbook ssh_keys.yml --limit <host>    with ssh_keys_user and ssh_keys_wanted: adds the keys and sets the undo
+#   ansible-playbook ssh_keys.yml --limit <host>    with ssh_keys_user and ssh_keys_wanted: adds the keys and sets the undo.
+#                                                  With ssh_keys_removed, fingerprints, it takes those off in the same change
 #   the same again, by a new connection             with ssh_keys_keep, the first's token: calls the undo off
 # and its ssh_keys_read run, with ssh_keys_only_read: says which keys open the instance, and changes nothing.
 # It restarts nothing, so it runs on the console's own instance too.
