@@ -85,7 +85,8 @@ RSpec.shared_context "terraform stand-ins" do
       esac
     SH
     FileUtils.chmod(0o755, [ fake.join("git"), fake.join("terraform") ])
-    FileUtils.mkdir_p(fake.join("files"))
+    FileUtils.mkdir_p(fake.join("files/tf-config/generated"))
+    fake.join("files", Generated::PersonalKeysFile::PATH).write(personal_keys_file)
     stub_const("Runs::Command::BASE_ENV", Runs::Command::BASE_ENV.merge("PATH" => "#{fake}:/usr/local/bin:/usr/bin:/bin"))
     # Every provider is on this worker already: a generated lock file has real packages' hashes, which no stand-in has.
     allow_any_instance_of(Runs::TerraformProviders).to receive(:locked).and_return([]) # rubocop:disable RSpec/AnyInstance

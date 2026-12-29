@@ -29,6 +29,12 @@ module Runs
       nil
     end
 
+    # The console's own public key, as the worker derives it from the one it signs in with.
+    def console_public_key = Integrations::Checks::VmAccess.public_key(@credentials.fetch("vm_access")) || raise(Runs::Failure.new("refused", "the Instance access key can't be read: test it in Settings, Integrations"))
+
+    # A line for the console's own key.
+    def console_line(key) = "#{key.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}"
+
     # As Instance#ssh_keys keeps them. console: the console's own key's fingerprint; deploy: its own deploy key (Instance#deploy_key), or nil.
     def named(found, console:, deploy:)
       found.map do |one|
