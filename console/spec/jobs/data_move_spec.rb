@@ -332,16 +332,16 @@ RSpec.describe "Moving a service's data" do
     end
 
     it "says that a line isn't the play's when it can't be read" do
-      job = Runs::ServiceApplyJob.new
+      job, change = Runs::ServiceApplyJob.new, opened
       run = Run.create!(job_type: "service_apply", state: "running", root: "shop", parameters: { "tenant" => "shop", "change_request" => 1 }, **Run.starter_columns(operator))
       run.log_lines.create!(position: 1, stream: "out", text: %(    "msg": "OP_WORKS_POSTGRES_MOVING {\\"copied\\" oops"))
       expect(Runs::DataMove.progress(run)).to be_nil
       job.instance_variable_set(:@run, run)
       allow(job).to receive_messages(playbook: nil, steps: nil)
       allow(job).to receive(:follow_move) { run.log_lines.create!(position: 2, stream: "out", text: %(    "msg": "OP_WORKS_POSTGRES_MOVE {oops")) }
-      expect { job.send(:move_play, opened, nil, nil, host, "move") }.to raise_error(Runs::Failure, "A line the play printed isn't the shape it prints.")
+      expect { job.send(:move_play, change, nil, nil, host, "move") }.to raise_error(Runs::Failure, "A line the play printed isn't the shape it prints.")
       allow(job).to receive(:follow_move) { run.log_lines.create!(position: 3, stream: "out", text: %(    "msg": "OP_WORKS_POSTGRES_MOVE {).ljust(RunLog::MAX_REPORT, "x")) }
-      expect { job.send(:move_play, opened, nil, nil, host, "move") }.to raise_error(Runs::Failure, "The play's PostgreSQL report is too long to read.")
+      expect { job.send(:move_play, change, nil, nil, host, "move") }.to raise_error(Runs::Failure, "The play's PostgreSQL report is too long to read.")
     end
   end
 
