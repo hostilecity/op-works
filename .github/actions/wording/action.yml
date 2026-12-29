@@ -1,0 +1,13 @@
+# The wording rule (FR-3.4), over everything that describes the image: a step of infra-ci.yml's one job and of infra-ci-full.yml's
+# "CIS-aligned wording".
+name: CIS-aligned wording
+description: Hardening is called CIS-aligned, never compliant
+runs:
+  using: composite
+  steps:
+    - name: Hardening is called CIS-aligned, never compliant
+      shell: bash
+      run: |
+        if grep -rniE 'cis[- ]compliant|compliant with (the )?cis|cis compliance' images docs console/app README.md; then
+          echo "::error::call the hardening CIS-aligned, never compliant (FR-3.4)"; exit 1
+        fi

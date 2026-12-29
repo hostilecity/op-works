@@ -38,7 +38,7 @@ TUNNEL = {"cloudflare_tunnel_tunnel_name": "example", "cloudflare_tunnel_routes"
 # The services on the instance, their inputs, and what the check must say of what it can't look at yet.
 NEW = [
     (["docker"], {}, ["Docker's repository would be added", "Docker Engine would be installed", "engineer would be added to the docker group"]),
-    (["docker", "postgres"], POSTGRES, ["The Docker network kamal would be created", "PostgreSQL would be deployed", "Would create the user app", "Would create app"]),
+    (["docker", "postgres"], {**POSTGRES, "postgres_used_by": "other_instances"}, ["The Docker network kamal would be created", "PostgreSQL would be deployed", "Would create the user app", "Would create app"]),
     (["docker", "postgres", "backup_agent"], {**BACKUPS, "backup_agent_method": "pg_dump", "backup_agent_interval": "daily"}, ["The op-works-backup timer would be"]),
     (["docker", "postgres", "backup_agent"], {**BACKUPS, "backup_agent_method": "pgbackrest"}, ["pgbackrest:17 would be built", "postgres would be redeployed", "stanza would be created"]),
     (["github_runner"], RUNNER, ["web-1 would be registered", "web-2 would be registered"]),

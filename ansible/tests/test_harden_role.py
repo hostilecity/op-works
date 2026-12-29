@@ -1,6 +1,6 @@
 """images/roles/harden's settings per distribution (UBI-HARDEN): Debian's file is the one its images have always had, and
 both distributions set the same names. Only a template is rendered, into a temporary folder: the role itself runs in CI's
-containers (infra-ci.yml, "Hardening role in containers")."""
+containers (infra-ci-full.yml, "Hardening role in containers")."""
 import json
 import os
 import subprocess

@@ -414,7 +414,7 @@ class ServicesRequest
 
   def parse
     chosen = @selected.to_h.select { |_, on| on.to_s == "1" }.keys.map(&:to_s)
-    chosen.index_with { self.class.parse_inputs(catalog, _1, @inputs) }
+    chosen.index_with { |name| self.class.parse_inputs(catalog, name, @inputs).merge(used_by(name)) }
   end
 
   # One service's inputs as typed ({ role => { input => text } }), by their types in the catalog: a list's items separated
@@ -435,6 +435,7 @@ class ServicesRequest
       next if text.empty?
 
       next if spec.dig(input.to_s, "type") == "routes" # set on the Tunnel tab (TunnelRoute), never typed here
+      next if [ service, input.to_s ] == ServiceCatalog::USED_BY # nor that, which opens a port
 
       values[input.to_s] = case spec.dig(input.to_s, "type")
       when "identifiers", "labels" then text.split(/[\s,]+/).reject(&:empty?)
@@ -469,9 +470,13 @@ class ServicesRequest
     end
   end
 
+  # Who uses PostgreSQL stays as main has it: no form of its settings says it (ServiceCatalog::USED_BY).
+  def used_by(name) = name == ServiceCatalog::USED_BY.first ? current[name].to_h.slice(ServiceCatalog::USED_BY.last) : {}
+
   # An edit keeps a fixed input as installed (the GitHub runner's user): one typed otherwise is refused.
   def keep_fixed(inputs)
     installed = current[service].to_h
+    inputs.merge!(used_by(service))
     entry.fixed_inputs.each do |key|
       if inputs.key?(key) && inputs[key] != installed[key]
         @fixed_changed = entry.inputs.dig(key, "label")
