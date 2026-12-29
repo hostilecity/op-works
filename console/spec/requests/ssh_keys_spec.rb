@@ -539,6 +539,10 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(box.call).to be_nil
       rotation.update!(state: "clearing")
       expect(box.call).to be_present
+      web.update!(ssh_keys: nil)
+      expect(box.call).to be_nil # nobody knows
+      web.update!(ssh_keys_unread: denied)
+      expect(box.call).to be_present
     end
 
     it "is stopped with a new code, only before the switch" do

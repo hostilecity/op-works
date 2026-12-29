@@ -100,12 +100,12 @@ class ConsoleKeyRotation < ApplicationRecord
     end
 
     # Those too that the console got into with its key when it switched, and that refuse it now: a snapshot from before the switch has only
-    # the old one.
+    # the old one. One whose keys were never read isn't known to lack it.
     def shut_out
       last = where(state: %w[switched clearing finished]).order(:id).last or return []
       return [] unless last.new_fingerprint == Integrations::InstanceAccess.current
 
-      SshKey.instances.select { |instance| instance.refuses_console? || (last.state != "finished" && !instance.opened_by?(last.new_fingerprint) && last.given_up.exclude?(instance.id)) } | left_out
+      SshKey.instances.select { |instance| instance.refuses_console? || (last.state != "finished" && instance.ssh_keys && !instance.opened_by?(last.new_fingerprint) && last.given_up.exclude?(instance.id)) } | left_out
     end
 
     # Of a tenant's instances that lose a key: the console's own waits until the others have lost it.
