@@ -22,7 +22,7 @@ RSpec.describe ServiceCatalog do
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24",
-                                                                                 "data_volume" => "volume")
+                                                                                 "data_volume" => "volume", "used_by" => "choice")
     expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "ansible", ansible?: true, inputs: { "version" => include("type" => "release", "required" => false) }, removes: "uninstall", uninstalls?: true, family_gate: "fleet_agent", agent?: true, tab?: false)
     expect(catalog.fetch("postgres")).to have_attributes(removes: "stop_managing", uninstalls?: false, family_gate: nil, agent?: false, tab?: true)
     expect { catalog.fetch("nginx") }.to raise_error(described_class::Invalid, "nginx isn't in the catalog")

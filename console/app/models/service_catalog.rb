@@ -48,6 +48,10 @@ class ServiceCatalog
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): its tunnel and routes' records are Terraform beside its services file
   # (Generated::TunnelFile), so its install, routes and Remove each change both.
   TUNNEL = "cloudflare_tunnel".freeze
+  # PostgreSQL's setting for apps on other instances too (POSTGRES-LISTEN), by its role and input: OTHERS, or left out for those on its
+  # own alone. It comes with a port and, between rails, a rule, so it is never a field of its settings.
+  USED_BY = %w[postgres used_by].freeze
+  OTHERS = "other_instances".freeze
   # The GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen from the GitHub App integration's last test, so it
   # is installed from an instance's Services tab, not a request's Services step, and its apply mints its runners' tokens.
   RUNNER = "github_runner".freeze
@@ -91,8 +95,8 @@ class ServiceCatalog
     # The inputs an edit keeps as installed (fixed: true): the GitHub runner's user, and every placeable path.
     def fixed_inputs = inputs.select { |_, spec| spec["fixed"] == true }.keys
 
-    # Its settings: the inputs a form types, every one but its placeable paths.
-    def settings = inputs.reject { |_, spec| spec["type"] == "volume" }
+    # Its settings: the inputs a form types, every one but its placeable paths and who uses it.
+    def settings = inputs.reject { |input, spec| spec["type"] == "volume" || [ name, input ] == USED_BY }
 
     # Its placeable paths (VOLUME-ROLES): { input => spec } of its volume inputs.
     def placements = inputs.select { |_, spec| spec["type"] == "volume" }

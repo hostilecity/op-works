@@ -1,6 +1,6 @@
 # POSTGRES-LISTEN: PostgreSQL for apps on other instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.2, FR-6.7. Decisions: [ADR 0026](../../decisions/0026-tenant-rails.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). The owner approved the mockups and the three picks below on 2026-12-28; nothing is built.
+Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.2, FR-6.7. Decisions: [ADR 0026](../../decisions/0026-tenant-rails.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). The owner approved the mockups and the three picks below on 2026-12-28. The role has it (`used_by: other_instances` in the services file); nothing in the console sets it yet.
 
 Today only containers on the database's own instance can use it: the role publishes no port, and no setting changes that. A database on a private rail would be of no use to the apps on the protected one, whatever the firewall allows.
 
@@ -54,7 +54,7 @@ The image's nftables lets in only SSH and what a service declares. **A port that
 **True today,** from PostgreSQL's image and the role: a connection from outside the container needs a user and its password, checked with scram-sha-256. Only connections from inside the container need none. TLS is off.
 
 - **The app's user** connects as it does from a container today. scram never sends the password, so nobody on the way can read it. The data itself is readable on the way.
-- **The superuser may not connect from outside.** Its password is random and stays on the instance, but nothing needs it from there. `pg_hba.conf` gets a line that refuses it, before the image's own.
+- **The superuser may not connect from outside.** Its password is random and stays on the instance, but nothing needs it from there. `pg_hba.conf` gets lines that refuse it, before the first one that lets anyone in from outside, and loses them when it is taken back (`opw-postgres-hba.py`). Any other line for outside must ask for a password by scram-sha-256: over one that doesn't, or that can't be read, the role stops before it publishes the port. PostgreSQL is asked too, before the port is published and once it has read the file (`pg_hba_file_rules`), and the file is put back as it was if it can't read it: it wouldn't start again. A new database runs without its port until its lines are in. Another superuser, made by hand, isn't refused: a list of them would be wrong as soon as one is made (README).
 - **No list of addresses in `pg_hba.conf`.** It would be a second list of who may connect, and wrong after each move. OPNsense has the one that counts.
 - **TLS:** not now, decision 2.
 

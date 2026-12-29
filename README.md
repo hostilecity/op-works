@@ -78,6 +78,8 @@ SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook playbook.yml --limit
 
 Each host's password variable is named in its services file: `HOMEALERT_DB_PASSWORD` (security), `CMDB_DB_PASSWORD` (fleet), `SHADETREE_DB_PASSWORD` (shadetree), `SHADETREE_STAGING_DB_PASSWORD` (stg-shadetree) and `CONSOLE_DB_PASSWORD` (console). Limit a run to the hosts whose variables you set. A run with `--check --diff` reads the database and changes nothing; on the existing hosts it should report no changes.
 
+A PostgreSQL that apps on other instances use (`used_by: other_instances`, [spec](docs/backlog/specs/postgres-listen.md)) refuses its own superuser, `postgres`, from outside its container. **Only that one is refused, by its name.** Another superuser that you make by hand can sign in from every instance that reaches the port, with its password: give it none, or refuse it with a line of its own at the top of `pg_hba.conf`.
+
 ### Shadetree and Kamal
 
 Shadetree deploys with Kamal (Shadetree ADR 0029): kamal-proxy takes ports 80 and 443 on the VM, serves the Cloudflare Origin CA certificate for the tunnel, and starts each release beside the old one. The app runs on a Docker network called `kamal`, so op-works does two things for the `shadetree` hosts (both from the `postgres` inputs `kamal_network` and `kamal_subnet` in their services files; the console VM sets its own):
