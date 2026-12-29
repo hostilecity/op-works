@@ -520,7 +520,11 @@ module Runs
     def put_personal_key(change, log)
       return unless change.applied? && change.kind == "ssh_key"
 
-      return SshKey.removed!(change) if change.removes_common_key?
+      if change.removes_common_key?
+        SshKey.removed!(change)
+        return ConsoleKeyRotation.settle!(change)
+      end
+      return ConsoleKeyRotation.settle!(change) if change.rotates_consoles_key?
 
       SshKey.added_by(change).put!
       SshKey.take_off! # what it took the place of, also where the new one is already

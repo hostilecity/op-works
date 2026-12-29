@@ -38,6 +38,7 @@ module NeedsYouHelper
         Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
         Group.new(key: "runs", title: "Checks and backups that failed", items: needs_you_failed_runs),
         *needs_you_instance_groups,
+        Group.new(key: "keys", title: "SSH keys", items: needs_you_keys),
         Group.new(key: "systems", title: "Support that ends", items: needs_you_systems)
       ]
       NeedsYou.new(groups: groups.reject { _1.items.empty? })
@@ -96,6 +97,12 @@ module NeedsYouHelper
                  brief: [ "Finish setting up #{tenant.name}", "Its #{posture} rail isn't ready", "Open" ])
       end
     end
+  end
+
+  # A rotation of the console's key that doesn't go on by itself (SSH-KEYS).
+  def needs_you_keys
+    stuck = ConsoleKeyRotation.current&.note or return []
+    [ Item.new(level: :warn, title: "Rotating the console's SSH key is stuck", detail: stuck, href: ssh_keys_path, action: "Open") ]
   end
 
   # A system that instances run and whose support ends soon or has ended, once for all of them (UBI-REQUEST; owner,

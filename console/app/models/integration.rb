@@ -54,6 +54,10 @@ class Integration < ApplicationRecord
     raise Integrations::Invalid, errors if errors.any?
 
     transaction do
+      if provider == "vm_access"
+        RequestLock.take # as a rotation of its key does when it begins
+        raise Integrations::Invalid, { catalog.secret.name => "can't be changed while it is being rotated" } if ConsoleKeyRotation.current
+      end
       before = self.settings
       self.settings = values
       if secret_value

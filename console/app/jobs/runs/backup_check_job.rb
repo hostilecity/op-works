@@ -48,6 +48,9 @@ module Runs
       raise
     end
 
+    # A rotation of the console's key waits for the check of its backup.
+    def perform(_run_id) = super.tap { ConsoleKeyRotation.go_on_later! }
+
     private
 
     def reported(run)

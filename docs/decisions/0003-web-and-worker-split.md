@@ -157,3 +157,12 @@ One job type:
 And one that only reads:
 
 > `ssh_keys_read` (tenant): read-only Ansible limited to one of the tenant's instances after another. Reads which public keys sign in to the admin user, by fingerprint and comment. Once a day, and from Settings, SSH keys. The script goes in by its standard input, so nothing is left on the instance.
+
+And one that rotates the console's own key:
+
+> `console_key` (no parameters): with a rotation of the console's key under way, read-only Ansible limited to one instance after another, signed in with the new key alone and by a connection of its own. Once that worked on all, the new key becomes Instance access's.
+
+- **The worker makes the pair,** in the run that opens the change. The private half is sealed to the worker in the console's database. The web app, git and the logs never have it.
+- **The old private half stays sealed beside it** until a backup of the console's database, taken after the switch, has passed its check, and the old key is off main and off every instance that is on.
+- **Instance access can't be changed meanwhile.**
+- Everything else of a rotation is work of the job types above. Each step is recorded, and what is next is started again every 5 minutes.
