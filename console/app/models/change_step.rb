@@ -14,11 +14,11 @@ class ChangeStep < ApplicationRecord
     prepare_tenant host_network firewall_network tenant_rules remove_tenant_rules delete_firewall_network delete_host_network delete_tenant
     connect release outbound_rules restart_instance new_address dns_name move_records tidy_up put_files_back release_hold put_back
     rename_instance rename_rules rename_hostnames rename_hostname
-    copy_data stop_service copy_changes start_moved save_key
+    copy_data stop_service copy_changes start_moved save_key drop_key
   ].freeze
   # The steps that are runs of their own, by the job type of each.
   FOLLOWS = { "check_volumes" => "volumes", "set_up_volume" => "volumes", "grow_filesystem" => "volumes", "grow_root" => "system_disk", "install_services" => "service_install", "restart_containers" => "services_restart",
-              "assign_interface" => "tenant_assign", "unassign_interface" => "tenant_unassign", "put_key" => "ssh_keys" }.freeze
+              "assign_interface" => "tenant_assign", "unassign_interface" => "tenant_unassign", "put_key" => "ssh_keys", "take_key_off" => "ssh_keys" }.freeze
   # Why a step had nothing to do; that vSphere wouldn't restart an instance, which the owner then does by hand; or that a
   # step has no run of its own because another was going that may not do its work.
   NOTES = %w[was_off grown_already gone_already there_already no_rules restart_by_hand another_going].freeze

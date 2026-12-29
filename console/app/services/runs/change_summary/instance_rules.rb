@@ -54,6 +54,18 @@ module Runs
         keys.map { |key| names.count(key["name"]) > 1 ? "#{key['name']} (#{key['fingerprint'].first(15)}…)" : key["name"] }
       end
 
+      def about_removed_key(names)
+        row("Deploy key", "Comes off #{@name}", note: "Deploys with it stop working", lines: removed_keys)
+        @puts_key = { "puts_key_on" => names }
+        @carries_on = true
+      end
+
+      # The fingerprints it takes off: its key's last, after those it took the place of by hand (InstanceKey.going).
+      def removed_keys
+        has = Instance.current.find_by(tenant: @change.root, name: @name)
+        has&.deploy_key&.fetch("fingerprint") == @change.removes && @change.removes ? InstanceKey.going(has) : [ @change.removes ].compact
+      end
+
       # One key in another's place, in one write (mockup deploy-key-replace-approve.html).
       def replaced_key_rows
         deploy_key_row(@change.instance_key, label: "New key goes on")
@@ -71,8 +83,10 @@ module Runs
       # instance's says what was approved: it isn't planned again without its approval being asked again.
       def about_deploy_key
         there = Instance.current.where(tenant: @change.root, name: @name).to_a
-        there = Instance.current.where(tenant: @change.root, in_git: true, in_state: true, deploy_key: nil).order(:name).to_a if @change.instance_key.nil?
+        there = Instance.current.where(tenant: @change.root, in_git: true, in_state: true, deploy_key: nil).order(:name).to_a if @change.gives_tenant_key?
         names = there.map(&:name)
+        return about_removed_key(names) if @change.removes_key?
+
         @change.replaces_key ? replaced_key_rows : deploy_key_row(@change.instance_key || tenants_key)
         row("Goes on", names.to_sentence) if @change.instance_key.nil?
         off = there.select { _1.power_state == "off" }.map(&:name)

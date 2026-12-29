@@ -15,7 +15,7 @@ module SshKeysHelper
 
   # The same of an instance's own deploy key (InstanceKey). In its Settings the instance isn't named again.
   def instance_key_status(instance)
-    key = instance.deploy_key
+    key = instance.deploy_key or return removed_key_status(instance)
     if key["stranger"] then [ :warn, "Nobody made it here", "It goes on no instance until you keep it" ]
     elsif instance.deploy_key_owed? && instance.power_state == "off" then instance.old_key_works? ? [ :held, "New key goes on when #{instance.name} is back", nil ] : [ :held, "Not on #{instance.name} yet", "It's off. It goes on once it's back" ]
     elsif instance.ssh_keys_unknown then [ instance.power_state == "off" ? :held : :warn, "Not known for #{instance.name}", instance.ssh_keys_unknown ]
@@ -26,12 +26,20 @@ module SshKeysHelper
     end
   end
 
+  # Of one that was removed, while it isn't known to be off.
+  def removed_key_status(instance)
+    if instance.power_state == "off" then [ :held, "Comes off when #{instance.name} is back", nil ]
+    elsif (run = InstanceKey.running(instance)) then [ :run, "Being removed from #{instance.name}", nil, run_path(run) ]
+    else [ :warn, "Not off #{instance.name} yet", [ instance.ssh_keys_note, "It still works" ].compact.join(". ") ]
+    end
+  end
+
   # Who made it, or pasted it, and when.
   def deploy_key_by(key) = key["by"] && with_times("#{key['pasted'] ? 'Pasted' : 'Made'} by #{key['by']}, %s", local_time(Time.zone.parse(key["at"]), :date))
 
   # Whether its Settings have a line for a deploy key: nothing is deployed to a runner or a tunnel.
   def deploy_key_line?(instance)
-    instance.deploy_key || instance.deploy_key_change || (instance.in_git && instance.in_state && InstanceKey.for_services?(InstanceService.for(instance)&.services.to_h.keys))
+    instance.deploy_key || instance.deploy_key_owed? || instance.deploy_key_change || (instance.in_git && instance.in_state && InstanceKey.for_services?(InstanceService.for(instance)&.services.to_h.keys))
   end
 
   # An instance whose keys nobody knows now: why, and when they were last read.

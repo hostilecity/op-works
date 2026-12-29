@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-S.5. Decisions: [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md). It changes [SSH-KEYS](ssh-keys.md), which has all that isn't said here.
 
-**The owner approved the drawings and this page on 2026-12-28 (#710).** Steps 1, 2 and 3 are built.
+**The owner approved the drawings and this page on 2026-12-28 (#710).** It is all built.
 
 ## Decided by the owner, 2026-12-28
 
@@ -72,7 +72,7 @@ One run does both, in one write of the instance's file: the new key's line in, e
 
 **An edit by hand is seen by the key's fingerprint.** The file is one line without a checksum, so the console records the fingerprint of the key that was approved. When main has another one, or a file that isn't one plain public key, no plan makes or rebuilds that instance and no run puts keys on it. Its Settings says that nobody made that key here. He keeps it with a code, or replaces it. The console remembers the approved key that it took the place of, so a Replace or a Remove takes both off. The same is asked once when the console's database was restored from before the key was made.
 
-**Remove needs ADR 0001's exception** (a pull request that only removes a key is merged with the code given for it). It waits for the owner's approval, so Remove is built last, and not before that.
+**Remove needs ADR 0001's exception** (a pull request that only removes a key is merged with the code given for it). The owner approved it on 2026-12-28. The key leaves git first, then the instance, as with Replace. The code counts for that key, that change and that person, for a day; a rejected or failed change needs a new one. A key that was its tenant's and has no file of its own yet waits for an approval instead, as no key leaves git.
 
 **Ours, not the owner's:** that a rename carries the key, that a runner or a tunnel shows none, that a removal counts for one instance and is listed in a file of its own (so two instances' changes never write the same file, where the drawn-up page had one list with the instance's name), that Remove takes off both the new and the old key, that the key's file is read only if it is there, and what is said here of a second Replace and of an edit by hand.
 
@@ -85,4 +85,4 @@ One run does both, in one write of the instance's file: the new key's line in, e
 1. **The key's file, and the line that reads it,** with the proof that they plan nothing for an instance that exists. **Built.**
 2. **The switch.** Request instance, the approval, a rebuild, a rename, a move and a retire, the run that puts keys on, the instance's Settings and Settings, SSH keys. No tenant key any more. The file goes into first boot's data as it is, so a plan that makes or rebuilds an instance is refused unless its file is one plain public key: one line, no options, no link. The worker and `bin/tf` both check it. **Built.** What stays for changes from before it, `tf-config/generated/ssh_keys/` and the database's tenant keys, goes once none of those waits.
 3. **Replace.** **Built.**
-4. **Remove,** once ADR 0001's exception is approved.
+4. **Remove,** with ADR 0001's exception, approved on 2026-12-28. **Built.**

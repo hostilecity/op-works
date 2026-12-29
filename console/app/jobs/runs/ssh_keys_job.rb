@@ -46,9 +46,10 @@ module Runs
     # tenant it was made for, which the instance may have left since.
     def approved_key!(instance, workspace)
       key = Instance.current.find_by(id: instance.id)&.deploy_key
-      raise Runs::Failure.new("refused", "#{instance.name}'s deploy key was changed while it was being added") unless key && key["fingerprint"] == instance.deploy_key["fingerprint"] && !key["stranger"]
-
       repo = workspace.join("repo")
+      return none_on_main!(instance, repo) if key.nil? && instance.deploy_key.nil?
+      raise Runs::Failure.new("refused", "#{instance.name}'s deploy key was changed while the run was under way") unless key && instance.deploy_key && key["fingerprint"] == instance.deploy_key["fingerprint"] && !key["stranger"]
+
       main = Generated::InstanceKeyFile.read(repo, instance.tenant, instance.name) || SshKey.where(kind: "deploy", fingerprint: key["fingerprint"]).pick(:tenant)&.then { Generated::DeployKeyFile.read(repo, _1) }
       raise Runs::Failure.new("refused", "main has #{main ? 'another' : 'no'} deploy key for #{instance.name}") unless main == key["public_key"]
 
@@ -57,12 +58,17 @@ module Runs
       raise Runs::Failure.new("refused", e.message)
     end
 
+    # One whose key was removed gets none, so main mustn't have one for it.
+    def none_on_main!(instance, repo)
+      raise Runs::Failure.new("refused", "main has a deploy key for #{instance.name}") if Generated::InstanceKeyFile.read(repo, instance.tenant, instance.name)
+    end
+
     # As a new instance's first boot has them: what main lists, then the console's own and the instance's.
     def wanted_keys(instance, workspace, key)
       console = Integrations::Checks::VmAccess.public_key(@credentials.fetch("vm_access")) or raise Runs::Failure.new("refused", "the Instance access key can't be read: test it in Settings, Integrations")
       listed = ConsoleKey.listed(var_files(workspace, root_dir(workspace, instance.tenant)).map { _1.delete_prefix("-var-file=") })
       @console_fingerprint = Integrations::InstanceAccess.fingerprint(console)
-      [ *listed, "#{console.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}", "#{key['public_key']} #{instance.name}-deploy-key" ].uniq { _1.split(" ").first(2) }
+      [ *listed, "#{console.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}", ("#{key['public_key']} #{instance.name}-deploy-key" if key) ].compact.uniq { _1.split(" ").first(2) }
     end
 
     # The fingerprints of those that go: never one that belongs there.
@@ -79,7 +85,7 @@ module Runs
       wanted = wanted_keys(instance, workspace, key)
       old = old_keys(instance, workspace, wanted)
       host = ansible_host(log, workspace, instance.tenant, name)
-      found = play!(name, host, log, workspace, failed: "The keys weren't added to #{name}: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted, "ssh_keys_removed" => old)
+      found = play!(name, host, log, workspace, failed: "The keys on #{name} weren't changed: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted, "ssh_keys_removed" => old)
       found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]
       record!(instance, found["keys"], key, old)
       true
@@ -103,7 +109,7 @@ module Runs
     # Every key that opens the instance, as it was read there.
     def record!(instance, found, key, old)
       keys = named(found, console: @console_fingerprint, deploy: key)
-      raise Runs::Failure.new("error", "#{instance.name} doesn't report the deploy key it was given") unless keys.any? { _1["kind"] == "deploy" }
+      raise Runs::Failure.new("error", "#{instance.name} doesn't report the deploy key it was given") unless key.nil? || keys.any? { _1["kind"] == "deploy" }
       raise Runs::Failure.new("error", "#{instance.name} still reports the deploy key that was taken off") if keys.any? { old.include?(_1["fingerprint"]) }
 
       instance.update_columns(ssh_keys: keys, ssh_keys_note: nil, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
@@ -112,9 +118,11 @@ module Runs
     def summary(done, off, failed)
       names = ->(list) { list.map(&:name).to_sentence }
       parts = []
-      parts << "The deploy key is on #{names.(done)} now." if done.any?
-      parts << "#{names.(off)} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back." if off.any?
-      parts << "It isn't on #{names.(failed)}: #{failed.map(&:ssh_keys_note).uniq.join('; ')}." if failed.any?
+      removed, put = done.partition { _1.deploy_key.nil? }
+      parts << "The deploy key is on #{names.(put)} now." if put.any?
+      parts << "The deploy key is off #{names.(removed)} now." if removed.any?
+      parts << "#{names.(off)} #{off.one? ? "is off: that's done once it's" : "are off: that's done once they're"} back." if off.any?
+      parts << "It wasn't changed on #{names.(failed)}: #{failed.map(&:ssh_keys_note).uniq.join('; ')}." if failed.any?
       parts.join(" ").presence || "Every instance had the deploy key already."
     end
   end

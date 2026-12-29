@@ -5,12 +5,16 @@
 #
 #   public_key, fingerprint. by, at: who made it and when; none for one that nobody made in this console. pasted: true for one that was.
 #   main_at: since when main has its file; none for one that was the tenant's before, until the instance's next rebuild writes it.
+#   removing: { "change", "by", "at" }, while it is being removed: the change that takes it off main, and who gave the code for that.
 #   stranger: true for one that main has and nobody made here, until it is kept with a code. It goes on no instance.
 #   instead_of: the fingerprints of those that had its place on main before such a one took it: the instance still has them, so they come
 #     off with it.
 #
 # Replacing it (replaces: the old one's fingerprint, in the change) is one change: the new key's file, and the old one's fingerprint with
 # those that were taken off (Generated::OldKeysFile, Instance#old_deploy_keys). One run then takes the old one's place with the new one.
+#
+# Removing it is a change that deletes its file and lists it there. The code that was given for it approves that change, when it does
+# nothing else (removal_allows?; ADR 0001's exception).
 #
 # No instance's key is compared with another's (owner, 2026-12-28): the same one may be pasted on two.
 module InstanceKey
@@ -42,6 +46,8 @@ module InstanceKey
     # The key an applied change put on main is its instance's from now on. One the change only carries under another name, or into
     # another tenant, is on the record already.
     def saved!(change)
+      return Instance.current.where(tenant: change.root, name: change.instance_name).find_each { _1.update!(deploy_key: nil, old_deploy_keys: change.old_keys) } if change.removes_key?
+
       values = change.instance_key or return
       old = change.old_keys
       Instance.current.where(tenant: change.root, name: values["name"]).find_each { _1.update!(deploy_key: record(values), old_deploy_keys: old || _1.old_deploy_keys) }
@@ -84,25 +90,65 @@ module InstanceKey
     end
 
     # Those of a tenant whose key was approved and that aren't known to have it.
-    def owed(tenant) = Instance.current.where(tenant:, in_git: true, in_state: true).where.not(deploy_key: nil).order(:name).select(&:deploy_key_owed?)
+    def owed(tenant) = with_keys.where(tenant:, in_git: true, in_state: true).order(:name).select(&:deploy_key_owed?)
+
+    # Those that have one, or had one that was taken off.
+    def with_keys = Instance.current.where("deploy_key IS NOT NULL OR old_deploy_keys <> '[]'")
 
     # Asks to give an instance that is there its deploy key: a change to approve, or SshKey::Refused. replaces: the fingerprint of the
     # one it has, as the page showed it, whose place the new one takes.
     def propose!(instance:, key:, actor:, replaces: nil)
+      asked(instance, seen: replaces.presence) do
+        raise SshKey::Refused, "That is #{instance.name}'s deploy key already" if replaces.present? && replaces == Integrations::InstanceAccess.fingerprint(key["public_key"])
+        ChangeRequest.propose!(root: instance.tenant, kind: "deploy_key", title: "#{replaces.present? ? 'Replace' : 'Add'} #{instance.name}'s deploy key", files: [ file(tenant: instance.tenant, name: instance.name, key:, replaces: replaces.presence) ], actor:)
+      end
+    end
+
+    # Asks to take its key off main and off it, and answers the change, or SshKey::Refused. The caller has checked a new code for it: seen
+    # is the fingerprint of the key that code was given for.
+    def remove!(instance:, actor:, seen:)
+      asked(instance, seen:) do
+        raise SshKey::Refused, "#{instance.name} has no deploy key" if instance.deploy_key.nil?
+
+        change = ChangeRequest.propose!(root: instance.tenant, kind: "deploy_key", title: "Remove #{instance.name}'s deploy key", files: [ { "delete" => Generated::InstanceKeyFile.path_for(instance.tenant, instance.name) } ], actor:)
+        instance.update!(deploy_key: instance.deploy_key.merge("removing" => { "change" => change.id, "by" => actor.id, "at" => Time.current.utc.iso8601 }))
+        Audit.record(actor:, action: Audit::Actions::INSTANCE_KEY_REMOVED, target: instance, changes: { "fingerprint" => seen })
+        change
+      end
+    end
+
+    # Whoever gave the code whose removal this change is, or nil: only for the very key that change takes off, asked for by that
+    # person, and within a day. The caller holds the change's lock.
+    REMOVAL_CODE = 1.day
+    def removal_allows(change)
+      instance = Instance.current.lock.find_by(tenant: change.root, name: change.instance_name)
+      asked = instance&.deploy_key&.fetch("removing", nil) or return
+      return unless change.removes_key? && asked["change"] == change.id && Time.zone.parse(asked["at"]) > REMOVAL_CODE.ago && change.removes == instance.deploy_key["fingerprint"]
+
+      Operator.find_by(id: asked["by"]) if change.requested_by_type == "operator" && change.requested_by_id == asked["by"]
+    end
+
+    # A removal that was rejected or that failed before its merge: the key stays, and its code counts for nothing any more.
+    def kept!(change)
+      Instance.current.where("deploy_key -> 'removing' ->> 'change' = ?", change.id.to_s).find_each { _1.update!(deploy_key: _1.deploy_key.except("removing")) }
+    end
+
+    # What a change of an instance's key is asked under. seen: the fingerprint of the one it has, as the page showed it, or nil.
+    def asked(instance, seen:)
       ChangeRequest.transaction do
         RequestLock.take
         instance.reload
-        raise SshKey::Refused, "#{instance.name}'s deploy key is another by now. Reload the page" unless instance.deploy_key&.fetch("fingerprint") == replaces.presence
-        raise SshKey::Refused, "That is #{instance.name}'s deploy key already" if replaces.present? && replaces == Integrations::InstanceAccess.fingerprint(key["public_key"])
+        raise SshKey::Refused, "#{instance.name}'s deploy key is another by now. Reload the page" unless instance.deploy_key&.fetch("fingerprint") == seen
         raise SshKey::Refused, "#{instance.name} isn't in git and in Terraform's state yet" unless instance.instance_file && instance.in_state?
         open = ChangeRequest.pending_for(instance) and raise SshKey::Refused, "Change ##{open.id} is open: finish it first"
-        raise SshKey::Refused, "#{instance.name}'s new key goes on first" if goes_on?(instance)
+        raise SshKey::Refused, "#{instance.name}'s last change of its key goes on first" if goes_on?(instance)
 
-        ChangeRequest.propose!(root: instance.tenant, kind: "deploy_key", title: "#{replaces.present? ? 'Replace' : 'Add'} #{instance.name}'s deploy key", files: [ file(tenant: instance.tenant, name: instance.name, key:, replaces: replaces.presence) ], actor:)
+        yield
       end
     rescue ChangeRequest::Held => e
       raise SshKey::Refused, e.message
     end
+    private :asked
 
     # The fingerprints of the keys that go when the one an instance has is replaced or removed: those a stranger's took the place of, then it.
     def going(instance) = [ *instance.deploy_key["instead_of"], instance.deploy_key["fingerprint"] ]
