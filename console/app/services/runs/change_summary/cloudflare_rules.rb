@@ -148,6 +148,7 @@ module Runs
       def taken_over?(action, host)
         return let_go?(action, host) if action.forget? || action.delete?
         return points_again(action, host) if action.update? && !@change.takes_over.key?(host)
+        return elsewhere?(action, host) if action.create? && !action.import?
         return false unless action.import? || action.update?
 
         from = @change.takes_over.fetch(host, nil) or return false
@@ -159,17 +160,32 @@ module Runs
         true
       end
 
+      # A new route's, in another zone than the tunnel's (TUNNEL-ZONES): the change says which, as the plan reads no zone but the tunnel's.
+      def elsewhere?(action, host)
+        zone = @change.tunnel_values.to_h.dig("zones", host) or return false
+        return false unless [ action.after("zone_id"), "#{action.after('name')}.#{zone['name']}" ] == [ zone["id"], host ]
+
+        %w[name zone_id].each do |setting|
+          through(action, setting)
+          tell(action, :after, setting, host)
+        end
+        routed?(host) ? part_of(action, "its service's row says where it goes") : row("New hostname", host)
+      end
+
       # A retire's: the tunnel's records go with it, one that was there before too.
       def taken_over_retired?(action, host)
         return false unless action.delete?
 
-        gone("Hostname", host, note: "Its DNS record was there before this tunnel, and is deleted")
+        was_there = ServicesRequest.tunnel_on_main(@change.root, @name).to_h["takeovers"].to_h.key?(host)
+        gone("Hostname", host, note: ("Its DNS record was there before this tunnel, and is deleted" if was_there))
         effect("warn", "#{host} stops working")
       end
 
       def let_go?(action, host)
         record = @change.leaves_records[host] or return false
+        return row("#{host}'s DNS record", "Left as it is", note: "The Cloudflare token can't edit #{@change.tunnel_zone(host)}") if record["unreached"]
         return row("#{host}'s DNS record", "Left as it is", was: "Points to another tunnel", note: record["now"]) if action.forget?
+        return routed?(host) ? part_of(action, "its route's row says that it goes") : gone("Hostname", host) unless record["from"]
 
         gone("#{host}'s DNS record", "Points to this tunnel", note: "It pointed to #{record['from']} before")
       end

@@ -254,7 +254,7 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
       elsif file.key?("tunnel")
         values = file.fetch("tunnel")
-        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file),
+        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file), zones: values["zones"].to_h,
                                              takeovers: values["takeovers"].to_h.transform_values { _1["record"] }, let_go: values["leaving"].to_h.select { |_, record| record["kept"] }.keys) ]
       elsif file.key?("volumes")
         values = file.fetch("volumes")
@@ -651,9 +651,13 @@ class ChangeRequest < ApplicationRecord
   # planned: { hostname => { "record" => their import ID, "from" => the target they had } }. The worker finds them.
   def takes_over = tunnel_values.to_h["takeovers"].to_h.slice(*Array(tunnel_values.to_h["taking"]))
 
-  # The records taken over before whose routes this change removes: the same, with "kept", whether the record is left as it
-  # is, since it points to another tunnel again ("now").
+  # The records of the root's own whose routes this change removes, taken over before or in another zone than the tunnel's
+  # (TUNNEL-ZONES): the same, with "kept", whether the record is left as it is, since it points to another tunnel again ("now") or
+  # its zone isn't one the token can edit any more ("unreached").
   def leaves_records = tunnel_values.to_h["leaving"].to_h
+
+  # The zone of a route's record, by name: the tunnel's, or another that the route is in (TUNNEL-ZONES).
+  def tunnel_zone(hostname) = tunnel_values.dig("zones", hostname, "name") || tunnel_values.fetch("dns_zone")
 
   # A merged takeover whose apply stopped: Plan again finishes it, or a change that removes its routes takes its place
   # (ServicesRequest#stopped_takeover).

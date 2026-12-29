@@ -121,7 +121,12 @@ Add route also refuses:
 
 Readings the build chose where the spec left a choice, each the simplest:
 
-- **One zone per tunnel.** `dns_zone` is the zone of the tunnel instance's own record, and Add route's Zone offers that zone when the Cloudflare token can edit it. A route in another zone would be another tunnel.
+- **Any zone of the token (TUNNEL-ZONES; owner, 2026-12-29).** `dns_zone` is the zone of the tunnel instance's own record. Add route's Zone offers it first, then every other zone the Cloudflare token can edit.
+  - **The record** of a route in another zone is a resource of the root's own in the tunnel's file ([ADR 0004](../../decisions/0004-generated-terraform-and-vm-module.md)). Such a route's zone is kept with the change (`zones`).
+  - **One zone in another,** as staging.example.net in example.net: a new hostname goes in the longest zone it ends with, and a zone's own name is no route. A route from before stays where it is.
+  - **Only the tunnel's own zone** is offered while the last check couldn't tell that the zones are in the tunnel's account: Cloudflare serves no other account's hostname through it.
+  - **A zone the token lost:** the route can be edited. Removed, its record stays in Cloudflare, and the page says so. No route is added meanwhile, and no other removed, as Terraform couldn't read the record that is there: Add and Remove say so. With two such routes, neither can be removed until the token has one of the zones again.
+  - **After a rollback** to a release before this, the console plans and applies as before, and refuses to write the tunnel's file while such a route is there.
 - **The tunnel's ID** goes in cloudflared's configuration from the credential the run is given (its `TunnelID`, read in a `no_log` task), or else from the `tunnel:` line of the configuration already on the instance; the credential on the instance is never read back. One sensitive output, `tunnel_<vm>_credential`, and no second one. The Tunnel card shows the ID from the instance's read.
 - **The credential reaches Ansible in every apply** of the instance's services: a change of the tunnel, any other services change, Check and approve, and the install after a rebuild ([TUNNEL-REBUILD](tunnel-rebuild.md); before it, only a change that writes the tunnel file). A check never gets it and leaves the one on the instance as it is; a check of an instance without one skips the configuration and the service.
 - **The signing key** is `ansible/roles/cloudflare_tunnel/files/cloudflare-main.gpg`, added in a reviewed pull request (the role's defaults say how, and name its fingerprint); the role refuses to run without it.

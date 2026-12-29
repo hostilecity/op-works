@@ -585,10 +585,11 @@ module Runs
                                          "which this retire never does: nothing was changed")
     end
 
-    # The records its tunnel took over (TUNNEL-ROUTE-TAKEOVER) go with it only while they point at it: one sent back to another
+    # The records its tunnel took over (TUNNEL-ROUTE-TAKEOVER), and those in another zone (TUNNEL-ZONES), go with it only while they point at it: one sent back to another
     # tunnel in Cloudflare isn't its to delete. Any other tunnel's are never a retire's.
     def refuse_taken_over_retire!(plan, change)
-      own = change.deletes_tunnel? ? ServicesRequest.tunnel_on_main(change.root, change.instance_name).to_h["takeovers"].to_h : {}
+      main = change.deletes_tunnel? ? ServicesRequest.tunnel_on_main(change.root, change.instance_name).to_h : {}
+      own = main["zones"].to_h.merge(main["takeovers"].to_h)
       tunnel = plan.resources_of("cloudflare_zero_trust_tunnel_cloudflared", side: "before")["module.tunnel_#{change.instance_name}.cloudflare_zero_trust_tunnel_cloudflared.this"].to_h["id"]
       plan.managed_changes.each do |record|
         host = Generated::TunnelFile.hostname_at(record["address"]) or next

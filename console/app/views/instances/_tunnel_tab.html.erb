@@ -89,7 +89,8 @@
         <div class="ch"><h2 id="tunnel_heading">Tunnel</h2></div>
         <dl class="kvs">
           <dt>Name</dt><dd><%= tunnel_file&.fetch("tunnel_name", nil) || marketplace.current.dig(entry.name, "tunnel_name") %></dd>
-          <dt>DNS zone</dt><dd><%= tunnel_file&.fetch("dns_zone", nil) || "—" %></dd>
+          <% zones = tunnel_file ? [ tunnel_file["dns_zone"], *tunnel_file["zones"].to_h.values.pluck("name").sort ].compact.uniq : [] %>
+          <dt><%= zones.many? ? "DNS zones" : "DNS zone" %></dt><dd><%= zones.join(", ").presence || "—" %></dd>
           <% if created %><dt>Created</dt><dd><%= local_time(created.merged_at, :date) %> · <%= link_to "change ##{created.id}", change_request_path(created), class: "lk" %></dd><% end %>
         </dl>
         <%= render layout: "shared/setting", locals: { title: "Remove", id: "about_heading", state: "Stops it and deletes the tunnel in Cloudflare" } do %>

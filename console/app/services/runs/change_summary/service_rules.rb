@@ -94,11 +94,12 @@ module Runs
           else
             gone(host, route_words(was[host]))
             left = @change.leaves_records[host].to_h
-            kept = left["kept"]
+            kept = left["kept"] && !left["unreached"]
             effect("warn", "#{host} stops working") unless kept
             # Its takeover never moved it (TUNNEL-ROUTE-TAKEOVER): Terraform doesn't have it, so its plan says nothing of it.
             next if @actions.any? { Generated::TunnelFile.hostname_at(_1.address) == host }
 
+            effect("note", "#{host}'s DNS record stays, as the Cloudflare token can't edit #{@change.tunnel_zone(host)}") if left["unreached"]
             effect("note", "#{host}'s DNS record still points to another tunnel and is left as it is") if kept
             effect("warn", "Its DNS record stays: remove it in Cloudflare") if left["here"]
           end

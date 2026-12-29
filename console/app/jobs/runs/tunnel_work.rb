@@ -83,7 +83,7 @@ module Runs
       added = routes - main_hostnames(change, workspace, nothing:)
       return {} if added.empty?
 
-      found = records_of(change.tunnel_values.fetch("dns_zone"), added, nothing:, again:).select { |_, records| records.any? }
+      found = zoned_records(change, added, nothing:, again:).select { |_, records| records.any? }
       free = added - found.keys
       log.console("No DNS record in Cloudflare for #{free.to_sentence}.") if free.any?
       found
@@ -157,8 +157,8 @@ module Runs
           raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel, and nothing else can be applied before this has finished: " \
                                              "remove the route first, then add it again once the rest is applied. Nothing was changed")
         end
-        raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: apply #{Tenants::Roots.label(change.root)}'s " \
-                                           "pending changes first, then make this change again; nothing was changed")
+        raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: #{put_back_first(change)}; nothing was changed",
+                                plan_again: true, put_back: (change.root unless change.merged?))
       end
 
       wrong = plan.resource_actions.reject { |address, actions| tunnel_action?(change, address.delete_prefix(prefix), actions) }
@@ -191,10 +191,11 @@ module Runs
       end
     end
 
-    # A record this tunnel took over, or takes over or lets go in this change: the root's own resource, by its hostname.
+    # A record this tunnel took over, or takes over or lets go in this change, or one in another zone than the tunnel's: the root's own
+    # resource, by its hostname.
     def taken_over_here?(change, address)
       host = Generated::TunnelFile.hostname_at(address) or return false
-      change.tunnel_values.to_h["takeovers"].to_h.key?(host) || change.leaves_records.key?(host)
+      change.tunnel_values.to_h.values_at("takeovers", "zones").any? { _1.to_h.key?(host) } || change.leaves_records.key?(host)
     end
 
     # What may be done to such a record: one taken over is imported and changed in place, never made or deleted, and one
@@ -202,7 +203,7 @@ module Runs
     def takeover_action?(change, host, actions)
       return actions == (change.leaves_records.dig(host, "kept") ? %w[forget] : %w[delete]) if change.leaves_records.key?(host)
 
-      actions == %w[update] || (actions == %w[create] && !change.takes_over.key?(host)) # one deleted in Cloudflare since is made again
+      actions == %w[update] || (actions == %w[create] && !change.takes_over.key?(host)) # a new one in another zone, or one deleted in Cloudflare since
     end
 
     def tunnel_action?(change, resource, actions)

@@ -1,5 +1,5 @@
 # Add, edit or remove a route on an instance's Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE, FR-6.8; mockup
-# services-v3-tunnel-route.html). A route is a hostname in the tunnel's zone and a target: an instance, a port and a
+# services-v3-tunnel-route.html). A route is a hostname in any zone the Cloudflare token can edit (TUNNEL-ZONES) and a target: an instance, a port and a
 # scheme. Each is one change of the instance's services file (the route) and, when a hostname comes or goes, its tunnel
 # file (the record), through ServicesRequest: planned, approved, then Terraform applies the record and Ansible the
 # configuration. An edit changes the target or the scheme only; a new hostname is a new route. Access rules are never
@@ -51,12 +51,36 @@ class TunnelRoute
   # The tunnel's zone: its file's on main (the zone of the instance's own record when it was installed).
   def dns_zone = request.tunnel_on_main&.fetch("dns_zone", nil)
 
-  # The zones Add route offers: the tunnel's, when the Cloudflare token can edit it.
-  def zones = Integrations::Cloudflare.zones.to_a.map(&:name) & [ dns_zone ].compact
+  # The zones Add route offers, the tunnel's own first: every one the Cloudflare token can edit. None without the tunnel's own, which
+  # each plan of its root reads, and only that one unless they are all in the tunnel's account: another account's hostname can't
+  # point to it.
+  def zones
+    return @zones if @zones
 
-  # The zone's hostnames on another tunnel when Cloudflare was last tested: { hostname => target }. Adding one moves it here
+    names = Integrations::Cloudflare.zones.to_a.map(&:name)
+    own = names & [ dns_zone ].compact
+    together = own.any? && Integrations::Cloudflare.account_id == request.tunnel_on_main["account_id"]
+    @zones = together ? own | names : own
+  end
+
+  # Their hostnames on another tunnel when Cloudflare was last tested: { hostname => target }. Adding one moves it here
   # (TUNNEL-ROUTE-TAKEOVER); the change says what its record is when it is planned.
-  def elsewhere = Integrations::Cloudflare.zones.to_a.find { _1.name == dns_zone }&.tunneled.to_h.except(*routes.map { _1["hostname"] })
+  def elsewhere = Integrations::Cloudflare.zones.to_a.select { zones.include?(_1.name) }.map(&:tunneled).reduce({}, :merge).except(*routes.map { _1["hostname"] })
+
+  # The zone of a route's record that the Cloudflare token can't edit now, or nil. The tunnel's own is none of these, and a check
+  # that hasn't passed says nothing of any (as Runs::TunnelTakeover#unreached?).
+  def lost_zone(host = hostname)
+    zone = request.tunnel_on_main.to_h.dig("zones", host, "name")
+    zone if zone && Integrations::Cloudflare.zones&.none? { _1.name == zone }
+  end
+
+  # Why no route can be added, or this one removed, while another is in a zone the token can't edit, or nil: Terraform reads
+  # that one's record in every plan.
+  def held
+    other = routes.map { _1["hostname"] }.find { _1 != hostname && lost_zone(_1) } or return
+    way = lost_zone ? "Give the token that zone first." : "Give the token that zone, or remove #{operation == 'add' ? 'the' : 'that'} route#{' first' unless operation == 'add'}."
+    "The Cloudflare token can't edit #{lost_zone(other)} any more, so nothing#{' else' unless operation == 'add'} can be #{operation == 'add' ? 'added' : 'removed'} while #{other} is a route. #{way}"
+  end
 
   # Where the route's record pointed before it was taken over, or nil for one the console made.
   def pointed_to = request.tunnel_on_main.to_h.dig("takeovers", hostname, "from")
@@ -97,19 +121,31 @@ class TunnelRoute
 
   def route_fits
     return errors.add(:base, "#{hostname.presence || 'That route'} isn't one of #{instance.name}'s routes.") if operation != "add" && existing.nil?
-    return if operation == "remove"
+    return (errors.add(:base, held) if held) if operation == "remove"
 
     if operation == "add"
       return errors.add(:base, :duplicate, message: "#{hostname} is already a route: edit it instead.") if existing
       return errors.add(:hostname, "must be a name such as shadetree, or app.staging, without the zone") unless LABEL.match?(label)
-      return errors.add(:zone, "#{zone} isn't a zone the Cloudflare token can edit: the tunnel's routes go in #{dns_zone || 'its zone'}") unless zones.include?(zone)
+      return errors.add(:zone, no_such_zone) unless zones.include?(zone)
       return errors.add(:hostname, "#{hostname} isn't a valid hostname") unless ServiceCatalog::HOSTNAME.match?(hostname)
 
       use = HostnameUse.of_instance(hostname)
       return errors.add(:hostname, "#{use.words}. Choose another") if use
+      return errors.add(:hostname, "#{hostname} is a zone of its own: its records are there") if HostnameUse.domain?(hostname)
+
+      right = Integrations::Cloudflare.zone_of(hostname).name
+      return errors.add(:zone, "#{hostname} belongs in #{right}: choose that zone") unless right == zone
+
+      return errors.add(:base, held) if held
     end
     errors.add(:vm, "must be a current instance") unless targets.include?(vm)
     errors.add(:port, "must be a port from 1 to 65535") unless port.to_s.match?(/\A\d{1,5}\z/) && (1..65_535).cover?(port.to_i)
+  end
+
+  def no_such_zone
+    return "#{zone} isn't a zone the Cloudflare token can edit in the tunnel's account" if zones.any?
+
+    dns_zone.nil? || zone == dns_zone ? "#{zone} isn't a zone the Cloudflare token can edit" : "#{zone} can't be used: the Cloudflare token can't edit #{dns_zone}, the tunnel's own zone"
   end
 
   def request_fits
