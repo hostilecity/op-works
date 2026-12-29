@@ -18,8 +18,9 @@
 # minute, so the deploy after it can meet that change's own apply (2026-12-22). Once the console has said a run is going,
 # only its yes (200) lets the deploy go on: a console that then stops answering, or answers anything else, may still be
 # running it, so that is asked again too, and refused at the end. A refused token (401) still fails at once.
-# A cancel ends it at once, with nothing left behind that could pause runs after the clean-up resumed them: the workflow
-# runs it with exec, since GitHub signals only a step's shell.
+# A cancel ends it at once and leaves no process behind: the workflow runs it with exec, since GitHub signals only a
+# step's shell. An ask that the console has by then can still finish. The clean-up's resume waits, for up to 10 seconds, for one
+# that is already waiting to pause (DeployPause.resume!), but not for one that gets that far later.
 #
 # resume only ever warns: the new worker clears a pause older than the deploy can take.
 set -euo pipefail
