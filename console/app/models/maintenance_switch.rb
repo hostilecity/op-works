@@ -10,7 +10,7 @@
 class MaintenanceSwitch
   SWITCHED = "switched".freeze
   # Nothing changed for visitors, each with its own words.
-  NOT_SWITCHED = %w[unreachable no_route put_back unreadable too_late].freeze
+  NOT_SWITCHED = %w[unreachable no_route put_back unreadable too_late origin].freeze
   TUNNEL_DOWN = "tunnel_down".freeze
   UNKNOWN = "unknown".freeze
   TOO_LATE = "too_late".freeze
@@ -104,6 +104,7 @@ class MaintenanceSwitch
     when "unreachable" then "Maintenance didn't turn #{turn}: #{tunnel} can't be reached."
     when "no_route" then turn == "on" ? "Maintenance didn't turn on: its route isn't live yet." : "Maintenance didn't turn off: #{tunnel}'s services must be applied again first."
     when "unreadable" then "Maintenance didn't turn #{turn}: #{tunnel}'s own record of it can't be read. #{now}"
+    when "origin" then "Maintenance didn't turn #{turn}. #{facts['why']} #{now}"
     when TOO_LATE then "Maintenance didn't turn #{turn}: it waited too long. #{now}"
     when TUNNEL_DOWN then "#{tunnel}'s tunnel is down, and every site on it."
     when UNKNOWN then "The console can't tell what visitors see now."

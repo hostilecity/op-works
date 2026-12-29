@@ -892,7 +892,7 @@ class CommandTest(unittest.TestCase):
                 code = on.state.main(["tunnel_state.py", *argv])
             return code, json.loads(printed.call_args.args[0])
 
-        self.assertEqual(main("plan", given), (0, {"changed": True, "page": False, "maintenance": []}))
+        self.assertEqual(main("plan", given), (0, {"check": [], "changed": True, "page": False, "maintenance": []}))
         self.assertIsNone(on.config)
         self.assertEqual(main("apply", given)[0], 0)
         self.assertEqual(main("stale"), (0, {"stale": True}))
@@ -1139,7 +1139,7 @@ class PlaysTest(unittest.TestCase):
     def test_a_maintenance_run_takes_nothing_from_main_but_the_page(self):
         found = list(flat(tasks("maintenance.yml")))
         self.assertEqual([t["ansible.builtin.include_role"] for t in found if "ansible.builtin.include_role" in t],
-                         [{"name": "cloudflare_tunnel", "tasks_from": "page"}, {"name": "cloudflare_tunnel", "tasks_from": "page_stop"}])
+                         [{"name": "cloudflare_tunnel", "tasks_from": "origins"}, {"name": "cloudflare_tunnel", "tasks_from": "page"}, {"name": "cloudflare_tunnel", "tasks_from": "page_stop"}])
         text = (ROOT / "maintenance.yml").read_text()
         self.assertNotIn("cloudflare_tunnel_routes", text)
         self.assertNotIn("cloudflare_tunnel_maintenance", text)

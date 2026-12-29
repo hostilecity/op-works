@@ -88,7 +88,7 @@ Until the route is removed, the next apply of that tenant points a drifted recor
 ## Not in this
 
 - Hostnames in another zone than the tunnel's, bare domains and wildcards.
-- Checking that the app answers through the new tunnel before the record moves. The runbook does it by hand.
+- Checking that the app answers through the new tunnel before the record moves. The runbook does it by hand. Its certificate is checked ([TUNNEL-ORIGIN-CERT](tunnel-origin-cert.md)).
 
 ## Not proven by CI
 

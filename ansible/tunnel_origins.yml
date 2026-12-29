@@ -1,0 +1,44 @@
+---
+# Whether cloudflared on one host would take the certificates of the routes that are new or changed there (TUNNEL-ORIGIN-CERT): the
+# console's worker asks when it checks a change, and again before it merges it and before any DNS record moves.
+#
+#   ansible-playbook tunnel_origins.yml --limit <host> --check
+#
+# The routes are the inventory's. What is new is told from those the role last applied there, and a route of an instance in
+# maintenance isn't looked at. It changes nothing, and prints OP_WORKS_ORIGINS {"problems": [...]} (roles/cloudflare_tunnel/tasks/origins.yml).
+- name: Look at the certificates of new and changed routes
+  hosts: cloudflare_tunnel
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Refuse more than one host
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+        fail_msg: Name exactly one host with --limit.
+        quiet: true
+
+    - name: Compare the routes with what is on the instance
+      ansible.builtin.script:
+        cmd: roles/cloudflare_tunnel/files/tunnel_state.py plan {{ tunnel_origins_given | to_json | quote }}
+        executable: python3
+      vars:
+        tunnel_origins_given:
+          tunnel: ""
+          routes: "{{ cloudflare_tunnel_routes | default([]) }}"
+          copy: "{{ cloudflare_tunnel_maintenance | default(none) }}"
+          answers: "{{ cloudflare_tunnel_maintenance_answers | default(none) }}"
+          renamed: "{{ cloudflare_tunnel_renamed | default(none) }}"
+      register: tunnel_origins_plan
+      changed_when: false
+      check_mode: false
+
+    - name: Look at their apps
+      ansible.builtin.include_role:
+        name: cloudflare_tunnel
+        tasks_from: origins
+      vars:
+        cloudflare_tunnel_check: "{{ (tunnel_origins_plan.stdout | from_json).check }}"
+        cloudflare_tunnel_check_only: true

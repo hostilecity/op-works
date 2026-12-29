@@ -26,6 +26,9 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
   def recap(changed: 0, unreachable: 0, failed: 0) = answer("recap", "cloudflared-vm.hostilecity.net : ok=9 changed=#{changed} unreachable=#{unreachable} failed=#{failed} skipped=0")
 
+  # What the instance finds at the apps of new routes: { hostname => a word }.
+  def origins(found = {}) = answer("origins", %(    "msg": #{"OP_WORKS_ORIGINS #{{ problems: found.map { |hostname, problem| { hostname:, vm: "x", port: 1, problem: } } }.to_json}".to_json}\n))
+
   # A plan of the tunnel's module: its tunnel, its secret and each record to create, and anything else asked for.
   def tunnel_plan(records: [], other: [], install: true)
     changes = [ *([ "module.tunnel_cloudflared.random_bytes.secret", "module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this" ] if install),
@@ -65,6 +68,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
     answer("lock_after", %(# This file is maintained automatically by "terraform init".\n\n#{random_lock}))
     plan_json(tunnel_plan)
     recap
+    origins
     record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"),
       # Each prints the secrets it was given, as a tool's own error could, so a spec sees that the log masks them.
@@ -73,6 +77,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
           echo "credential: $OP_WORKS_TUNNEL_CREDENTIAL"
           ruby --disable-gems -rjson -e 'puts "secret alone: " + JSON.parse(ENV.fetch("OP_WORKS_TUNNEL_CREDENTIAL")).fetch("TunnelSecret")'
         fi
+        [ "$1" = tunnel_origins.yml ] && cat "#{fake}/origins"
         echo "PLAY RECAP ****"; cat "#{fake}/recap"; echo
       SH
       "terraform" => <<~SH }.each do |tool, body|
@@ -400,6 +405,132 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       expect(steps_of(change)).to eq([ "final_checks done", "update_services done", "check_tunnel done", "update_tunnel done" ])
       expect(ChangeSteps.new(change).to_a.map(&:label)).to include("Check that the tunnel is connected")
       expect_masked(run)
+    end
+
+    # TUNNEL-ORIGIN-CERT: cloudflared checks the public hostname against the app's certificate, and answers 502 for one that
+    # doesn't fit. What the instance finds is ansible/tests/test_tunnel_origins.py's.
+    describe "to an app whose certificate cloudflared wouldn't take" do
+      let(:name) { "prod-shadetree's certificate doesn't cover #{host}. Add that name to it, then try again." }
+
+      def looks = tool_calls("ansible-playbook", "tunnel_origins.yml")
+
+      # The word for each look in turn, then none.
+      def finds(*words)
+        fake.join("found").mkpath
+        words.each_with_index { |word, i| origins(word ? { host => word } : {}) && FileUtils.mv(fake.join("origins"), fake.join("found/#{i}")) }
+        origins
+        script = fake.join("ansible-playbook").read
+        return if script.include?("found/")
+
+        fake.join("ansible-playbook").write(script.sub(%([ "$1" = tunnel_origins.yml ] && cat), %([ "$1" = tunnel_origins.yml ] && { set -- "$1" "#{fake}"/found/*; [ -f "$2" ] && mv "$2" "#{fake}/origins"; } ; [ "$1" = tunnel_origins.yml ] && cat)))
+      end
+
+      it "is refused in its check, before he approves, saying what to do in the console's own words" do
+        { "name" => name, "expired" => "prod-shadetree's certificate for #{host} has expired. Renew it, then try again.",
+          "early" => "prod-shadetree's certificate for #{host} isn't valid yet. Replace it, then try again.",
+          "untrusted" => "prod-shadetree's certificate for #{host} isn't one that Cloudflare Tunnel trusts. Use a public one or Cloudflare's Origin CA, with its whole chain, then try again.",
+          "not_tls" => "prod-shadetree doesn't use HTTPS on port 443. Set #{host}'s origin to HTTP, or turn on HTTPS there, then try again.",
+          "refused" => "prod-shadetree refuses a secure connection for #{host}. Check that it has a certificate for that name, then try again.",
+          "<b>x</b>" => "prod-shadetree's certificate for #{host} couldn't be checked. Read the log, then try again." }.each do |word, words|
+          origins(host => word)
+          expect(adding.last).to have_attributes(state: "failed", failure: "#{words} Nothing was changed", plan_again?: true)
+          ChangeRequest.update_all(state: "rejected")
+        end
+        expect(looks.map { _1["args"] }).to all(include("--check", "--limit", "cloudflared-vm.hostilecity.net"))
+        given = JSON.parse(looks.last["args"][looks.last["args"].index("--extra-vars") + 1])
+        expect(given).to eq(Maintenance.playbook_vars([ "prod-shadetree" ]).as_json)
+      end
+
+      it "waits for approval when the app doesn't answer or can't be told of, as the rule to it may not be there, and says that it looks again" do
+        [ -> { origins(host => "silent") }, -> { origins("another.example.net" => "name") }, -> { answer("origins", "") } ].zip([ true, false, false ]).each do |found, said|
+          found.call
+          run, change = adding
+          expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
+          expect(run.summary.end_with?("prod-shadetree's certificate couldn't be read yet: it is checked again before anything moves.")).to be(said)
+          ChangeRequest.update_all(state: "rejected")
+        end
+      end
+
+      it "isn't merged when that is so by the approval, or when nothing answers and no rule is still to come" do
+        _run, change = adding
+        { "name" => name, "silent" => "prod-shadetree doesn't answer on port 443. Check that its app is running and that the port is open to the tunnel, then try again." }.each do |word, words|
+          origins(host => word)
+          _run, change = approve_and_apply(change)
+          expect(change).to have_attributes(state: "waiting_for_approval", failure: "#{words} Nothing was merged")
+        end
+        answer("origins", "")
+        _run, change = approve_and_apply(change)
+        expect(change).to have_attributes(state: "waiting_for_approval", failure: "Whether the certificates of cloudflared's new routes are right couldn't be checked. Read the log, then try again. Nothing was merged")
+        expect(merge).not_to have_been_made
+        expect(order).to be_empty
+      end
+
+      it "looks at the new route before the merge, though main hasn't got it" do
+        _run, change = adding
+        main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
+        seen = nil
+        allow_any_instance_of(Runs::ServiceApplyJob).to receive(:origin_problems).and_wrap_original do |original, log, workspace, *rest|
+          seen ||= workspace.join("repo/#{root}/instance_cloudflared.services.yml").read
+          original.call(log, workspace, *rest)
+        end
+        stub_ci(ci_passed, head: change.head_sha)
+        change.update_columns(branch: "console/change-1")
+        change.approve!(actor: operator, plan_hash: change.plan_hash)
+        Runs::ServiceApplyJob.perform_now(change.reload.apply_run.id)
+        expect(seen).to eq(services_file([ route ]).content)
+      end
+
+      it "stops after the merge with the record and the tunnel as they were, at the step it was to start", :records_steps do
+        _run, change = adding
+        finds(nil, "name")
+        _run, change = approve_and_apply(change)
+        expect(change).to have_attributes(state: "failed", merged?: true, plan_again?: true, failure: "#{name} No route or DNS record was changed")
+        expect(order).to be_empty
+        expect(steps_of(change)).to eq([ "final_checks done", "update_services running" ])
+      end
+
+      it "goes on after the merge once it looked again and found it right" do
+        _run, change = adding
+        looks_before = looks.size
+        finds(nil, nil)
+        _run, change = approve_and_apply(change)
+        expect(change).to have_attributes(state: "applied", failure: nil)
+        expect(looks.size - looks_before).to eq(2)
+      end
+
+      it "moves no record when the role finds it wrong just before it writes, and says that in place of Ansible's recap" do
+        _run, change = adding
+        script = fake.join("ansible-playbook").read
+        origins(host => "name")
+        FileUtils.mv(fake.join("origins"), fake.join("role_origins"))
+        origins
+        fake.join("ansible-playbook").write(script.sub('echo "PLAY RECAP', %(if [ "$1" = playbook.yml ]; then cat "#{fake}/role_origins"; echo "cloudflared-vm.hostilecity.net : ok=9 changed=1 unreachable=0 failed=1 skipped=0" > "#{fake}/recap"; fi\n        echo "PLAY RECAP)))
+        _run, change = approve_and_apply(change)
+        expect(change).to have_attributes(state: "failed", failure: "#{name} The tunnel's routes are as they were")
+        expect(order).to eq(%w[playbook.yml])
+      end
+
+      it "is left to after the change's rules when nothing answers before them" do
+        _run, change = adding
+        job = Runs::ServiceApplyJob.new
+        job.instance_variable_set(:@run, change.latest_run)
+        problem = ->(word) { [ Runs::OriginWork::Problem.new(hostname: host, vm: "prod-shadetree", port: 443, word:) ] }
+        allow(job).to receive(:before_merge).and_yield(workspaces.join("w"))
+        allow(job).to receive(:ansible_host).and_return("h")
+        allow(change).to receive(:opens_reach?).and_return(true)
+        allow(job).to receive(:origin_problems).and_return(problem.("silent"), problem.("name"))
+        expect { job.send(:recheck_origins_unmerged!, change, change.latest_run, nil) }.not_to raise_error
+        expect { job.send(:recheck_origins_unmerged!, change, change.latest_run, nil) }.to raise_error(Runs::Failure, "#{name} Nothing was merged")
+        allow(job).to receive(:origin_problems).and_return(problem.("silent"))
+        expect { job.send(:recheck_origins!, change, nil, nil, nil, "") }.to raise_error(Runs::Failure, /doesn't answer on port 443.*No route or DNS record was changed\z/)
+      end
+
+      it "isn't looked at over http, nor is a route's removal" do
+        origins(host => "name")
+        http = route.merge("scheme" => "http")
+        expect(proposed(propose([ services([ http ]), { "tunnel" => values } ], title: "Route")).last).to have_attributes(state: "waiting_for_approval", failure: nil)
+        expect(looks).to be_empty
+      end
     end
 
     it "moves nothing when the tunnel isn't connected with the new route, and says so" do
@@ -1119,6 +1250,20 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       expect(merge).to have_been_made
     end
 
+    it "makes no DNS record for a new route whose app's certificate is found wrong after the merge (TUNNEL-ORIGIN-CERT)" do
+      main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
+      content = services_file([ route ]).content
+      records!("shadetree.hostilecity.net")
+      plan = tunnel_plan(records: [ "shadetree.hostilecity.net" ], install: false)
+      plan_json(plan)
+      change = approved([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], content:, plan:)
+      problem = Runs::OriginWork::Problem.new(hostname: "shadetree.hostilecity.net", vm: "prod-shadetree", port: 443, word: "expired")
+      allow_any_instance_of(Runs::ServiceApplyJob).to receive(:origin_problems).and_return([], [ problem ])
+      _run, change = applied(change)
+      expect(change).to have_attributes(state: "failed", merged?: true, failure: "prod-shadetree's certificate for shadetree.hostilecity.net has expired. Renew it, then try again. No route or DNS record was changed")
+      expect(tool_calls("terraform", "apply") + tool_calls("ansible-playbook", "playbook.yml")).to be_empty
+    end
+
     describe "a new route, before the merge" do
       let(:merge) { a_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge") }
       let(:change) do
@@ -1315,7 +1460,7 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         _run, change = applied(plain({ "services" => services([ route ]) }, content))
         expect(change).to have_attributes(state: "failed", failure: start_with("cloudflared's Cloudflare Tunnel credential couldn't be read from Terraform's state"))
         expect(change).to be_untouched
-        expect(tool_calls("ansible-playbook")).to be_empty
+        expect(tool_calls("ansible-playbook").reject { _1["args"].include?("--check") }).to be_empty
       end
 
       it "opens no state bucket key for an instance without the tunnel, and reads nothing when main has it no more" do

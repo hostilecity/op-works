@@ -8,11 +8,13 @@ module Runs
   # whose file is main's already (SERVICES-CHECK-APPROVE).
   #
   # Cloudflare Tunnel's changes also write its tunnel file, and are planned with Terraform beside Ansible's check
-  # (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork).
+  # (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork). A new or changed route whose app has a certificate that cloudflared wouldn't take
+  # refuses the change (TUNNEL-ORIGIN-CERT, Runs::OriginWork).
   class ServiceProposeJob < ProposeJob
     include AnsibleWork
     include TunnelWork
     include DataMove
+    include OriginWork
 
     job_type "service_propose"
     NEEDED = %w[github_app vm_access].freeze
@@ -120,6 +122,7 @@ module Runs
         return ServicesPlan.for(content, ansible_tree(log, workspace), @move_summary).tap { run.update_columns(summary: _1.summary) }
       end
 
+      origins = check_origins!(log, workspace, host, content)
       env = secret_env(log)
       removal = change.removes_agent? ? checked(change, log, workspace, host, env, file: "fleet_agent_remove.yml") : nil
       tunnel_removal = change.removes_tunnel? ? checked(change, log, workspace, host, env, file: "cloudflare_tunnel_remove.yml") : nil
@@ -135,6 +138,7 @@ module Runs
       summary = "#{summary} #{removal_summary(removal)}" if change.removes_agent?
       summary = "#{summary} #{removal_summary(tunnel_removal, tunnel: true)}" if change.removes_tunnel?
       summary = "#{summary} #{removal_summary(runner_removal, runner: true)}" if change.removes_runner?
+      summary = "#{summary} #{origins}" if origins
       services = ServicesPlan.for(content, ansible_tree(log, workspace), summary)
       plan = terraform ? TunnelPlan.for(services, terraform) : services
       plan = BoundPlan.for(rules, plan) if rules

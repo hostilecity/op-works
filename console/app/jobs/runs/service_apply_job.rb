@@ -27,6 +27,7 @@ module Runs
     include TunnelCredential
     include RunnerRegistration
     include DataMove
+    include OriginWork
 
     job_type "service_apply"
     NEEDED = %w[github_app vm_access].freeze
@@ -63,6 +64,7 @@ module Runs
         recheck_reach!(change, log)
         refuse_leftovers!(change, run, log) if change.takes_over.any?
         refuse_unfinished_takeover_unmerged!(change, run, log) if change.tunnel? && change.leaves_records.none? { |_, was| was.key?("from") }
+        recheck_origins_unmerged!(change, run, log)
         copy_data!(change, run, log) if change.moves_data?
         with_first_copy(change, run, log) { merge!(change, log) } unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
@@ -109,13 +111,19 @@ module Runs
             @runner_next = true
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             taking = change.takes_over.any?
+            unless change.moves_data?
+              steps.start(terraform && !taking ? (change.removes_tunnel? ? :delete_tunnel : :update_tunnel) : :update_services) # the one that it stops
+              recheck_origins!(change, log, workspace, host, content)
+            end
             move_records!(change, log, workspace) if terraform && !taking
             change.moves_data? ? move_data!(change, log, workspace, host) : steps.start(:update_services)
             env = env.merge(tunnel_credential(log, workspace, change.root, change.instance_name)) if change.tunnel_values
+            after = run.log_lines.maximum(:position) || 0
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false, tags: (MOVED_TAGS if change.moves_data?))
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
               refuse_unreached!(change.instance_name)
+              refuse_reported_origins!(run, content, after:)
               raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
             end
             # The hostnames are served here by now, so their records can move (TUNNEL-ROUTE-TAKEOVER).

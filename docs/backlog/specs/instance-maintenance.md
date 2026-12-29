@@ -50,6 +50,7 @@ The owner was asked "do you approve the Maintenance screens, with my suggestions
 - **Only a maintenance run adds or removes a name,** with one exception, the next point. A services run or a rename keeps who is in maintenance as it is; after a rename, the next run that writes the file writes the new name for the old one.
 - **The first route to an instance on a tunnel brings its name along.** When a services run applies a route to an instance that had none in this tunnel's file, and the console has that instance in maintenance, the role adds the name in the same write as the route. Otherwise a second tunnel would show the app of an instance in maintenance. For an instance the file already had a route to, the names stay as they are, so a restored console database still switches nothing.
 - **A services run writes the routes,** from main, and keeps the names.
+- **An https route that comes or changes while its instance is in maintenance** is remembered there too. Its app's certificate is checked when maintenance is turned off, and the page stays while cloudflared wouldn't take it ([TUNNEL-ORIGIN-CERT](tunnel-origin-cert.md)).
 - **The console keeps a copy** in a `maintenances` row per instance: on or off, who, when, and on which tunnels. The worker gives that copy to the role, which uses it only for a first route, or when the file doesn't exist, as after a rebuild of the tunnel's instance.
 - **A run from a laptop** keeps the names too, since they are on the instance.
 
