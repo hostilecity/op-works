@@ -20,7 +20,7 @@ module Runs
     ALIAS = "opnsense_firewall_alias".freeze
     FILTER = "opnsense_firewall_filter".freeze
     FORWARD = "opnsense_firewall_nat_port_forward".freeze
-    RULE = /\Amodule\.access_tenant_(?<tenant>[a-z][a-z0-9-]*)\.(?<set>#{ALIAS}\.(?:hosts|ports|sources)|#{FILTER}\.(?:targets|internet)|#{FORWARD}\.internet)\["(?<key>[^"]+)"\]\z/
+    RULE = /\Amodule\.access_tenant_(?<tenant>[a-z][a-z0-9-]*)\.(?<set>#{ALIAS}\.(?:hosts|ports|sources)|#{FILTER}\.(?:targets|internet|openings)|#{FORWARD}\.internet)\["(?<key>[^"]+)"\]\z/
 
     def initialize(change, first:)
       @change = change
@@ -191,6 +191,7 @@ module Runs
     # The targets of rules that name it, by id: those on it, and those of a rule from it.
     def rules_of(state)
       state["rules"].flat_map { |rule| rule["targets"].map { [ rule, _1 ] } }.select { |rule, target| target["vm"] == @new || (rule["from"] == "instance" && rule["source"] == @new) }.to_h { |_, target| [ target["id"], target["vm"] ] }
+                    .merge(state["openings"].to_a.select { _1["vm"] == @new }.to_h { [ _1["id"], _1["vm"] ] })
     end
 
     # Every value that names it, old => new: its DNS name, and its aliases' names.

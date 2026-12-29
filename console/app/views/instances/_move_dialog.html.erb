@@ -23,7 +23,7 @@
         <%= hidden_field_tag :dialog, "move", id: nil %>
         <label for="move_target">Tenant</label>
         <div class="flex items-center gap-2">
-          <%= select_tag :move_target, options_for_select(move.targets.map { [ _1.words, _1.tenant.key, { disabled: _1.reason.present? } ] }, move.target_key),
+          <%= select_tag :move_target, options_for_select(move.targets.map { [ _1.words, _1.key, { disabled: _1.reason.present? } ] }, move.target_choice),
                          id: "move_target", class: "fld min-w-0", data: { action: "change->autosubmit#submit" } %>
           <noscript><button type="submit" class="btn-outline">Show</button></noscript>
         </div>
@@ -44,7 +44,7 @@
         <% end %>
         <p class="text-[13px] text-muted" id="move_waits">Other changes in <%= Tenants::Roots.label(instance.tenant) %> and <%= target.name %>, and access changes in every tenant, wait until the move is done.</p>
         <%= form_with url: move_instance_path(instance), method: :post, id: "move_form", data: { turbo: false } do %>
-          <%= hidden_field_tag :move_target, target.key, id: nil %>
+          <%= hidden_field_tag :move_target, move.target_choice, id: nil %>
           <%= render "setting_name", instance:, action: :move %>
         <% end %>
       <% end %>

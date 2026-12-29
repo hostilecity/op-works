@@ -41,6 +41,11 @@ module Generated
       ].freeze ]
     }.freeze
 
+    # What a change records of each of the four, for a tenant with rails of its own by their postures (File).
+    def self.entries(tenant:, bucket:, rails: nil)
+      FILES.map { |file| { "tenant_root" => { "tenant" => tenant, "file" => file, "bucket" => bucket, **(rails && file == "providers.tf" ? { "rails" => rails } : {}) } } }
+    end
+
     # The four files of tenant's root (a new tenant's key), in the bucket the state bucket integration names.
     def self.files(tenant:, bucket:) = FILES.map { File.new(tenant:, file: _1, bucket:) }
 
@@ -52,10 +57,13 @@ module Generated
     # access: variables.tf with Cloudflare Access's three variables too (CLOUDFLARE-ACCESS-SERVICE, ADR 0025), written by
     # the first install of Cloudflare Access in the root and written back without them by the last removal, so a root
     # without it needs no allow lists, by hand or from the worker.
+    #
+    # rails: providers.tf with each of the tenant's rails (their postures, ADR 0026) in place of its one port group. It names
+    # each, never all that are in the tenants file: a plan may stand while another tenant's change (Runs::MainMoved).
     class File
-      attr_reader :tenant, :file, :bucket, :access
+      attr_reader :tenant, :file, :bucket, :access, :rails
 
-      def initialize(tenant:, file:, bucket:, access: false)
+      def initialize(tenant:, file:, bucket:, access: false, rails: nil)
         raise ArgumentError, "#{tenant.to_s.first(64).inspect} isn't a new tenant's name" unless Tenants::Roots::NAME.match?(tenant.to_s)
         raise ArgumentError, "#{file.to_s.first(32).inspect} isn't a tenant root's file" unless FILES.include?(file)
         raise ArgumentError, "the state bucket must be a bucket name" unless Integrations::Catalog::BUCKET.match?(bucket.to_s)
@@ -64,7 +72,10 @@ module Generated
         @tenant = tenant
         @file = file
         @bucket = bucket
+        raise ArgumentError, "only providers.tf has the tenant's rails, each once" unless rails.nil? || (file == "providers.tf" && rails.any? && rails == Tenants::POSTURES & rails)
+
         @access = access == true
+        @rails = rails
       end
 
       def path = "#{Tenants::Roots.path(tenant)}/#{file}"
@@ -138,11 +149,29 @@ module Generated
           module "placement" {
             source = "../../modules/placement"
 
-            # Tenant #{tenant}'s port group, from the tenants file once its interface is assigned: its VMs use tenant_network_id.
-            tenant_port_group = try(var.tenants[#{tenant.to_json}].interface, null) == null ? null : var.tenants[#{tenant.to_json}].name
+          #{(rails ? rails_body : one_body).gsub(/^/, '  ').rstrip}
           }
         HCL
       end
+
+      def one_body
+        <<~HCL
+          # Tenant #{tenant}'s port group, from the tenants file once its interface is assigned: its VMs use tenant_network_id.
+          tenant_port_group = #{port_group(tenant)}
+        HCL
+      end
+
+      def rails_body
+        width = rails.map(&:length).max
+        <<~HCL
+          # Each of tenant #{tenant}'s rails' port group, from the tenants file once its interface is assigned: its VMs use rail_network_ids.
+          rail_port_groups = {
+          #{rails.map { "  #{_1.ljust(width)} = #{port_group("#{tenant}/#{_1}")}" }.join("\n")}
+          }
+        HCL
+      end
+
+      def port_group(key) = "try(var.tenants[#{key.to_json}].interface, null) == null ? null : var.tenants[#{key.to_json}].name"
 
       def plain_variables_body
         <<~HCL

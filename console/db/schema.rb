@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_007000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -147,6 +147,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_007000) do
     t.string "dismissed_by_label", limit: 254
     t.jsonb "reach"
     t.jsonb "ssh_keys"
+    t.jsonb "exposure"
+    t.jsonb "closing"
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -356,6 +358,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_007000) do
     t.string "ssh_keys_unread", limit: 300
     t.jsonb "deploy_key"
     t.jsonb "old_deploy_keys", default: [], null: false
+    t.string "rail", limit: 16
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
@@ -366,6 +369,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_007000) do
     t.check_constraint "jsonb_typeof(old_copies) = 'array'::text", name: "instances_old_copies_is_array"
     t.check_constraint "network IS NULL OR (network::text = ANY (ARRAY['public'::character varying::text, 'protected'::character varying::text, 'private'::character varying::text, 'tenant'::character varying::text]))", name: "instances_network_known"
     t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying::text, 'update'::character varying::text, 'create'::character varying::text, 'delete'::character varying::text, 'replace'::character varying::text]))", name: "instances_planned_action_known"
+    t.check_constraint "rail::text = ANY (ARRAY['public'::character varying, 'protected'::character varying, 'private'::character varying]::text[])", name: "instances_rail_known"
     t.check_constraint "system_disk IS NULL OR jsonb_typeof(system_disk) = 'object'::text", name: "instances_system_disk_is_object"
   end
 
@@ -694,6 +698,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_007000) do
     t.string "interface_identifier", limit: 16
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.text "note"
+    t.datetime "unassigned_at"
+    t.bigint "assign_change_request_id"
+    t.index ["assign_change_request_id"], name: "index_tenant_rails_on_assign_change_request_id"
     t.index ["key"], name: "index_tenant_rails_on_key", unique: true
     t.index ["subnet"], name: "index_tenant_rails_on_subnet", unique: true
     t.index ["tenant_id", "posture"], name: "index_tenant_rails_on_tenant_id_and_posture", unique: true
@@ -734,6 +742,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_007000) do
     t.bigint "root_check_run_id"
     t.jsonb "drift", default: [], null: false
     t.boolean "deploy_key_not_needed", default: false, null: false
+    t.boolean "railed", default: false, null: false
     t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["delete_change_request_id"], name: "index_tenants_on_delete_change_request_id"
@@ -821,6 +830,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_007000) do
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_checks", "runs"
   add_foreign_key "size_samples", "runs", on_delete: :nullify
+  add_foreign_key "tenant_rails", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenant_rails", "tenants", on_delete: :cascade
   add_foreign_key "tenants", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "delete_change_request_id", on_delete: :nullify

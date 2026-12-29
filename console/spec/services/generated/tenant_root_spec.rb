@@ -71,6 +71,19 @@ RSpec.describe Generated::TenantRoot do
     expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-tenant-root/*/")
   end
 
+  # A tenant with rails of its own (RAILS-CREATE, ADR 0026).
+  it "gives each rail its port group by name, never by a loop, in the copy Infra CI checks (tf-config/test-tenant-root/rails)" do
+    entries = described_class.entries(tenant: "rails", bucket: "tf-state-example", rails: %w[public protected private])
+    fixture = Rails.root.join("../tf-config/test-tenant-root/rails")
+    expect(fixture.children.map { _1.basename.to_s }.sort).to eq(described_class::FILES.sort)
+    entries.each { |entry| described_class::File.new(**entry["tenant_root"].symbolize_keys).then { |file| expect(fixture.join(file.file).read).to eq(file.content), file.file } }
+    providers = fixture.join("providers.tf").read
+    expect(providers.scan(/var\.tenants\["([^"]+)"\]/).flatten.uniq).to eq(%w[rails/public rails/protected rails/private])
+    expect(providers.scan(/var\.tenants\b(?!\[)/)).to be_empty
+    expect { described_class::File.new(tenant: "web", file: "backend.tf", bucket: "tf-state-example", rails: %w[public]) }.to raise_error(ArgumentError, /only providers\.tf/)
+    [ [], %w[private public], %w[dmz] ].each { |rails| expect { described_class::File.new(tenant: "web", file: "providers.tf", bucket: "tf-state-example", rails:) }.to raise_error(ArgumentError, /each once/) }
+  end
+
   it "refuses a name that isn't a new tenant's, a file that isn't a root's, and a bucket that isn't one" do
     expect { described_class::File.new(tenant: "legacy/fleet", file: "backend.tf", bucket: "b-ucket") }.to raise_error(ArgumentError, /isn't a new tenant's name/)
     expect { described_class::File.new(tenant: "web", file: "main.tf", bucket: "b-ucket") }.to raise_error(ArgumentError, /isn't a tenant root's file/)

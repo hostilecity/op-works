@@ -24,7 +24,7 @@ module Runs
       def own_access?(action) = action.address.match?(ACCESS_OBJECT) && own_access_modules.include?(action.address[/\Amodule\.([^.]+)\./, 1])
 
       def own_access_modules
-        tenant = @change.files.first.to_h.dig("tenant_access", "tenant")
+        tenant = @change.files.filter_map { _1.dig("tenant_access", "tenant") }.first
         [ @change.target_path, *@change.files.filter_map { _1["delete"] } ].map { File.basename(_1.to_s, ".tf") } + (tenant ? [ Generated::TenantAccessFile.module_name(tenant) ] : [])
       end
 
@@ -132,7 +132,7 @@ module Runs
 
         held = aliases(action, side)[value] or return network_on(value, action)
         case held[:address]
-        when /\Amodule\.tenant\["(?<tenant>[^"]+)"\]/ then "tenant #{Regexp.last_match[:tenant]} (#{held[:content].join(', ')})"
+        when /\Amodule\.tenant\["(?<tenant>[^"]+)"\]/ then "tenant #{TenantRail.label(Regexp.last_match[:tenant])} (#{held[:content].join(', ')})"
         when /\.opnsense_firewall_alias\.hosts\["(?<vm>[^"]+)"\]\z/, /\Amodule\.access_(?<vm>[a-z0-9-]+)\.opnsense_firewall_alias\.host\z/ then "#{Regexp.last_match[:vm]} (#{held[:content].join(', ')})"
         when /\Aopnsense_firewall_alias\.(?<kind>private|tenant)_networks\z/ then "the #{NETWORKS.fetch(Regexp.last_match[:kind])} (#{held[:content].join(', ')})"
         else held[:content].join(", ").presence || value.to_s
@@ -149,13 +149,13 @@ module Runs
 
         name = settings.variable("network_interfaces").to_h.key(value) and return "the #{name} network"
         tenant = tenant_on(value, action)
-        tenant ? "tenant #{tenant}" : value.to_s
+        tenant ? "tenant #{TenantRail.label(tenant)}" : value.to_s
       end
 
       # The tenant an interface is of, by the plan's settings, or the console's for one whose network this plan removes.
       def tenant_on(value, action)
         tenant, = plan_of(action).variable("tenants").to_h.find { |_, entry| entry.to_h["interface"] == value }
-        tenant || Tenant.networked.current.find_by(interface_identifier: value)&.key
+        tenant || (value.present? && (TenantRail.joins("JOIN tenants ON tenants.id = tenant_rails.tenant_id").find_by(interface_identifier: value) || Tenant.networked.current.find_by(interface_identifier: value))&.key) || nil
       end
 
       # The aliases as they are before the plan or as it leaves them, by name: what a removed rule named may go with it.

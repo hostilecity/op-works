@@ -48,7 +48,7 @@ class TenantPage
   # requests and moves not applied yet. nil for a legacy tenant, which has no /28.
   def vm_count = legacy? ? nil : (@vm_count ||= tenant.vm_count)
 
-  def full? = !legacy? && vm_count >= Tenants::VM_ADDRESSES
+  def full? = !legacy? && (tenant.several_rails? ? tenant.full? : vm_count >= Tenants::VM_ADDRESSES)
 
   # A new tenant's legacy namesake's VMs on its network (a tenant TENANT-RENAME mapped): in the namesake's root, yet
   # counted in this tenant's /28 (vm_count) and holding up its deletion. None for a legacy tenant.

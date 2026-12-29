@@ -27,6 +27,9 @@ class RetireRequest
     ChangeRequest.tenant_access_state(rules_tenant.key).to_h["rules"].to_a.select { |rule| rule["targets"].any? { _1["vm"] == instance.name } }
   end
 
+  # What its exposed ports open to the rail in front (RailOpenings), which goes with it.
+  def openings_losing = rules_tenant ? ChangeRequest.tenant_access_state(rules_tenant.key).to_h["openings"].to_a.select { _1["vm"] == instance.name } : []
+
   # The rules it leaves that keep no target, and so are removed.
   def rules_removed = rules_losing.select { |rule| rule["targets"].all? { _1["vm"] == instance.name } }
 
@@ -141,7 +144,7 @@ class RetireRequest
     name = instance.name
     open = pending_rules or return
     return block_open("Change ##{open.id} moves tenant #{rules_tenant.name}'s rules into its own file: retire #{name} once it's applied.", open) if open.kind == "access_migrate"
-    return unless (TenantAccessRequest.held(rules_tenant.key).after.to_h["rules"].to_a + rules_losing).any? { |r| r["targets"].any? { _1["vm"] == name } }
+    return unless (TenantAccessRequest.held(rules_tenant.key).after.to_h["rules"].to_a + rules_losing).any? { |r| r["targets"].any? { _1["vm"] == name } } || RailOpenings.of(rules_tenant.key, name).any?
 
     block_open("Tenant #{rules_tenant.name}'s rules have a change waiting (##{open.id}) that #{name} is in: finish it first, so it leaves them with it.", open)
   end
@@ -168,11 +171,12 @@ class RetireRequest
   # The change of its tenant's file without it (ACCESS-PORTS): every target on it gone, a rule left with none removed,
   # and its ports no longer declared. Its exposures are deleted when the retire is applied (Runs::ApplyJob).
   def leave_rules(actor)
-    return if rules_losing.empty?
+    return if rules_losing.empty? && openings_losing.empty?
 
     state = ChangeRequest.tenant_access_state(rules_tenant.key).deep_dup.except("moved")
     state["rules"] = state["rules"].filter_map { |rule| rule.merge("targets" => rule["targets"].reject { _1["vm"] == instance.name }).then { _1["targets"].empty? ? nil : _1 } }
-    targeted = state["rules"].flat_map { |rule| rule["targets"].map { _1.values_at("vm", "port") } }
+    state["openings"] = state["openings"].to_a - openings_losing
+    targeted = (state["rules"].flat_map { |rule| rule["targets"] } + state["openings"]).map { _1.values_at("vm", "port") }
     state["vms"] = state["vms"].filter_map do |vm, spec|
       ports = spec["ports"].select { |port, _| targeted.include?([ vm, port ]) }
       [ vm, spec.merge("ports" => ports) ] if ports.any?

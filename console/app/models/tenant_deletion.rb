@@ -64,7 +64,7 @@ class TenantDeletion
     RequestLock.hold(self) do
       supersede!(actor)
       Audit.record(actor:, action: Audit::Actions::TENANT_DELETING, target: tenant, changes: { "state" => [ tenant.state, "deleting" ] })
-      tenant.update!(state: "deleting", note: nil)
+      tenant.delete_rails!
       tenant.advance_deletion!(actor:)
     end
   end
@@ -119,11 +119,11 @@ class TenantDeletion
   # Access files that name it, on main or in an open change: a VM's in it, or one granting from it.
   def naming
     files = ChangeRequest.access_states.filter_map do |name, states|
-      name if states.any? { |s| s["tenant"] == tenant.key || s["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == tenant.key } }
+      name if states.any? { |s| s["tenant"] == tenant.key || s["grants"].to_a.any? { _1["from"] == "tenant" && TenantRail.tenant_of(_1["source"]) == tenant.key } }
     end
     # Tenants' files (ACCESS-PORTS): its own, with outbound rules left, and others' with rules from it.
     files.sort + ChangeRequest.tenant_access_states.filter_map do |key, states|
-      "tenant #{key}" if states.any? { |s| key == tenant.key || s["rules"].any? { _1["from"] == "tenant" && _1["source"] == tenant.key } }
+      "tenant #{key}" if states.any? { |s| key == tenant.key || s["rules"].any? { _1["from"] == "tenant" && TenantRail.tenant_of(_1["source"]) == tenant.key } }
     end
   end
 

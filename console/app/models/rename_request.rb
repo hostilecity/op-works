@@ -133,6 +133,7 @@ class RenameRequest
       rule.merge!("source" => name, "source_host" => new_dns) if from_it?(rule)
       rule["targets"].each { _1["vm"] = name if _1["vm"] == instance.name }
     end
+    state["openings"].to_a.each { _1["vm"] = name if _1["vm"] == instance.name }
     state
   end
 

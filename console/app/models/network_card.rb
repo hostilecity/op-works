@@ -5,7 +5,10 @@
 class NetworkCard
   # A port: its name, its ports as words, and the rules' sources reaching it ([TenantRules::Inbound]). exposed: a row of
   # the console's (removable); a port only a rule names (before a migration saved it) is shown, never removed here.
-  Port = Data.define(:name, :ports, :sources, :exposed)
+  # rail: the rail in front that reaches it (ADR 0026), or nil. change: the open change that exposes or closes it.
+  Port = Data.define(:name, :ports, :sources, :exposed, :rail, :change) do
+    def initialize(rail: nil, change: nil, **rest) = super
+  end
   # A source reaching a port: its rule's row, and whether an open change only adds it (a new rule, or a target added).
   Source = Data.define(:row, :pending)
 
@@ -35,10 +38,22 @@ class NetworkCard
       end
       own = instance.port_exposures.to_a
       named = rows.flat_map(&:targets).select { _1.vm == instance.name && _1.mark != :rm }.uniq(&:port).reject { |t| own.any? { _1.name == t.port } }
-      own.map { Port.new(name: _1.name, ports: _1.label, sources: reaching.(_1.name), exposed: true) } +
+      reached = RailOpenings.of(tenant.key, instance.name).to_h { [ _1["port"], _1["from"].split("/").last ] } if tenant&.several_rails?
+      own.map { Port.new(name: _1.name, ports: _1.label, sources: reaching.(_1.name), exposed: true, rail: reached.to_h[_1.name], change: (exposing if exposing&.exposure.to_h["name"] == _1.name)) } + coming +
         named.map { Port.new(name: _1.port, ports: _1.ports, sources: reaching.(_1.port), exposed: false) } +
         (tenant ? [] : legacy_unreached(rows))
     end
+  end
+
+  # The open change that exposes a port here or closes one (RAILS-CREATE), or nil.
+  def exposing = (defined?(@exposing) ? @exposing : (@exposing = ExposeRequest.pending(tenant, instance)))
+
+  # The one it exposes: there once it is applied, and only said until then.
+  def coming
+    said = exposing&.exposure
+    return [] unless said && said["operation"] == "expose" && instance.port_exposures.none? { _1.name == said["name"] }
+
+    [ Port.new(name: said["name"], ports: PortExposure.new(said.slice("ports", "protocol")).label, sources: [], exposed: false, rail: said["opens"].first["from"].split("/").last, change: exposing) ]
   end
 
   # SSH from the management network, which its tenant's rules have built in (AccessPosture), or none on a legacy /24.
