@@ -418,7 +418,7 @@ RSpec.describe "GitHub workflows" do
       root_files = Generated::TenantRoot::FILES.map { { "tenant_root" => { "tenant" => own, "file" => _1 } } }
       protected = path.(own, "access_control_web-1.tf")
       moved = [ write, services, key, old, path.(from, "instance_web-1.tf"), path.(from, "instance_web-1.services.yml"), path.(from, "instance_web-1.deploy.pub"), path.(from, "instance_web-1.deploy.old"), rules.first ]
-      { "request" => [ write, services, volumes, key ], "resize" => [ write ], "services" => [ services, tunnel ],
+      { "request" => [ write, services, volumes, key, rules.last ], "resize" => [ write ], "services" => [ services, tunnel, rules.last ],
         "retire" => [ *%w[tf deploy.pub deploy.old services.yml tunnel.tf].map { path.(own, "instance_web-1.#{_1}") }, protected, variables, volumes ],
         "access" => rules, "access_migrate" => rules.reverse, "tenant" => [ { "tenants" => {} }, rules.last, *root_files ], "tenant_root" => [ { "tenant_root" => { "tenant" => own, "step" => "delete" } } ],
         "move" => [ *moved, { "import" => { "name" => "web-1" } }, { "removed" => { "name" => "web-1" } } ],
