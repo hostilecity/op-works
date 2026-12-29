@@ -230,6 +230,9 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       change = key.removal_change # with no instance, at once
       post remove_tenant_deploy_key_again_path("shop")
       expect(ChangeRequest.count).to eq(1)
+      get change_request_path(change)
+      expect(page.at_css("h1").text).to eq("Removing shop's deploy key").or eq("Remove shop's deploy key")
+      expect(page.text).to include("tf-config/generated/ssh_keys/shop.tfvars", "tf-config/generated/ssh_keys_removed.yml")
       change.update_columns(state: "failed", failure: "CI failed")
       expect(settings).to include("Not removed yet CI failed Try again")
       post remove_tenant_deploy_key_again_path("shop")
