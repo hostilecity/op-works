@@ -9,12 +9,13 @@ module TenantHelpers
     { tenant:, name: "console" }.tap { |vm| allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: vm)) }
   end
 
+  # Without a deploy key, which its requests then don't ask for (SSH-KEYS).
   def new_tenant!(name, posture: "protected", vlan_id: nil, subnet: nil, state: "ready", root_written: false, **attributes)
     base = { "protected" => 2700, "public" => 2800, "private" => 2900 }.fetch(posture)
     loop { break unless TenantRail.exists?(vlan_id: base + (@tenant_sequence = (@tenant_sequence || 0) + 1)) }
     vlan_id ||= base + @tenant_sequence
     subnet ||= "#{{ 'protected' => '10.27', 'public' => '10.28', 'private' => '10.29' }.fetch(posture)}.#{192 + (@tenant_sequence / 16)}.#{(@tenant_sequence % 16) * 16}/28"
-    Tenant.new_tenant(name:, posture:, vlan_id:, subnet:, state:, root_written:, **attributes).tap(&:save!)
+    Tenant.new_tenant(name:, posture:, vlan_id:, subnet:, state:, root_written:, deploy_key_not_needed: true, **attributes).tap(&:save!)
   end
 
   # A tenant with rails of its own (ADR 0026), as TenantRequest makes it and its two changes leave it: each ready, with the

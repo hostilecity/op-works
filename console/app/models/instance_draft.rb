@@ -4,7 +4,8 @@
 # change on Review. Only its operator can open it, and it goes a week after its last save (InstanceDraftsJob).
 #
 # form holds only the keys below. No secret is typed in the form: a secret input takes the name of one, and text that
-# can't be a name (a pasted password) isn't kept (not_names says which field it was in).
+# can't be a name (a pasted password) isn't kept (not_names says which field it was in). PostgreSQL's may be to make one
+# (MadePassword::MAKE), which is made when Review is sent, never before.
 #
 #   family, tenant, fixed, name, dns_zone, size, vcpus, memory_gb, disk_gb: as typed. accepted_for: the size that may go past 80%
 #   volumes_accepted_for: the same for its disk with its volumes
@@ -223,9 +224,9 @@ class InstanceDraft < ApplicationRecord
     not_names = []
     inputs = given.slice(*entries.keys).to_h do |role, typed|
       specs = entries.fetch(role).settings
-      [ role, self.class.hash_of(typed).slice(*specs.keys).to_h do |input, value|
+      [ role, MadePassword.typed(role, self.class.hash_of(typed)).slice(*specs.keys).to_h do |input, value|
         value = text(value).strip
-        pasted = specs.dig(input, "type") == "secret" && value.present? && !ServiceCatalog::ENV_NAME.match?(value)
+        pasted = specs.dig(input, "type") == "secret" && value.present? && !ServiceCatalog::ENV_NAME.match?(value) && !(MadePassword.input?(role, input) && value == MadePassword::MAKE)
         not_names << "#{role}.#{input}" if pasted
         [ input, pasted ? "" : value ]
       end ]

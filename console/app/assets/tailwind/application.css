@@ -1333,6 +1333,7 @@
   .svc-f .fld, .pk-x .fld { @apply w-full; }
   .svc-f .h { @apply text-xs text-muted; }
   .svc-f legend { @apply p-0; }
+  .pw-choice:not(:has([value="saved"]:checked)) .saved { @apply hidden; }
   .svc-opt[hidden], .svc-f[hidden] { @apply hidden; }
   .svc-opt { @apply relative flex cursor-pointer flex-col gap-0.5 rounded-lg border border-line py-2.5 pr-3 pl-9 text-[13.5px] has-checked:border-2 has-checked:border-primary has-checked:py-[9px] has-checked:pr-[11px] has-checked:pl-[35px]; }
   .svc-opt input { @apply absolute top-3 left-3 m-0 accent-primary; }
@@ -1595,6 +1596,12 @@
   .chg-line > a, .chg-line > .chg-small { @apply self-center; }
   .chg-abandon label { @apply text-[13.5px] font-medium; }
   .chg-line .btn, .chg-line .btn-danger, .chg-line .btn-outline { @apply h-10 rounded-md; }
+  /* A tenant's deploy key (SSH-KEYS), on Review and in the tenant's Settings. */
+  .dk-acts { @apply mt-2 mb-1.5 flex flex-wrap gap-2; }
+  .dk-done { @apply flex items-start gap-1.5; }
+  .dk-done svg { @apply mt-0.5 flex-none text-ok; }
+  .dk-paste { @apply mt-2; }
+  .dk-paste[open] > :is(textarea, button, p) { @apply mt-2; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-small { @apply text-[13px] text-muted; }
   .chg-alert { @apply flex flex-col gap-3 border-l-4 border-l-[#c62828] px-7 py-[22px]; }
