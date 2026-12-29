@@ -202,6 +202,7 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       open_step("services")
       expect(rows.map { _1.split(" Without").first }).to eq([ "Docker's packages To install Docker", "Docker Hub To find PostgreSQL's image", "Docker Hub's downloads Also opens other sites on CloudFront" ])
       expect(ticks).to eq([ true, true, false ])
+      draft.update_columns(form: draft.form.merge("deploy_key" => "none"))
       open_step("review")
       send_request
       change = ChangeRequest.order(:id).last
