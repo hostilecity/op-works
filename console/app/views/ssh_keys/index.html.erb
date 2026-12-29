@@ -1,0 +1,39 @@
+<%# Settings → SSH keys (SSH-KEYS; mockup keys-settings.html). A read that starts or ends shows at once. %>
+<% content_for :title, "Settings" %>
+<% content_for :own_header, "1" %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<div hidden><%= turbo_stream_from :runs %></div>
+<% deploy, extras = @page.deploy, @page.by_hand %>
+<div class="tl">
+  <%= render "integrations/top" %>
+  <h2 class="keys-h">On every instance</h2>
+  <%= render "ssh_keys/list", rows: @page.everywhere, color: :grn %>
+  <% if deploy.any? %>
+    <h2 class="keys-h">Deploy keys</h2>
+    <%= render "ssh_keys/list", rows: deploy, color: :gry %>
+  <% end %>
+  <% if extras.any? %>
+    <%= render layout: "shared/details", locals: { title: "#{pluralize(extras.size, "key")} added by hand", id: "keys_by_hand" } do %>
+      <dl class="kvs">
+        <% extras.group_by(&:instance).each do |instance, keys| %>
+          <dt><%= link_to instance.name, instance_path(instance), class: "lk" %></dt>
+          <dd><% keys.each do |key| %><div><%= key.name %> <span class="hint"><%= short_fingerprint(key.fingerprint) %><%= ", limited" if key.limited %></span></div><% end %></dd>
+        <% end %>
+      </dl>
+      <p class="hint">The console leaves <%= extras.one? ? "it" : "them" %> alone. A rebuild doesn't put <%= extras.one? ? "it" : "them" %> back.</p>
+    <% end %>
+  <% end %>
+  <% unread = @page.unread %>
+  <% if unread.any? && (@page.read_at || unread.any? { _1.ssh_keys_read_at || _1.ssh_keys_unread }) %>
+    <ul class="keys-unread" id="keys_unread"><% unread.each do |instance| %><li><%= ssh_keys_unknown_status(instance) %></li><% end %></ul>
+  <% end %>
+  <% if @page.instances.any? %>
+    <div class="keys-read" id="keys_read">
+      <% if @page.reading? %><%= list_status :run, "Reading the instances" %>
+      <% else %>
+        <span class="hint"><% if @page.read_at %>Read <%= local_time(@page.read_at) %><% else %>Not read on the instances yet<% end %></span>
+        <%= button_to @page.read_at ? "Read again" : "Read now", read_ssh_keys_path, class: "bs", form: { data: { turbo: false } } %>
+      <% end %>
+    </div>
+  <% end %>
+</div>

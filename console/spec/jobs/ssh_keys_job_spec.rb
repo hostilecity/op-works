@@ -59,7 +59,7 @@ RSpec.describe Runs::SshKeysJob do
       esac
       true
     SH
-      case "$*" in *ssh_keys_keep*) step=keep ;; *) step=put ;; esac
+      case "$*" in *ssh_keys_keep*) step=keep ;; *ssh_keys_only_read*) step=read ;; *) step=put ;; esac
       cat "#{fake}/play_$3_$step"
     PLAY
       fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")
@@ -85,7 +85,7 @@ RSpec.describe Runs::SshKeysJob do
     [ first["ssh"], first["vars"]["ansible_ssh_args"] ].each { expect(_1).to include("ControlMaster=auto", "ControlPersist=60s", "IdentitiesOnly=yes") }
     [ second["ssh"], second["vars"]["ansible_ssh_args"] ].each { expect(_1).to include("ControlMaster=no", "ControlPath=none", "IdentityAgent=none", "IdentitiesOnly=yes").and(satisfy { |args| args.exclude?("ControlPersist") }) }
     expect(web.reload.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[Console console], %w[laptop personal], %w[shop deploy], [ "by hand", "personal" ] ])
-    expect([ web.ssh_keys_note, key.reload.used_at.present?, key.missing ]).to eq([ nil, true, [] ])
+    expect([ web.ssh_keys_note, web.ssh_keys_read_at.present?, key.reload.used_at.present?, key.missing ]).to eq([ nil, true, true, [] ])
     expect(run!.summary).to eq("Every instance had the deploy key already.")
     expect(plays.size).to eq(2)
   end
@@ -180,5 +180,64 @@ RSpec.describe Runs::SshKeysJob do
     allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return(nil)
     expect(lines(run!).last).to include("the Instance access key can't be read")
     expect(plays).to be_empty
+  end
+
+  describe Runs::SshKeysReadJob do
+    def read!
+      run = Runs.read_ssh_keys!(tenant: "shop", actor: operator)
+      described_class.perform_now(run.id)
+      run.reload
+    end
+
+    it "reads which keys open each instance, changes nothing, and keeps what it knew of one it can't read" do
+      web, db = instance!("web-1"), instance!("db-1", ssh_keys: [ { "name" => "laptop", "fingerprint" => "SHA256:x", "kind" => "personal" } ])
+      old = instance!("old-1", power_state: "off")
+      instance!("gone-1", in_state: false)
+      answer("web-1", "read", { changed: false, token: nil, keys: listed(laptop, "#{public_key} an old comment", "#{public_key(:second)} x") })
+      answer("db-1", "read", nil, recap: "ok=1 changed=0 unreachable=0 failed=1")
+      expect(read!).to have_attributes(state: "succeeded", summary: "Read the keys of web-1. Couldn't read those of old-1 and db-1.")
+      expect(plays.map { JSON.parse(_1[4]) }).to all(eq("ssh_keys_user" => "engineer", "ssh_keys_only_read" => true))
+      expect(web.reload.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[laptop personal], %w[Console console], %w[shop deploy] ])
+      expect([ web.ssh_keys_read_at.present?, web.ssh_keys_unread, key.reload.used_at.present? ]).to eq([ true, nil, true ])
+      expect(db.reload).to have_attributes(ssh_keys: [ include("fingerprint" => "SHA256:x") ], ssh_keys_read_at: nil, ssh_keys_unread: "Its keys can't be read: the run's log says why")
+      expect(old.reload.ssh_keys_unread).to eq("It's off")
+    end
+
+    it "takes a key that main hasn't got for no approved one, and fails when it could read none" do
+      web = instance!("web-1")
+      key.update!(main_at: nil)
+      answer("web-1", "read", { changed: false, token: nil, keys: listed("#{public_key(:second)} x") })
+      expect(read!.state).to eq("succeeded")
+      expect(key.reload.used_at).to be_nil
+      answer("web-1", "read", nil, recap: "ok=0 changed=0 unreachable=1 failed=0", error: "fatal: [web-1.example.net]: UNREACHABLE! => {\"msg\": \"Connection timed out\"}\n")
+      expect(read!).to have_attributes(state: "failed", summary: "Couldn't read those of web-1.")
+      expect(web.reload.ssh_keys.size).to eq(1)
+      web.update!(removed_at: Time.current)
+      expect(read!).to have_attributes(state: "succeeded", summary: "The tenant has no instances.")
+    end
+
+    it "takes its turn with the run that adds keys, by tenant, and says which keys options limit" do
+      adds, reads = Runs.put_keys!(tenant: "shop", actor: operator), Runs.read_ssh_keys!(tenant: "shop", actor: operator)
+      expect(described_class.new(reads.id).concurrency_key).to eq(Runs::SshKeysJob.new(adds.id).concurrency_key)
+      web = instance!("web-1")
+      answer("web-1", "read", { changed: false, token: nil, keys: [ *listed(laptop).map { _1.merge(limited: true) }, *listed("#{public_key} x").map { _1.merge(limited: false) } ] })
+      described_class.perform_now(reads.id)
+      expect(web.reload.ssh_keys.map { _1["limited"] }).to eq([ true, nil ])
+    end
+
+    it "runs daily for each tenant with an instance that wasn't stopped, once at a time" do
+      instance!("web-1")
+      SshKeysReadsJob.perform_now
+      SshKeysReadsJob.perform_now
+      run = Run.where(job_type: "ssh_keys_read").sole
+      expect([ run.root, RunTitle.new(run).to_s, Run.listed.exists?(run.id) ]).to eq([ "shop", "Read the SSH keys on shop's instances", false ])
+      run.destroy!
+      Instance.update_all(power_state: "off", stopped_at: Time.current)
+      SshKeysReadsJob.perform_now
+      Integration.for("vm_access").destroy!
+      Instance.update_all(power_state: "on", stopped_at: nil)
+      SshKeysReadsJob.perform_now
+      expect(Run.where(job_type: "ssh_keys_read")).to be_empty
+    end
   end
 end

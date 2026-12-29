@@ -2,6 +2,7 @@
 # Public keys on an instance that exists (SSH-KEYS): the console's ssh_keys run, limited to the instance, twice:
 #   ansible-playbook ssh_keys.yml --limit <host>    with ssh_keys_user and ssh_keys_wanted: adds the keys and sets the undo
 #   the same again, by a new connection             with ssh_keys_keep, the first's token: calls the undo off
+# and its ssh_keys_read run, with ssh_keys_only_read: says which keys open the instance, and changes nothing.
 # It restarts nothing, so it runs on the console's own instance too.
 - name: SSH keys
   hosts: all
@@ -9,7 +10,7 @@
   gather_facts: false
   become: true
   tasks:
-    - name: Put the keys there, or keep them
+    - name: Put the keys there, keep them, or only read them
       ansible.builtin.include_role:
         name: ssh_keys
-        tasks_from: "{{ 'keep' if ssh_keys_keep is defined else 'main' }}"
+        tasks_from: "{{ 'keep' if ssh_keys_keep is defined else 'read' if ssh_keys_only_read is defined else 'main' }}"

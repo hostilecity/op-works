@@ -153,3 +153,7 @@ One job type:
 - **It asks before each instance whether the key is still that one,** and a key can't be replaced while the run is under way.
 - It restarts nothing, so the console's own instance is allowed.
 - The worker starts it itself after such an approval, once a day, and after a start from the console, for the instances that still wait.
+
+And one that only reads:
+
+> `ssh_keys_read` (tenant): read-only Ansible limited to one of the tenant's instances after another. Reads which public keys sign in to the admin user, by fingerprint and comment. Once a day, and from Settings, SSH keys. The script goes in by its standard input, so nothing is left on the instance.

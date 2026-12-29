@@ -80,8 +80,11 @@ class SshKey < ApplicationRecord
 
     # The keys an instance was made with are on an instance from now on.
     def used!(keys, now: Time.current)
-      deploy.where(used_at: nil, fingerprint: Array(keys).map { _1["fingerprint"] }).update_all(used_at: now, updated_at: now)
+      where(kind: "deploy", used_at: nil, fingerprint: Array(keys).map { _1["fingerprint"] }).update_all(used_at: now, updated_at: now)
     end
+
+    # A read found these on an instance: main's own among them were used, one that nobody approved wasn't.
+    def found!(keys) = deploy.where.not(main_at: nil).used!(keys)
 
     # An applied change's key is on main, before the next plan reads it there (Runs::SshKeysSync).
     def on_main!(change)
@@ -161,5 +164,5 @@ class SshKey < ApplicationRecord
   def file_name = "#{tenant}-deploy-key"
 
   # The tenant's instances known to have it, and the others.
-  def spread(instances) = instances.partition { |instance| Array(instance.ssh_keys).any? { _1["fingerprint"] == fingerprint } }
+  def spread(instances) = instances.partition { _1.opened_by?(fingerprint) }
 end

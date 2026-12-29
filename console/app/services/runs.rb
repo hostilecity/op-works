@@ -83,7 +83,8 @@ module Runs
       "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob,
       "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob,
       "docker_read" => Runs::DockerReadJob, "docker_prune" => Runs::DockerPruneJob, "container_logs" => Runs::ContainerLogsJob,
-      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob, "ssh_keys" => Runs::SshKeysJob
+      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob, "ssh_keys" => Runs::SshKeysJob,
+      "ssh_keys_read" => Runs::SshKeysReadJob
     }
   end
 
@@ -243,7 +244,16 @@ module Runs
     end
   end
 
-  # The same for what approved instances still wait for: only where one of them is on.
+  # Reads which keys open a tenant's instances (SSH-KEYS), unless a run is at it. Returns the run, or nil.
+  def read_ssh_keys!(tenant:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.ssh_keys_read:#{tenant}" ]))
+      busy = Run.where(job_type: "ssh_keys_read", state: %w[queued running], root: tenant).exists?
+      busy ? nil : start!(job_type: "ssh_keys_read", parameters: { tenant: }, actor:)
+    end
+  end
+
+  # The same as put_keys! for what approved instances still wait for: only where one of them is on.
   def put_owed_keys!(key)
     put_keys!(tenant: key.tenant, actor: Audit::SYSTEM, change: key.put_by) if key.everywhere_at && key.missing.any? { _1.power_state != "off" }
   end

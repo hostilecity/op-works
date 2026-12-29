@@ -35,6 +35,10 @@ production:
   put_owed_ssh_keys:
     class: OwedSshKeysJob
     schedule: "10 5 * * * Etc/UTC"
+  # Which keys open each instance (SSH-KEYS): Settings, SSH keys.
+  read_ssh_keys:
+    class: SshKeysReadsJob
+    schedule: "35 5 * * * Etc/UTC"
   # Database and disk sizes, read daily (P5-SIZES, FR-5.5): use and fill dates show on Disks.
   check_sizes:
     class: SizeChecksJob

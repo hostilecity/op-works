@@ -19,7 +19,7 @@ RSpec.describe "Which routes need a second factor" do
     "saves a public key, which waits for the approval of the instance it goes on" => { "deploy_keys" => %w[create not_needed] },
     "ends or notes something, and starts nothing on an instance" => { "change_requests" => %w[reject dismiss power_checked retire_fleet_host], "tenant_networks" => %w[assign unassigned] },
     "reads, checks or adds a copy" => {
-      "instances" => %w[refresh refresh_runner refresh_repositories refresh_tunnel refresh_docker check_services check_backups check_reboot check_power test_restore sync_aliases], "postgres" => %w[refresh back_up_now], "integrations" => %w[test],
+      "instances" => %w[refresh refresh_runner refresh_repositories refresh_tunnel refresh_docker check_services check_backups check_reboot check_power test_restore sync_aliases], "postgres" => %w[refresh back_up_now], "integrations" => %w[test], "ssh_keys" => %w[read],
       "legacy_tenants" => %w[check], "images" => %w[create]
     },
     "runs again what was approved, or a restart or upkeep confirmed in its dialog" => { "deploy_keys" => %w[try_again], "instances" => %w[install_services rebuild_volumes restart_services restart_runner prune_docker], "change_requests" => %w[retry_rename], "disks" => %w[mount], "instance_disks" => %w[grow_filesystem remove_old_copy], "postgres" => %w[maintain] },

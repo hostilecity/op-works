@@ -1,6 +1,6 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1 and 2a are built.
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2a and 2b are built.
 
 ## Decided by the owner, 2026-12-28
 
@@ -211,7 +211,8 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 1. **New and rebuilt instances.** The tenant's deploy key, made on Review or in the tenant's Settings, in git, on the approval, and on each instance that is made or rebuilt from then on. The personal keys stay in `shared.tfvars`, and Review shows them as the worker last read them. In the tenant's Settings a key can be made, pasted, and replaced while it was never used. One that is in use says which instances have it. **Built.**
 2. **Instances that exist,** in two parts:
    - **2a, on.** The run, which only adds. A deploy key goes on the tenant's instances with the approval of a new instance (**Also goes on**), with a change of its own (kind `deploy_key`, when main hasn't got the key), or from the tenant's Settings with a code (when main has it and it was approved before). Settings says where it is, where it isn't and why, with Try again. An instance that is off gets it after a start from the console, or at the daily run. **Built.**
-   - **2b, off.** Settings, SSH keys with Add and Remove, keys added by hand, the personal keys' own file, and the deploy key's Remove. An instance that moved to another tenant still has its old tenant's deploy key: it is shown, and taken off.
+   - **2b, seen.** Settings, SSH keys: where each key is, as a daily run reads it on each instance (`ssh_keys_read`), keys added by hand, and a deploy key that an instance kept when it moved to another tenant. It changes nothing on them. **Built.**
+   - **2c, off.** Remove: for a deploy key, for the one a moved instance kept, and for a personal key. Then Add, and the personal keys' own file.
 3. **Rotating** the laptop's and the console's key, and Replace and download for a deploy key in use.
 
 A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.

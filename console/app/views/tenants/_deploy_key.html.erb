@@ -4,8 +4,9 @@
 <% if key&.used_at %>
   <p><b class="font-semibold"><%= key.name %></b> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
   <% if instances %>
-    <% on = key.spread(instances).first %>
+    <% unknown, on = key.spread(instances).first.partition(&:ssh_keys_unknown) %>
     <% if on.any? %><p>On <%= on.map(&:name).to_sentence %></p><% end %>
+    <% if unknown.any? %><ul class="dk-missing" id="deploy_key_unknown"><% unknown.each do |instance| %><li><%= ssh_keys_unknown_status(instance) %></li><% end %></ul><% end %>
     <%= render "tenants/deploy_key_missing", tenant:, key: %>
     <p class="hint">Whoever has it can do anything on this tenant's instances.</p>
   <% end %>

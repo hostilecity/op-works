@@ -1,0 +1,16 @@
+<%# Keys and where each is (SSH-KEYS). A deploy key's row opens its tenant's Settings. %>
+<%# locals: (rows:, color:) %>
+<% if rows.empty? %><div class="blank"><strong>None known yet</strong></div><% else %>
+<%= list_columns "c-key", "Key", "Status", "" %>
+<ul class="list" role="list">
+  <% rows.each do |row| %>
+    <% path = tenant_path(row.tenant.name, tab: "settings", anchor: "deploy_key") if row.tenant %>
+    <% kind, words, detail = ssh_key_status(row) %>
+    <%= render layout: "shared/list_row", locals: { css: "c-key", path:, label: "Open #{row.name}'s deploy key" } do %>
+      <div class="who"><%= list_tile :key, color %><span><strong><%= row.name %></strong><small><%= short_fingerprint(row.fingerprint) %></small></span></div>
+      <div class="sta"><%= list_status kind, words, detail: %></div>
+      <% if path %><%= row_arrow %><% end %>
+    <% end %>
+  <% end %>
+</ul>
+<% end %>

@@ -43,7 +43,7 @@ class Run < ApplicationRecord
   # (RunnerReadsJob, TunnelReadsJob), each PostgreSQL server and each Docker hourly (PostgresReadsJob, DockerReadsJob). Owner, 2026-12-17 (FR-1.4): the system's stay out of the run lists while
   # queued, running or once succeeded; a failed or cancelled one is listed, as is a read someone started (Refresh). Each
   # keeps its run page, which its VM's tab links.
-  SCHEDULED_READS = %w[runner_read postgres_read tunnel_read docker_read].freeze
+  SCHEDULED_READS = %w[runner_read postgres_read tunnel_read docker_read ssh_keys_read].freeze
   QUIET_STATES = %w[queued running succeeded].freeze
 
   # The runs Activity, Overview and a tenant's page list.
