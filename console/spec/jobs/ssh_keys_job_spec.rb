@@ -502,6 +502,16 @@ RSpec.describe Runs::SshKeysJob do
       expect(old.reload.ssh_keys_unread).to eq("It's off")
     end
 
+    it "goes on with a rotation of the console's key once an instance that refused it lets it in again, and keeps any other note" do
+      ConsoleKeyRotation.create!(state: "clearing", old_public_key: public_key(:third), old_fingerprint: console_key(:third), new_public_key: public_key, new_fingerprint: console_key)
+      web, db = instance!("web-1", ssh_keys_note: Runs::Reach.words(:sign_in, "web-1").delete_suffix(".")), instance!("db-1", ssh_keys_note: "Can't reach db-1")
+      expect(web.refuses_console?).to be(true)
+      %w[web-1 db-1].each { answer(_1, "read", { changed: false, token: nil, keys: listed("#{public_key} x", "#{public_key(:third)} x") }) }
+      expect(read!.state).to eq("succeeded")
+      expect([ web, db ].map { _1.reload.ssh_keys_note }).to eq([ nil, "Can't reach db-1" ])
+      expect([ ConsoleKeyRotationJob, ConsoleKeyRotation.current.in_turn(ConsoleKeyRotation.current.holding).map(&:name) ]).to match([ have_been_enqueued, %w[db-1 web-1] ])
+    end
+
     it "keeps a tenant's key that it finds as the instance's own, and fails when it could read none" do
       web = instance!("web-1", deploy_key: nil)
       SshKey.create!(kind: "deploy", tenant: "shop", name: "shop", public_key: public_key(:second), fingerprint: console_key(:second))

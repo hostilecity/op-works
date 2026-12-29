@@ -47,8 +47,8 @@ class SshKeysPage
 
   def rotation = (@rotation ||= ConsoleKeyRotation.current)
 
-  # Those a rotation was finished without, where the console's key is to be added by hand.
-  def left_out = @left_out ||= ConsoleKeyRotation.left_out
+  # Those where the console's key is to be added by hand after a rotation: it went on without them, or they were put back to before it.
+  def shut_out = @shut_out ||= ConsoleKeyRotation.shut_out.sort_by(&:name)
 
   # Those that were taken off every instance, while one is known to have it still. One that another took the place of is in that one's row.
   def removed = @removed ||= SshKey.personal.pluck(:name).then { |names| taken_off.reject { names.include?(_1.name) } }

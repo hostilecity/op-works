@@ -67,7 +67,7 @@ module SshKeysHelper
     change = rotation.removal_change
     if change&.waiting_for_approval? then [ :wait, words, "Taking it off main waits for your approval", change_request_path(change) ]
     elsif rotation.note then [ :warn, words, rotation.note ]
-    elsif failed.any? then [ :warn, words, failed.one? ? "#{failed.first.name}: #{failed.first.ssh_keys_note}" : "It's still on #{few_instances(failed)}" ]
+    elsif failed.any? then [ :warn, words, failed.one? ? (failed.first.refuses_console? ? "Can't sign in to #{failed.first.name}" : "#{failed.first.name}: #{failed.first.ssh_keys_note}") : "It's still on #{few_instances(failed)}" ]
     else [ :run, words, nil, (change_request_path(change) if change) ]
     end
   end
