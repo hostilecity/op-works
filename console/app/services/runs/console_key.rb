@@ -36,12 +36,13 @@ module Runs
     end
 
     # Terraform's argument for var_files (paths, in the order Terraform reads them), or none when git lists every key
-    # already, whatever its comment: none is on an instance twice. deploy: the tenant's deploy key with its comment (SSH-KEYS),
+    # already, whatever its comment: none is on an instance twice. One the console had before isn't given. deploy: the tenant's deploy key with its comment (SSH-KEYS),
     # which is in a file of its own that Terraform isn't given.
     def arguments(var_files, deploy: nil)
-      listed = self.class.listed(var_files)
+      main = self.class.listed(var_files)
+      listed = SshKey.without_earlier(main, own: @fingerprint)
       missing = [ "#{@key} #{COMMENT}", deploy ].compact.reject { |key| listed.any? { _1.split(" ").first(2) == key.split(" ").first(2) } }
-      return [] if missing.empty?
+      return [] if missing.empty? && listed == main
 
       [ "-var=#{VARIABLE}=#{JSON.generate([ *listed, *missing ])}" ]
     end

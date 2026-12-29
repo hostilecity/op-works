@@ -26,6 +26,8 @@ class SshKeysPage
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
+  def addable? = SshKey.addable?
+
   # The open change that adds one to them, or nil.
   def adding = @adding ||= SshKey.adding_change
 

@@ -483,8 +483,8 @@ module Runs
       raise Runs::Failure.new("refused", "#{e.message} Nothing was planned")
     end
 
-    # The keys that main lists for a root's instances.
-    def listed_keys(workspace, root) = ConsoleKey.listed(var_files(workspace, root).map { _1.delete_prefix("-var-file=") })
+    # The keys that main lists for a root's instances, without any the console had before.
+    def listed_keys(workspace, root) = SshKey.without_earlier(ConsoleKey.listed(var_files(workspace, root).map { _1.delete_prefix("-var-file=") }))
 
     # What a run says of a key that main lists and nobody added in this console, or nil: someone may have put it there (SSH-KEYS).
     def stranger_among(lines)

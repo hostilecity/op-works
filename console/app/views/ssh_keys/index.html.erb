@@ -7,7 +7,7 @@
 <% deploy, extras = @page.deploy, @page.by_hand %>
 <div class="tl">
   <%= render "integrations/top" %>
-  <div class="keys-top"><h2 class="keys-h">On every instance</h2><% unless @page.adding %><%= link_to "Add key", ssh_keys_path(dialog: "add"), id: "add_key", class: "bs", data: { turbo_prefetch: false } %><% end %></div>
+  <div class="keys-top"><h2 class="keys-h">On every instance</h2><% if @page.addable? && !@page.adding %><%= link_to "Add key", ssh_keys_path(dialog: "add"), id: "add_key", class: "bs", data: { turbo_prefetch: false } %><% end %></div>
   <%= render "ssh_keys/list", rows: @page.everywhere, color: :grn, adding: @page.adding %>
   <% if deploy.any? %>
     <h2 class="keys-h">Deploy keys</h2>
@@ -38,4 +38,4 @@
     </div>
   <% end %>
 </div>
-<% if params[:dialog] == "add" || @refused %><%= render "ssh_keys/add", refused: @refused, name: @typed_name %><% end %>
+<% if @page.addable? && (params[:dialog] == "add" || @refused) %><%= render "ssh_keys/add", refused: @refused, name: @typed_name %><% end %>

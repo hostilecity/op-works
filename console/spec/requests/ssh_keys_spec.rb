@@ -104,6 +104,7 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
 
     before do
       vm_access!
+      SshKey.transaction { SshKey.addable! }
       key!("laptop", laptop)
       Tenant.find_by!(key: "shop").update!(root_written: true)
     end
@@ -128,10 +129,35 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(page.text).to include("laptop-2")
     end
 
+    it "isn't offered while main has the list in two files" do
+      allow(SshKey).to receive(:addable?).and_return(false)
+      get ssh_keys_path(dialog: "add")
+      expect([ page.at_css("#add_key"), page.at_css("#add_key_dialog") ]).to eq([ nil, nil ])
+      add
+      expect(response).to redirect_to(ssh_keys_path)
+      expect([ flash[:alert], ChangeRequest.count ]).to eq([ "No key can be added yet.", 0 ])
+      expect { SshKey.add!(name: "laptop-2", public_key: added, actor: operator) }.to raise_error(SshKey::Refused, "No key can be added yet")
+    end
+
+    it "says of the console's earlier key only to take it off main, and never keeps or adds it" do
+      secret = enrol_second_factor(operator).first
+      instance!("web-1", laptop, console_key)
+      row = SshKey.personal.sole.tap { _1.update!(stranger: true) }
+      SshKey.transaction { SshKey.console_seen!(laptop) }
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "The console's earlier key Take it off main" ])
+      expect(page.css(".c-key form")).to be_empty
+      post keep_ssh_key_path(row), params: { second_factor_code: totp_code(secret) }
+      expect(row.reload).to have_attributes(stranger: true, everywhere_at: nil)
+      SshKey.transaction { SshKey.console_seen!(Integrations::InstanceAccess.fingerprint(added)) }
+      add
+      expect(page.at_css("#ssh_key_error").text).to eq("That was the console's own key. Use another")
+    end
+
     it "says why a key isn't taken, and never draws what was typed" do
       secret = VmAccessSupport.pair(:second).first
-      { { public_key: secret } => SshKey::ITS_PRIVATE_HALF, { public_key: "nonsense" } => SshKey::NOT_A_KEY, { public_key: public_key } => "That key is laptop already", { public_key: "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none" } => SshKey::ITS_PRIVATE_HALF, { name: "Homelab-Console-Worker" } => "Homelab-Console-Worker is what the console calls its own key. Give it another name",
-        { name: "console" } => "console is what the console calls its own key. Give it another name", { name: "a\"b" } => "Give it a name of letters, digits, spaces and . _ @ -",
+      { { public_key: secret } => SshKey::ITS_PRIVATE_HALF, { public_key: "nonsense" } => SshKey::NOT_A_KEY, { public_key: public_key } => "That key is laptop already", { public_key: "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none" } => SshKey::ITS_PRIVATE_HALF, { name: "Homelab-Console-Worker" } => "That name is the console's own. Give it another",
+        { name: "console" } => "That name is the console's own. Give it another", { name: "a\"b" } => "Give it a name of letters, digits, spaces and . _ @ -",
         { name: "Laptop" } => "Laptop is another key's name. Give it one of its own" }.each do |typed, why|
         SshKey.personal.first.update_columns(fingerprint: typed[:public_key] == public_key ? console_key : laptop)
         add(**typed)

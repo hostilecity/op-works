@@ -21,6 +21,9 @@ RSpec.describe "A deploy key's change" do
     plans(given)
   end
 
+  # Asked for after main's list was in one file.
+  def add!(**) = SshKey.transaction { SshKey.addable! && SshKey.add!(**) }
+
   def plans(keys)
     json = fleet_plan_with("web-1", "create")
     vm = json["resource_changes"].find { _1["address"] == "module.web-1.vsphere_virtual_machine.this" }
@@ -87,7 +90,7 @@ RSpec.describe "A deploy key's change" do
       listed!(laptop)
       SshKey.taken!([])
       Tenants::Roots.vm.each { fake.join("files", Tenants::Roots.path(_1)).mkpath }
-      adding = SshKey.add!(name: "laptop-2", public_key: other, actor: operator)
+      adding = add!(name: "laptop-2", public_key: other, actor: operator)
       Runs::ProposeJob.perform_now(adding.latest_run.id)
       expect(adding.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
     end
@@ -222,7 +225,7 @@ RSpec.describe "A deploy key's change" do
     end
 
     it "joins main's own list, planned in every instance root, waits for an approval, then goes on the instances", :records_steps do
-      change = propose!(SshKey.add!(name: "laptop-2", public_key: "#{added} jane@home", actor: operator))
+      change = propose!(add!(name: "laptop-2", public_key: "#{added} jane@home", actor: operator))
       expect(change.state).to eq("waiting_for_approval"), lines(change.latest_run).last
       expect(change.roots).to eq(Tenants::Roots.vm)
       expect(tool_calls("terraform", "plan").size).to eq(change.roots.size)
@@ -243,7 +246,7 @@ RSpec.describe "A deploy key's change" do
     end
 
     it "stands though its runs can't be started" do
-      change = SshKey.add!(name: "laptop-2", public_key: added, actor: operator)
+      change = add!(name: "laptop-2", public_key: added, actor: operator)
       change.update_columns(state: "applied")
       allow(Runs).to receive(:put_owed_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
       log = instance_double(RunLog, console: nil)
@@ -254,16 +257,16 @@ RSpec.describe "A deploy key's change" do
 
     it "is refused when main has it, or a list that isn't the console's" do
       list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{added} other" ]).content)
-      change = propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator))
+      change = propose!(add!(name: "laptop-2", public_key: added, actor: operator))
       expect(change.failure).to include("main has that key already: nothing was pushed")
       list.write("admin_ssh_public_keys = []\n")
       change.update_columns(state: "rejected")
-      expect(propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator)).failure).to include("isn't as the console wrote it, so nobody knows which keys belong on the instances").and include("Nothing was pushed")
+      expect(propose!(add!(name: "laptop-2", public_key: added, actor: operator)).failure).to include("isn't as the console wrote it, so nobody knows which keys belong on the instances").and include("Nothing was pushed")
     end
 
     it "waits until shared.tfvars has no list of its own, which the console can't write" do
       fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{public_key} homelab-console-worker\",\n]\n")
-      change = propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator))
+      change = propose!(add!(name: "laptop-2", public_key: added, actor: operator))
       expect(change.failure).to eq("tf-config/shared.tfvars still lists the keys too, for the console's last release: take the list out there first. Nothing was pushed")
       expect(change.pr_number).to be_nil
     end

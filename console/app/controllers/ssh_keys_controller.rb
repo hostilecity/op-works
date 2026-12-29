@@ -10,6 +10,8 @@ class SshKeysController < ApplicationController
 
   # A key for every instance (mockup keys-refused's field): a change to approve. What was typed is never drawn again.
   def create
+    return redirect_to(ssh_keys_path, alert: "No key can be added yet.") unless SshKey.addable?
+
     change = SshKey.add!(name: params[:name].to_s, public_key: params[:public_key], actor: Current.operator)
     redirect_to change_request_path(change), notice: "Adding #{params[:name].to_s.strip}. It needs your approval once it is ready."
   rescue SshKey::Refused => e
@@ -19,6 +21,8 @@ class SshKeysController < ApplicationController
 
   # A key that main lists and nobody added here is the owner's: with a code.
   def keep
+    return redirect_to(ssh_keys_path) if !@key.stranger || @key.earlier_console? # a page from before
+
     @key.known!(actor: Current.operator)
     Runs.put_owed_keys!(@key)
     redirect_to ssh_keys_path

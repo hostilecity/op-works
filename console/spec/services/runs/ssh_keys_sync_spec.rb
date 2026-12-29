@@ -103,10 +103,55 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(SshKey).to be_taken
     end
 
-    it "knows a key that a merged change carries, until that is applied" do
+    it "lets keys be added once shared.tfvars has no list, and not before" do
+      shared("#{public_key} laptop")
+      list("#{public_key} laptop")
+      sync
+      expect(SshKey).not_to be_addable
+      repo.join("tf-config/shared.tfvars").write("a = 1\n")
+      2.times { sync }
+      expect(AuditEvent.where(action: "ssh_keys.addable").count).to eq(1)
+    end
+
+    it "knows the console's earlier key once that is replaced, and gives it to no instance" do
+      vm_access!
+      lines = [ "#{laptop} laptop", "#{public_key} homelab-console-worker" ]
+      list(*lines)
+      2.times { sync }
+      expect([ keys, AuditEvent.where(action: "ssh_keys.console").count ]).to eq([ [ [ "laptop", false ] ], 1 ])
+      SshKey.create!(kind: "personal", name: "homelab-console-worker", public_key:, fingerprint: console_key, stranger: true, everywhere_at: Time.current)
+      allow(Integrations::InstanceAccess).to receive(:current).and_return(nil) # its last test failed
+      sync
+      expect(keys).to eq([ [ "laptop", false ] ])
+      allow(Integrations::InstanceAccess).to receive(:current).and_return(console_key(:second))
+      sync
+      expect(keys).to eq([ [ "homelab-console-worker", false ], [ "laptop", false ] ])
+      expect(SshKey.personal.first).to have_attributes(earlier_console?: true, everywhere_at: nil)
+      expect(SshKey.unknown(lines)).to be_nil
+      expect(SshKey.without_earlier([ *lines, "odd" ])).to eq([ lines.first, "odd" ])
+      given = Runs::ConsoleKey.new(VmAccessSupport.pair(:second).first).arguments([ repo.join("tf-config/generated/ssh_keys.tfvars") ]).sole
+      expect(given).to include(laptop, public_key(:second))
+      expect(given).not_to include(public_key)
+      list(*lines, "#{public_key(:second)} new")
+      expect(Runs::ConsoleKey.new(VmAccessSupport.pair(:second).first).arguments([ repo.join("tf-config/generated/ssh_keys.tfvars") ]).sole).not_to include(public_key)
+    end
+
+    it "knows an earlier one by an instance made with it, and by a change that was approved with it" do
+      list("#{laptop} laptop")
+      sync
+      Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, console_key:)
+      expect(SshKey.console_was?(console_key)).to be(true)
+      expect(SshKey.console_was?(console_key(:second))).to be(false)
+      write = { "name" => "db-1", "network" => "private", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" }
+      ChangeRequest.propose!(root: "legacy/fleet", title: "Request db-1", files: [ { "write" => write } ], actor: operator).update_columns(console_key: console_key(:second))
+      expect(SshKey.console_was?(console_key(:second))).to be(true)
+    end
+
+    it "knows a key that a merged change carries, and one just applied" do
       list("#{public_key} laptop")
       sync
       new_tenant!("shop", root_written: true)
+      expect(SshKey).to be_addable
       change = SshKey.add!(name: "second", public_key: public_key(:second), actor: operator)
       list("#{public_key} laptop", "#{public_key(:second)} second")
       sync
@@ -116,6 +161,10 @@ RSpec.describe "SSH keys from main and from plans" do
       sync
       expect(SshKey.personal.last).to have_attributes(name: "second", stranger: false, made_by_label: operator.email, everywhere_at: nil)
       change.update_columns(state: "applied")
+      SshKey.personal.last.destroy! # as a plan of main from before it does
+      sync
+      expect(SshKey.personal.last).to have_attributes(stranger: false, everywhere_at: be_present)
+      change.update_columns(merged_at: 2.days.ago)
       SshKey.personal.last.destroy!
       sync
       expect(keys.last).to eq([ "second", true ]) # taken off since, and put back by hand
