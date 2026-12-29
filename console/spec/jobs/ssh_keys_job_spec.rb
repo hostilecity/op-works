@@ -153,6 +153,47 @@ RSpec.describe Runs::SshKeysJob do
     end
   end
 
+  describe "for the console's new key" do
+    let(:old) { console_key }
+    let(:new) { console_key(:third) }
+    let(:both) { [ laptop, "#{public_key} homelab-console-worker", "#{public_key(:third)} homelab-console-worker" ] }
+    let!(:rotation) { ConsoleKeyRotation.create!(state: "putting", old_public_key: public_key, old_fingerprint: old, new_public_key: public_key(:third), new_fingerprint: new) }
+    let!(:web) { instance!("web-1", deploy_key: nil, console_key: old, ssh_keys: [ { "fingerprint" => old } ]) }
+
+    before do
+      fake.join("instance_web-1.deploy.pub").delete
+      fake.join("shared.tfvars").write("admin_ssh_public_keys = #{both.to_json}\n")
+    end
+
+    it "puts it beside the old one, keeps that, and has the rotation go on" do
+      %w[put keep].each { answer("web-1", _1, { changed: true, token:, keys: listed(*both) }) }
+      expect(run!).to have_attributes(state: "succeeded", summary: "The console's new key is on web-1 now.")
+      asked = JSON.parse(plays.first[4])
+      expect([ asked["ssh_keys_wanted"], asked["ssh_keys_removed"] ]).to eq([ both, [] ])
+      expect([ web.reload.opened_by?(new), web.opened_by?(old), ConsoleKeyRotationJob ]).to match([ true, true, have_been_enqueued ])
+    end
+
+    it "says so when it isn't there after all" do
+      answer("web-1", "put", { changed: false, token: nil, keys: listed(*both.first(2)) })
+      expect(run!.state).to eq("failed")
+      expect(web.reload.ssh_keys_note).to eq("web-1 doesn't report the console's new key it was given")
+    end
+
+    it "takes the old one off once the new one is the console's, though main still lists it, and never the one it signs in with" do
+      vm_access_was = Integration.for("vm_access")
+      rotation.update!(state: "stopped")
+      vm_access!(:third)
+      rotation.update!(state: "clearing")
+      expect(vm_access_was.reload.credential).to eq(VmAccessSupport.pair(:third).first)
+      web.update!(ssh_keys: [ { "fingerprint" => old }, { "fingerprint" => new } ])
+      %w[put keep].each { answer("web-1", _1, { changed: true, token:, keys: listed(both.first, both.last) }) }
+      expect(run!).to have_attributes(state: "succeeded", summary: "What was removed is off web-1 now.")
+      asked = JSON.parse(plays.first[4])
+      expect([ asked["ssh_keys_wanted"], asked["ssh_keys_removed"] ]).to eq([ [ both.first, both.last ], [ old ] ])
+      expect(web.reload.opened_by?(old)).to be(false)
+    end
+  end
+
   describe "for a key that was taken off every instance" do
     let(:old) { console_key(:third) }
     let!(:web) { instance!("web-1", ssh_keys: [ { "fingerprint" => console_key(:second) }, { "fingerprint" => old } ]) }
@@ -459,6 +500,16 @@ RSpec.describe Runs::SshKeysJob do
       expect([ web.ssh_keys_read_at.present?, web.ssh_keys_unread ]).to eq([ true, nil ])
       expect(db.reload).to have_attributes(ssh_keys: [ include("fingerprint" => "SHA256:x") ], ssh_keys_read_at: nil, ssh_keys_unread: "Its keys can't be read: the run's log says why")
       expect(old.reload.ssh_keys_unread).to eq("It's off")
+    end
+
+    it "goes on with a rotation of the console's key once an instance that refused it lets it in again, and keeps any other note" do
+      ConsoleKeyRotation.create!(state: "clearing", old_public_key: public_key(:third), old_fingerprint: console_key(:third), new_public_key: public_key, new_fingerprint: console_key)
+      web, db = instance!("web-1", ssh_keys_note: Runs::Reach.words(:sign_in, "web-1").delete_suffix(".")), instance!("db-1", ssh_keys_note: "Can't reach db-1")
+      expect(web.refuses_console?).to be(true)
+      %w[web-1 db-1].each { answer(_1, "read", { changed: false, token: nil, keys: listed("#{public_key} x", "#{public_key(:third)} x") }) }
+      expect(read!.state).to eq("succeeded")
+      expect([ web, db ].map { _1.reload.ssh_keys_note }).to eq([ nil, "Can't reach db-1" ])
+      expect([ ConsoleKeyRotationJob, ConsoleKeyRotation.current.in_turn(ConsoleKeyRotation.current.holding).map(&:name) ]).to match([ have_been_enqueued, %w[db-1 web-1] ])
     end
 
     it "keeps a tenant's key that it finds as the instance's own, and fails when it could read none" do

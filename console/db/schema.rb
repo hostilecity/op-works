@@ -197,6 +197,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_040000) do
     t.check_constraint "state::text = ANY (ARRAY['running'::character varying, 'done'::character varying, 'failed'::character varying, 'follows'::character varying]::text[])", name: "change_steps_state"
   end
 
+  create_table "console_key_rotations", force: :cascade do |t|
+    t.string "state", limit: 20, default: "asked", null: false
+    t.string "old_public_key", limit: 2048, null: false
+    t.string "old_fingerprint", limit: 64, null: false
+    t.string "new_public_key", limit: 2048
+    t.string "new_fingerprint", limit: 64
+    t.binary "old_box"
+    t.binary "new_box"
+    t.bigint "change_request_id"
+    t.bigint "removal_change_id"
+    t.bigint "approved_by_id"
+    t.datetime "approved_at"
+    t.bigint "backup_run_id"
+    t.jsonb "confirmed", default: [], null: false
+    t.jsonb "given_up", default: [], null: false
+    t.string "note", limit: 300
+    t.datetime "next_try_at"
+    t.datetime "switched_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index "(true)", name: "index_console_key_rotations_one_open", unique: true, where: "((state)::text <> ALL ((ARRAY['finished'::character varying, 'stopped'::character varying])::text[]))"
+    t.check_constraint "state::text = ANY (ARRAY['asked'::character varying, 'putting'::character varying, 'switched'::character varying, 'clearing'::character varying, 'stopping'::character varying, 'finished'::character varying, 'stopped'::character varying]::text[])", name: "console_key_rotations_state"
+  end
+
   create_table "deploy_pauses", force: :cascade do |t|
     t.datetime "paused_at", null: false
     t.string "revision", limit: 64
@@ -589,7 +613,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_040000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text, 'rejected'::character varying::text, 'not_rebooted'::character varying::text, 'still_running'::character varying::text, 'no_sign_in'::character varying::text, 'not_known'::character varying::text, 'not_back'::character varying::text, 'lost'::character varying::text, 'not_switched'::character varying::text, 'switch_not_known'::character varying::text, 'tunnel_down'::character varying::text, 'not_stopped'::character varying::text, 'still_on'::character varying::text, 'not_started'::character varying::text, 'not_up'::character varying::text, 'power_not_known'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying, 'tunnel_read'::character varying, 'volumes'::character varying, 'reboot'::character varying, 'maintenance'::character varying, 'docker_read'::character varying, 'docker_prune'::character varying, 'container_logs'::character varying, 'system_disk'::character varying, 'old_copy'::character varying, 'power'::character varying, 'repository_read'::character varying, 'ssh_keys'::character varying, 'ssh_keys_read'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying, 'tunnel_read'::character varying, 'volumes'::character varying, 'reboot'::character varying, 'maintenance'::character varying, 'docker_read'::character varying, 'docker_prune'::character varying, 'container_logs'::character varying, 'system_disk'::character varying, 'old_copy'::character varying, 'power'::character varying, 'repository_read'::character varying, 'ssh_keys'::character varying, 'ssh_keys_read'::character varying, 'console_key'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"

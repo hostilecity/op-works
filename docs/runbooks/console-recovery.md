@@ -398,6 +398,13 @@ Then [After either part](#after-either-part).
 
 1. **It works.** `https://APP_HOST/health` says `"status":"ok"` once the worker has run for a minute. A run the backup caught halfway shows as failed ("The worker stopped while it was running"). One that was still waiting fails too, and its change says "The console lost track of this change": check main before you try it again.
 2. **It can open its credentials.** Settings, Integrations: **Test the saved settings** on each. If all fail to open, `CREDENTIALS_PRIVATE_KEY` isn't the key they were saved with.
+   **Is the backup older than the last rotation of the console's SSH key?** Then the console has the key from before, and can't sign in anywhere. Settings, Integrations, Instance access shows its public key once it is tested. From your laptop, put it on each instance, and on main as in [Editing main's list of keys](console-setup.md#services-phase-4):
+
+   ```sh
+   ssh engineer@NAME 'cat >> ~/.ssh/authorized_keys' <<< 'ssh-ed25519 AAAA... homelab-console-worker'
+   ```
+
+   If main's `tf-config/generated/ssh_keys_removed.yml` has that key's fingerprint, take its entry out in the same pull request. Then rotate the key.
 3. **Changes newer than the backup.** "No changes." in a plan doesn't mean the console's records are right. It writes some files from the last change it knows, so a new change there can **take out what was added since**. Go through `lost-changes.txt` before you change anything a file in it is about:
 
    | A file in the list | Until it's put right | How |

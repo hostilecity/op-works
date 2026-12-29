@@ -17,10 +17,13 @@ module Integrations
       def fingerprint(public_key) = "SHA256:#{Digest::SHA256.base64digest(public_key.split(' ')[1].unpack1('m')).delete('=')}"
 
       # The saved key's fingerprint, or nil until a test of it passed.
-      def current(integration = Integration.for("vm_access"))
+      def current(integration = Integration.for("vm_access")) = public_key(integration)&.then { fingerprint(_1) }
+
+      # Its public half, "type body", or nil until then.
+      def public_key(integration = Integration.for("vm_access"))
         return nil unless integration.set_up? && %i[passed expiring].include?(integration.last_result)
 
-        integration.check_results.filter_map { _1["text"].to_s[PUBLIC_KEY, 1] if _1["ok"] }.first&.then { fingerprint(_1) }
+        integration.check_results.filter_map { _1["text"].to_s[PUBLIC_KEY, 1] if _1["ok"] }.first
       end
 
       # The instances whose last known key isn't the saved one: the one they were made or rebuilt with, or signed in to with

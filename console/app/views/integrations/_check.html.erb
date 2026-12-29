@@ -6,7 +6,10 @@
     <h2 id="check_heading">Last test</h2>
     <% if run %><span class="by">started <%= integration_check_time(run.created_at) %> by <%= run.started_by_label %></span><% end %>
   </div>
-  <% if run.nil? %>
+  <% if run.nil? && integration.status == :passed %><%# As a rotation of the console's key tested it (ConsoleKeyRotation). %>
+    <ul class="flex flex-col gap-1.5"><% integration.check_results.each do |result| %><li class="flex items-start gap-1.5"><%= status(:ok, "") %><span class="min-w-0 [overflow-wrap:anywhere]"><%= result["text"] %></span></li><% end %></ul>
+    <p class="hint">Tested <%= local_time(integration.last_checked_at) %>, when the key was rotated</p>
+  <% elsif run.nil? %>
     <p class="hint"><%= integration.set_up? ? "Not tested yet." : "Save the settings and credential to test them." %></p>
   <% elsif !run.finished? %>
     <%= list_status :run, "Testing" %>
@@ -15,7 +18,7 @@
     <% if integration.check_results.any? && integration.last_checked_at && integration.last_checked_at >= run.created_at %>
       <ul class="flex flex-col gap-1.5">
         <% integration.check_results.each do |result| %>
-          <li class="flex items-start gap-1.5"><%= status(result["ok"] ? :ok : (result["optional"] ? :warn : :fail), "") %><span><%= result["text"] %></span></li>
+          <li class="flex items-start gap-1.5"><%= status(result["ok"] ? :ok : (result["optional"] ? :warn : :fail), "") %><span class="min-w-0 [overflow-wrap:anywhere]"><%= result["text"] %></span></li>
         <% end %>
       </ul>
     <% end %>

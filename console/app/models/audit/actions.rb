@@ -59,6 +59,10 @@ module Audit
     SSH_KEYS_TAKEN = "ssh_keys.taken"
     SSH_KEYS_ADDABLE = "ssh_keys.addable"
     SSH_KEYS_CONSOLE = "ssh_keys.console"
+    CONSOLE_KEY_SWITCHED = "console_key.switched"
+    CONSOLE_KEY_WITHOUT = "console_key.finished_without"
+    CONSOLE_KEY_STOPPED = "console_key.stopped"
+    CONSOLE_KEY_ENDED = "console_key.ended"
     INSTANCE_KEY_KEPT = "instance.deploy_key_kept"
     INSTANCE_KEY_REMOVED = "instance.deploy_key_removed"
     TENANT_DELETING = "tenant.deleting"
@@ -138,6 +142,10 @@ module Audit
       SSH_KEYS_TAKEN => "SSH keys taken from main",
       SSH_KEYS_ADDABLE => "SSH keys can be added",
       SSH_KEYS_CONSOLE => "Console's SSH key seen on main",
+      CONSOLE_KEY_SWITCHED => "Console's SSH key switched to the new one",
+      CONSOLE_KEY_WITHOUT => "Console's SSH key rotated without an instance",
+      CONSOLE_KEY_STOPPED => "Console's SSH key rotation stopped",
+      CONSOLE_KEY_ENDED => "Console's SSH key rotation ended",
       INSTANCE_KEY_KEPT => "Deploy key kept",
       INSTANCE_KEY_REMOVED => "Deploy key removal requested",
       TENANT_DELETING => "Tenant deletion started",

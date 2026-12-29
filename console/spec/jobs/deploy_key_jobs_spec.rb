@@ -544,6 +544,79 @@ RSpec.describe "A deploy key's change" do
       expect(proposed(add!(rotates: SshKey.personal.sole, public_key: added, actor: operator)).failure).to include("that is the console's own key: nothing was pushed")
     end
 
+    describe "rotating the console's own" do
+      let(:rotation) { ConsoleKeyRotation.last }
+      let(:gone) { fake.join("files/tf-config/generated/ssh_keys_removed.yml") }
+
+      before do
+        vm_access!
+        OperatorAllowlistEntry.create!(email: operator.email)
+        allow(ConsoleKeyRotation).to receive(:refusal)
+        SshKey.addable!
+        Instance.update_all(console_key: console_key)
+      end
+
+      # Every text the console keeps of its runs and changes.
+      def kept = [ RunLogLine.pluck(:text), ChangeRequest.all.map { _1.attributes.to_json }, AuditEvent.all.map { _1.attributes.to_json }, Run.all.map { _1.attributes.to_json } ].flatten.join("\n")
+
+      it "is made and sealed by the worker, goes on main beside the old one, and the same approval takes the old one off main" do
+        change = proposed(ConsoleKeyRotation.start!(actor: operator))
+        expect(change).to have_attributes(state: "waiting_for_approval", title: "Rotate the console's SSH key"), change.failure
+        secret = rotation.new_key
+        expect(Integrations::Checks::VmAccess.public_key(secret)).to start_with(rotation.new_public_key)
+        expect([ rotation.new_box.include?("PRIVATE"), secret.lines[1..-2].none? { kept.include?(_1.strip) }, rotation.inspect.include?("OWC1") ]).to eq([ false, true, false ])
+        expect(change.files.first["personal_keys"]["lines"]).to eq([ laptop, "#{public_key} homelab-console-worker", "#{rotation.new_public_key} homelab-console-worker" ])
+        expect(change.plan_summary["rows"].map { _1.values_at("label", "value", "lines") }).to eq([
+          [ "New key", "Console, Ed25519", [ rotation.new_fingerprint ] ], [ "Goes on", "All 2 instances", nil ],
+          [ "Old key", "Taken off once the console has signed in with the new one on all 2, in a second pull request that this approves too", [ console_key ] ],
+          [ "Restarts", "Nothing", nil ] ])
+        expect(change.plan_summary["effects"].map { _1["text"] || _1.values.last }).to include("The console's database is backed up before the old key goes")
+
+        applied(change)
+        expect(rotation.reload).to have_attributes(state: "putting", approved_by_id: operator.id)
+        expect(Run.where(job_type: "ssh_keys").pluck(:root)).to eq(%w[fleet])
+
+        list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{added} laptop-2", "#{public_key} homelab-console-worker", "#{rotation.new_public_key} homelab-console-worker" ]).content)
+        rotation.update!(state: "clearing")
+        Instance.update_all(ssh_keys: [ { "fingerprint" => rotation.new_fingerprint } ])
+        Integration.for("vm_access").update!(check_results: [ { "ok" => true, "text" => "Its public key: #{rotation.new_public_key}" } ]) # as the switch left it
+        rotation.go_on!
+        off = proposed(rotation.removal_change)
+        expect(off).to have_attributes(state: "applying", approved_by_label: operator.email, title: "Take the console's old key off main"), off.failure
+        expect(off.files.first["personal_keys"]["lines"]).to eq([ laptop, "#{added} laptop-2", "#{rotation.new_public_key} homelab-console-worker" ])
+        expect(off.files.last["removed_keys"]["keys"]).to eq([ { "fingerprint" => console_key, "name" => "Console's old key", "on" => "2026-12-28" } ])
+        stub_ci(ci_passed, branch: off.branch)
+        answer("head", "c" * 40)
+        Runs::ApplyJob.perform_now(off.apply_run_id)
+        expect(off.reload.state).to eq("applied"), lines(off.apply_run).last
+        expect(rotation.reload).to have_attributes(state: "finished", old_box: nil, new_box: nil)
+        expect(RemovedSshKey.sole.name).to eq("Console's old key")
+      end
+
+      it "goes on with the pair it made when its run is tried again, and deletes it when it is rejected" do
+        change = ConsoleKeyRotation.start!(actor: operator)
+        2.times { rotation.made! }
+        made = rotation.reload.new_public_key
+        expect(proposed(change).files.first.dig("personal_keys", "add", "public_key")).to eq(made)
+        change.reject!(actor: operator)
+        expect(rotation.reload).to have_attributes(state: "stopped", new_box: nil)
+        expect { rotation.made! }.to raise_error(Runs::Failure, /the rotation has ended/)
+        expect(proposed(ConsoleKeyRotation.start!(actor: operator)).files.first.dig("personal_keys", "add", "public_key")).not_to eq(made)
+      end
+
+      it "ends with a change that failed for good, and waits with one that can be planned again" do
+        list.write("nothing of the console's\n")
+        change = proposed(ConsoleKeyRotation.start!(actor: operator))
+        expect([ change.state, rotation.state, rotation.new_box ]).to eq([ "failed", "stopped", nil ])
+      end
+
+      it "is refused when its change is another's by then" do
+        change = ConsoleKeyRotation.start!(actor: operator)
+        rotation.update!(change_request_id: 1)
+        expect(proposed(change).failure).to include("the rotation has ended: nothing was pushed")
+      end
+    end
+
     describe "removing one" do
       let!(:spare) { SshKey.create!(kind: "personal", name: "laptop-2", public_key: added, fingerprint: Integrations::InstanceAccess.fingerprint(added)) }
       let(:row) { SshKey.personal.find_by!(name: "laptop") }
