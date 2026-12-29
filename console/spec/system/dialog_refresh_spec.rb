@@ -44,7 +44,7 @@ RSpec.describe "A live refresh while a dialog is open", type: :system do
     expect(page).to have_css("#retire_dialog[open] button[disabled]", text: "Retire")
   end
 
-  it "keeps the port typed for Expose, the preset chosen and what that filled in" do
+  it "keeps the port typed for Expose, and Custom chosen" do
     new_tenant!("shop", root_written: true, vlan_id: 2701, subnet: "10.27.192.0/28", interface_identifier: "opt3")
     web = placed_vm!("shop", "web-1")
     visit instance_path(web, dialog: "expose")
