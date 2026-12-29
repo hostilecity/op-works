@@ -182,8 +182,12 @@ RSpec.describe "Adding and dropping a rail" do
       expect(unassigned!).to have_attributes(state: "succeeded", summary: "t_payments_public is unassigned; change ##{(last = rail.drop_change_request).id} removes its VLAN device and port group.")
       expect(last).to have_attributes(title: "Finish dropping payments's public rail", roots: %w[payments network host])
       plans(network: root_plan(resource(laid.first["address"], "delete")), host: root_plan(resource(laid.last["address"], "delete")))
+      # The tenant stays, and so does its deploy key's file, from before a key was one instance's.
+      key = on_main(Generated::DeployKeyFile.path_for("payments")).tap { _1.dirname.mkpath }
+      key.write(Generated::DeployKeyFile.new(tenant: "payments", public_key:).content)
       propose(last)
-      expect(last.failure).to be_nil
+      expect(last).to have_attributes(failure: nil)
+      expect(last.paths).not_to include(Generated::DeployKeyFile.path_for("payments"))
       expect(last.file_operations.last.last.content).to eq(providers)
       apply(last)
       expect(lines(last.apply_run).last).to eq("payments's public rail is dropped: VLAN 2801 and 10.28.192.0/28 are free again.")

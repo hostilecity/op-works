@@ -670,7 +670,7 @@ module Runs
 
     # A deleted tenant's deploy key goes with its last change, when main has it (SSH-KEYS).
     def drop_deploy_key!(change, repo)
-      return unless change.kind == "tenant" && change.tenant_step == "remove"
+      return unless change.kind == "tenant" && change.tenant_step == "remove" && !change.tenant_rail # a dropped rail leaves the tenant
 
       delete = { "delete" => Generated::DeployKeyFile.path_for(change.tenant_key) }
       change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
