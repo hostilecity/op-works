@@ -8,9 +8,11 @@
     <p>No instance can be requested into it. Follow the deletion in <%= link_to "Settings", tenant_path(name, tab: "settings", anchor: "delete"), class: "lk" %><% if change %> and on <%= link_to "change ##{change.id}", change_request_path(change), class: "lk" %><% end %>.</p>
   <% elsif tenant.state == "awaiting_assignment" %>
     <h2>Request instance opens when tenant <%= name %> is ready</h2>
-    <p>OPNsense refused the interface's assignment, so it waits for you to make it by hand: assign the VLAN device<%= " #{tenant.vlan_device}" if tenant.vlan_device %> with description <span class="mono"><%= tenant.interface_name %></span> and address <span class="mono"><%= tenant.gateway_cidr %></span>, and add it to Kea's interfaces.</p>
-    <% if tenant.note.present? %><p class="hint"><%= tenant.note %></p><% end %>
-    <%= render "tenants/assign", tenant:, verify: true %>
+    <p>OPNsense refused the interface's assignment, so it waits for you to make it by hand.</p>
+    <% tenant.all_rails.select { _1.state == "awaiting_assignment" }.each do |rail| %>
+      <% if tenant.several_rails? %><h3><%= rail.label %></h3><% end %>
+      <%= render "tenants/by_hand", tenant:, rail: %>
+    <% end %>
   <% elsif !tenant.ready? %>
     <h2>Request instance opens when tenant <%= name %> is ready</h2>
     <p>

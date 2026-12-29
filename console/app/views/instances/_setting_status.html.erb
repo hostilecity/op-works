@@ -18,7 +18,7 @@
         <% again = progress.change.rename_left? ? retry_rename_change_request_path(progress.change) : plan_again_change_request_path(progress.change) %>
         <%= button_to "Retry", again, class: "bs", form: { id: "rename_retry" } %>
       <% elsif progress.unchanged? && setting_offered?(action, request) %>
-        <%= link_to "Retry", setting_dialog_path(instance, action, **(action == :move ? { move_target: progress.change.root } : {})), id: "#{action}_open", class: "bs" %>
+        <%= link_to "Retry", setting_dialog_path(instance, action, **(action == :move ? { move_target: progress.change.move_choice } : {})), id: "#{action}_open", class: "bs" %>
       <% end %>
     </div>
   <% end %>

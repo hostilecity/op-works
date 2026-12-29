@@ -6,7 +6,7 @@ module MakeAgainHelper
     kind = change.kind
     return if change.checks_main? # Check and approve: the page leads to its Services tab already
     return [ vm_request_path(again: change.id), :post ] if kind == "request"
-    return [ new_tenant_path(name: change.tenant_key, posture: Tenant.find_by(change_request: change)&.posture || change.title[/\((\w+)\)\z/, 1]), :get ] if kind == "tenant" && change.tenant_step == "create"
+    return [ new_tenant_path(name: change.tenant_key, postures: Tenant.find_by(change_request: change)&.postures || Tenants::POSTURES.select { change.title[/\([^()]*\)\z/].to_s.include?(_1) }), :get ] if kind == "tenant" && change.tenant_step == "create"
     return ChangePage.new(change).tenant&.then { [ tenant_page_path(_1, tab: "access"), :get ] } if kind == "access"
 
     volume_again(change) || instance_again(change)
@@ -19,7 +19,7 @@ module MakeAgainHelper
     path = case change.kind
     when "resize" then change.title.start_with?(ResizeRequest::GROW_TITLE) ? disks_tab_path(instance, dialog: "grow") : setting_dialog_path(instance, :resize)
     when "rename", "retire", "rebuild" then setting_dialog_path(instance, change.kind.to_sym)
-    when "move" then setting_dialog_path(instance, :move, move_target: change.root)
+    when "move" then setting_dialog_path(instance, :move, move_target: change.move_choice)
     when "volume_add" then disks_tab_path(instance, dialog: "add")
     when "volume_attach" then disks_tab_path(instance, dialog: "attach")
     when "services" then instance_path(instance, tab: "services")

@@ -51,7 +51,7 @@ module Runs
       # Its address changes, and it restarts to get it, unless it has one in the target's range already (as
       # Runs::MoveWork#guest decides).
       def new_address(action)
-        range = @change.target_tenant&.cidr
+        range = @change.target_rail&.cidr
         address = GuestAddress.pick(action.before("default_ip_address"), action.before("guest_ip_addresses"))
         return row("IP address", address, note: "Stays the same") if keeps_address?(address)
 
@@ -60,7 +60,7 @@ module Runs
       end
 
       def keeps_address?(address)
-        range = @change.target_tenant&.cidr
+        range = @change.target_rail&.cidr
         range.present? && address.present? && IPAddr.new(range).include?(address)
       end
 

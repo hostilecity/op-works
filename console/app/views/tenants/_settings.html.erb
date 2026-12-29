@@ -2,7 +2,16 @@
 <%# locals: (page:, tenant:, name:) %>
 <% change = page.current_change %>
 <div class="side facts-tab">
-  <%= render layout: "shared/card", locals: { title: "Network", id: "tenant_network" } do %>
+  <%= render layout: "shared/card", locals: { title: tenant.several_rails? ? "Rails" : "Network", id: "tenant_network" } do %>
+    <% if tenant.several_rails? %>
+      <% held = tenant.held_by %>
+      <ul class="rail-set">
+        <% tenant.all_rails.each do |rail| %>
+          <% count = held.fetch(rail.posture, []).size %>
+          <li><%= list_tile posture_tile(rail.posture).last, posture_tile(rail.posture).first %><div><strong><%= rail.label %></strong><small><span class="mono"><%= rail.cidr %></span> · <%= count.zero? ? "No instances" : pluralize(count, "instance") %></small></div><% unless rail.ready? %><span class="act-why">Not ready</span><% end %></li>
+        <% end %>
+      </ul>
+    <% else %>
     <dl class="kv">
       <% if tenant.legacy? %>
         <dt>Addresses</dt><dd><%= page.legacy_networks.any? ? page.legacy_networks.map { "Legacy #{_1} /24, #{Tenants.legacy_subnet(_1)}" }.join("; ") : (page.instances.any? ? "Not recorded" : "No instances left") %></dd>
@@ -14,8 +23,10 @@
         <dt>OPNsense interface</dt><dd><%= tenant.interface_identifier ? "#{tenant.interface_name}, #{tenant.interface_identifier}" : "Not assigned" %></dd>
       <% end %>
     </dl>
+    <% end %>
     <%= render layout: "shared/details", locals: { id: "tenant_details" } do %>
     <dl class="kvs">
+      <% if tenant.several_rails? %><% tenant.all_rails.each do |rail| %><dt><%= rail.label %></dt><dd><span class="mono"><%= rail.interface_name %></span><%= ", #{rail.interface_identifier}" if rail.interface_identifier %>, VLAN <%= rail.vlan_id %></dd><% end %><% end %>
       <dt>Terraform root</dt><dd><span class="mono"><%= tenant.root %></span><%= " (not written yet)" unless tenant.root_written? %></dd>
       <dt>State</dt><dd class="mono"><%= tenant.state_prefix %></dd>
       <% if change %><dt><%= tenant.ready? ? "Made by" : "Change" %></dt><dd><%= link_to "Change ##{change.id}", change_request_path(change), class: "lk" %>, <%= tenant.ready? ? local_time(change.merged_at || change.created_at, :full_date) : with_times("opened %s", local_time(change.created_at)) %></dd><% end %>

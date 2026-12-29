@@ -174,7 +174,7 @@ class ServicesRequest
     return @reach if @reach
 
     added = operation == "install" && entry ? added_dependencies + [ service ] + catalog.parts_of(service).map(&:name) : []
-    @reach = ServiceReach.new(tenant: Tenant.by_key(instance.tenant), family: instance.family, catalog:, services: services.slice(*(added - current.keys)), candidates: added - current.keys, form: reach_form)
+    @reach = ServiceReach.new(tenant: (tenant = Tenant.by_key(instance.tenant)), rail: tenant&.rail_of(instance), family: instance.family, catalog:, services: services.slice(*(added - current.keys)), candidates: added - current.keys, form: reach_form)
   end
 
   # Those its install adds, whatever else its dialog says: ServiceReach's services, and the parts that are chosen there.

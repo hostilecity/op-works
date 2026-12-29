@@ -54,6 +54,7 @@ class VmRequest
 
   attribute :family, :string # an image family's key, or blank until one is chosen
   attribute :tenant, :string # the new tenant's key, which is its name
+  attribute :rail, :string # of a tenant with several rails, the one it goes on, by posture (ADR 0026)
   attribute :name, :string
   attribute :dns_zone, :string
   attribute :size, :string # an InstanceType id, or "custom"
@@ -69,7 +70,7 @@ class VmRequest
   attribute :not_names, default: -> { [] } # secret inputs ("role.input") given something that can't be a secret's name
 
   # Where a problem's attribute is put right. RequestLock's own refusals are on base.
-  STEP_OF = { family: "instance", tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
+  STEP_OF = { family: "instance", tenant: "instance", rail: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
               accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", accept_volumes: "volumes", services: "services", deploy_key: "review", base: "review" }.freeze
 
   # What Review showed isn't what would be requested now: another tab's save, a new image, a changed size.
@@ -84,6 +85,7 @@ class VmRequest
   with_options if: -> { checking?("instance") && family.present? } do
     validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: ->(request, _) { request.unknown_tenant } }
     validate :tenant_has_room
+    validate :rail_chosen
     validate :name_is_free
     validate :dns_zone_is_offered
     validate :size_is_known
@@ -231,7 +233,7 @@ class VmRequest
     @reach ||= begin
       cards = service_cards.reject { gated(_1) }.map(&:name)
       parts = cards.flat_map { |name| catalog.parts_of(name).map(&:name) }
-      ServiceReach.new(tenant: Tenants::Roots.tenants.include?(tenant) ? tenant_record : nil, family: family.presence, catalog:, services:, candidates: cards + parts, form: reach_form, unseen: :ticked)
+      ServiceReach.new(tenant: Tenants::Roots.tenants.include?(tenant) ? tenant_record : nil, rail: rail_record, family: family.presence, catalog:, services:, candidates: cards + parts, form: reach_form, unseen: :ticked)
     end
   end
 
@@ -381,6 +383,7 @@ class VmRequest
                  "disk_uuid" => true, # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
                  # A static MAC address of its own, which every rebuild keeps (VOLUME-REBUILD; owner, 2026-12-21).
                  "mac_address" => MacAddress.allocate!(tenant:, name:) }
+      values["rail"] = rail_record.posture if tenant_record.railed?
       values["volumes"] = volume_values if volume_values.any?
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?
@@ -407,6 +410,13 @@ class VmRequest
     FULL if tenant.full?
   end
 
+  # The same for one of its rails, in place of FULL and "isn't ready yet".
+  def self.rail_refusal(tenant, rail)
+    return "isn't ready yet" unless rail.ready?
+
+    "is full" if tenant.full?(rail)
+  end
+
   # The new tenants a VM can be requested in now, and in a word or two why each other one can't, for the form's select:
   # [[key, short reason or nil]]. Legacy tenants take no VMs, so aren't offered.
   def self.tenant_choices
@@ -427,6 +437,18 @@ class VmRequest
 
   # The tenant the VM is made in.
   def tenant_record = (@tenant_record ||= Tenant.by_key(tenant))
+
+  # The rail it goes on, or nil while none of several is chosen.
+  def rail_record = tenant_record&.then { |tenant| tenant.several_rails? ? tenant.all_rails.find { _1.posture == rail } : tenant.rail }
+
+  # The rails there are to choose from, each with why it can't be, or nil: only for a tenant with several. Protected is chosen at
+  # first when it can be.
+  def rail_choices = tenant_record&.several_rails? ? tenant_record.all_rails.map { [ _1, self.class.rail_refusal(tenant_record, _1) ] } : []
+
+  def default_rail
+    free = rail_choices.filter_map { |rail, why| rail.posture unless why }
+    free.find { _1 == "protected" } || free.first
+  end
 
   # What already holds the name when it's taken, for the form's link: an Instance, or a pending ChangeRequest. nil when free.
   attr_reader :name_holder
@@ -522,6 +544,14 @@ class VmRequest
   def kept_volumes_are_taken
     kept = kept_here
     errors.add(:volumes, "#{name} had volumes before. Attach them, or choose another name", kept: kept.map(&:name)) if kept.any?
+  end
+
+  def rail_chosen
+    return if errors.include?(:tenant) || rail_choices.empty?
+    return errors.add(:rail, "is required") unless rail_record
+
+    why = self.class.rail_refusal(tenant_record, rail_record)
+    errors.add(:rail, "#{rail_record.label} #{why}") if why
   end
 
   # Review asks for it before it can be sent: the browser downloads the private half there, once.

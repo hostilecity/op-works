@@ -101,7 +101,14 @@ module Runs
       allowed = change.reach_rules.map { ReachRule.new(_1, change.tenant_access_for(_1["tenant"])) }
       raise Runs::Failure.new("refused", "#{plan.unfinished}: nothing was changed", plan_again: true) if plan.unfinished
 
-      other = plan.managed_changes.reject { |planned| allowed.any? { _1.makes?(planned) } }
+      refuse_beyond_rules!(plan, change, plan.managed_changes.reject { |planned| allowed.any? { _1.makes?(planned) } })
+      there = plan.resource_actions.keys + plan.state_resources
+      lost = allowed.reject { there.include?(_1.address) }
+      raise Runs::Failure.new("refused", "the plan doesn't add the rule to #{lost.map(&:to).to_sentence}: nothing was changed", plan_again: true) if lost.any?
+    end
+
+    # other: what the plan does that isn't one of the change's rules.
+    def refuse_beyond_rules!(plan, change, other)
       wrong = other.map { |planned| "#{planned.dig('change', 'actions').join(' and ')} #{planned['address']}" } + plan.output_changes.keys.map { "change the output #{_1}" } +
               plan.unread_changes.map { |section, address| "do more than it says (#{section.humanize(capitalize: false)}: #{address})" }
       if wrong.any?
@@ -109,10 +116,6 @@ module Runs
         raise Runs::Failure.new("refused", "the plan would also #{wrong.first(3).to_sentence}, which this change doesn't list: put the network rules back as main has them first " \
                                            "(tf-config/bin/tf network), then try again; nothing was changed", plan_again: true)
       end
-
-      there = plan.resource_actions.keys + plan.state_resources
-      lost = allowed.reject { there.include?(_1.address) }
-      raise Runs::Failure.new("refused", "the plan doesn't add the rule to #{lost.map(&:to).to_sentence}: nothing was changed", plan_again: true) if lost.any?
     end
 
     # The change on main that some of these are the rules of, not applied yet, or nil.
@@ -129,7 +132,7 @@ module Runs
 
       def to = @rule["to"]
 
-      def address = %(#{own}.opnsense_firewall_filter.#{outbound? ? 'egress' : 'targets'}["#{@rule['id']}"])
+      def address = %(#{own}.opnsense_firewall_filter.#{outbound? ? 'egress' : @rule['opening'] ? 'openings' : 'targets'}["#{@rule['id']}"])
 
       # Whether the planned change is this rule being made, as the approval says it: from whom, on which interface, to what.
       def makes?(planned)
@@ -141,6 +144,12 @@ module Runs
         when %(#{own}.opnsense_firewall_alias.hosts["#{@rule['vm']}"]) then !outbound? && holds?(after, "host", host_alias, [ vm["host"] ])
         when %(#{own}.opnsense_firewall_alias.ports["#{@rule['vm']}/#{@rule['port']}"]) then !outbound? && holds?(after, "port", port_alias, @rule["ports"])
         end
+      end
+
+      # Whether the planned change takes it away: the rule, or an alias that only it used.
+      def ends?(planned)
+        planned.dig("change", "actions") == %w[delete] &&
+          [ address, %(#{own}.opnsense_firewall_alias.hosts["#{@rule['vm']}"]), %(#{own}.opnsense_firewall_alias.ports["#{@rule['vm']}/#{@rule['port']}"]) ].include?(planned["address"])
       end
 
       private
@@ -157,7 +166,7 @@ module Runs
       def port_alias = Generated::TenantAccessFile.port_alias(@rule["vm"], @rule["port"])
 
       # From the network of the tenant whose instances it lets out, or in to another's: on its interface, from its addresses.
-      def from = @from ||= Tenant.by_key(outbound? ? @rule["tenant"] : @rule["from"])&.rail
+      def from = @from ||= outbound? ? Tenant.by_key(@rule["tenant"])&.rail_for(@rule["rail"]) : TenantRail.by_key(@rule["from"])
 
       def destination = outbound? ? [ @rule["alias"], @rule["ports"].tr(":", "-") ] : [ host_alias, port_alias ]
 

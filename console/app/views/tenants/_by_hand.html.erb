@@ -1,0 +1,5 @@
+<%# What to do in OPNsense for a rail whose interface it didn't take, and the way on (ADR 0021 section 5's fallback). %>
+<%# locals: (tenant:, rail:) %>
+<p>In OPNsense, assign the VLAN device<%= " #{rail.vlan_device}" if rail.vlan_device %> with description <span class="mono"><%= rail.interface_name %></span> and address <span class="mono"><%= rail.gateway_cidr %></span>, and add it to Kea's interfaces.</p>
+<% if rail.note.present? %><p class="hint"><%= rail.note %></p><% end %>
+<%= render "tenants/assign", tenant:, rail: (rail if tenant.several_rails?), verify: true %>

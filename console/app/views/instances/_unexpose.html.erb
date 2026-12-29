@@ -16,8 +16,10 @@
     <div class="drawer-foot"><%= link_to "Close", close_url, class: "btn-outline", data: { action: "drawer#close" } %></div>
   <% else %>
     <% if (attempt = @expose_attempt)&.errors&.any? %><div class="drawer-body"><div class="notice-alert mt-3.5" role="alert"><%= attempt.errors.full_messages.to_sentence %></div></div><% end %>
+    <% if port.rail %><div class="drawer-body"><p>The <%= port.rail %> rail can't reach it any more.</p></div><% end %>
     <%= form_with url: unexpose_instance_path(instance), method: :post, scope: :expose_request, class: "drawer-foot", data: { turbo: false } do |f| %>
       <%= f.hidden_field :name, value: port.name %>
+      <% if port.rail %><span class="mr-auto self-center"><%= needs_approval %></span><% end %>
       <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
       <button type="submit" class="btn-danger">Stop exposing</button>
     <% end %>

@@ -98,15 +98,16 @@ module Runs
 
       guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
       address = guest.ipv4(name)
-      first, last = tenant.pool_range
+      rail = Instance.current.find_by(tenant: tenant.key, name:)&.then { tenant.rail_of(_1) } || tenant.rail
+      first, last = rail.pool_range
       unless address && (first.to_i..last.to_i).cover?(IPAddr.new(address).to_i)
-        raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}, not one in tenant #{tenant.name}'s #{tenant.cidr}: nothing was restarted. " \
+        raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}, not one in tenant #{tenant.name}'s #{rail.cidr}: nothing was restarted. " \
                                            "Try again once it has its address there")
       end
 
       @ansible_address = address
       @host_key_alias = host
-      log.console("Connecting to #{host} at #{address}, the address its guest tools report on #{tenant.cidr}, with its pinned host key.")
+      log.console("Connecting to #{host} at #{address}, the address its guest tools report on #{rail.cidr}, with its pinned host key.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): nothing was restarted. Try again once it can")
     end

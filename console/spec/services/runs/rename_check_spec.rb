@@ -234,6 +234,16 @@ RSpec.describe Runs::RenameCheck do
       expect(network(rename_rules_plan(hosts: { "type" => "network" })).sole).to include("type")
     end
 
+    it "allows what another rail reaches on it, in place, and no other instance's (RAILS-CREATE)" do
+      files = change.files.deep_dup
+      files.find { _1["tenant_access"] }["tenant_access"]["state"]["openings"] = [ { "id" => "o000001", "from" => "shop/public", "vm" => "shop-1", "port" => "https" }, { "id" => "o000002", "from" => "shop/public", "vm" => "db-1", "port" => "https" } ]
+      change.update_columns(files:)
+      file = Generated::TenantAccessFile
+      opening = ->(id) { planned(%(module.access_tenant_shop.opnsense_firewall_filter.openings["#{id}"]), "update", before: firewall_rule(to: file.host_alias("web-1"), port: file.port_alias("web-1", "https")), after: firewall_rule(to: file.host_alias("shop-1"), port: file.port_alias("shop-1", "https"))) }
+      expect(network(rename_rules_plan(extra: [ opening.("o000001") ]))).to eq([])
+      expect(network(rename_rules_plan(extra: [ opening.("o000002") ]))).to eq([ %(update module.access_tenant_shop.opnsense_firewall_filter.openings["o000002"]) ])
+    end
+
     it "refuses a setting that isn't known before the apply" do
       file = Generated::TenantAccessFile
       alias_change = planned('module.access_tenant_shop.opnsense_firewall_alias.hosts["shop-1"]', "update", before: firewall_alias(file.host_alias("web-1"), "web-1-vm.example.net"),
