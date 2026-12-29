@@ -43,7 +43,7 @@ class Run < ApplicationRecord
   # (RunnerReadsJob, TunnelReadsJob), each PostgreSQL server and each Docker hourly (PostgresReadsJob, DockerReadsJob). Owner, 2026-12-17 (FR-1.4): the system's stay out of the run lists while
   # queued, running or once succeeded; a failed or cancelled one is listed, as is a read someone started (Refresh). Each
   # keeps its run page, which its VM's tab links.
-  SCHEDULED_READS = %w[runner_read postgres_read tunnel_read docker_read].freeze
+  SCHEDULED_READS = %w[runner_read postgres_read tunnel_read docker_read ssh_keys_read].freeze
   QUIET_STATES = %w[queued running succeeded].freeze
 
   # The runs Activity, Overview and a tenant's page list.
@@ -192,8 +192,8 @@ class Run < ApplicationRecord
   def failed_because = why&.sentence || failure_said || failure_text
 
   # The run's header and its change's card on open pages (runs/_header, runs/_change), and what a plan reads for a legacy
-  # tenant's Delete (tenants/_legacy_delete) or a sync's aliases (shared/_reach), which each page fetches again: only it knows whose time zone its times are in.
-  PARTS = { "plan" => %w[legacy_delete_refused_frame legacy_delete_ready_frame], "alias_sync" => %w[reach_frame] }.freeze
+  # tenant's Delete (tenants/_legacy_delete) or a sync's aliases (shared/_reach) or a read's repositories (instances/_runner_repositories), which each page fetches again: only it knows whose time zone its times are in.
+  PARTS = { "plan" => %w[legacy_delete_refused_frame legacy_delete_ready_frame], "alias_sync" => %w[reach_frame], "repository_read" => %w[repositories_frame] }.freeze
 
   def broadcast_state
     ActiveRecord.after_all_transactions_commit { LivePart.reload(self, :state, "run_#{id}_header_frame", "run_#{id}_change_frame", *PARTS[job_type]) }

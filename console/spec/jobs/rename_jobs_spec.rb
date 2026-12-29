@@ -20,6 +20,18 @@ RSpec.describe "Rename jobs" do
       expect(pull).to include("Renames `web-1` to `shop-1` and its DNS name `web-1-vm.example.net` to `shop-1-vm.example.net` (INSTANCE-RENAME), planned in `tf-config/tenants/shop`, `tf-config/projects/network`")
     end
 
+    it "takes its deploy key's file along, as main has it (DEPLOY-KEY-INSTANCE)" do
+      main_file("tf-config/tenants/shop/instance_web-1.deploy.pub", "#{public_key} web-1-deploy-key\n")
+      change = proposed
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
+      expect(change.files.last(2)).to eq([ { "deploy_key" => { "tenant" => "shop", "name" => "shop-1", "public_key" => public_key } }, { "delete" => "tf-config/tenants/shop/instance_web-1.deploy.pub" } ])
+      expect(change.rename_refusal).to be_nil # it is what a rename opened now would write
+      expect(tool_calls("git", "add").sole["args"].last(2)).to eq(%w[tf-config/tenants/shop/instance_shop-1.deploy.pub tf-config/tenants/shop/instance_web-1.deploy.pub])
+      change.update_columns(state: "rejected")
+      main_file("tf-config/tenants/shop/instance_web-1.deploy.pub", "x\n")
+      expect(proposed.failure).to include("instance_web-1.deploy.pub isn't one public key").and include("Nothing was pushed")
+    end
+
     it "keeps the first folder of its backups through a second rename, and writes none on the way back to that name" do
       job = Object.new.extend(Runs::RenameFiles)
       repo = fake.join("files")

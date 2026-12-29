@@ -1,0 +1,59 @@
+# Settings, SSH keys (SSH-KEYS; mockup keys-settings.html): who can sign in to the instances, as was last read on each. The keys on
+# every instance are those main lists and the console's own; a deploy key is one instance's. A key that is none of those was added by
+# hand.
+class SshKeysPage
+  # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
+  # instance: whose deploy key it is, nil for one that is on every instance.
+  Row = Data.define(:name, :fingerprint, :instances, :instance) do
+    def initialize(instance: nil, **) = super
+
+    def on = (instances - unread).select { _1.opened_by?(fingerprint) }
+
+    def missing = instances - unread - on
+
+    def unread = instances.select(&:ssh_keys_unknown)
+
+    # Those where every line with it has options.
+    def limited = on.select { |instance| instance.ssh_keys.any? { _1["fingerprint"] == fingerprint && _1["limited"] } }
+  end
+
+  # A key on an instance that was added by hand.
+  Extra = Data.define(:instance, :name, :fingerprint, :limited)
+
+  def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
+
+  def everywhere
+    [ *SshKey.personal.map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:) },
+      *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
+  end
+
+  def deploy = instances.select(&:deploy_key).map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key["fingerprint"], instances: [ instance ], instance:) }
+
+  # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
+  # says nothing of a line added since.
+  def extras(of = instances)
+    of.select(&:ssh_keys_read_at).flat_map do |instance|
+      Array(instance.ssh_keys).filter_map do |key|
+        next if belongs?(key["fingerprint"], instance)
+
+        Extra.new(instance:, name: key["name"], fingerprint: key["fingerprint"], limited: key["limited"])
+      end
+    end
+  end
+
+  # Those whose keys nobody knows now.
+  def unread = instances.select(&:ssh_keys_unknown)
+
+  # The oldest of the other reads, or nil before the first.
+  def read_at = (instances - unread).filter_map(&:ssh_keys_read_at).min
+
+  def reading? = Run.where(job_type: "ssh_keys_read", state: %w[queued running]).exists?
+
+  private
+
+  def console = (@console ||= Integrations::InstanceAccess.current)
+
+  def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
+
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint
+end

@@ -237,7 +237,7 @@ RSpec.describe Runs::InstanceSync do
     Dir.mktmpdir do |repo|
       path = Pathname(repo).join("tf-config/projects/fleet/instance_web.tf")
       FileUtils.mkdir_p(path.dirname)
-      [ file.former_body, file.body ].each do |body|
+      [ *file.former_bodies, file.body ].each do |body|
         path.write(Generated::Header.wrap(body))
         described_class.new(run:, tenant: "legacy/fleet", plan:, now: Time.current, repo: Pathname(repo)).call
         expect(Instance.find_by!(name: "web").file_values).to eq(values)

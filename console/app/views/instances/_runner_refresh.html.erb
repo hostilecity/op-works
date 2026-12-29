@@ -1,0 +1,4 @@
+<%# The form of Refresh in _runner_repositories, which is inside another form: its answer is that part alone, so what was typed beside it
+    stays (InstancesController#refresh_repositories). %>
+<%# locals: (instance:, install:) %>
+<%= form_with url: refresh_repositories_instance_path(instance), method: :post, id: "repositories_refresh", data: { turbo_frame: "repositories_frame" } do %><%= hidden_field_tag :edit, "1", id: nil unless install %><% end %>

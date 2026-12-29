@@ -53,6 +53,9 @@ class Tenant < ApplicationRecord
   validates :key, uniqueness: true
   validate :shaped_by_its_kind
 
+  # A tenant made later under its name never gets its deploy key (SSH-KEYS).
+  after_destroy { SshKey.where(kind: "deploy", tenant: key).delete_all }
+
   # Not deleted: every new tenant, and the legacy tenants not yet emptied and deleted.
   scope :current, -> { where(deleted_at: nil) }
   # Legacy tenants deleted once emptied (LEGACY-TENANT-DELETE): Tenants lists them under Show deleted.

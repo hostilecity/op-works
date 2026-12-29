@@ -147,7 +147,7 @@ RSpec.describe Runs::MainMoved do
 
   it "asks again when main changed anything the plan is made from, whatever the plan says" do
     { "tf-config/tenants/shop/instance_web.tf" => "its own root", "tf-config/tenants/shop/.terraform.lock.hcl" => "its providers", "tf-config/modules/vm/main.tf" => "a module",
-      "tf-config/shared.tfvars" => "the shared values", "ansible/roles/volumes/files/opw-volume.sh" => "cloud-init's script" }.each_with_index do |(path, what), i|
+      "tf-config/shared.tfvars" => "the shared values", "tf-config/tenants/shop/instance_web.deploy.pub" => "an instance's deploy key", "ansible/roles/volumes/files/opw-volume.sh" => "cloud-init's script" }.each_with_index do |(path, what), i|
       change = proposed("shop", i + 1, files: { "tf-config/tenants/shop/instance_old.tf" => "gone #{i}\n" })
       write(path => "changed #{i}\n")
       approve(change)
@@ -156,6 +156,11 @@ RSpec.describe Runs::MainMoved do
       expect(log(change).last(2)).to eq([ "Main had moved since the approval, and #{path} changed.", "Failed: #{ASKS}" ])
     end
     expect(applied).to be_empty
+  end
+
+  it "asks again when its tenant's deploy key changed, for a change that still gives its instance that one" do
+    allow_any_instance_of(ChangeRequest).to receive(:gives_tenant_key?).and_return(true) # rubocop:disable RSpec/AnyInstance
+    expect(after({ "tf-config/generated/ssh_keys/shop.tfvars" => "changed\n" }).state).to eq("waiting_for_approval")
   end
 
   it "asks again when its own tenant's entry changed, or the root reads more of the tenants file than that" do

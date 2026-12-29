@@ -62,7 +62,7 @@ module CiScope
     # Main's instance and services files, which the console opens pull requests for (P4-ROLES, #254). An instance file
     # removed without its services file is caught too.
     "spec/services/generated/services_file_spec.rb" => [ "#{INSTANCES}.services.yml", "#{INSTANCES}.tf" ],
-    "spec/services/generated/instance_file_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/modules/placement/main.tf", "tf-config/test-instance-file/**/*", ".gitignore" ],
+    "spec/services/generated/instance_file_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/modules/placement/main.tf", "tf-config/test-instance-file/**/*", "tf-config/modules/vm/tests/deploy_key/**/*", ".gitignore" ],
     # The hand test's request, which the worker's is held to.
     "spec/services/vsphere_disks_spec.rb" => [ "tf-config/test-rename/detach.xml" ],
     # The role's names for what a change's own run asks of it.
@@ -77,6 +77,8 @@ module CiScope
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The room a move of PostgreSQL's data needs, which its dialog goes by.
     "spec/requests/mount_move_spec.rb" => [ "ansible/roles/postgres/files/opw-postgres-move.py" ],
+    # Where PostgreSQL is reachable, which the dialog with its password says (MADE-PASSWORD).
+    "spec/requests/made_password_spec.rb" => [ "ansible/roles/postgres/templates/postgres-compose.yml.j2", "ansible/roles/postgres/tasks/main.yml" ],
     # The console's own instance, which config/console.yml names, so that Reboot never stops refusing it.
     "spec/models/reboot_request_spec.rb" => [ "tf-config/{projects,tenants}/*/instance_console.tf" ],
     # The maintenance page: the console shows the one that the tunnel's role installs, which is the approved mockup.

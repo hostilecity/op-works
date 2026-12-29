@@ -206,7 +206,7 @@ class RebuildRequest
       lost = confirmed_lost
       backup = if gate then "run #{gate.id}" elsif skipped then "skipped" else "none" end
       ChangeRequest.propose!(id:, root: instance.tenant, title: "Rebuild #{instance.name} in #{instance.tenant_label} on #{image[:label]}".first(120),
-                             files: [ { "write" => values } ], actor:, kind: "rebuild", rebuild_data_lost: lost,
+                             files: [ { "write" => values }, *InstanceKey.files_for(instance) ], actor:, kind: "rebuild", rebuild_data_lost: lost,
                              audit: { "image" => image[:ovf_path], "backup" => backup, "data_lost" => lost }.compact)
     end
   end
@@ -344,6 +344,7 @@ class RebuildRequest
   end
 
   def rebuildable
-    reason = refusal and errors.add(:base, reason)
+    reason = refusal || (InstanceKey::NOBODYS % instance.name if instance.deploy_key&.fetch("stranger", nil))
+    errors.add(:base, reason) if reason
   end
 end

@@ -2023,3 +2023,53 @@
   - "The plan may change only its network card, then its DNS record; a failure after each step is tried again from there."
   - "On the homelab an instance with a volume and PostgreSQL moves each way and keeps its data."
   blocked_by: [RAILS-ADD-DROP, DNS-TTL]
+
+- key: POSTGRES-LISTEN
+  title: "FR-4.1, FR-6.2: PostgreSQL that apps on other instances can use"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:ansible"
+  covers: [FR-4.1, FR-6.2, FR-6.7]
+  spec: specs/postgres-listen.md
+  goal: "A database on a private rail serves the apps on the protected one, set up and opened with one approval."
+  done:
+  - "At install or later, PostgreSQL listens for other instances, and the port is exposed and opened to the rail in front in the same change."
+  - "The superuser can't sign in from outside, and the console's own database is never offered it."
+  - "The app is given only hosts that work, each with where from."
+  blocked_by: [RAILS-CREATE]
+
+- key: SSH-KEYS
+  title: "FR-0.2, FR-2.2: SSH keys for the laptop, the console and each app's deploys"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  - "risk:high"
+  covers: [FR-0.2, FR-2.2, FR-7.2, FR-S.5]
+  spec: specs/ssh-keys.md
+  goal: "Every instance has the owner's key, the console's and its app's deploy key, from its first boot and after a rebuild, and each can be rotated from the console."
+  done:
+  - "A new or rebuilt instance has all three keys; a tenant's first deploy key is made in the browser and downloaded there, and its private half is never sent."
+  - "Adding, removing or rotating a key reaches the instances that exist, leaves keys added by hand alone, and names an instance that is left. A private key pasted by mistake is refused and kept nowhere."
+  - "The console's key is rotated with one approval, resumes when stopped, and never leaves an instance without a key the console has."
+
+- key: DEPLOY-KEY-INSTANCE
+  title: "FR-0.2, FR-2.2: a deploy key belongs to one instance"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "security"
+  - "risk:high"
+  covers: [FR-0.2, FR-2.2, FR-S.5]
+  spec: specs/deploy-key-instance.md
+  goal: "A deploy key belongs to one instance, is made and downloaded when the instance is requested, and stays with it through a rebuild and a move to another tenant; ours: a rename carries it too."
+  done:
+  - "Review makes the instance's own key or says that none is needed; a runner or tunnel shows none, and no other instance gets the key, unless its public half is pasted there."
+  - "The instance's Settings replaces it in one change, so the old key comes off as the new one goes on and the instance is never without both, and removes it with a code."
+  - "A tenant's key made before the switch stays on each instance that has it until it is replaced there."
+  blocked_by: []

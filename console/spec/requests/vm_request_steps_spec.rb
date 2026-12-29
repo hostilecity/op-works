@@ -140,7 +140,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     log = captured_log { press("services", cards("postgres", inputs: { postgres: { app_user: "shop", app_databases: "shop", app_password: "hunter2-Correct" } })) }
     follow
     expect(page.at_css("#vm_request_inputs_postgres_app_password_error").text.squish).to eq("Type the secret's name, not its value")
-    expect(page.at_css("#vm_request_inputs_postgres_app_password")["value"]).to eq("")
+    expect(page.at_css("#vm_request_inputs_postgres_app_password")).to be_nil # none is saved to choose from
     expect([ response.body, log, draft.attributes.to_json ].join).not_to include("hunter2")
     ServiceSecret.put!(name: "SHOP_DB", value: "the database password", actor: operator)
     press("services", cards("postgres", inputs: { postgres: { app_user: "shop", app_databases: "shop", app_password: "SHOP_DB" } }, backups: { choice: "none" }))
@@ -174,6 +174,8 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
       open_step(at)
       expect(response).to have_http_status(:ok)
     end
+    post request_deploy_key_not_needed_path(request_id)
+    follow
     send_request
     expect(ChangeRequest.count).to eq(1)
   end

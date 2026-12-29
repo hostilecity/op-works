@@ -1,0 +1,14 @@
+<%# Whose keys the instance gets (SSH-KEYS; mockups keys-review*.html), and its own deploy key, made here. %>
+<% if @request.tenant_record %>
+<section class="rs-sec" id="review_ssh_keys" aria-label="SSH keys">
+  <h2>SSH keys</h2>
+  <dl class="rs-kv">
+    <% SshKey.personal.each do |key| %><dt class="break-all"><%= key.name %></dt><dd><%= short_fingerprint(key.fingerprint) %></dd><% end %>
+    <% if (own = Integrations::InstanceAccess.current) %><dt>Console</dt><dd><%= short_fingerprint(own) %></dd><% end %>
+    <% if @request.deploy_key_line? %>
+      <dt>Deploy key</dt>
+      <dd><%= hidden_field_tag :deploy_key, @request.deploy_key_fingerprint, id: "deploy_key_seen" %><%= render "deploy_key", request: @request, draft: @draft %></dd>
+    <% end %>
+  </dl>
+</section>
+<% end %>

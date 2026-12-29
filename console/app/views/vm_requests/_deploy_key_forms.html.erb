@@ -1,0 +1,4 @@
+<%# What the deploy key's field and buttons send, which stand inside the request's own form. %>
+<%# locals: (request:, draft:) %>
+<%= form_with url: request_deploy_key_path(draft), id: "paste_deploy_key", data: { turbo: false } do %><%= hidden_field_tag :replaces, request.deploy_key_fingerprint, id: nil %><% end %>
+<%= form_with url: request_deploy_key_not_needed_path(draft), id: "deploy_key_not_needed", data: { turbo: false } do %><%= hidden_field_tag :replaces, request.deploy_key_fingerprint, id: nil %><% end unless request.no_deploy_key? %>

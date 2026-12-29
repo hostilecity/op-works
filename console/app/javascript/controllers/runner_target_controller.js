@@ -4,34 +4,67 @@ import { Controller } from "@hotwired/stimulus"
 // repository only; the repository list shows the chosen account's repositories, and only for One repository. On
 // Change registration, one line says what the change does to the runners. The server checks the choice again, so
 // without script the dialog still works, with every repository listed.
+//
+// found: the part a Refresh brings again (instances/_runner_repositories), with the accounts and repositories read then. What was chosen stays.
 export default class extends Controller {
-  static targets = ["account", "org", "orgWords", "repositoryField", "repository", "count", "labels", "words"]
+  static targets = ["account", "org", "orgWords", "repositoryField", "repository", "found", "access", "count", "labels", "words"]
   static values = { instance: String, target: String, count: Number, labels: String }
 
+  initialize() {
+    this.known = new Map()
+  }
+
   connect() {
+    this.note()
+  }
+
+  foundTargetConnected() {
+    const chosen = this.accountTarget.value
+    this.accountTarget.replaceChildren(...this.accounts().map(({ login, label }) => new Option(label, login)))
+    this.accountTarget.value = chosen
     this.account()
   }
 
+  // Read each time: a live refresh of the page changes them in place. A chosen account that is gone from them stays chosen, and says so:
+  // another in its place would be another target.
+  accounts() {
+    const found = JSON.parse(this.foundTarget.dataset.accounts)
+    found.forEach((account) => this.known.set(account.login, account))
+    const chosen = this.accountTarget.value
+    if (found.some(({ login }) => login === chosen)) return found
+    return [...found, { ...this.known.get(chosen), login: chosen, label: `${chosen} · not found`, access: null, repositories: [] }]
+  }
+
+  chosenAccount() {
+    return this.accounts().find(({ login }) => login === this.accountTarget.value)
+  }
+
   account() {
-    if (!this.hasAccountTarget) return this.note()
-    const option = this.accountTarget.selectedOptions[0]
-    const login = option ? option.value : ""
-    const org = option && option.dataset.type === "Organization"
+    const { login, org, access } = this.chosenAccount()
     this.orgTarget.hidden = !org
     this.orgWordsTarget.textContent = `Any of ${login}'s repositories can use it.`
     if (!org) this.element.querySelector("#runner_scope_repo").checked = true
-    const options = Array.from(this.repositoryTarget.options)
-    options.forEach((choice) => { choice.hidden = choice.dataset.account !== login })
-    if (this.repositoryTarget.selectedOptions[0]?.hidden) {
-      const first = options.find((choice) => !choice.hidden)
-      if (first) first.selected = true
-    }
-    this.scope()
+    this.accessTarget.parentElement.hidden = !access
+    if (access) this.accessTarget.href = access
+    this.registeredTo()
   }
 
-  scope() {
-    this.repositoryFieldTarget.hidden = !this.element.querySelector("#runner_scope_repo").checked
+  // Not named scope: Stimulus has a scope of its own on every controller, and none starts without it.
+  registeredTo() {
+    this.list()
+    const one = this.element.querySelector("#runner_scope_repo").checked
+    this.repositoryFieldTarget.hidden = !one
+    this.repositoryTarget.required = one
     this.note()
+  }
+
+  // The chosen account's repositories and no other's, which would be another target. Not by hidden, which Safari ignores on an option.
+  // None is chosen for the person.
+  list() {
+    const chosen = this.repositoryTarget.value
+    const own = this.chosenAccount().repositories
+    this.repositoryTarget.replaceChildren(new Option(own.length ? "Choose a repository" : "No repositories", ""), ...own.map(([label, name]) => new Option(label, name)))
+    this.repositoryTarget.value = own.some(([, name]) => name === chosen) ? chosen : ""
   }
 
   // What the change does: every runner re-registers for a new target or labels; a smaller count removes the last ones.

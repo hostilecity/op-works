@@ -7,7 +7,7 @@ class RunTitle
     "plan" => [ "Drift check", "Check for drift in %{root}" ], "service_check" => [ "Service check", "Check services on %{on}" ], "backup_check" => [ "Backup check", "Check backups on %{on}" ],
     "restore_test" => [ "Restore test", "Restore a test copy of %{on}'s backup" ], "backup_now" => [ "Backup", "Back up %{on}" ], "restore" => [ "Restore", "Restore a database on %{on}" ],
     "postgres_maintenance" => [ "PostgreSQL maintenance", "Maintain PostgreSQL on %{on}" ], "postgres_upgrade" => [ "PostgreSQL update", "Update PostgreSQL on %{on}" ],
-    "size_check" => [ "Disk sizes", "Measure disks on %{on}" ], "alias_sync" => [ "Firewall aliases", "Read the firewall's aliases" ], "integration_check" => [ "Connection test", "Test the %{integration}connection" ],
+    "size_check" => [ "Disk sizes", "Measure disks on %{on}" ], "alias_sync" => [ "Firewall aliases", "Read the firewall's aliases" ], "repository_read" => [ "Repositories", "Read GitHub's repositories" ], "integration_check" => [ "Connection test", "Test the %{integration}connection" ],
     "image_build" => [ "Image build", "Build an image, %{image}" ], "pull_reconcile" => [ "Clean-up of closed changes", "Clean up closed changes" ], "runner_restart" => [ "Runner restart", "Restart the runner on %{on}" ],
     "services_restart" => [ "Container restart", "Restart containers on %{on}" ], "volumes" => [ "Volume setup", "Set up volumes on %{on}" ], "system_disk" => [ "System disk", "Grow %{on}'s filesystem" ], "old_copy" => [ "Old copy removal", "Remove an old copy of %{on}'s data" ], "runner_read" => [ "Runner read", "Read the runner on %{on}" ],
     "tunnel_read" => [ "Tunnel read", "Read the tunnel on %{on}" ], "postgres_read" => [ "PostgreSQL read", "Read PostgreSQL on %{on}" ],
@@ -15,10 +15,10 @@ class RunTitle
     "propose" => [ "Change check", "Check %{change}" ], "service_propose" => [ "Services change check", "Check %{change}" ], "apply" => [ "Change", "Carry out %{change}" ], "service_apply" => [ "Services change", "Carry out %{change}" ],
     "service_install" => [ "Services install", "Install services for %{change}" ], "fleet_retire" => [ "Host retirement", "Retire a host in fleet-cmdb for %{change}" ],
     "reboot" => [ "Reboot", "Reboot %{on}" ], "power" => [ "Stop or start", "Stop %{on}" ], "maintenance" => [ "Maintenance", "Turn %{turn} maintenance for %{app}" ], "docker_read" => [ "Docker read", "Read Docker on %{on}" ],
-    "docker_prune" => [ "Image clean-up", "Remove unused images on %{on}" ], "container_logs" => [ "Container logs", "Show %{container}'s logs on %{on}" ], "pull_close" => [ "Close a change", "Close the pull request of %{change}" ], "abandon" => [ "Abandoned move", "Abandon %{change}" ]
+    "docker_prune" => [ "Image clean-up", "Remove unused images on %{on}" ], "container_logs" => [ "Container logs", "Show %{container}'s logs on %{on}" ], "ssh_keys" => [ "SSH keys", "Add %{tenant}'s deploy key" ], "ssh_keys_read" => [ "SSH keys read", "Read the SSH keys on %{tenant}'s instances" ], "pull_close" => [ "Close a change", "Close the pull request of %{change}" ], "abandon" => [ "Abandoned move", "Abandon %{change}" ]
   }.freeze
   # Those the system starts only on a schedule. Another of its runs may follow something else, which no run records.
-  SCHEDULED = %w[restore_test size_check alias_sync image_build pull_reconcile runner_read tunnel_read docker_read].freeze
+  SCHEDULED = %w[restore_test size_check alias_sync image_build pull_reconcile runner_read tunnel_read docker_read ssh_keys_read].freeze
 
   attr_reader :run, :change
 

@@ -1,5 +1,8 @@
 # Tenants (TENANTS-LIST-V2; mockup tenants-v2.html) and a tenant's page (PROJECT-PAGES, TENANT-RENAME; mockups tenant*.html).
 module TenantsHelper
+  # Enough of a key's fingerprint to tell it from the others, with the whole of it for the pointer.
+  def short_fingerprint(fingerprint) = tag.span("#{fingerprint.first(15)}…", title: fingerprint)
+
   def tenant_tab = TenantPage::TABS.key?(params[:tab]) ? params[:tab] : "vms"
 
   # A tenant's name as every page shows it (ADR 0023 point 7): the name, and for a legacy tenant a Legacy tag (.pill.off),
