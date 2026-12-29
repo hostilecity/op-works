@@ -7,7 +7,7 @@ module Generated
   # VOLUME-DISKS), in a current tenant's root
   # whose root is written (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>),
   # tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016) and access_tenant_<name>.tf (TenantAccessFile,
-  # ACCESS-PORTS), the tenants file (TenantsFile), and a current new tenant's four root files, backend.tf, providers.tf,
+  # ACCESS-PORTS), the tenants file (TenantsFile), an instance's deploy key (InstanceKeyFile), a tenant's from before those (DeployKeyFile, SSH-KEYS), whose folder it makes too, and a current new tenant's four root files, backend.tf, providers.tf,
   # variables.tf and .terraform.lock.hcl in tf-config/tenants/<name>/ (TenantRoot, TENANT-CREATE), whose folder it makes when it isn't there.
   # Never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
@@ -123,15 +123,17 @@ module Generated
     def checked(path, make: false)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path) || ServicesFile::PATH.match(path) || TunnelFile::PATH.match(path) || MoveFiles::ImportFile::PATH.match(path) || MoveFiles::RemovedFile::PATH.match(path) ||
-              AccessControlFile::PATH.match(path) || VolumesFile::PATH.match(path)
+              AccessControlFile::PATH.match(path) || VolumesFile::PATH.match(path) || InstanceKeyFile::PATH.match(path)
       root_file = TenantRoot::PATH.match(path)
-      unless path == TenantsFile::PATH || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
+      key_file = DeployKeyFile::PATH.match(path)
+      unless path == TenantsFile::PATH || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (key_file && Tenant.networked.exists?(key: key_file[:tenant])) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
              (root_file && Tenant.current.networked.exists?(key: root_file[:name]))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, a move's import_<name>.tf and removed_<name>.tf, " \
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, instance_<name>.deploy.pub, a move's import_<name>.tf and removed_<name>.tf, " \
                                           "access_control_<name>.tf and volumes_<name>.tf files in a tenant's root, access_<name>.tf and access_tenant_<name>.tf in the network project's, " \
-                                          "#{TenantsFile::PATH} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
+                                          "#{TenantsFile::PATH}, a new tenant's deploy key in #{DeployKeyFile::FOLDER} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
       end
-      make_root_folder(root_file[:root]) if root_file && make
+      make_folder(root_file[:root]) if root_file && make
+      make_folder(DeployKeyFile::FOLDER) if key_file && make
 
       absolute = File.join(@root, path)
       directory = File.dirname(absolute)
@@ -150,11 +152,11 @@ module Generated
       [ absolute, identity(directory) ]
     end
 
-    # A new tenant's root folder, tf-config/tenants/<name>, and tf-config/tenants itself, each made when it isn't there:
+    # A new tenant's root folder, tf-config/tenants/<name>, or the deploy keys', and the folder it is in, each made when it isn't there:
     # one level at a time, inside a real tf-config folder, never through a link (checked again just after).
-    def make_root_folder(folder)
+    def make_folder(folder)
       parent = File.join(@root, "tf-config")
-      [ "tenants", File.basename(folder) ].each do |part|
+      folder.split("/").drop(1).each do |part|
         break unless File.directory?(parent) && !File.symlink?(parent)
 
         step = File.join(parent, part)
@@ -196,7 +198,15 @@ module Generated
 
     def read(absolute) = File.file?(absolute) ? File.binread(absolute).force_encoding(Encoding::UTF_8) : nil
 
+    # An instance's deploy key has no header: a file that is one public key can go, or be written as it is, but another key never takes
+    # its place here.
     def refuse_unless_ours(path, existing, content)
+      if InstanceKeyFile::PATH.match?(path)
+        key = InstanceKeyFile.key(existing)
+        return if existing.nil? || (key && (content.nil? || key == InstanceKeyFile.key(content)))
+
+        raise Refused.new(:edited, path, "#{path} #{key ? 'has another key than the one that was approved' : "isn't one public key"}, so the console won't change it.")
+      end
       case Header.state(existing)
       when :not_generated
         raise Refused.new(:not_generated, path, "#{path} wasn't generated by the console, so it won't change it. Convert it in a pull request first.",

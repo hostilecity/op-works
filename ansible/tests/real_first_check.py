@@ -20,10 +20,10 @@ ANSIBLE = Path(__file__).resolve().parent.parent
 PLATFORMS = {"debian:13": "debian13", "ubuntu:26.04": "ubuntu2604"}
 HOST = "first-check"
 # What the image has of what the roles and Ansible use (images/scripts/base.sh and the hardening role; python3-requests comes with
-# cloud-init). Not python3-debian, which no list of the image's names. Its lists are read here, as the instance's own timer does.
+# cloud-init). Not python3-debian, which no list of the image's names. Without package lists, as the image ships.
 DOCKERFILE = """FROM mirror.gcr.io/library/{image}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl dbus gnupg minisign openssl procps python3 python3-apt python3-requests sudo systemd systemd-sysv tzdata > /dev/null
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl dbus gnupg minisign openssl procps python3 python3-apt python3-requests sudo systemd systemd-sysv tzdata > /dev/null && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /bin/bash engineer && echo 'engineer ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/engineer && chmod 0440 /etc/sudoers.d/engineer
 CMD ["/lib/systemd/systemd"]
 """
@@ -97,6 +97,21 @@ def finishes(instance, when, services, inputs, reports=()):
     return expect(f"{when}, {' + '.join([*services, inputs.get('backup_agent_method', '')]).removesuffix(' + ')}: {recap}{f', without {missing}' if missing else ''}", fine, log)
 
 
+def unreached(instance):
+    """The package lists alone, last, as the instance's network is gone after: with names that are found and no route to them."""
+    sh("docker", "network", "disconnect", "bridge", instance.name)
+    mirrors = ["deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com"]
+    instance.root("sh", "-c", f"echo '192.0.2.7 {' '.join(mirrors)} download.docker.com' >> /etc/hosts")
+    alone = (["docker"], {}, "--check", "--tags", "package_lists")
+    log, recap = instance.play(*alone)
+    yield expect(f"Without a route, lists that were read are left alone: {recap}", recap == (0, 0, 0), log)
+    for when, gone in [("one suite of them was never read", "*security*Release"), ("none was", "*")]:
+        instance.root("sh", "-c", f"rm -rf /var/lib/apt/lists/{gone}")
+        log, recap = instance.play(*alone)
+        why = re.search(rf"Failed to fetch https?://(?:{'|'.join(map(re.escape, mirrors))})/\S* [^\n]*?Network is unreachable", log)
+        yield expect(f"Without a route it fails and names the mirror, where {when}: {recap}", recap is not None and recap[2] == 1 and why is not None, log)
+
+
 def check(image):
     fine, platform = [], PLATFORMS[image]
     tag = f"first-check-{platform}"
@@ -109,6 +124,7 @@ def check(image):
             subprocess.run(["docker", "exec", name, "sh", "-c", "for n in $(seq 60); do systemctl is-system-running 2> /dev/null | grep -qE 'running|degraded' && exit; sleep 1; done; exit 1"], check=True)
             new = [case for case in NEW if all(available(role, platform) for role in case[0])]
             for services, inputs, reports in new:
+                instance.root("sh", "-c", "rm -rf /var/lib/apt/lists/*")  # each is the first
                 fine.append(finishes(instance, "On a new instance", services, inputs, reports))
 
             if available("github_runner", platform):
@@ -134,6 +150,7 @@ def check(image):
             instance.root("sh", "-c", "echo '{' > /etc/docker/daemon.json")
             log, recap = instance.play(["docker"], {}, "--check")
             fine.append(expect(f"Docker with settings that can't be read fails: {recap}", recap is not None and recap[2] == 1 and "isn't valid JSON" in log, log))
+            fine += unreached(instance)
     finally:
         subprocess.run(["docker", "rm", "--force", "--volumes", name], check=True, capture_output=True)
     return all(fine)

@@ -127,7 +127,7 @@ RSpec.describe Generated::InstanceFile do
           hostname   = "stg-fleet"
           domain     = "hostilecity.net"
           admin_user = var.admin_user
-          ssh_keys   = var.admin_ssh_public_keys
+          ssh_keys   = concat(var.admin_ssh_public_keys, [for key in fileset(path.module, "instance_stg-fleet.deploy.pub") : trimspace(file("\${path.module}/\${key}"))])
         }
       HCL
       expect(file.body).to include('  ovf_path   = "/rails/storage/images/debian13.ova"', "  guestinfo  = module.stg-fleet_cloud_init.guestinfo")
@@ -192,10 +192,11 @@ RSpec.describe Generated::InstanceFile do
     it "gives cloud-init the instance's zone, so first boot gives it its own full name, and knows the form from before" do
       file = web(dns_zone: "example.org")
       expect(file.body).to include(%(  hostname   = "web"\n  domain     = "example.org"\n  admin_user))
-      expect(file.former_body).to eq(file.body.sub(%(  domain     = "example.org"\n), ""))
+      plain = ->(body) { body.sub(/ssh_keys   = concat.*$/, "ssh_keys   = var.admin_ssh_public_keys") }
+      expect(file.former_bodies).to eq([ plain.(file.body), plain.(file.body).sub(%(  domain     = "example.org"\n), "") ])
       named = web(dns_zone: "example.org", dns_name: "shop")
       expect(named.body).to include(%(  dns_name   = "shop"\n  domain     = "example.org"\n))
-      expect(named.former_body).to eq(named.body)
+      expect(named.former_bodies.uniq).to eq([ plain.(named.body) ])
       expect([ { "name" => "web", "dns_zone" => "example.org" }, { "name" => "web", "dns_zone" => "example.org", "dns_name" => "shop" }, { "name" => "web" } ]
                .map { described_class.full_dns_name(_1) }).to eq([ "web-vm.example.org", "shop.example.org", nil ])
     end
@@ -208,7 +209,7 @@ RSpec.describe Generated::InstanceFile do
           hostname   = "web"
           domain     = "example.net"
           admin_user = var.admin_user
-          ssh_keys   = var.admin_ssh_public_keys
+          ssh_keys   = concat(var.admin_ssh_public_keys, [for key in fileset(path.module, "instance_web.deploy.pub") : trimspace(file("\${path.module}/\${key}"))])
 
           volumes = {
             uploads = 1
@@ -254,6 +255,15 @@ RSpec.describe Generated::InstanceFile do
       [ "00:50:56:00:00", "00:50:56:00:00:0G", "00-50-56-00-00-01", "00:50:56:00:00:01\"}", 1, "00:0c:29:aa:bb:cc", "00:50:56:40:00:00", "00:50:56:0A:00:01" ].each do |mac|
         expect { web(mac_address: mac) }.to raise_error(ArgumentError, "mac_address must be a static MAC address from 00:50:56:00:00:00 to 00:50:56:3f:ff:ff"), mac.inspect
       end
+    end
+
+    # That a key which comes, changes or goes plans nothing is Terraform's to show: modules/vm's tests/deploy_key.tftest.hcl.
+    it "reads the instance's own deploy key as Infra CI tests it" do
+      line = web.body[/ssh_keys\s+= (.*)$/, 1]
+      expect(line).to include(%("#{described_class.key_file('web')}"))
+      [ Rails.root.join("../tf-config/modules/vm/tests/deploy_key/none/main.tf"), Rails.root.join("../tf-config/modules/vm/tests/deploy_key/first/main.tf"),
+        Rails.root.join("../tf-config/modules/vm/tests/deploy_key/second/main.tf") ].each { expect(_1.read).to include("  ssh_keys = #{line}\n"), _1.to_s }
+      expect(web(image_ovf: nil).body).not_to include("deploy.pub")
     end
 
     it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-instance-file/example)" do

@@ -1,0 +1,14 @@
+<%# Under the runner's accounts: when they and their repositories were read, and Refresh. runner_target_controller.js
+    fills the lists from data-accounts, again after a Refresh, whose form is outside this one (as shared/_reach_sync's is). path: this
+    dialog, which the part is fetched from again. %>
+<%# locals: (choice:, path:) %>
+<% latest = Run.where(job_type: "repository_read").order(:id).last %>
+<% running = latest if latest && !latest.finished? %>
+<%= live_part "repositories_frame", path do %>
+  <div class="flex flex-col gap-1" data-runner-target-target="found" data-accounts="<%= choice.to_json %>">
+    <% if running %><div hidden><%= turbo_stream_from running, :state %></div><% end %>
+    <span class="h" id="repositories_read">As of <%= local_time(Integrations::GithubApp.read_at, :near) %>.
+      <button type="submit" class="lk text-primary disabled:text-muted" form="repositories_refresh" data-turbo="true"<%= " disabled" if running %>><%= running ? "Refreshing…" : "Refresh" %></button></span>
+    <% if latest&.failed? && latest.created_at > Integrations::GithubApp.read_at %><span class="h" id="repositories_unread" role="alert">The last refresh failed: <%= latest.failed_because.delete_suffix(".") %>.</span><% end %>
+  </div>
+<% end %>

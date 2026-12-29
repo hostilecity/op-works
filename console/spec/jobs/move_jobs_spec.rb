@@ -181,6 +181,21 @@ RSpec.describe "Move jobs" do
       expect(lines(change.plan_run)).to include("sandbox's record imports as #{MovePlans::RECORD_ID}, and its services file moves unchanged.")
     end
 
+    it "takes its deploy key's file into the new tenant, as main has it, and a revert takes it back (DEPLOY-KEY-INSTANCE)" do
+      source, target = %w[projects/shadetree tenants/ci].map { "tf-config/#{_1}/instance_sandbox.deploy.pub" }
+      fake.join("files", source).write("#{public_key} sandbox-deploy-key\n")
+      change = proposed
+      expect(change.files.last(2)).to eq([ { "deploy_key" => { "tenant" => "ci", "name" => "sandbox", "public_key" => public_key } }, { "delete" => source } ]), change.failure
+      expect(change.paths.last(2)).to eq([ target, source ])
+      fake.join("apply_fails_ci").write("")
+      revert = approved(change).revert!(actor: operator)
+      expect([ source, target ].map { fake.join("files", _1).exist? }).to eq([ false, true ])
+      plans(target: empty_plan, source: empty_plan, network: empty_plan)
+      revert = propose(revert)
+      expect(revert.files.last(2)).to eq([ { "deploy_key" => { "tenant" => "legacy/shadetree", "name" => "sandbox", "public_key" => public_key } }, { "delete" => target } ]), revert.failure
+      expect(revert.state).to eq("waiting_for_approval")
+    end
+
     it "refuses a static address, a source state with VM-ONE-SHAPE's old addresses or without the VM, a services file edited by hand, and a forbidden plan" do
       allow(guest).to receive(:dhcp).and_return(false)
       change = proposed

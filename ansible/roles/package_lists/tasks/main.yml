@@ -1,0 +1,57 @@
+---
+# An instance that never read its package lists whole reads them, before any service is installed or checked (FR-4.2): the image
+# ships none (images/scripts/generalize.sh), and until the instance's own daily timer has run, apt knows no package at all
+# ("No package matching 'acl' is available"). In a check too: it installs nothing, and without the lists no first check could
+# finish. Once they are there this does nothing.
+#
+# apt puts a suite's lists there all together, with its Release file, or none of them. So a suite without that file was never read,
+# by us or by the daily timer. Only the system's own suites count: another repository that can't be read stops nothing here. A file
+# of one that apt can't parse does stop it, as apt then does nothing at all. Without any list at all they are read whatever the sources
+# are, such as the mirror+file: of Debian's cloud images.
+- name: Look for a suite whose package lists were never read
+  become: true
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -eo pipefail
+      apt-get indextargets --no-release-info --format '$(REPO_URI) $(FILENAME) $(METAKEY) $(SOURCESENTRY)' 'Created-By: Packages' |
+      while read -r uri file key entry; do
+        [[ $uri =~ ^https?:// && $entry =~ ^/etc/apt/sources\.list(\.d/(debian|ubuntu)\.sources)?: ]] || continue
+        suite=${file%"${key//\//_}"}
+        [ -e "${suite}InRelease" ] || [ -e "${suite}Release" ] || echo "$uri"
+      done | sort -u
+      [ -n "$(apt-get indextargets --format '$(FILENAME)' 'Created-By: Packages')" ] || echo 'no list at all'
+  register: package_lists_unread
+  check_mode: false
+  changed_when: false
+
+# Not with the apt module, which says "unknown reason" of a mirror that can't be reached. Error-Mode: apt counts a suite that it
+# couldn't read as no failure otherwise. While the daily timer reads them it has the lock: waited for, up to five minutes.
+- name: Read the package lists
+  become: true
+  ansible.builtin.command: # noqa: command-instead-of-module (above)
+    argv: [apt-get, update, -q, -o, 'APT::Update::Error-Mode=any']
+  environment:
+    LC_ALL: C
+  register: package_lists_read
+  until: package_lists_read.rc == 0 or 'Could not get lock' not in package_lists_read.stderr
+  retries: 30
+  delay: 10
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: package_lists_unread.stdout | length > 0
+
+# Of a mirror without a route apt's errors say only that it "does not have a Release file": why is in its output, under Err. Of
+# an address only the host is shown, as the rest can hold a repository's password or token, and a run's log is kept.
+- name: Stop where a package list couldn't be read
+  ansible.builtin.fail:
+    msg: "{{ package_lists_said | join('\n') | regex_replace(package_lists_address, package_lists_shown) }}"
+  vars:
+    package_lists_said: "{{ [package_lists_read.stderr] + (package_lists_why | map('join', '  ') | map('regex_replace', '^', 'Failed to fetch ')) }}"
+    package_lists_why: "{{ package_lists_read.stdout | regex_findall('(?m)^Err:\\d+ (.+)\\n +(\\S.*)$') }}"
+    package_lists_address: '([a-z][a-z0-9+.-]*://)(?:[^/\s]*@)?([^/\s''"?#]*)[^\s''"]*'
+    package_lists_shown: '\1\2/...'
+  when:
+    - package_lists_read is not skipped
+    - package_lists_read.rc != 0

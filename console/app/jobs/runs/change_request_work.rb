@@ -47,6 +47,25 @@ module Runs
       raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
     end
 
+    # An instance's deploy key goes into first boot's data as its file has it (Generated::InstanceKeyFile): one that isn't one plain public
+    # key could put more there than a key, and one that nobody approved would open the instance to somebody. So nothing is made with
+    # either, whatever the change is for.
+    def refuse_key_files!(plans, change)
+      plans.each do |root, plan|
+        plan.managed_changes.each do |made|
+          name = made["address"][/\Amodule\.([a-z0-9-]+)\.vsphere_virtual_machine\./, 1]
+          next unless name && Array(made.dig("change", "actions")).include?("create")
+
+          key = Generated::InstanceKeyFile.read(@root_workspaces.fetch(root).join("repo"), root, name)
+          next if key.nil? || InstanceKey.approved?(key, tenant: root, name:, change:)
+
+          raise Runs::Failure.new("refused", "main has a deploy key for #{name} that nobody approved in this console. Nothing was changed", plan_again: true)
+        end
+      end
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was changed", plan_again: true)
+    end
+
     # Whatever the change is for, an instance its plan makes, another's that is merged but not made yet included, gets the
     # console's key or isn't made.
     def refuse_keyless!(log, plan)
@@ -66,7 +85,16 @@ module Runs
       return unless MAKES_INSTANCE.include?(change.kind) && plan.makes?(change.instance_name)
 
       @key_replaced = change.approved_plan_hash.present? && change.console_key.present? && change.console_key != @console_key.fingerprint
-      change.update_columns(console_key: @console_key.fingerprint)
+      change.update_columns(console_key: @console_key.fingerprint, ssh_keys: given_keys(change, plan))
+    end
+
+    # Every key its first boot is given, as the plan has them (SSH-KEYS).
+    def given_keys(change, plan)
+      made = plan.resource_changes.find { _1["address"] == "module.#{change.instance_name}.vsphere_virtual_machine.this" } or return
+      own = change.instance_key || Instance.current.find_by(tenant: change.root, name: change.instance_name)&.deploy_key
+      tenants = tenant_key(@root_workspaces.fetch(change.root), change.root) unless own
+      change.planned_deploy_key = own&.fetch("public_key") || tenants
+      InstanceKeys.of(made, console: @console_key.fingerprint, deploy: change.planned_deploy_key, tenant: (Tenants::Roots.name_of(change.root) if tenants))
     end
 
     # Why the merged commit's plan needs a new approval, or nil: main moved and the approval doesn't stand as it is now
@@ -169,6 +197,7 @@ module Runs
       refuse_disk_changes!(plan, change) unless change.detach? # its own check allows one disk less, and nothing else
       refuse_unexpected_plan!(plan, change, root)
       refuse_outside_access_apps!(plans, change)
+      refuse_key_files!(plans, change)
       refuse_keyless!(log, plan)
       record_console_key(change, plan)
       plan
@@ -254,6 +283,7 @@ module Runs
     # Fails the change too, when the run fails while the change is still in from: for good on Runs::Final, so Plan again
     # isn't offered and its pull request is closed (CHANGE-PR-CLEANUP).
     def failing_change(change, from:)
+      @gives_tenant_key = change.gives_tenant_key?
       yield
     rescue Runs::Parked
       raise # waiting, not failing: the change stays as it is
@@ -319,6 +349,7 @@ module Runs
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
+      return if change.kind == "deploy_key" # no resource is its own: what the plan does comes from main, and the page lists it
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
       return refuse_rebuild_plan!(plan, change) if change.kind == "rebuild"

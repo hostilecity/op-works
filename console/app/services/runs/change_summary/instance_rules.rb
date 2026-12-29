@@ -28,6 +28,55 @@ module Runs
       # The key first boot lets the console in with (Runs::ConsoleKey), inside the user data the plan hides.
       def about_console_key = row("Console's SSH key", @change.console_key)
 
+      # Everyone's (SSH-KEYS). And its deploy key by itself when the change gives it one, with whose it is, since nothing asked for a code
+      # when it was made, or when the plan doesn't say that the instance gets it.
+      def about_ssh_keys
+        keys = Array(@change.ssh_keys)
+        keys.any? ? row("SSH keys", key_names(keys).to_sentence) : about_console_key
+        read = keys.any? { _1["kind"] == "deploy" }
+        deploy_key_row(@change.instance_key || tenants_key || own_key, read:) if @change.instance_key || tenants_key || (@change.planned_deploy_key && !read)
+      end
+
+      # For a change from before a key was one instance's: its tenant's, with who made it.
+      def tenants_key
+        key = @change.planned_deploy_key || @change.files.last.dig("deploy_key", "public_key")
+        return unless @change.gives_tenant_key? && key
+
+        known = SshKey.find_by(kind: "deploy", tenant: @change.root, public_key: key)
+        { "public_key" => key, "by" => known&.made_by_label, "at" => known&.made_at&.iso8601 }
+      end
+
+      def own_key = Instance.current.find_by(tenant: @change.root, name: @name)&.deploy_key || { "public_key" => @change.planned_deploy_key }
+
+      # Two of one name are told apart, so none passes for the owner's.
+      def key_names(keys)
+        names = keys.map { _1["name"] }
+        keys.map { |key| names.count(key["name"]) > 1 ? "#{key['name']} (#{key['fingerprint'].first(15)}…)" : key["name"] }
+      end
+
+      def deploy_key_row(key, read: true)
+        by = key["by"] ? "#{key['pasted'] ? 'Pasted' : 'Made'} by #{key['by']}, #{Time.zone.parse(key['at']).utc.strftime('%-d %b %H:%M')} UTC" : "Nobody made it in this console: check whose it is"
+        row("New deploy key", "Opens #{@name}", note: by, lines: [ ("It couldn't be read from the plan" unless read), Integrations::InstanceAccess.fingerprint(key["public_key"]) ].compact)
+      end
+
+      # A change that only gives an instance that is there its deploy key. Its plan has nothing of its own. The run that puts it there adds
+      # every key main lists, so one that is on every instance is said too, unless it is known to be there. One from before a key was one
+      # instance's says what was approved: it isn't planned again without its approval being asked again.
+      def about_deploy_key
+        there = Instance.current.where(tenant: @change.root, name: @name).to_a
+        there = Instance.current.where(tenant: @change.root, in_git: true, in_state: true, deploy_key: nil).order(:name).to_a if @change.instance_key.nil?
+        names = there.map(&:name)
+        deploy_key_row(@change.instance_key || tenants_key)
+        row("Goes on", names.to_sentence) if @change.instance_key.nil?
+        off = there.select { _1.power_state == "off" }.map(&:name)
+        effect("note", "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: the key goes on once #{off.one? ? "it's" : "they're"} back") if off.any?
+        also = SshKey.personal.reject { |key| there.all? { _1.opened_by?(key.fingerprint) } }.map(&:name)
+        effect("note", "#{also.to_sentence} #{also.one? ? 'goes' : 'go'} on too, where #{also.one? ? "it's" : "they're"} missing") if also.any?
+        effect("note", "Whoever has it can do anything on #{names.to_sentence}")
+        @puts_key = { "puts_key_on" => names, "puts_key" => Integrations::InstanceAccess.fingerprint(@change.files.first["deploy_key"]["public_key"]) }
+        @carries_on = true
+      end
+
       # A new instance's size, and the network it joins.
       def made_of(action)
         size = [ "#{say(action, :after, 'num_cpus') { "#{_1} vCPU" }}", say(action, :after, "memory") { "#{memory(_1)} memory" } ]

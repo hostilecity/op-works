@@ -236,7 +236,11 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
 
     def disks(plausible: nil, docker: nil) = { plausible: { data_volume: plausible }, docker: { data_root_volume: docker } }.transform_values(&:compact)
 
-    def pick(**on) = press("services", cards("plausible", inputs: plausible, disks: disks(**on)))
+    # And no deploy key: these aren't about it.
+    def pick(**on)
+      press("services", cards("plausible", inputs: plausible, disks: disks(**on)))
+      draft.update_columns(form: draft.form.merge("deploy_key" => "none"))
+    end
 
     def with_volumes
       press("instance", defaults)

@@ -24,7 +24,7 @@
               <dt><%= row["label"] %></dt>
               <dd>
                 <% if row["was"] %><span class="was"><%= row["was"] %> <span aria-hidden="true">→</span><span class="sr-only">becomes</span></span> <% end %><span class="<%= "gone" if row["gone"] %>"><%= row["value"] %></span>
-                <% if row["note"] %><small><%= row["note"] %></small><% end %>
+                <% if row["note"] %><small><%= with_local_times(row["note"]) %></small><% end %>
                 <% Array(row["lines"]).each do |line| %><small><%= line %></small><% end %>
               </dd>
             </div>

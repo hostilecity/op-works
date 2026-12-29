@@ -28,6 +28,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-1.4,
 | `postgres_maintenance`, `postgres_upgrade` | Maintained, or updated, PostgreSQL on db-1 | By hand |
 | `size_check` | Measured disks on db-1 | Schedule, daily |
 | `alias_sync` | Read the firewall's aliases | Schedule, daily; by hand |
+| `repository_read` | Read GitHub's repositories | By hand |
 | `integration_check` | Tested the ESXi host connection | By hand |
 | `image_build` | Built an image, Debian 13 | Schedule, weekly; by hand |
 | `pull_reconcile` | Cleaned up closed changes | Schedule, hourly |

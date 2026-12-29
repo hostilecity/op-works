@@ -287,7 +287,7 @@ class ChangeSteps
     type = ChangeStep::FOLLOWS.fetch(row.name)
     runs = @history.runs(type).select { since?(_1, row) && (row.run_id.nil? || _1.id > row.run_id) }
     runs = case type
-    when "service_install" then runs.select { of_change?(_1) }
+    when "service_install", "ssh_keys" then runs.select { of_change?(_1) }
     when "volumes", "services_restart", "system_disk" then runs.select { of_instance?(_1) && (@change.kind != "rebuild" || of_change?(_1)) }
     else runs.select { _1.root == @change.tenant_key && !@history.of_another?(_1, @change) }
     end
@@ -404,7 +404,7 @@ class ChangeSteps
 
   PLANS = {
     "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
-    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold], "put_back" => %w[put_back]
+    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold], "put_back" => %w[put_back], "deploy_key" => %w[save_key put_key]
   }.freeze
   TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
                    "remove" => %w[delete_firewall_network delete_host_network] }.freeze
@@ -412,8 +412,8 @@ class ChangeSteps
 
   def kind_plan
     case @change.kind
-    when "request" then [ "create_instance", ("install_services" if @change.services_file), ("check_volumes" if Array(@change.files.first.dig("write", "volumes")).any?) ].compact
-    when "rebuild" then [ "shut_down", "replace_instance", "check_volumes", ("install_services" if services?) ].compact
+    when "request" then [ "create_instance", ("install_services" if @change.services_file), ("check_volumes" if Array(@change.files.first.dig("write", "volumes")).any?), ("put_key" if @change.puts_key_on.any?) ].compact
+    when "rebuild" then [ "shut_down", "replace_instance", "check_volumes", ("install_services" if services?), ("put_key" if @change.puts_key_on.any?) ].compact
     when "resize" then [ "resize_instance", ("grow_root" if @change.grows_system_disk?) ].compact
     when "volume_grow" then grow_plan
     when "volume_delete" then [ ("unmount_volume" if @change.attached_volume?), "delete_disk" ].compact
@@ -527,7 +527,7 @@ class ChangeSteps
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "check_tunnel" => [ "Check that the tunnel is connected" ],
     "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],
-    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ], "put_back" => [ "Put it back" ]
+    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ], "put_back" => [ "Put it back" ], "save_key" => [ "Save the key" ], "put_key" => [ "Add the deploy key", "add the deploy key to every instance" ]
   }.freeze
 
   def tenant_words(name)
