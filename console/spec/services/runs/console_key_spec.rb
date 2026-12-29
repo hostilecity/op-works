@@ -53,9 +53,9 @@ RSpec.describe Runs::ConsoleKey do
   # No instance on main changes: the list goes to first boot's data alone, which Terraform ignores on one that exists. The
   # second is modules/vm's own test (tests/first_boot.tftest.hcl).
   describe "main's own files" do
-    it "has a list it can read" do
+    it "has one list, which it can read" do
       shared, keys = Rails.root.join("../tf-config/shared.tfvars").to_s, Rails.root.join("../tf-config/generated/ssh_keys.tfvars")
-      expect(described_class.listed([ shared ])).to eq(described_class.listed([ keys ])) # for the release before the file (SSH-KEYS)
+      expect(described_class.sets?(shared)).to be(false) # Add key is refused while it does
       expect { Generated::PersonalKeysFile.check!(Pathname(keys).join("../../..")) }.not_to raise_error
       expect(key.arguments([ shared, keys.to_s ]).sole).to include("op-works-admin", own)
       expect(Generated::Header.state(keys.read)).to eq(:intact)

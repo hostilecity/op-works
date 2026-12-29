@@ -197,7 +197,7 @@ Use your copy. **With none, your laptop builds one,** in about an hour: [images/
 4. **Reserve its IP address for the new card, before it starts.** OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations: change `10.27.192.19`'s MAC address to `00:50:56:3f:00:01`, or add it in `10.27.192.16/28`. **Apply**. Then nothing that uses the old address has to change.
 
    **You see** under **Leases DHCPv4** no live lease of `10.27.192.19`. If there's one, wait until it has run out.
-5. **Keys.** The new instance trusts only those in `admin_ssh_public_keys` (`tf-config/generated/ssh_keys.tfvars`). On main that is yours and the console's worker's. Deploy's has to be there too, for this apply only. **Leave that file and `tf-config/shared.tfvars` as they are:** `bin/tf` refuses to plan when they were edited or differ. Put the whole list in your own `tf-config/terraform.tfvars` instead, which git ignores and which is read last. Copy the lines from `generated/ssh_keys.tfvars` and add Deploy's, which `ssh-keygen -y -f "$SAFE/deploy.key"` prints:
+5. **Keys.** The new instance trusts only those in `admin_ssh_public_keys` (`tf-config/generated/ssh_keys.tfvars`). On main that is yours and the console's worker's. Deploy's has to be there too, for this apply only. **Leave that file as it is:** `bin/tf` refuses to plan when it was edited. Put the whole list in your own `tf-config/terraform.tfvars` instead, which git ignores and which is read last. Copy the lines from `generated/ssh_keys.tfvars` and add Deploy's, which `ssh-keygen -y -f "$SAFE/deploy.key"` prints:
 
    ```hcl
    admin_ssh_public_keys = [
@@ -207,7 +207,7 @@ Use your copy. **With none, your laptop builds one,** in about an hour: [images/
    ]
    ```
 
-   <a id="your-own-key-is-lost"></a>**Your own key is lost,** so another must stay in its place: change its line on main, in both files, with the same text. Then the generated file's checksum: `sed 1,4d tf-config/generated/ssh_keys.tfvars | shasum -a 256` goes after `sha256:` on its line 3. Commit both with step 4's pull request, and use the new key in the list above. Once the console is back, **Settings, SSH keys** says that nobody added it there: press **Keep it**.
+   <a id="your-own-key-is-lost"></a>**Your own key is lost,** so another must stay in its place: change its line in that file on main, and its checksum: `sed 1,4d tf-config/generated/ssh_keys.tfvars | shasum -a 256` goes after `sha256:` on its line 3. Commit it with step 4's pull request, and use the new key in the list above. Once the console is back, **Settings, SSH keys** says that nobody added it there: press **Keep it**.
 6. Plan it and read it:
 
    ```sh
