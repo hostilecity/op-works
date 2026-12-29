@@ -305,6 +305,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/services/generated/access_control_file_spec.rb" => { 'Rails.root.join("../tf-config/test-access-control/example")' => "tf-config/test-access-control/example/**/*" },
     "spec/services/generated/instance_file_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/example")' => "tf-config/test-instance-file/example/**/*" },
     "spec/services/generated/moved_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/renamed")' => "tf-config/test-instance-file/renamed/**/*" },
+    "spec/services/generated/online_files_spec.rb" => { 'Rails.root.join("../tf-config/test-online/example")' => "tf-config/test-online/**/*" },
     "spec/services/generated/services_file_spec.rb" => { 'repo.join(path.sub(".services.yml", ".tf"))' => "tf-config/{projects,tenants}/*/instance_*.tf" },
     "spec/services/generated/tenant_root_spec.rb" => { 'Rails.root.join("../tf-config/test-tenant-root/example")' => "tf-config/test-tenant-root/example/**/*", 'Rails.root.join("../tf-config/test-tenant-root/rails")' => "tf-config/test-tenant-root/rails/**/*", 'Rails.root.join("../tf-config/test-tenant-root/added")' => "tf-config/test-tenant-root/added/**/*" },
     "spec/services/runs/services_sync_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG },

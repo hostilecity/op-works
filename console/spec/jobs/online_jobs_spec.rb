@@ -140,6 +140,7 @@ RSpec.describe "Changes that put an app online" do
       fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")
       fake.join(tool).chmod(0o755)
     end
+    ansible_has_all!
     [ Runs::ServiceProposeJob, Runs::ServiceApplyJob ].each do |job|
       { WORKSPACES: "", PLUGIN_CACHE: "plugins", PROVIDER_PACKAGES: "packages", KNOWN_HOSTS: "known_hosts" }.each { |name, dir| stub_const("#{job}::#{name}", -> { dir.empty? ? workspaces : workspaces.join(dir) }) }
     end
@@ -202,8 +203,22 @@ RSpec.describe "Changes that put an app online" do
       perform("service_propose", Runs::ServiceProposeJob)
       change.reload
       expect([ change.failure, change.takes_over.keys ]).to eq([ nil, [ "shop.example.net" ] ])
+      expect(change.plan_facts["rows"].map { _1.values_at("label", "value") }).to eq([ [ "Goes online", "shop.example.net" ], [ "Sign-in", "By email, owner-only" ], [ "Tunnel", "edge, on edge-1" ], [ "shop.example.net's DNS record", "Points to this tunnel" ] ])
+      expect(change.plan_facts["effects"]).to include("level" => "note", "text" => "shop.example.net asks for the sign-in on its other tunnel too, until it has moved")
+      expect(change.plan_facts["also"]).to be_empty
+      answer("sign_in.fails", "")
       apply(change)
-      expect([ change.failure, done ]).to eq([ nil, [ "network", "sign-in", "play", "tunnel ready", "edge" ] ])
+      expect(ChangePage.new(change).notice.now).to eq("shop.example.net is still on its other tunnel.")
+      fake.join("sign_in.fails").delete
+      answer("recap", "ok=3 changed=0 unreachable=0 failed=1 skipped=0")
+      again(change)
+      apply(change)
+      expect(ChangePage.new(change).notice.now).to eq("shop.example.net is still on its other tunnel, now behind its sign-in.")
+      answer("recap", "ok=9 changed=1 unreachable=0 failed=0 skipped=0")
+      fake.join("calls").delete
+      again(change)
+      apply(change)
+      expect([ change.failure, done ]).to eq([ nil, [ "play", "tunnel ready", "edge" ] ])
     end
   end
 
@@ -292,6 +307,102 @@ RSpec.describe "Changes that put an app online" do
     end
   end
 
+  # The review of #743: main has the hostname and its sign-in, and the sign-in was never applied.
+  describe "a sign-in that was never applied" do
+    def stopped_before_it(tunnel_on)
+      tunnel_on!(tunnel_on, name: "main")
+      put_online.tap do |change|
+        propose(change)
+        answer("sign_in.fails", "")
+        apply(change)
+        again(change)
+        expect(change).to have_attributes(state: "waiting_for_approval", merged?: true, sign_in_left?: true)
+        # What main's services file says now, as a plan of it records it.
+        InstanceService.find_by!(name: tunnel_on.name).update!(services: change.files.first["services"]["services"])
+      end
+    end
+
+    def cloudflare_has(*domains) = stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json({ result: domains.map { { domain: _1 } }, result_info: { total_pages: 1 } }))
+
+    def failure_of(change, type = "propose", job = Runs::ProposeJob)
+      perform(type, job)
+      change.reload.failure
+    end
+
+    def put_back(tenant) = ChangeRequest.propose!(root: tenant, kind: "put_back", title: "Put #{tenant} back as it should be", files: [ { "put_back" => { "name" => nil } } ], actor: operator)
+
+    def other_route(on)
+      TunnelRoute.new(instance: on, operation: "add", params: { "hostname" => "other", "vm" => "web-1", "port" => "443" }).tap { |route| route.valid? || raise(route.errors.full_messages.to_sentence) }.submit!(actor: operator)
+    end
+
+    let(:unsigned) { "main has a sign-in for shop.example.net that isn't in place in Cloudflare, so it isn't brought online: " }
+
+    %w[edge web].each do |on|
+      it "can't be rejected, and can be finished, with the tunnel on #{on}" do
+        change = stopped_before_it(public_send(on))
+        expect(change.reject!(actor: operator)).to be(false)
+        expect(PutBackRequest.unapplied(change.root)).to eq([ change ])
+        fake.join("sign_in.fails").delete
+        apply(change)
+        expect(change).to have_attributes(state: "applied", sign_in_left?: false)
+      end
+    end
+
+    it "is never passed by another change of the tunnel's root, though it was rejected" do
+      stopped_before_it(edge).update_columns(state: "rejected") # as it could be, before
+      expect(failure_of(put_back("edge"))).to eq("#{unsigned}put payments back as it should be first, then try again. Nothing was changed")
+      ChangeRequest.last.update_columns(state: "rejected")
+      expect(failure_of(other_route(edge), "service_propose", Runs::ServiceProposeJob)).to include(unsigned)
+      expect(done).to eq(%w[network sign-in])
+    end
+
+    it "is never passed by one, though the console no longer knows of it, as after a restore" do
+      stopped_before_it(edge).update_columns(state: "rejected", merge_sha: nil, merged_at: nil, online: nil, files: [ { "services" => { "name" => "edge-1", "services" => {} } } ])
+      expect(failure_of(put_back("edge"))).to include(unsigned)
+    end
+
+    it "is never passed in one root either, where one plan would make both in no order" do
+      change = stopped_before_it(web)
+      change.update_columns(state: "rejected")
+      expect(failure_of(put_back("payments"))).to eq("#{unsigned}set the sign-in up first, with tf-config/bin/tf tenants/payments apply -target=module.access_control_web-1, then try again. Nothing was changed")
+      cloudflare_has("shop.example.net") # as it is once somebody did
+      ChangeRequest.last.update_columns(state: "rejected")
+      expect(failure_of(put_back("payments"))).to be_nil
+    end
+
+    it "holds a play that would serve the hostname, with no plan of its own, before its approval and after" do
+      stopped = stopped_before_it(edge)
+      stopped.update_columns(state: "failed", target_path: "elsewhere") # so that another may have the file, which nothing lets it
+      check = lambda do
+        change = ChangeRequest.propose!(root: "edge", title: "Check and approve", kind: "services", actor: operator, files: [ { "services" => { "name" => "edge-1", "services" => stopped.files.first["services"]["services"], "main" => true } } ])
+        [ change, failure_of(change, "service_propose", Runs::ServiceProposeJob) ]
+      end
+      expect(check.call.last).to eq("#{unsigned}finish change ##{stopped.id} first, then try again. Nothing was changed")
+
+      cloudflare_has("shop.example.net")
+      change, failure = check.call
+      expect(failure).to be_nil
+      cloudflare_has("elsewhere.example.net")
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      expect(failure_of(change, "service_apply", Runs::ServiceApplyJob)).to include(unsigned)
+      expect(done).to eq(%w[network sign-in])
+    end
+
+    it "says so where Cloudflare can't be asked" do
+      change = stopped_before_it(edge)
+      job = Runs::ServiceInstallJob.new
+      job.instance_variable_set(:@credentials, {})
+      dir = Pathname(Dir.mktmpdir)
+      FileUtils.mkdir_p(dir.join("repo/tf-config/tenants/payments"))
+      change.file_operations.map(&:last).grep(Generated::AccessControlFile).each { dir.join("repo", _1.path).write(_1.content) }
+      expect { job.send(:refuse_unsigned_routes!, dir, change.files.first["services"]["content"]) }.to raise_error(Runs::Failure, /\Amain has a sign-in for shop\.example\.net, and the console can't ask Cloudflare whether it is in place/)
+      expect { job.send(:refuse_unsigned_routes!, dir, "") }.not_to raise_error
+      job.instance_variable_set(:@credentials, {})
+      allow(Integration.for("cloudflare").class).to receive(:for).and_wrap_original { |original, *args| original.call(*args).tap { |found| allow(found).to receive(:credential).and_raise(CredentialBox::Unreadable) if args == [ "cloudflare" ] } }
+      expect { job.send(:cloudflare_secrets, "edge", "edge-1") }.to raise_error(Runs::Failure, /can't be opened by this worker/)
+    end
+  end
+
   it "adds no hostname in one root when the tunnel's plan, or the sign-in, isn't as it was once that is applied" do
     tunnel_on!(web, name: "payments")
     change = put_online
@@ -333,6 +444,11 @@ RSpec.describe "Changes that put an app online" do
     it "is refused where Cloudflare has an application for the hostname that was made outside op-works" do
       stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json({ result: [ { domain: "shop.example.net" } ], result_info: { total_pages: 1 } }))
       expect(refused { nil }).to start_with("Cloudflare already has an Access application for shop.example.net, made outside op-works")
+      # Nor for a path of it, which it would leave to that one, however Cloudflare lists it. Another hostname's is nobody's matter.
+      [ { domain: "shop.example.net/admin" }, { domain: "x.example.net", self_hosted_domains: [ "x.example.net", "Shop.example.net/admin" ] }, { destinations: [ { type: "public", uri: "shop.example.net/admin" } ] } ].each do |app|
+        stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json({ result: [ app, { domain: "myshop.example.net" } ], result_info: { total_pages: 1 } }))
+        expect(refused { nil }).to start_with("Cloudflare already has an Access application for shop.example.net/admin, made outside op-works")
+      end
     end
   end
 end

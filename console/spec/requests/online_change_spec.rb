@@ -44,6 +44,19 @@ RSpec.describe "A change that puts an app online", :signed_in, type: :request do
     expect(page.at_css("#change_notice").text.squish).to eq("shop.example.net isn't online yet. Its sign-in is in place, and payments takes traffic from edge now. That stays. cloudflared on edge-1 didn't connect in time Try again View log Checks it again, then asks you to approve.")
   end
 
+  it "can't be rejected once main has it and its sign-in isn't there" do
+    get change_request_path(change)
+    expect(page.css("#reject_change")).to be_any
+    change.update_columns(merge_sha: "c" * 40, merged_at: Time.current, reach: nil)
+    get change_request_path(change)
+    expect([ page.css("#reject_change").size, page.at_css("#reach_started").text ]).to eq([ 0, "It has started, so it can't be rejected." ])
+    post reject_change_request_path(change)
+    expect(change.reload.state).to eq("waiting_for_approval")
+    change.signed_in!
+    get change_request_path(change)
+    expect(page.css("#reject_change")).to be_any
+  end
+
   it "is among the app's changes, its tunnel's and both tenants'" do
     [ { instance: "payments/web-1" }, { instance: "edge/edge-1" }, { tenant: "payments" }, { tenant: "edge" } ].each { |filter| expect(ChangeList.new(filter).scope).to include(change) }
     app!("payments", "web-2")

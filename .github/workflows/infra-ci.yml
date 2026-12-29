@@ -95,18 +95,18 @@ jobs:
       - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's, instance file's, tenant access file's, tenants file's, tunnel file's and access-control file's fixtures, the image test boot's and the spikes')
         run: |
           folders=()
-          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-instance-file/*/ tf-config/test-tenant-access/*/ tf-config/test-tenants-file/*/ tf-config/test-tunnel/*/ tf-config/test-access-control/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/ tf-config/test-rename/*/ images/spike-ubuntu2604/clone/; do
+          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-instance-file/*/ tf-config/test-tenant-access/*/ tf-config/test-tenants-file/*/ tf-config/test-tunnel/*/ tf-config/test-access-control/*/ tf-config/test-online/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/ tf-config/test-rename/*/ images/spike-ubuntu2604/clone/; do
             [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until the console creates the first tenant
             folders+=("$root")
           done
           tf-config/bin/ci-each validate "${folders[@]}"
-      - name: terraform test (modules with tests, the roots that read the tenants file, and a tunnel with two zones)
+      - name: terraform test (modules with tests, the roots that read the tenants file, a tunnel with two zones, and an app put online with its sign-in)
         run: |
           folders=()
           for module in tf-config/modules/*/; do
             [ ! -d "$module/tests" ] || folders+=("$module")
           done
-          folders+=(tf-config/test-tenants-file/*/ tf-config/test-tunnel/zones/)
+          folders+=(tf-config/test-tenants-file/*/ tf-config/test-tunnel/zones/ tf-config/test-online/example/)
           tf-config/bin/ci-each test "${folders[@]}"
 
   # What the console's worker does when it can't reach a provider's registry (TERRAFORM-PROVIDER-MIRROR): fetch each locked

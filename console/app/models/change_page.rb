@@ -481,13 +481,21 @@ class ChangePage
     return nothing_done if change.puts_back?
     return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}#{nothing_done} Make the change again." unless attention?
     return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
-    return "#{change.online['hostname']} isn't online yet." if change.online? && change.merged?
+    return not_online if change.online? && change.merged?
     return "Nothing was touched.#{' Try again finds out where it stopped.' unless change.merged?}" if untouched?
     return RENAME_NOW.fetch(change.rename_step.to_s).call(change) if change.kind == "rename" && change.merged?
     # A Delete disconnects its volume before the merge, so it may have got that far.
     return "Volume #{volume} may be disconnected from #{@name}, and nothing else was touched. Try again finds out where it stopped." if !change.merged? && disconnects?
 
     [ partly_changed, ("Volume #{volume} #{change.failure.to_s.start_with?("couldn't unmount") ? 'may be' : 'is'} disconnected from #{@name}." if disconnects?) ].compact.join(" ")
+  end
+
+  # A hostname that is to move from another tunnel is served there until it does. Its record moves in the last step.
+  def not_online
+    host = change.online["hostname"]
+    return "#{host} isn't online yet." unless change.takes_over.key?(host) && steps.to_a.none? { _1.name == "update_tunnel" && _1.state != :next }
+
+    "#{host} is still on its other tunnel#{', now behind its sign-in' if change.signed_in?}."
   end
 
   # What is true of a rename that stopped after its merge, by the last step done.

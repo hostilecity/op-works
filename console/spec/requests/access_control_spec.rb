@@ -246,6 +246,10 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(response).to have_http_status(:unprocessable_content)
       expect(alert).to include("Cloudflare already has an Access application for this hostname, made outside op-works. Remove it in Cloudflare first")
       expect(dialog.at_css("#access_hostname")["value"]).to eq("status.example.com")
+      checked!(apps: [ "docs.example.com/admin" ]) # a path of it, which that application would keep
+      post protect_access_control_instance_path(vm), params: { access_control: { hostname: "docs.example.com", allow: "owner-only", session: "24h" } }
+      expect(alert).to include("Cloudflare already has an Access application for docs.example.com/admin, made outside op-works.")
+      checked!(apps: [ "status.example.com" ])
       {
         { hostname: "stg.example.com" } => "stg.example.com is protected on stg-shadetree already.",
         { hostname: "not a host" } => "Type a hostname",

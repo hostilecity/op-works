@@ -163,8 +163,8 @@ class AccessControlRequest
       errors.add(:base, "#{hostname} is protected on #{instance.name} already.")
     elsif claimed.any?
       errors.add(:base, "#{hostname} is protected on #{AccessControl.owner(claimed.first).last} already.")
-    elsif check.app_domains.include?(hostname)
-      errors.add(:base, "Cloudflare already has an Access application for this hostname, made outside op-works. Remove it in Cloudflare first, then try again.")
+    elsif (made = check.app_domains.find { Integrations::CloudflareAccess.covers?(hostname, _1) })
+      errors.add(:base, "Cloudflare already has an Access application for #{made == hostname ? 'this hostname' : made}, made outside op-works. Remove it in Cloudflare first, then try again.")
     end
     check_policy
   end

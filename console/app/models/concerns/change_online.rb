@@ -27,6 +27,9 @@ module ChangeOnline
 
   def signed_in? = signs_in? && online["signed_in_at"].present?
 
+  # Main has the hostname and its sign-in, which isn't applied: it can only be finished.
+  def sign_in_left? = merged? && signs_in? && !signed_in?
+
   def signed_in! = online["signed_in_at"] || update_columns(online: online.merge("signed_in_at" => Time.current.utc.iso8601))
 
   # The Terraform module of the app's sign-in.
