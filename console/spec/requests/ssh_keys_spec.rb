@@ -77,6 +77,9 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
     run = Runs.put_owed_keys!("shop")
     get ssh_keys_path
     expect([ rows.last, page.at_css(".c-key a[href='#{run_path(run)}']").present? ]).to eq([ [ "web-1", "Being added to web-1" ], true ])
+    web.update!(ssh_keys: [ { "fingerprint" => "SHA256:old" } ], old_deploy_keys: [ "SHA256:old" ]) # which is no key added by hand
+    get ssh_keys_path
+    expect(rows.last).to eq([ "web-1", "Being replaced on web-1" ])
     web.update!(ssh_keys: [ { "fingerprint" => deploy } ])
     get ssh_keys_path
     expect(rows.last).to eq([ "web-1", "On web-1" ])

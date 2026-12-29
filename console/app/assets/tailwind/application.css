@@ -1578,6 +1578,7 @@
   .dk-done { @apply flex items-start gap-1.5; }
   .dk-done svg { @apply mt-0.5 flex-none text-ok; }
   .dk-paste { @apply mt-2; }
+  .dk-line { @apply basis-full; }
   .dk-paste[open] > :is(textarea, button, p) { @apply mt-2; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-small { @apply text-[13px] text-muted; }

@@ -40,7 +40,7 @@ RSpec.describe "SSH keys from main and from plans" do
     end
 
     it "knows since when main has an instance's deploy key, takes another for one nobody made, and forgets one that is gone" do
-      new_tenant!("shop")
+      new_tenant!("shop", root_written: true)
       shared
       web = Instance.create!(tenant: "shop", name: "web-1", address: "module.web-1", in_git: true, in_state: true, deploy_key: { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com" })
       sync # one that was the tenant's stays, though main hasn't its file
@@ -53,6 +53,9 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(web.reload.deploy_key["fingerprint"]).to eq(console_key)
       sync
       expect(web.reload.deploy_key).to match("public_key" => public_key(:second), "fingerprint" => console_key(:second), "main_at" => be_present, "stranger" => true)
+      repo.join("tf-config/tenants/shop/instance_web-1.deploy.old").write(Generated::OldKeysFile.new(tenant: "shop", name: "web-1", keys: [ { "fingerprint" => console_key, "on" => "2026-12-28" } ]).content)
+      sync # also for a console whose database is older than that
+      expect(web.reload.old_deploy_keys).to eq([ console_key ])
       on_main("not a key\n")
       sync
       expect(log).to have_received(:console).with(/instance_web-1.deploy.pub isn't one public key, so web-1's deploy key can't be read/)

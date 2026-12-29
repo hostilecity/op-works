@@ -124,9 +124,9 @@ RSpec.describe "An instance's deploy key", :request_steps, :signed_in, type: :re
 
     it "says whose it is, why it isn't there yet, and tries again what was approved" do
       web.update!(deploy_key: own, ssh_keys: [ { "fingerprint" => console_key } ], ssh_keys_read_at: Time.current)
-      expect(settings).to eq("Deploy key #{console_key.first(15)}… Made by jane@example.com, 28 Dec")
+      expect(settings).to eq("Deploy key #{console_key.first(15)}… Made by jane@example.com, 28 Dec Replace and download")
       web.update!(ssh_keys: [], ssh_keys_note: "Can't reach web-1")
-      expect(settings).to end_with("Not on web-1 Can't reach web-1 Try again")
+      expect(settings).to end_with("Not on web-1 Can't reach web-1 Try again Replace and download")
       post try_deploy_key_again_instance_path(web)
       expect(Run.where(job_type: "ssh_keys").sole).to have_attributes(root: "shop", started_by_id: operator.id)
       expect(settings).to end_with("Being added to web-1")
@@ -134,10 +134,34 @@ RSpec.describe "An instance's deploy key", :request_steps, :signed_in, type: :re
       expect(settings).to end_with("Not on web-1 yet It's off. It goes on once it's back")
     end
 
+    it "is replaced in the same dialog, in one change, and says which one works until the new one is on" do
+      old = { "fingerprint" => console_key }
+      web.update!(deploy_key: own, ssh_keys: [ old ], ssh_keys_read_at: Time.current)
+      settings(dialog: "deploy_key")
+      expect(page.at_css("#deploy_key_dialog").text.squish).to start_with("Replace web-1's deploy key? The old key stops working once you approve. Save the new one in GitHub as SSH_PRIVATE_KEY first. Paste a public key instead")
+      expect(page.at_css("#paste_deploy_key [name=replaces]")["value"]).to eq(console_key)
+      post deploy_key_instance_path(web), params: { public_key: public_key(:third) }
+      expect(said).to include("web-1's deploy key is another by now. Reload the page")
+      post deploy_key_instance_path(web), params: { public_key: public_key(:third), replaces: console_key }
+      expect(flash[:notice]).to eq("Replacing web-1's deploy key. It needs your approval once it is ready.")
+      change = ChangeRequest.sole
+      expect(change.replaces_key).to eq(console_key)
+      get change_request_path(change)
+      expect(response).to have_http_status(:ok)
+      expect(settings).to eq("Deploy key #{console_key.first(15)}… Made by jane@example.com, 28 Dec Being replaced")
+      change.update_columns(state: "applied")
+      web.update!(deploy_key: own.merge("fingerprint" => console_key(:third)), old_deploy_keys: [ console_key ], ssh_keys_note: "Can't reach web-1")
+      expect(settings).to end_with("New key isn't on web-1 yet Can't reach web-1. The old key still works Try again Replace and download")
+      web.update!(power_state: "off")
+      expect(settings).to eq("Deploy key #{console_key(:third).first(15)}… Made by jane@example.com, 28 Dec New key goes on when web-1 is back")
+      settings(dialog: "deploy_key")
+      expect(page.at_css("#deploy_key_dialog")).to be_nil
+    end
+
     it "asks for a code to keep one that main has and nobody made here" do
       secret = enrol_second_factor(operator).first
       web.update!(deploy_key: own.except("by", "at").merge("stranger" => true), ssh_keys: [], ssh_keys_read_at: Time.current)
-      expect(settings).to eq("Deploy key #{console_key.first(15)}… Nobody made it here It goes on no instance until you keep it Keep it")
+      expect(settings).to eq("Deploy key #{console_key.first(15)}… Nobody made it here It goes on no instance until you keep it Keep it Replace and download")
       post keep_deploy_key_instance_path(web)
       expect(response).to have_http_status(:forbidden)
       expect(page.text.squish).to include("keep web-1's deploy key")

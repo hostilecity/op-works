@@ -52,6 +52,7 @@ module Runs
           drop_deploy_key!(change, repo)
           carry_key_file!(change, repo)
           refuse_another_key!(change, repo)
+          list_old_keys!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
@@ -577,13 +578,13 @@ module Runs
     def retire_services_file!(change, repo)
       return unless change.kind == "retire"
 
-      deletes = [ Generated::InstanceKeyFile, Generated::ServicesFile ].map { { "delete" => _1.path_for(change.root, change.instance_name) } }
+      deletes = [ Generated::InstanceKeyFile, Generated::OldKeysFile, Generated::ServicesFile ].map { { "delete" => _1.path_for(change.root, change.instance_name) } }
       there = deletes.select { |delete| repo.join(delete["delete"]).then { _1.exist? || _1.symlink? } }
       files = [ change.files.first, *there, *(change.files.drop(1) - deletes) ]
       change.update!(files:) unless files == change.files
     end
 
-    # An instance's deploy key goes where the instance does (InstanceKey), as main has it: under its new name, into its new tenant, or
+    # An instance's deploy key, and the list of those taken off it, go where the instance does (InstanceKey), as main has them: under its new name, into its new tenant, or
     # back to the one it came from.
     def carry_key_file!(change, repo)
       from, to = case change.kind
@@ -594,10 +595,26 @@ module Runs
       return unless from
 
       key = Generated::InstanceKeyFile.read(repo, *from)
-      gone = { "delete" => Generated::InstanceKeyFile.path_for(*from) }
-      files = change.files.reject { _1.key?("deploy_key") || _1 == gone }
+      old = Generated::OldKeysFile.read(repo, *from)
+      gone, old_gone = [ Generated::InstanceKeyFile, Generated::OldKeysFile ].map { { "delete" => _1.path_for(*from) } }
+      files = change.files.reject { _1.key?("deploy_key") || _1.key?("old_keys") || [ gone, old_gone ].include?(_1) }
       files += [ { "deploy_key" => { "tenant" => to.first, "name" => to.last, "public_key" => key } }, gone ] if key
+      files += [ { "old_keys" => { "tenant" => to.first, "name" => to.last, "keys" => old } }, old_gone ] if repo.join(old_gone["delete"]).exist?
       change.update!(files:) unless files == change.files
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
+    # The deploy keys that are taken off the instance, as main lists them, with the one whose place this change's key takes. Its own key is
+    # none of them, though it was taken off before.
+    def list_old_keys!(change, repo)
+      return unless change.kind == "deploy_key" && (key = change.instance_key)
+
+      was = Generated::OldKeysFile.read(repo, change.root, key["name"])
+      now = was + [ change.replaces_key ].compact.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } }
+      now = now.uniq { _1["fingerprint"] }.reject { _1["fingerprint"] == Integrations::InstanceAccess.fingerprint(key["public_key"]) }
+      list = { "old_keys" => { "tenant" => change.root, "name" => key["name"], "keys" => now } }
+      change.update!(files: [ change.files.first, (list unless now == was) ].compact)
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
@@ -703,10 +720,12 @@ module Runs
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
-    # An instance's deploy key (InstanceKey): written new, or as main has it already, and deleted where it is.
+    # An instance's deploy key (InstanceKey): written new, in the place of the one it replaces, or as main has it already, and deleted
+    # where it is. The list of those that were taken off it is main's, with this change's (list_old_keys!, carry_key_file!).
     def key_file_expected?(change, operation, target, result)
+      return true if target.is_a?(Generated::OldKeysFile) || Generated::OldKeysFile::PATH.match?(target.to_s)
       return false unless target.is_a?(Generated::InstanceKeyFile) || Generated::InstanceKeyFile::PATH.match?(target.to_s)
-      return true if result == :deleted || (result == :created && operation == :write) || (result == :unchanged && change.kind != "deploy_key")
+      return true if result == :deleted || (result == :created && operation == :write) || (result == :unchanged && change.kind != "deploy_key") || (result == :updated && change.replaces_key)
 
       path = operation == :write ? target.path : target
       raise Runs::Failure.new("refused", "#{path} #{result == :unchanged ? 'is on main already: nothing to add' : "isn't on main"}")

@@ -135,6 +135,50 @@ RSpec.describe "A deploy key's change" do
     expect(proposed(InstanceKey.propose!(instance: Instance.find_by!(name: "web-1"), key:, actor: operator)).failure).to include("instance_web-1.deploy.pub is on main already: nothing to add")
   end
 
+  describe "replacing it" do
+    let(:web) { web!.tap { _1.update!(deploy_key: { **key, "fingerprint" => console_key(:second), "main_at" => "2026-12-28T15:29:00Z" }, ssh_keys: [ { "fingerprint" => console_key(:second) } ]) } }
+    let(:list) { main.join("instance_web-1.deploy.old") }
+
+    before { main.join("instance_web-1.deploy.pub").write("#{public_key(:second)} web-1-deploy-key\n") }
+
+    def replace!(pair = :third) = InstanceKey.propose!(instance: web.reload, key: key.merge("public_key" => public_key(pair)), actor: operator, replaces: web.deploy_key["fingerprint"])
+
+    def off(*fingerprints) = fingerprints.map { { "fingerprint" => _1, "on" => "2026-12-28" } }
+
+    it "is one change with both keys on its approval, and one run once it is applied" do
+      web.update!(power_state: "off")
+      nothing_planned
+      change = proposed(replace!)
+      expect(change.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+      expect(tool_calls("git", "add").sole["args"]).to eq(%w[add -- tf-config/tenants/fleet/instance_web-1.deploy.pub tf-config/tenants/fleet/instance_web-1.deploy.old])
+      expect(change.files.last).to eq("old_keys" => { "tenant" => "fleet", "name" => "web-1", "keys" => off(console_key(:second)) })
+      expect(change.plan_summary["rows"]).to eq([ { "label" => "New key goes on", "value" => "Opens web-1", "note" => "Made by #{operator.email}, 28 Dec 15:28 UTC", "lines" => [ console_key(:third) ] },
+                                                  { "label" => "Old key comes off", "value" => "Stops working at the same time", "lines" => [ console_key(:second) ] }, { "label" => "Restarts", "value" => "Nothing" } ])
+      expect(change.plan_summary["effects"].pluck("text")).to eq([ "web-1 is off: the new key goes on once it's back" ])
+      applied(change)
+      expect(web.reload).to have_attributes(deploy_key: include("fingerprint" => console_key(:third)), old_deploy_keys: [ console_key(:second) ], old_key_works?: true)
+      expect(Run.find_by!(job_type: "ssh_keys").parameters).to eq("tenant" => "fleet", "change_request" => change.id)
+    end
+
+    it "keeps every earlier one on the list, and takes one off it that is used again" do
+      list.write(Generated::OldKeysFile.new(tenant: "fleet", name: "web-1", keys: off(console_key(:third), console_key)).content)
+      nothing_planned
+      change = proposed(replace!)
+      expect(change.files.last["old_keys"]["keys"]).to eq(off(console_key, console_key(:second))), change.failure
+      proposed(change) # planned again: the same
+      expect(change.files.last["old_keys"]["keys"]).to eq(off(console_key, console_key(:second)))
+    end
+
+    it "is refused where main has another key than the one it replaces, or its list was edited" do
+      main.join("instance_web-1.deploy.pub").write("#{public_key} x\n")
+      nothing_planned
+      expect(proposed(replace!).failure).to include("has another key than the one that was approved")
+      ChangeRequest.last.update_columns(state: "rejected")
+      list.write("x\n")
+      expect(proposed(replace!).failure).to include("instance_web-1.deploy.old isn't as the console wrote it").and include("Nothing was pushed")
+    end
+  end
+
   describe "a rebuild" do
     let(:web) { web!.tap { _1.update!(deploy_key: { **key, "fingerprint" => console_key(:second) }) } }
 
@@ -227,9 +271,10 @@ RSpec.describe "A deploy key's change" do
     web!
     main.join("instance_web-1.tf").write(Generated::InstanceFile.new(tenant: "fleet", **write["write"].symbolize_keys).content)
     main.join("instance_web-1.deploy.pub").write("#{public_key(:second)} web-1-deploy-key\n")
+    main.join("instance_web-1.deploy.old").write(Generated::OldKeysFile.new(tenant: "fleet", name: "web-1", keys: []).content)
     main.join("instance_web-1.services.yml").write(Generated::Header.wrap("docker: {}\n"))
     plan_json(fleet_plan_with("web-1", "delete"))
     change = proposed(ChangeRequest.propose!(root: "fleet", kind: "retire", title: "Retire web-1", files: [ { "delete" => "tf-config/tenants/fleet/instance_web-1.tf" } ], actor: operator))
-    expect(change.paths).to eq(%w[instance_web-1.tf instance_web-1.deploy.pub instance_web-1.services.yml].map { "tf-config/tenants/fleet/#{_1}" }), change.failure
+    expect(change.paths).to eq(%w[instance_web-1.tf instance_web-1.deploy.pub instance_web-1.deploy.old instance_web-1.services.yml].map { "tf-config/tenants/fleet/#{_1}" }), change.failure
   end
 end

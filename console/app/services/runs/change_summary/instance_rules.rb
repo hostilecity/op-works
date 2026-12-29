@@ -54,9 +54,16 @@ module Runs
         keys.map { |key| names.count(key["name"]) > 1 ? "#{key['name']} (#{key['fingerprint'].first(15)}…)" : key["name"] }
       end
 
-      def deploy_key_row(key, read: true)
+      # One key in another's place, in one write (mockup deploy-key-replace-approve.html).
+      def replaced_key_rows
+        deploy_key_row(@change.instance_key, label: "New key goes on")
+        row("Old key comes off", "Stops working at the same time", lines: [ @change.replaces_key ])
+        row("Restarts", "Nothing")
+      end
+
+      def deploy_key_row(key, read: true, label: "New deploy key")
         by = key["by"] ? "#{key['pasted'] ? 'Pasted' : 'Made'} by #{key['by']}, #{Time.zone.parse(key['at']).utc.strftime('%-d %b %H:%M')} UTC" : "Nobody made it in this console: check whose it is"
-        row("New deploy key", "Opens #{@name}", note: by, lines: [ ("It couldn't be read from the plan" unless read), Integrations::InstanceAccess.fingerprint(key["public_key"]) ].compact)
+        row(label, "Opens #{@name}", note: by, lines: [ ("It couldn't be read from the plan" unless read), Integrations::InstanceAccess.fingerprint(key["public_key"]) ].compact)
       end
 
       # A change that only gives an instance that is there its deploy key. Its plan has nothing of its own. The run that puts it there adds
@@ -66,13 +73,13 @@ module Runs
         there = Instance.current.where(tenant: @change.root, name: @name).to_a
         there = Instance.current.where(tenant: @change.root, in_git: true, in_state: true, deploy_key: nil).order(:name).to_a if @change.instance_key.nil?
         names = there.map(&:name)
-        deploy_key_row(@change.instance_key || tenants_key)
+        @change.replaces_key ? replaced_key_rows : deploy_key_row(@change.instance_key || tenants_key)
         row("Goes on", names.to_sentence) if @change.instance_key.nil?
         off = there.select { _1.power_state == "off" }.map(&:name)
-        effect("note", "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: the key goes on once #{off.one? ? "it's" : "they're"} back") if off.any?
+        effect("note", "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: the #{'new ' if @change.replaces_key}key goes on once #{off.one? ? "it's" : "they're"} back") if off.any?
         also = SshKey.personal.reject { |key| there.all? { _1.opened_by?(key.fingerprint) } }.map(&:name)
         effect("note", "#{also.to_sentence} #{also.one? ? 'goes' : 'go'} on too, where #{also.one? ? "it's" : "they're"} missing") if also.any?
-        effect("note", "Whoever has it can do anything on #{names.to_sentence}")
+        effect("note", "Whoever has it can do anything on #{names.to_sentence}") unless @change.replaces_key
         @puts_key = { "puts_key_on" => names, "puts_key" => Integrations::InstanceAccess.fingerprint(@change.files.first["deploy_key"]["public_key"]) }
         @carries_on = true
       end

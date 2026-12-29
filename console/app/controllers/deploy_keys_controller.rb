@@ -26,8 +26,8 @@ class DeployKeysController < ApplicationController
 
   def create
     key = made
-    change = InstanceKey.propose!(instance: @instance, key:, actor: Current.operator)
-    answer(key, "Adding #{@instance.name}'s deploy key. It needs your approval once it is ready.", change:)
+    change = InstanceKey.propose!(instance: @instance, key:, actor: Current.operator, replaces: params[:replaces].presence&.to_s)
+    answer(key, "#{params[:replaces].present? ? 'Replacing' : 'Adding'} #{@instance.name}'s deploy key. It needs your approval once it is ready.", change:)
   rescue SshKey::Refused => e
     refuse(e)
   end

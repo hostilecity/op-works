@@ -41,6 +41,7 @@ module Runs
 
         found = Generated::InstanceKeyFile.read(@repo, @tenant, instance.name)
         kept = instance.deploy_key
+        instance.update!(old_deploy_keys: Generated::OldKeysFile.read(@repo, @tenant, instance.name).pluck("fingerprint"))
         next (instance.update!(deploy_key: nil) if kept&.fetch("main_at", nil)) unless found
 
         fingerprint = Integrations::InstanceAccess.fingerprint(found)

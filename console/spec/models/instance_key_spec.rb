@@ -37,9 +37,40 @@ RSpec.describe InstanceKey do
     allow(ChangeRequest).to receive(:propose!).and_raise(ChangeRequest::Held, "The shop project is held by move #7 (web-1): resume or finish it first.")
     expect(refusal(&ask)).to include("held by move #7")
     web.update!(deploy_key: { "public_key" => public_key, "fingerprint" => console_key })
-    expect(refusal(&ask)).to eq("web-1 has a deploy key already. Reload the page")
+    expect(refusal(&ask)).to eq("web-1's deploy key is another by now. Reload the page")
     web.update!(deploy_key: nil, in_state: false)
     expect(refusal(&ask)).to eq("web-1 isn't in git and in Terraform's state yet")
+  end
+
+  it "is replaced in one change, by a page that showed it, once the last one is on" do
+    web.update!(deploy_key: { "public_key" => public_key, "fingerprint" => console_key }, ssh_keys: [ { "fingerprint" => console_key } ])
+    ask = ->(pair, replaces = console_key) { described_class.propose!(instance: web, key: key.merge("public_key" => public_key(pair)), actor: operator, replaces:) }
+    expect(refusal { ask.(:second, console_key(:third)) }).to eq("web-1's deploy key is another by now. Reload the page")
+    expect(refusal { ask.(:first) }).to eq("That is web-1's deploy key already")
+    web.update!(ssh_keys: [], power_state: "off")
+    expect(refusal { ask.(:second) }).to eq("web-1's new key goes on first")
+    web.update!(power_state: "on")
+    run = Runs.put_keys!(tenant: "shop", actor: operator)
+    expect(refusal { ask.(:second) }).to eq("web-1's new key goes on first")
+    run.update_columns(state: "succeeded")
+    change = ask.(:second)
+    expect([ change.replaces_key, ChangeTitle.new(change).now, change.title ]).to eq([ console_key, "Replace web-1's deploy key", "Replace web-1's deploy key" ])
+    list = ->(name) { { "old_keys" => { "tenant" => "shop", "name" => name, "keys" => [ { "fingerprint" => console_key, "on" => "2026-12-28" } ] } } }
+    change.files = [ change.files.first, list.("web-1") ]
+    expect(change).to be_valid
+    expect(change.recorded_paths).to eq(change.paths)
+    change.files = [ change.files.first, list.("web-2") ]
+    expect(change.tap(&:valid?).errors[:files]).to include("must be one instance's deploy key, then those that were taken off it")
+  end
+
+  it "stays off an instance it was taken off, though it was the tenant's" do
+    SshKey.create!(kind: "deploy", tenant: "shop", name: "shop", public_key:, fingerprint: console_key)
+    web.update!(ssh_keys: [ { "fingerprint" => console_key } ], old_deploy_keys: [ console_key ])
+    described_class.carry_over!("shop")
+    expect(web.reload.deploy_key).to be_nil
+    web.update!(old_deploy_keys: [])
+    described_class.carry_over!("shop")
+    expect(web.reload.deploy_key).to be_present
   end
 
   describe "in a change" do
