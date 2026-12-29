@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Change who uses PostgreSQL</title><link rel="stylesheet" href="postgres-listen.css"></head>
+<body class="bg-white font-sans text-sm text-ink">
+<a href="#main" class="skip">Skip to content</a>
+<div class="flex min-h-screen flex-col">
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" href="#">
+<svg aria-hidden="true" class="shrink-0" height="32" viewBox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect></svg>
+Homelab Cloud
+</a>
+<form class="find-any" role="search" accept-charset="UTF-8" method="get">
+<label><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input type="search" name="q" id="find_q" placeholder="Search" autocomplete="off" maxlength="100" aria-label="Search the console"></label>
+<div class="find-pop" hidden=""></div>
+<div class="sr-only" role="status"></div>
+</form>  <div class="ml-auto flex items-center gap-1">
+<a class="find-open" aria-label="Search" href="#"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+<details class="bell">
+<summary aria-label="Needs you: nothing">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary>
+<div class="bell-panel" role="region" aria-labelledby="bell_heading">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">Nothing</span>
+</div>
+<div class="bell-empty">
+<svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="var(--color-ok)"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<h3>Nothing needs you</h3>
+<p>No change waits for approval or needs attention, no failed run is waiting to be run again, no backup has a problem and no instance needs attention.</p>
+</div>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+<a href="#">All activity</a>
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white" aria-label="Account: jane@example.com">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2" aria-label="Main">
+<a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>Overview
+</a>    <a class="nav-link" aria-current="page" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"></rect><rect x="3" y="13" width="18" height="7" rx="1.5"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"></rect><rect x="3" y="15" width="7" height="6" rx="1.5"></rect><rect x="14" y="15" width="7" height="6" rx="1.5"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main id="main" tabindex="-1" class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div class="tl">
+<a class="back" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>Instances</a>
+<div class="top hv">
+<span class="ico grn big"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"></rect><rect x="3" y="13" width="18" height="7" rx="1.5"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+<div>
+<h1>db-1</h1>
+<p><span id="instance_state">Running</span> in <a href="#">payments</a></p>
+</div>
+<div class="ax">
+<a id="reboot_open" class="bo" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"></path></svg>Reboot</a>
+<details class="mr"><summary aria-label="Actions for db-1"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a id="stop_open" href="#">Stop</a></li>
+<li><form class="contents" method="post"><button type="submit">Refresh</button></form></li>
+</ul></details></div>
+</div>
+<dl class="facts">
+<div><dt>Address</dt><dd>
+<span><span>db-1.example.net</span><button type="button" class="cp" hidden="" aria-label="Copy db-1.example.net"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button><span class="sr-only" role="status"></span></span>
+<small>10.29.192.5</small>
+</dd></div>
+<div><dt>Size</dt><dd>2 vCPU, 4 GB<small>40 GB disk</small></dd></div>
+<div><dt>System</dt><dd>Debian 13 <small>This week's image</small></dd></div>
+<div><dt>Tenant</dt><dd><a href="#">payments</a><small>Private rail</small></dd></div>
+</dl>
+<nav class="tabs" aria-label="db-1">
+<a href="#">Overview</a><a href="#">Services</a><a href="#">Docker</a><a aria-current="page" href="#">PostgreSQL</a><a href="#">Disks</a><a href="#">Settings</a>
+</nav>
+<div class="tl in tab">
+<div class="asof" id="pg_asof">
+<span>
+Not read yet
+</span>
+<form class="button_to" method="post"><button id="refresh_postgres" class="bs" type="submit"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>Refresh</button></form>
+</div>
+<div class="duo">
+<div class="col">
+<section class="card scroll-mt-4" id="backups" aria-labelledby="backups_heading">
+<div class="ch"><h2 id="backups_heading">Backups</h2><span><span class="act-why" id="pg_backups_unready">Set up the <a href="#">Backup bucket</a> first</span></span></div>
+<div class="it wide" role="status">
+<span class="ico gry"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
+<div>
+<strong>Not checked yet.</strong> <small>Backups are checked daily.</small>
+</div>
+</div>
+<dl class="figs in-card">
+<div><dt>Last backup</dt>
+<dd>None yet</dd></div>
+<div><dt>Next</dt><dd><time datetime="2027-01-03T03:00:00Z" title="3 Jan 03:00 UTC">Sun 3 Jan 03:00 UTC</time> <small>pg_dump</small></dd></div>
+</dl>
+<div class="set">
+<div><strong>Restore test</strong> <small>None yet: one runs weekly</small></div>
+<div class="do"></div>
+</div>
+<div class="set">
+<div><strong>Checked</strong> <small>Not yet</small></div>
+<div class="do"></div>
+</div>
+<div class="set">
+<div><strong>Schedule</strong> <small>Weekly at <span>03:00 UTC</span></small></div>
+<div class="do">
+<a id="pg_backup_settings" class="bs" href="#">Edit schedule</a>
+</div>
+</div>
+<div class="set">
+<div><strong>Restore</strong> <small>To a new database, or over one that is there</small></div>
+<div class="do">
+</div>
+</div>
+<details id="backup_details" class="det">
+<summary>Details</summary>
+<dl class="kvs">
+<dt>Method</dt><dd>pg_dump<small>A full dump weekly</small></dd>
+<dt>Kept</dt><dd>By the bucket's lifecycle rules</dd>
+<dt>Databases</dt><dd class="mono">pay_production</dd>
+<dt>Repository</dt><dd><span class="mono">gs://BUCKET/pgdump/weekly/db-1/</span><small>Backup bucket integration</small></dd>
+<dt>Encryption</dt><dd>Encrypted (age)</dd>
+</dl>
+</details></section>
+<section class="card" aria-labelledby="pg_databases_heading">
+<div class="ch"><h2 id="pg_databases_heading">Databases</h2><span><a class="lk" href="#">Download CSV</a></span></div>
+<p class="note">No databases read yet.</p>
+<div class="mt-3 flex items-center gap-3" id="pg_disk_use"><span class="mono">/</span><svg class="ub" aria-hidden="true"><rect width="100%" height="100%"></rect><rect class="on" width="40.0%" height="100%" rx="4"></rect></svg><span class="whitespace-nowrap">40% used</span></div>
+<p class="note">The data is in <span class="mono" id="pg_data_dir">/opt/postgres/data</span> on the instance's 40 GB disk (<span class="mono">/</span>). At the last 90 days' rate the disk is not estimated yet: that needs a week of samples; an alert fires when it is due within 30 days.</p>
+</section>
+</div>
+<div class="col">
+<section class="card" aria-labelledby="pg_runs_heading">
+<div class="ch"><h2 id="pg_runs_heading">Recent runs</h2><span><a class="lk" href="#">All</a></span></div>
+<p class="note">None yet.</p>
+</section>
+<section class="card " aria-labelledby="about_heading">
+<div class="ch"><h2 id="about_heading">Settings</h2><span><a id="edit_postgres" class="bs" href="#">Edit settings</a></span></div>
+<dl class="kvs">
+<dt>Application user</dt><dd><span class="font-mono text-xs">pay</span></dd><dt>Databases</dt><dd><span class="font-mono text-xs">pay_production</span></dd><dt>Application user's password</dt><dd><span class="font-mono text-xs">secret PAY_DB_PASSWORD</span></dd>
+<dt>Data directory</dt><dd>System disk<small class="mono">/opt/postgres/data</small></dd>
+</dl>
+<div class="set">
+<div><strong>Who uses it</strong> <small>Apps on db-1</small></div>
+<div class="do"><a href="#" class="bs">Change</a></div>
+</div>
+<div class="set">
+<div><strong>Remove PostgreSQL</strong> <small>The console stops managing it</small></div>
+<div class="do">
+<a id="remove_postgres" class="bs bad" aria-label="Remove PostgreSQL" href="#">Remove</a>
+</div>
+</div>
+<details id="about_details" class="det">
+<summary>Details</summary>
+<dl class="kvs">
+<dt>Service</dt><dd><span class="mono">postgres</span>, version 1</dd>
+<dt>Image</dt><dd class="mono">postgres:17</dd>
+<dt>Password auth</dt><dd>scram-sha-256, set by the postgres role</dd>
+<dt>Needs</dt><dd>Docker</dd>
+<dt>Ansible check</dt><dd><span class="inline-flex items-start gap-1.5"><svg width="16" height="16" viewBox="0 0 24 24" class="mt-0.5 flex-none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="var(--color-ok)"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>As they should be</span><small><a class="lk" id="about_check_run" href="#"><time datetime="2026-12-28T15:25:00Z" title="28 Dec 15:25 UTC">28 Dec 15:25 UTC</time></a></small></dd>
+</dl>
+<p class="note">A PostgreSQL 17 container with the app's user and databases, and their backups. Its data is in /opt/postgres/data on the system disk, or on a volume chosen at install.</p>
+<p class="note">The container, its compose file, the user, its password and every database are present, checked with --check.</p>
+<p class="note">Data files aren't encrypted by PostgreSQL; disk encryption would be an instance setting.</p>
+</details>
+</section>
+</div>
+</div>
+</div>
+</div>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog class="svc-dialog" open="" aria-labelledby="who_title">
+<div class="svc-dh"><h2 id="who_title">Who uses PostgreSQL on db-1?</h2><a href="#" class="x" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a></div>
+<div class="svc-db">
+<fieldset class="flex flex-col gap-2"><legend class="sr-only">Who uses it?</legend>
+<label class="svc-opt"><input type="radio" name="who"><b>Apps on db-1</b><span>No other instance can connect.</span></label>
+<label class="svc-opt"><input type="radio" name="who" checked=""><b>Apps on other instances too</b><span>Opens port 5432 to payments' protected instances, and to db-1's own rail.</span></label>
+</fieldset>
+<p class="svc-callout">PostgreSQL restarts. Its apps lose their connection for some seconds.</p>
+</div>
+<div class="svc-df"><span class="l">Needs approval</span><a href="#" class="btn-outline">Cancel</a><button type="button" class="btn">Save</button></div>
+</dialog>
+</main>
+</div>
+</div>
+<dialog id="ask_dialog" class="svc-dialog" aria-labelledby="ask_dialog_title">
+<div class="svc-dh">
+<h2 id="ask_dialog_title"></h2>
+<button type="button" class="x cursor-pointer" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+<div class="svc-db"><p></p></div>
+<div class="svc-df">
+<span><span class="l">Needs approval</span></span>
+<button type="button" class="btn-outline"></button>
+<button type="button" class="btn"></button>
+</div>
+</dialog>
+<dialog id="second_factor_dialog" class="svc-dialog code-dialog" aria-labelledby="second_factor_dialog_title">
+<form autocomplete="off">
+<div class="svc-dh">
+<h2 id="second_factor_dialog_title"></h2>
+<button type="button" class="x cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+<div class="svc-db">
+<div class="svc-f">
+<label for="second_factor_dialog_code">Authenticator code</label>
+<input type="text" id="second_factor_dialog_code" class="code-field" inputmode="numeric" autocomplete="one-time-code" maxlength="16" spellcheck="false" aria-describedby="second_factor_dialog_hint second_factor_dialog_problem">
+<span class="sr-only" id="second_factor_dialog_hint">Six digits. Sent as soon as the sixth is typed.</span>
+</div>
+<div class="svc-f" hidden="">
+<label for="second_factor_dialog_recovery">Recovery code</label>
+<input type="text" id="second_factor_dialog_recovery" class="code-field recovery" autocomplete="off" autocapitalize="characters" maxlength="16" spellcheck="false" aria-describedby="second_factor_dialog_problem">
+</div>
+<p class="code-problem" id="second_factor_dialog_problem" role="alert" hidden=""><span class="inline-flex items-start gap-1.5"><svg width="16" height="16" viewBox="0 0 24 24" class="mt-0.5 flex-none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="var(--color-fail)"></circle><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"></path></svg></span><span></span></p>
+<p class="code-status" role="status"><span class="code-checking" hidden="">Checking</span></p>
+<p role="alert" hidden=""></p>
+</div>
+<div class="svc-df">
+<button type="button" class="code-switch">Use a recovery code</button>
+<button type="button" class="btn-outline">Cancel</button>
+<button type="submit" class="btn" hidden="">Continue</button>
+<a class="btn" target="_blank" rel="noopener" hidden="hidden" href="#">Set one up</a>
+<button type="button" class="btn" hidden="">Reload</button>
+</div>
+</form>
+</dialog>
+</body></html>
