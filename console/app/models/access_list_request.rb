@@ -106,8 +106,8 @@ class AccessListRequest
     return errors.add(:base, "#{name} has more than one address: remove the others first.") unless list.addresses.size == 1
 
     paths = uses.map(&:first)
-    open = ChangeRequest.pending.where(kind: "access_control").find { (AccessControl.entries(_1).map(&:first) & paths).any? }
-    errors.add(:base, "Change ##{open.id} on #{open.instance_name}'s Cloudflare Access is open: approve or reject it first.") if open
+    open = ChangeRequest.pending.where(kind: AccessControl::WRITES).find { (AccessControl.entries(_1).map(&:first) & paths).any? }
+    errors.add(:base, "Change ##{open.id} on #{open.online.to_h['instance'] || open.instance_name}'s Cloudflare Access is open: approve or reject it first.") if open
   end
 
   # This list's unfinished save while it waits again (Plan again): a new save takes its place, finishing it instead.

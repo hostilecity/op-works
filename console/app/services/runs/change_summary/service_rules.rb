@@ -13,9 +13,11 @@ module Runs
         return if @services.nil?
         return @services.after.each { |role, inputs| installs(role, inputs) } if @change.kind == "request"
 
+        about_online if @change.online?
         (@services.before.keys | @services.after.keys).each do |role|
           was, now = @services.before[role], @services.after[role]
-          next if was == now
+          now = without_online(now) if role == ServiceCatalog::TUNNEL
+          next if was == now || (was.nil? && role == ServiceCatalog::TUNNEL && @change.online?)
 
           if was.nil? then installs(role, now)
           elsif now.nil? then removes(role, was)

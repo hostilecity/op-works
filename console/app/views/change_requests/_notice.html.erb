@@ -11,7 +11,7 @@
   <% else %>
     <p class="now"><%= now %></p>
   <% end %>
-  <% if change.reach_opened? %><p class="done" id="reach_stays"><%= reach_stays(change) %></p><% end %>
+  <% if change.reach_opened? || change.signed_in? %><p class="done" id="reach_stays"><%= reach_stays(change) %></p><% end %>
   <% if notice.why.present? && notice.why != notice.now %><p class="why"><%= with_local_times(notice.why) %></p><% end %>
   <%= why_said(cause) if cause %>
   <% if (first = change.rules_before) && (change.waiting_for_approval? || change.failed?) %><p id="rules_first"><%= link_to "Open change ##{first.id}", change_request_path(first) %></p><% end %>

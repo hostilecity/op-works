@@ -53,6 +53,7 @@ class ChangeRequest < ApplicationRecord
   include TenantChange
   include DetachChange
   include ChangeReach
+  include ChangeOnline
 
   # A change refused because a move holds one of its roots (TENANT-MOVE): RequestLock.hold says why on the form.
   class Held < StandardError; end
@@ -330,6 +331,7 @@ class ChangeRequest < ApplicationRecord
     return put_back_roots if puts_back_several?
     return files.first.fetch("personal_keys").fetch("roots") if kind == "ssh_key"
     return [ root, *AccessControl.entries(self).map { AccessControl.owner(_1.first).first } ].uniq if kind == "access_control"
+    return [ online.to_h["tenant"], root ].compact.uniq if signs_in? # an app's sign-in, before its hostname (ChangeOnline)
     return [ root, source_root ] if kind == "tidy"
     return [ root ] unless kind == "tenant"
 
@@ -1088,7 +1090,7 @@ class ChangeRequest < ApplicationRecord
   def self.for_tenant(key, names)
     where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
-                   .or(touching_tenant_access(key)).or(putting_back(key))
+                   .or(touching_tenant_access(key)).or(putting_back(key)).or(where("change_requests.online ->> 'tenant' = ?", key))
   end
 
   # The changes that put this tenant back, alone or with others, but those that left it out.

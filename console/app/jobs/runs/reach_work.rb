@@ -8,11 +8,12 @@ module Runs
   # left on main by another, refuses the change.
   module ReachWork
     # What such an approval binds to, for a services change: the network plan, and its own (ServicesPlan or TunnelPlan).
+    # And a sign-in's (Runs::SignInWork), bound the same way.
     BoundPlan = Data.define(:fingerprint, :whole, :summary) do
-      def self.for(rules, own)
+      def self.for(rules, own, name: "Rules")
         fingerprint, whole = [ [ rules.fingerprint, own.fingerprint ], [ rules.fingerprint(whole: true), own.try(:whole) || own.fingerprint ] ]
                                .map { |each| OpenSSL::HMAC.hexdigest("SHA256", Runs::TerraformPlan.fingerprint_key, each.to_json) }
-        new(fingerprint:, whole:, summary: "Rules: #{rules.summary} #{own.summary}".strip)
+        new(fingerprint:, whole:, summary: "#{name}: #{rules.summary} #{own.summary}".strip)
       end
 
       def approved_as?(hash) = [ fingerprint, whole ].include?(hash) # as Runs::TerraformPlan's

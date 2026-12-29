@@ -4,6 +4,7 @@ module Runs
   module ChangeRequestWork
     extend ActiveSupport::Concern
     include ReachWork
+    include SignInWork
     include SeveralPlans
 
     included do
@@ -185,10 +186,10 @@ module Runs
     end
 
     # { root key => its plan }, not checked yet. Terraform can't plan a root whose import names a DNS record that is gone.
-    def plan_roots(log, workspace, change, lock: false)
+    def plan_roots(log, workspace, change, lock: false, keys: change.roots)
       # An allow list's save (ADR 0025): its plans pass the list's new addresses in place of the console's own.
       @access_list_override = change.kind == "access_list" ? { change.access_list["name"] => change.access_list["addresses"] } : {}
-      @root_workspaces = root_workspaces(workspace, change.roots)
+      @root_workspaces = root_workspaces(workspace, keys)
       roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
       roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
@@ -250,7 +251,7 @@ module Runs
     # root's state, made outside op-works (ADR 0025 point 5): refused, with no import or takeover. Read with the
     # Cloudflare integration's token, from the account the roots' Access values came from.
     def refuse_outside_access_apps!(plans, change)
-      return unless change.kind == "access_control"
+      return unless change.kind == "access_control" || change.signs_in?
 
       creating = plans.values.flat_map(&:managed_changes).filter_map do |resource|
         next unless resource["type"] == "cloudflare_zero_trust_access_application" && resource.dig("change", "actions") == %w[create]
@@ -275,8 +276,8 @@ module Runs
       keys.index_with { root_workspace(workspace, _1) }
     end
 
-    def root_workspace(workspace, key)
-      dir = workspace.join("roots", key.tr("/", "_"))
+    def root_workspace(workspace, key, folder: key.tr("/", "_"))
+      dir = workspace.join("roots", folder)
       FileUtils.mkdir_p(dir.join("home"))
       dir.join("terraformrc").write("")
       FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))

@@ -263,6 +263,7 @@ class ChangePage
   # included. nil when it is about none.
   def tenant
     return (change.put_back_kept.first if change.put_back_kept.one?) if change.puts_back_several?
+    return change.online["tenant"] if change.online?
     return change.root unless Tenants::Roots.system?(change.root)
 
     change.tenant_key || change.tenant_access_entries.keys.first || change.files.first.to_h.dig("access", "state", "tenant")
@@ -442,6 +443,7 @@ class ChangePage
     return "#{title.now} can't go ahead" unless attention?
     return "Couldn't #{steps.stopped.failing}" if copy_stopped?
     return "Couldn't check this change" if change.replan?
+    return "#{title.now} didn't finish" if change.online? && change.merged?
     return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
     return "#{title.now} didn't finish" if data_move&.moved? || (data_move&.cancel? && change.merged?)
     return "Couldn't #{steps.stopped.failing}" if steps.stopped && !UNNAMED.include?(steps.stopped.name)
@@ -479,6 +481,7 @@ class ChangePage
     return nothing_done if change.puts_back?
     return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}#{nothing_done} Make the change again." unless attention?
     return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
+    return "#{change.online['hostname']} isn't online yet." if change.online? && change.merged?
     return "Nothing was touched.#{' Try again finds out where it stopped.' unless change.merged?}" if untouched?
     return RENAME_NOW.fetch(change.rename_step.to_s).call(change) if change.kind == "rename" && change.merged?
     # A Delete disconnects its volume before the merge, so it may have got that far.

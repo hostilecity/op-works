@@ -128,12 +128,14 @@ class TenantAccessRequest
   end
 
   # Its file with more rules, for a change that isn't only of its rules (SERVICE-REACH): egress, outbound rules by alias, port
-  # and protocol; targets, its instances' ports that another tenant is to reach. All or none: ArgumentError with why not.
+  # and protocol; targets, its instances' ports that another tenant is to reach; openings, those that a rail of its own is to
+  # (RailOpenings#opening). exposing: ports that the change exposes with them, { [instance, name] => ports and protocol }. All or none: ArgumentError with why not.
   # Nothing else in the file is touched, so its plan adds these alone. Returns the change's file entry, and the new rules'
-  # ids as given: [[an outbound rule or a target, its id]].
+  # ids as given: [[an outbound rule, a target or an opening, its id]].
   Added = Data.define(:file, :ids)
 
-  def adding(egress: [], targets: [])
+  def adding(egress: [], targets: [], openings: [], exposing: {})
+    @exposing = exposing
     why = refusal || (pending_change && pending_refusal)
     raise ArgumentError, why.delete_suffix(".") if why
 
@@ -142,10 +144,12 @@ class TenantAccessRequest
       with("aliases" => rules.map { _1["alias"] }, "ports" => ports, "protocol" => protocol, "rail" => rail) { state = after_egress(state) }
     end
     targets.each { |target| with("source_tenant" => target["from"], "target" => "#{target['vm']}/#{target['port']}") { state = after_allow_from(state) } }
+    openings.each { |one| state["openings"] = state["openings"].to_a + [ { "id" => Generated::TenantAccessFile.new_id("o"), **one.slice("from", "vm", "port") } ] }
     state["vms"] = declared(state).deep_merge(state["vms"]) # what is in the file stays as it is there
     checked = Generated::TenantAccessFile.new(tenant: tenant.key, state:, posture: tenant.posture)
     ids = egress.map { |rule| [ rule, state["egress"].reverse.find { _1.slice("alias", "ports", "protocol") == rule.slice("alias", "ports", "protocol") }["id"] ] }
     ids += targets.map { |target| [ target, target_id(state, target) ] }
+    ids += openings.map { |one| [ one, state["openings"].reverse.find { _1.slice("from", "vm", "port") == one.slice("from", "vm", "port") }["id"] ] }
     Added.new(file: { "tenant_access" => { "tenant" => tenant.key, "state" => checked.state } }, ids:)
   end
 
@@ -416,7 +420,7 @@ class TenantAccessRequest
   def exposed!(vm_name, port, rule)
     vm = vms.find { _1.name == vm_name } or raise ArgumentError, "#{vm_name.presence || 'that instance'} isn't an instance in tenant #{tenant.name}"
     raise ArgumentError, "#{vm.name} has no DNS record yet: add rules to it once main is applied" if vm.dns_name.blank? || !vm.in_state
-    raise ArgumentError, "#{vm.name} doesn't expose #{port.presence || 'that port'}: expose it on its page first" unless vm.port_exposures.exists?(name: port.to_s)
+    raise ArgumentError, "#{vm.name} doesn't expose #{port.presence || 'that port'}: expose it on its page first" unless vm.port_exposures.exists?(name: port.to_s) || @exposing.to_h.key?([ vm.name, port.to_s ])
     return unless tenant.several_rails?
 
     rail = tenant.rail_of(vm) or raise ArgumentError, "the console doesn't know yet which rail #{vm.name} is on: refresh it first"
@@ -448,7 +452,7 @@ class TenantAccessRequest
       vm = vms.find { _1.name == name }
       had = base.dig("vms", name) || {}
       ports = targets.map { _1["port"] }.uniq.sort.to_h do |port|
-        [ port, vm&.port_exposures&.find_by(name: port)&.spec || had.dig("ports", port) || raise(ArgumentError, "#{name} doesn't expose #{port}") ]
+        [ port, vm&.port_exposures&.find_by(name: port)&.spec || @exposing.to_h[[ name, port ]] || had.dig("ports", port) || raise(ArgumentError, "#{name} doesn't expose #{port}") ]
       end
       [ name, { "host" => vm&.dns_name.presence || had["host"], "ports" => ports, "rail" => vm ? tenant.rail_of(vm)&.key : had["rail"] } ]
     end
