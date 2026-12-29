@@ -44,10 +44,17 @@ revision="${KAMAL_VERSION:-}"
 
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
-# What takes time runs beside the script, so a signal is answered now and not once it is over.
-child=""
-trap '[ -z "$child" ] || kill "$child" 2> /dev/null || true; echo "Stopped."; exit 130' INT TERM
-stoppable() { local ended=0; "$@" & child=$!; wait "$child" || ended=$?; child=""; return "$ended"; }
+# What takes time runs beside the script, so a signal is answered now and not once it is over. What to end is asked of bash, which
+# knows it as soon as it is started: a signal can come before a line of ours has noted its id. And it is killed, since one that has
+# only just started may still miss a signal that can be caught.
+stop() {
+  local job
+  for job in $(jobs -pr); do kill -KILL "$job" 2> /dev/null || true; done
+  echo "Stopped."
+  exit 130
+}
+trap stop INT TERM
+stoppable() { local ended=0; "$@" & wait "$!" || ended=$?; return "$ended"; }
 (umask 077 && printf 'Authorization: Bearer %s\n' "$token" > "$dir/headers")
 cat "$(dirname "$0")/../config/tls/"cloudflare-origin-*.pem > "$dir/ca.pem"
 

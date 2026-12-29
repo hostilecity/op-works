@@ -159,6 +159,23 @@ RSpec.describe "bin/deploy-pause" do
       end
     end
 
+    # Seen on main (2026-12-29): a signal between the start of curl and the script's next command left it running.
+    it "leaves nothing behind when it is cancelled the moment it has started something" do
+      File.write("#{dir}/curl", "#!/bin/sh\nexec sleep 300\n")
+      File.write("#{dir}/env", <<~SH)
+        set -T
+        trap 'started="$(jobs -pr)"; if [ -n "$started" ] && [ ! -s "#{dir}/pid" ]; then echo "$started" > "#{dir}/pid"; kill -"$SIGNAL" $$; fi' DEBUG
+      SH
+      %w[INT TERM].each do |signal|
+        FileUtils.rm_f("#{dir}/pid")
+        _, status = Timeout.timeout(20) { call("pause", DEPLOY_PAUSE_WAIT: "1800", BASH_ENV: "#{dir}/env", SIGNAL: signal) }
+        started = Integer(File.read("#{dir}/pid"))
+        expect([ status, gone?(started) ]).to eq([ 130, true ])
+      ensure
+        Process.kill(:KILL, started) if started && !gone?(started, within: 0)
+      end
+    end
+
     it "asks once without a wait, as Kamal's hook does, or to resume" do
       expect(wait_through("409", seconds: "").last).to eq(1)
       expect(wait_through("409", seconds: "soon").last).to eq(1)
