@@ -10,7 +10,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 - It survives a rebuild, and moves with the instance to another tenant.
 - An instance that is never deployed to can have none.
 - The switch locks GitHub out of nothing.
-- The laptop's and the console's key stay on every instance. His earlier picks stand where they fit: the private half is made in the browser and never stored, Replace and download, the old key goes when he presses Remove old key, and removing needs only his code.
+- The laptop's and the console's key stay on every instance. His earlier picks stand where they fit: the private half is made in the browser and never stored, Replace and download, and removing needs only his code.
+- **Replace swaps the key in one change.** For deploy keys only, this takes the place of his earlier pick that the old key goes when he says so. His words, on #710: "any reason to keep the old key if we went through the process to replace it with a new key? that seems to make more work and not what a traditional cloud service would do".
 
 ## Drawn
 
@@ -20,7 +21,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 | [`deploy-key-review-none.html`](../../mockups/console/deploy-key-review-none.html) | A database, after Not needed |
 | [`deploy-key-approve.html`](../../mockups/console/deploy-key-approve.html) | Approving the instance |
 | [`deploy-key-instance.html`](../../mockups/console/deploy-key-instance.html), [`deploy-key-instance-none.html`](../../mockups/console/deploy-key-instance-none.html) | The instance's Settings, with a key and without |
-| [`deploy-key-replace.html`](../../mockups/console/deploy-key-replace.html), [`deploy-key-both.html`](../../mockups/console/deploy-key-both.html) | Replacing it; old and new both work |
+| [`deploy-key-replace.html`](../../mockups/console/deploy-key-replace.html), [`deploy-key-replace-approve.html`](../../mockups/console/deploy-key-replace-approve.html) | Replacing it, and approving that |
+| [`deploy-key-replace-off.html`](../../mockups/console/deploy-key-replace-off.html) | The new key waits, as the instance is off |
 | [`deploy-key-remove.html`](../../mockups/console/deploy-key-remove.html) | Removing it |
 | [`deploy-key-settings.html`](../../mockups/console/deploy-key-settings.html) | Settings, SSH keys: one row for each instance that has one |
 
@@ -29,6 +31,23 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 **At Request instance.** Make and download saves the public half with the request, then starts the download. Leaving Review and coming back shows the key that was made, with Replace and download, as the private half is gone. A request that is dropped or rejected takes its key with it: the next one makes another. The approval names the instance the key opens, who made it and when.
 
 **No key.** Not needed is pressed for that one instance. A runner or a tunnel shows no deploy key at all, on Review or in Settings. One can be made later in the instance's Settings, with an approval.
+
+**Replace.** The dialog says that the old key stops working once he approves, so the new one is saved in GitHub first. It stays open after the download, with Download again, Copy and a link to the approval. The approval shows both: the new key goes on, the old one comes off. Rejecting it leaves the old key working; if GitHub has the new one by then, it needs the old file again, or another Replace.
+
+One run does both, in one write of the instance's file: the new key's line in, every line of the old key out. The file is never without both. The undo is the one there is today: the instance puts its old file back unless the console signs in by a new connection and finds the new key there and the old one gone. The console can't try the deploy key itself, as it never has the private half.
+
+| When | In git | On the instance | GitHub deploys with |
+|---|---|---|---|
+| Before the approval, or the merge failed | Old | Old | Old |
+| Merged, and the run hasn't been, failed or was undone | New | Old | Old |
+| The instance is off or out of reach | New | Old | Old, once it is back, until the run has been |
+| The run is confirmed | New | New | New |
+| Rebuilt before the run | New | New | New |
+
+- **It resumes from git's key.** The run is started again after a start from the console, by the daily run, or with Try again on the key's line. It needs no second approval, and running it twice changes nothing.
+- **The old key is known by its fingerprint,** which the same change puts with the removed ones in git. So an instance that comes back late loses it, also after the console's database was restored.
+- **Replaced again before the run has been:** only the newest goes on, and every earlier one comes off.
+- **In that time** the key's line says that the new key waits and the old one works. If he has saved the new one in GitHub already, deploys fail until the run is confirmed.
 
 **What happens to the instance:**
 

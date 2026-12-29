@@ -12,7 +12,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 He approved the drawings with these answers:
 
 1. **A tenant's first deploy key is downloaded before Request,** or Not needed is pressed.
-2. **The old laptop or deploy key goes when he says that the new one works.**
+2. **The old laptop or deploy key goes when he says that the new one works.** Later that day, for a deploy key: it goes in the same change ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)).
 3. **Removing a key needs his code in the dialog, and no approval page.** It is still a pull request.
 
 ## Drawn
@@ -139,7 +139,7 @@ If any of it fails, the instance has its old keys back and is named. If someone 
 
 ## Rotating and replacing
 
-The laptop's and the console's key have **Rotate**. A deploy key has **Replace and download**, since there is a new file to take. Both work the same: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
+The laptop's and the console's key have **Rotate**. A deploy key has **Replace and download**, since there is a new file to take. A deploy key is swapped in one change ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)). For the other two: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
 
 **The second half is a second pull request,** which the console opens and merges within that approval, and which the approval page names. It says "take this fingerprint off", and is made from main's list as it is then.
 
@@ -147,7 +147,7 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 
 **The laptop's.** He pastes the new public key. The console can't try his private one, so the old key stays until he presses Remove old key. If the laptop was lost or stolen, he presses it as soon as the new one is on. The Overview shows it as waiting for him.
 
-**A deploy key.** Replace and download saves the new public half, starts the download and opens the change. The dialog stays, with Download again, Copy and a link to the approval. He can paste a public key instead. The old key keeps working until he presses Remove old key, so he saves the new one in GitHub in between and no deploy fails. One that was never used is on no instance, so there the old one is simply gone.
+**A deploy key** is one instance's, and Replace and download swaps it: [DEPLOY-KEY-INSTANCE](deploy-key-instance.md).
 
 **The console's own.** Nothing is pasted.
 

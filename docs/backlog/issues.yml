@@ -2070,6 +2070,6 @@
   goal: "A deploy key opens one instance only, is made and downloaded when the instance is requested, and stays with it through a rebuild, a rename and a move."
   done:
   - "Review makes the instance's own key or says that none is needed; a runner or tunnel shows none, and no other instance gets the key."
-  - "The instance's Settings replaces it, with old and new both working until he removes the old, and removes it with a code."
+  - "The instance's Settings replaces it in one change, so the old key comes off as the new one goes on and the instance is never without both, and removes it with a code."
   - "A tenant's key made before the switch stays on each instance that has it until it is replaced there."
   blocked_by: []
