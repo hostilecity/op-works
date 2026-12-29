@@ -1,7 +1,8 @@
 module Runs
   # Puts the keys main lists, the console's own and the instance's own deploy key (InstanceKey) on each of the tenant's instances that
   # isn't known to have those approved for it (SSH-KEYS; ansible/ssh_keys.yml), one after another. In the same write the
-  # deploy keys that main says were taken off that instance (Generated::OldKeysFile) go, so it is never without both. It takes off nothing else.
+  # deploy keys that main says were taken off that instance (Generated::OldKeysFile) go, so it is never without both. So do the keys that
+  # were taken off every instance (Generated::RemovedKeysFile), and one whose removal is under way. It takes off nothing else.
   #
   # On each it plays twice. The first sets an undo on the instance, then changes the keys. The second signs in by a connection of its
   # own, with the console's key alone, and calls the undo off: an open connection proves nothing about the file. When it can't,
@@ -25,12 +26,14 @@ module Runs
     UNDONE = "The console couldn't sign in to %s again, so it puts its old keys back by itself within 2 minutes".freeze
     OFF = "It's off".freeze
     DEPLOY = "the deploy key".freeze
+    REMOVED = :removed # what one waits for that may still have a key that was taken off every instance
 
     def execute(run, log)
       tenant = run.parameters.fetch("tenant")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         @everywhere = noted(tenant) { everywhere!(tenant, workspace) }
+        @removed = noted(tenant) { removed(workspace) }
         owed = owed(tenant)
         off, on = owed.keys.partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
@@ -67,6 +70,7 @@ module Runs
     def owed(tenant)
       waits = @everywhere.flat_map { |key| key.missing.select { _1.tenant == tenant }.map { |instance| [ instance, key.name ] } }
       waits += InstanceKey.owed(tenant).map { [ _1, DEPLOY ] }
+      waits += SshKey.losing(tenant).map { [ _1, REMOVED ] }
       waits.group_by(&:first).transform_values { _1.map(&:last) }.sort_by { |instance, _| instance.name }.to_h
     end
 
@@ -105,6 +109,14 @@ module Runs
       raise Runs::Failure.new("refused", e.message)
     end
 
+    # The keys that go from every instance: { fingerprint => name }, main's and those whose removal is under way.
+    def removed(workspace)
+      going = SshKey.leaving.pluck(:fingerprint, :name)
+      Generated::RemovedKeysFile.read(workspace.join("repo")).to_h { [ _1["fingerprint"], _1["name"] ] }.merge(going.to_h)
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was changed")
+    end
+
     # Whether the instance has them now.
     def put(instance, log, workspace)
       name = instance.name
@@ -112,6 +124,7 @@ module Runs
       key = approved_key!(instance, workspace) if deploy
       wanted = wanted_keys(instance, key)
       old = deploy ? old_keys(instance, workspace, wanted) : []
+      old |= @removed.keys - wanted.map { Integrations::InstanceAccess.fingerprint(_1) } - [ Instance.current.find_by(id: instance.id)&.approved_key ]
       host = ansible_host(log, workspace, instance.tenant, name)
       found = play!(name, host, log, workspace, failed: "The keys on #{name} weren't changed: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted, "ssh_keys_removed" => old)
       found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]
@@ -140,7 +153,7 @@ module Runs
       there = keys.map { _1["fingerprint"] }
       left = [ *@everywhere.reject { there.include?(_1.fingerprint) }.map(&:name), *(DEPLOY if key && there.exclude?(key["fingerprint"])) ]
       raise Runs::Failure.new("error", "#{instance.name} doesn't report #{left.to_sentence} it was given") if left.any?
-      raise Runs::Failure.new("error", "#{instance.name} still reports the deploy key that was taken off") if keys.any? { old.include?(_1["fingerprint"]) }
+      raise Runs::Failure.new("error", "#{instance.name} still reports #{keys.filter_map { @removed[_1['fingerprint']] if old.include?(_1['fingerprint']) }.to_sentence.presence || 'the deploy key'} that was taken off") if keys.any? { old.include?(_1["fingerprint"]) }
 
       instance.update_columns(ssh_keys: keys, ssh_keys_note: nil, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
     end
@@ -157,9 +170,12 @@ module Runs
 
     # One without a deploy key waited for the old one to come off.
     def told(waited, given, names)
+      gone = waited.include?(REMOVED) && @removed.any?
+      waited -= [ REMOVED ]
       kept, removed = given.partition(&:deploy_key)
       [ [ kept, waited ], [ removed, waited - [ DEPLOY ] ] ].filter_map { |on, keys| "#{upper(keys)} #{keys.many? ? 'are' : 'is'} on #{names.(on)} now." if on.any? && keys.any? } +
-        [ ("The deploy key is off #{names.(removed)} now." if removed.any? && waited.include?(DEPLOY)) ].compact
+        [ ("The deploy key is off #{names.(removed)} now." if removed.any? && waited.include?(DEPLOY)),
+          ("What was removed is off #{names.(given)} now." if gone) ].compact
     end
 
     # A key's own name stays as it was given.

@@ -125,11 +125,12 @@ export default class extends Controller {
     if (!/PRIVATE KEY|PuTTY-User-Key-File/.test(this.typedTarget.value)) return
     event.preventDefault()
     this.typedTarget.value = ""
+    this.typedTarget.setAttribute("aria-invalid", "true")
     this.say("That's a private key. It wasn't kept. Paste the one that ends in .pub")
   }
 
   say(words) {
     this.errorTarget.textContent = words
-    this.errorTarget.hidden = words === ""
+    this.errorTarget.closest(".field-error").hidden = words === ""
   }
 }

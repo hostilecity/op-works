@@ -43,7 +43,7 @@ A rule needs at least one target. In Edit rule, unticking every target turns Sav
 As the mockups show:
 
 - **VM page, Network card** (Overview): Expose port, and a table of exposed ports, each with the names of the sources that reach it (linking to the tenant's Access tab), or "Nobody outside <tenant>". Each row's menu has Remove.
-- **Expose dialog:** presets HTTPS 443/tcp, SSH 22/tcp and Custom; a preset the VM exposes is disabled and tagged. Saving exposes at once.
+- **Expose dialog:** presets HTTPS 443/tcp, SSH 22/tcp and Custom; a preset the VM exposes is disabled and tagged. Name, Ports and Protocol show only for Custom; a preset has its own (owner, 2026-12-29). Saving exposes at once.
 - **Tenant Access tab:** inbound rules as rows reading source → targets, each target a VM and port; Note, Status (Active, Pending, Editing, Removing with the change's link, Source gone with Remove this rule), row menu (Edit, Edit note, Remove). Built-in rows (same tenant; SSH from management) last and greyed. Outbound rules as ACCESS-V3, alias rows with an "alias" tag only.
 - **Add inbound rule drawer:** source picker (tenants, VMs on a legacy /24, networks, internet; refused ones say why); targets as one list of exposed VM ports; for the internet (a public tenant only) each target takes a WAN port; note; what changes.
 - **Edit rule drawer:** the source fixed; the same target list with current targets ticked and new ones marked; Remove rule.

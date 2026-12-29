@@ -45,6 +45,9 @@ class Instance < ApplicationRecord
   # Whether the key with this fingerprint is known to sign in to it (SSH-KEYS).
   def opened_by?(fingerprint) = Array(ssh_keys).any? { _1["fingerprint"] == fingerprint }
 
+  # The fingerprint of its deploy key, if that was approved: it belongs there, whatever was taken off every instance.
+  def approved_key = (deploy_key["fingerprint"] if deploy_key && !deploy_key["stranger"])
+
   # Whether its deploy key was approved and isn't known to be on it, or one that was taken off is, or may be, still there (InstanceKey).
   def deploy_key_owed?
     return old_key_works? || (old_deploy_keys.any? && ssh_keys.nil?) if deploy_key.nil?
@@ -55,7 +58,7 @@ class Instance < ApplicationRecord
   # Whether it is known to have a deploy key that main says was taken off. One that is the console's own or on every instance belongs there.
   def old_key_works?
     there = (old_deploy_keys - [ deploy_key&.fetch("fingerprint") ]).select { opened_by?(_1) }
-    there.any? && (there - [ Integrations::InstanceAccess.current, *SshKey.personal.pluck(:fingerprint) ]).any?
+    there.any? && (there - [ Integrations::InstanceAccess.current, *SshKey.given.pluck(:fingerprint) ]).any?
   end
 
   # The open change that gives it one, or another, or takes it off, or nil.

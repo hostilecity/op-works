@@ -1,0 +1,16 @@
+<%# What can be done about a key on every instance (SSH-KEYS; mockups keys-settings.html). fixed: whether their list can't be changed now. %>
+<%# locals: (row:, kind:, fixed:) %>
+<% key = row.key %>
+<% unless key.removing || key.earlier_console? %>
+  <% acts = capture do %>
+    <% if key.stranger %><%= button_to "Keep it", keep_ssh_key_path(key), class: "bs", form: { data: { turbo: false, second_factor: true } } %>
+    <% elsif key.off_since || (key.everywhere_at.nil? && row.missing.any?) %><%= button_to "Put it back", keep_ssh_key_path(key), class: "bs", form: { data: { turbo: false, second_factor: true } } %>
+    <% elsif kind == :warn && (row.missing | row.swapping).any? { _1.power_state != "off" } %><%= button_to "Try again", try_ssh_key_again_path(key), class: "bs", form: { data: { turbo: false } } %><% end %>
+    <% if fixed %>
+    <% else %>
+      <% if key.rotatable? %><%= link_to "Rotate", ssh_keys_path(rotate: key.id), id: "rotate_ssh_key_#{key.id}", class: "bs", "aria-label": "Rotate #{key.name}", data: { turbo_prefetch: false } %><% end %>
+      <% if key.removable? %><%= link_to "Remove", ssh_keys_path(remove: key.id), id: "remove_ssh_key_#{key.id}", class: "bs bad", "aria-label": "Remove #{key.name}", data: { turbo_prefetch: false } %><% end %>
+    <% end %>
+  <% end %>
+  <% if acts.present? %><div class="act"><%= acts %></div><% end %>
+<% end %>
