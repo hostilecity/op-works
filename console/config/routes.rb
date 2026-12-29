@@ -177,6 +177,10 @@ Rails.application.routes.draw do
     post "delete", action: :destroy, as: :delete_tenant
     post "root", action: :root, as: :write_tenant_root
     post "unassigned", action: :unassigned, as: :unassigned_tenant
+    # Its rails (RAILS-ADD-DROP): one more, one that goes, and its interface unassigned by hand.
+    post "rails", action: :add_rail, as: :tenant_rails
+    post "rails/:rail/drop", action: :drop_rail, as: :drop_tenant_rail
+    post "rails/:rail/unassigned", action: :rail_unassigned, as: :unassigned_tenant_rail
   end
   # A tenant's rules (ACCESS-PORTS): one change of its access file, and the move of its VMs' own files into it.
   scope "tenants/:name", constraints: { name: /#{tenant_name}/ }, controller: "tenant_access" do

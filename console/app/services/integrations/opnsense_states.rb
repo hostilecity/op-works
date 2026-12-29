@@ -25,14 +25,15 @@ module Integrations
       false
     end
 
-    # Ends what is open to these ports of an address, from a network (nil: from anywhere), but for the networks that another rule
-    # still lets in (except). Returns how many states it ended.
+    # Ends what is open to these ports of an address, from a network (nil: from anywhere), but for what another rule still
+    # lets in (except: [{ "net", "ports", "protocol" }]). A forward's state has the port it leads to beside its address (nat).
+    # Returns how many states it ended.
     def end_between!(address:, ports:, protocol:, from: nil, except: [])
-      wanted = protocol.downcase.split("/")
-      source, kept = from && IPAddr.new(from), Array(except).map { IPAddr.new(_1) }
+      source, kept = from && IPAddr.new(from), Array(except).map { |one| [ IPAddr.new(one["net"]), *one.values_at("ports", "protocol") ] }
       found = list([ from, address ].compact.join(" "), 9999).select do |state|
-        [ state["dst_addr"], state["nat_addr"] ].include?(address) && wanted.include?(state["proto"].to_s.downcase) && port?(ports, state["dst_port"]) && (source.nil? || inside?(source, state["src_addr"])) &&
-          kept.none? { inside?(_1, state["src_addr"]) }
+        port = [ %w[dst_addr dst_port], %w[nat_addr nat_port] ].filter_map { |at, on| state[on] if state[at] == address }.find { port?(ports, _1) } or next
+        uses?(protocol, state) && (source.nil? || inside?(source, state["src_addr"])) &&
+          kept.none? { |net, still, over| inside?(net, state["src_addr"]) && port?(still, port) && uses?(over, state) }
       end
       ids = found.map { _1["id"].to_s }.grep(ID).uniq
       ids.each { post("/api/diagnostics/firewall/del_state/#{_1}", {}) }
@@ -45,6 +46,8 @@ module Integrations
       rows = post(LIST, { current: 1, rowCount: count, searchPhrase: phrase })["rows"]
       rows.is_a?(Array) ? rows.grep(Hash) : raise(Failed, "OPNsense listed no states")
     end
+
+    def uses?(protocol, state) = protocol.downcase.split("/").include?(state["proto"].to_s.downcase)
 
     def port?(ports, port) = ports.any? { |range| Range.new(*range.split(":").map(&:to_i).minmax).cover?(port.to_i) }
 

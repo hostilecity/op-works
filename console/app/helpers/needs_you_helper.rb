@@ -87,7 +87,11 @@ module NeedsYouHelper
   # A rail that isn't ready beside others, and that nothing goes on with (rails-half.html).
   def needs_you_rails
     Tenant.networked.where(state: "ready", railed: true).includes(:rails).order(:key).flat_map do |tenant|
-      (tenant.stuck_rails.map(&:posture) & tenant.waiting_rails.map(&:posture)).map do |posture|
+      dropping = tenant.dropping_rails.select { RailDrop.new(tenant:, rail: _1).stopped? }.map do |rail|
+        Item.new(level: :warn, title: "Tenant #{tenant.name}: finish dropping its #{rail.posture} rail", tenant: tenant.key, href: tenant_path(tenant.name, anchor: "rail_#{rail.posture}"), action: "Open",
+                 brief: [ "Finish dropping #{tenant.name}'s #{rail.posture} rail", "It stopped partway", "Open" ])
+      end
+      dropping + (tenant.stuck_rails.map(&:posture) & tenant.waiting_rails.map(&:posture)).map do |posture|
         Item.new(level: :warn, title: "Tenant #{tenant.name}: its #{posture} rail isn't ready", tenant: tenant.key, href: tenant_path(tenant.name, anchor: "rail_#{posture}"), action: "Open",
                  brief: [ "Finish setting up #{tenant.name}", "Its #{posture} rail isn't ready", "Open" ])
       end

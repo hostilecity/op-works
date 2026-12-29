@@ -81,7 +81,7 @@ class InstanceDraft < ApplicationRecord
     volumes = Array(asked["volumes"])
     kept = Volume.unattached.where(path: volumes.pluck("path")).index_by(&:path)
     added, gone = volumes.reject { kept.key?(_1["path"]) }.partition { _1["path"].to_s.start_with?("volumes/#{asked['name']}/") }
-    { "family" => Image.family_of(asked["image_ovf"]), "tenant" => change.root, "rail" => asked["rail"], "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
+    { "family" => Image.family_of(asked["image_ovf"]), "tenant" => change.root, "rail" => asked["rail"] || Tenant.by_key(change.root)&.bare_rail&.posture, "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
       "memory_gb" => (asked["memory_mb"] / 1024).to_s, "disk_gb" => asked["disk_gb"].to_s,
       "volumes" => added.each_with_index.to_h { |volume, i| [ i.to_s, { "name" => volume["name"], "size_gb" => volume["size_gb"].to_s } ] },
       "attach_ids" => volumes.filter_map { kept[_1["path"]]&.id&.to_s }, "gone" => gone.pluck("name"),

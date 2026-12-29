@@ -259,4 +259,21 @@ RSpec.describe "Request instance's steps", type: :system do
     expect(page).to have_text("Choose at least one").and have_no_button("Create tenant")
     expect(page).to have_css(".what", text: "Choose what will run here.")
   end
+
+  it "shows what the rail chosen would be in Add a rail, and leaves with Escape (RAILS-ADD-DROP)" do
+    state_bucket!(actor: operator)
+    visit tenant_path("shop", tab: "settings")
+    click_on "Add a rail"
+    within("#add_rail_dialog") do
+      expect(page).to have_checked_field("add_rail_protected").and have_text("10.27.192.0/28").and have_no_text("10.29.192.0/28")
+      choose "add_rail_private"
+      expect(page).to have_text("10.29.192.0/28").and have_no_text("10.27.192.0/28")
+    end
+    page.driver.browser.keyboard.type(:escape)
+    expect(page).to have_no_css("#add_rail_dialog")
+    click_on "Add a rail"
+    choose "add_rail_private"
+    click_on "Add rail"
+    expect(page).to have_css("h1", text: "Add a private rail to shop")
+  end
 end

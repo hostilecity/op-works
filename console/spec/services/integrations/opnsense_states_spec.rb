@@ -20,16 +20,17 @@ RSpec.describe Integrations::OpnsenseStates do
   end
 
   it "ends a forward's from anywhere, by the address it leads to" do
-    stub_request(:post, list).with(body: hash_including("searchPhrase" => "10.28.192.34")).to_return(status: 200, body: { rows: [ state("a1/b1", src: "203.0.113.9", dst: "198.51.100.1", nat_addr: "10.28.192.34") ] }.to_json)
+    stub_request(:post, list).with(body: hash_including("searchPhrase" => "10.28.192.34")).to_return(status: 200, body: { rows: [ state("a1/b1", src: "203.0.113.9", dst: "198.51.100.1", port: "8443", nat_addr: "10.28.192.34", nat_port: "443"), state("a2/b1", src: "203.0.113.9", dst: "198.51.100.1", nat_addr: "10.28.192.34", nat_port: "80") ] }.to_json)
     stub_request(:post, %r{/del_state/a1/b1}).to_return(status: 200, body: "{}")
     expect(states.end_between!(address: "10.28.192.34", ports: [ "443" ], protocol: "TCP/UDP")).to eq(1)
   end
 
   it "leaves what another rule still lets in" do
-    stub_request(:post, list).to_return(status: 200, body: { rows: [ state("a1/b1", src: "203.0.113.9"), state("a2/b1", src: "10.28.192.40"), state("a3/b1", src: "10.27.0.9") ] }.to_json)
+    stub_request(:post, list).to_return(status: 200, body: { rows: [ state("a1/b1", src: "203.0.113.9"), state("a2/b1", src: "10.28.192.40"), state("a3/b1", src: "10.27.0.9"), state("a4/b1", src: "10.27.0.9", port: "22"), state("a5/b1", src: "10.28.192.40", port: "22"), state("a6/b1", src: "10.28.192.40", proto: "udp") ] }.to_json)
     stub_request(:post, %r{/del_state/}).to_return(status: 200, body: "{}")
-    expect(states.end_between!(address: "10.27.192.34", ports: [ "443" ], protocol: "TCP", except: %w[10.28.192.32/28 10.27.0.0/24])).to eq(1)
-    expect(ended).to eq([ "a1/b1" ])
+    expect(states.end_between!(address: "10.27.192.34", ports: [ "22", "443" ], protocol: "TCP/UDP",
+                                except: [ { "net" => "10.28.192.32/28", "ports" => [ "400:500" ], "protocol" => "TCP" }, { "net" => "10.27.0.0/24", "ports" => [ "22" ], "protocol" => "TCP" } ])).to eq(4)
+    expect(ended).to contain_exactly("a1/b1", "a3/b1", "a5/b1", "a6/b1") # each network is spared only on its own ports
   end
 
   it "may when the key can list them, and not when it is refused or nothing answers" do

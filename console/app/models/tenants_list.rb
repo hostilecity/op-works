@@ -101,7 +101,7 @@ class TenantsList
     here = tenant.placement_keys.flat_map { @by_tenant.fetch(_1, []) }.map(&:instance).select { placed.include?(_1.id) }
     here += @by_tenant.fetch(tenant.key, []).map(&:instance) - here # in its root, its network not read yet
     coming = arrivals.values_at(*tenant.placement_keys).compact.flatten.uniq - here.map(&:name)
-    here.map { place(_1, tenant) } + coming.map { Place.new(name: _1, state: :coming, rail: arriving_on[[ tenant.key, _1 ]]) }
+    here.map { place(_1, tenant) } + coming.map { Place.new(name: _1, state: :coming, rail: tenant.rail_for(arriving_on[[ tenant.key, _1 ]])&.posture) }
   end
 
   def place(instance, tenant = nil) = Place.new(rail: (tenant.rail_of(instance)&.posture if tenant), name: instance.name, state: { "on" => :on, "off" => :off, "suspended" => :off }.fetch(instance.power_state, :unread))
@@ -176,7 +176,8 @@ class TenantsList
   # A rail that isn't ready beside others, whose step is the owner's, or one that has little room.
   def rail_warned(tenant, places)
     if (stuck = tenant.stuck_rails.first)
-      return RowStatus.new(kind: :run, label: "Making a rail ready", detail: stuck.label) if tenant.waiting_rails.exclude?(stuck)
+      return RowStatus.new(kind: :run, label: stuck.dropping? ? "Dropping a rail" : "Making a rail ready", detail: stuck.label) if stuck.dropping? ? !RailDrop.new(tenant:, rail: stuck).stopped? : tenant.waiting_rails.exclude?(stuck)
+      return RowStatus.new(kind: :warn, label: "Finish dropping a rail", detail: stuck.label, target: :assign) if stuck.dropping?
 
       return RowStatus.new(kind: :warn, label: "A rail isn't ready", detail: stuck.label, target: :assign)
     end

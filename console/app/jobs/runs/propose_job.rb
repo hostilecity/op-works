@@ -25,6 +25,7 @@ module Runs
       change = change_request(run)
       failing_change(change, from: "proposing") do
         restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
+        refuse_passed_on!(change)
         next plan_main(change, run, log) if change.of_main? # an allow list's save, or Put it back: main as it is (ADR 0025, APPLY-MAIN)
         adopt_rename!(change, log)
         next detach_again(change, run, log) if change.detach? && change.pr_number
@@ -45,6 +46,7 @@ module Runs
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
           refuse_unwalled!(change, workspace)
+          refuse_used_rail!(change, workspace)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_lost_aliases!(change, log, nothing: "nothing was pushed")
           prepare_rename!(change, workspace, log)
@@ -163,6 +165,7 @@ module Runs
           raise Runs::Final.new("refused", "main changed after this was approved, so it can't go on: the console closes pull request ##{change.pr_number}. If the volume is still there, delete it again")
         end
 
+        refuse_used_rail!(change, workspace)
         repo = workspace.join("repo")
         before = main_file(change, repo)
         remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo.to_s)
@@ -456,7 +459,7 @@ module Runs
     # A tenant's root folder on main already (TENANT-CREATE's edge case: left by hand, or by an earlier change): the
     # console never writes into a folder it didn't make, so the change is refused, naming it.
     def refuse_root_folder!(change, repo)
-      return unless change.writes_root?
+      return if !change.writes_root? || change.tenant_rail
 
       # A new tenant never takes over the deploy key of one that had its name.
       key = Generated::DeployKeyFile.path_for(change.tenant_key)
@@ -668,7 +671,7 @@ module Runs
 
     # A deleted tenant's deploy key goes with its last change, when main has it (SSH-KEYS).
     def drop_deploy_key!(change, repo)
-      return unless change.kind == "tenant" && change.tenant_step == "remove"
+      return unless change.kind == "tenant" && change.tenant_step == "remove" && !change.tenant_rail # a dropped rail leaves the tenant
 
       delete = { "delete" => Generated::DeployKeyFile.path_for(change.tenant_key) }
       change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
@@ -814,7 +817,7 @@ module Runs
     def root_file_expected?(change, operation, target, result)
       root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : [ Generated::TenantRoot::PATH, Generated::DeployKeyFile::PATH ].any? { _1.match?(target.to_s) }
       return false unless change.kind == "tenant" && root_file
-      return true if result == (operation == :write ? :created : :deleted)
+      return true if result == (operation == :write ? (change.tenant_rail ? :updated : :created) : :deleted)
 
       # A write never finds its file: refuse_root_folder! refused a root folder already on main. A delete may not.
       raise Runs::Failure.new("refused", "#{operation == :write ? target.path : target} isn't as the #{change.tenant_step} step expects on main (#{result}): nothing was pushed")
@@ -825,6 +828,7 @@ module Runs
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
       return refuse_unexpected_rules!(target, result) if operation == :write && target.is_a?(Generated::TenantAccessFile) && (change.reach_rules.any? || change.kind == "tenant") # its first rules too
+      return if change.tenant_rail && operation == :delete && result == :deleted # its tenant's last rules went with it (RailDrop)
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.

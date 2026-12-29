@@ -58,7 +58,16 @@ RSpec.describe "Request instance: the rail", :request_steps, :signed_in, type: :
     another_request!
     open_step("instance")
     expect(page.css("fieldset[data-request-step-target=rails]").map { [ _1["data-tenant"], _1["hidden"].nil? ] }).to eq([ [ "pay", false ], [ "shop", false ] ])
+    # One that a rail was added to: its first rail is chosen like any other, and its instances' files still name none.
+    old = new_tenant!("old", posture: "protected", root_written: true, interface_identifier: "opt9")
+    old.write_rail!(old.add_rail!("public"), state: "ready", interface_identifier: "opt10")
+    another_request!
+    ask(tenant: "old", rail: "protected", name: "app-1", review: true)
+    expect(page.css("dt").to_h { [ _1.text, _1.next_element.text.squish ] }).to include("Rail" => "Protected")
+    ask(tenant: "old", rail: "protected", name: "app-1")
+    expect(ChangeRequest.last.files.sole["write"]).to include("name" => "app-1", "network" => "tenant").and(satisfy { !_1.key?("rail") })
+    another_request!
     ask(tenant: "ci", name: "runner-1")
-    expect(ChangeRequest.find_by!(kind: "request")).to have_attributes(root: "ci", files: [ { "write" => include("rail" => "public") } ])
+    expect(ChangeRequest.last).to have_attributes(root: "ci", files: [ { "write" => include("rail" => "public") } ])
   end
 end

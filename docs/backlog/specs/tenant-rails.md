@@ -1,6 +1,6 @@
 # TENANT-RAILS: a tenant with public, protected and private rails
 
-Implementation details for the GitHub issue with this key, and what its three following steps share. Requirements: FR-6.7, FR-6.3, FR-6.4, FR-6.5. Decision: [ADR 0026](../../decisions/0026-tenant-rails.md). It says what the owner decided on 2026-12-28 and how each part works. This spec has the screens, the questions, the first step and what must be tried on the homelab. Approved by the owner on 2026-12-28; step 1 and RAILS-CREATE are built; each step's spec says how.
+Implementation details for the GitHub issue with this key, and what its three following steps share. Requirements: FR-6.7, FR-6.3, FR-6.4, FR-6.5. Decision: [ADR 0026](../../decisions/0026-tenant-rails.md). It says what the owner decided on 2026-12-28 and how each part works. This spec has the screens, the questions, the first step and what must be tried on the homelab. Approved by the owner on 2026-12-28; step 1, RAILS-CREATE and RAILS-ADD-DROP are built; each step's spec says how.
 
 Create tenant's question and its words come from TENANT-WHAT-RUNS (#660), which this supersedes: its three answers become checkboxes.
 

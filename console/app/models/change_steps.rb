@@ -423,7 +423,7 @@ class ChangeSteps
     when "access_control" then @change.roots.map { [ "update_access", _1 ] }
     when "access_list" then [ *@change.roots.map { [ "update_access", _1 ] }, "save_list" ]
     when "put_back" then @change.puts_back_several? ? @change.put_back_roots.map { [ "put_back", _1 ] } : PLANS.fetch("put_back")
-    when "tenant" then TENANT_PLANS.fetch(@change.tenant_step)
+    when "tenant" then [ *("prepare_tenant" if @change.tenant_rail && @change.tenant_step == "remove"), *TENANT_PLANS.fetch(@change.tenant_step) ]
     when "move" then [ *MOVE_PLAN, ("restart_containers" if services&.services.to_h.key?("docker")) ].compact
     when "rename" then rename_plan
     else PLANS.fetch(@change.kind, [])

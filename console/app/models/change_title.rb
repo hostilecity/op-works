@@ -81,6 +81,8 @@ class ChangeTitle
 
   def tenant
     name = Tenants::Roots.label(@change.tenant_key)
+    return @change.tenant_step == "assign" ? "Finish setting up #{name}'s #{@change.tenant_rail.split('/').last} rail" : stored if @change.tenant_rail
+
     { "create" => "Create tenant #{name}", "assign" => "Finish setting up #{name}", "root" => "Prepare #{name} for instances", "drop" => "Remove #{name}'s rules and addresses",
       "remove" => "Delete tenant #{name}" }.fetch(@change.tenant_step, stored)
   end

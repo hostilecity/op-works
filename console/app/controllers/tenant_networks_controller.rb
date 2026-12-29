@@ -10,7 +10,7 @@ class TenantNetworksController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { response.headers["Cache-Control"] = "no-store" }
-  before_action :load_tenant, only: %i[destroy unassigned assign root]
+  before_action :load_tenant, only: %i[destroy unassigned assign root add_rail drop_rail rail_unassigned]
 
   # Protected is chosen at first, or the first with room when protected has none; name and postures as a change that
   # failed had them (MakeAgainHelper).
@@ -67,10 +67,44 @@ class TenantNetworksController < ApplicationController
     redirect_to run_path(run), notice: step == "confirm" ? "Going on with #{@tenant.rail_to_unassign.interface_name} unassigned, as you confirmed." : "Checking that #{@tenant.rail_to_unassign.interface_name} is unassigned."
   end
 
+  def add_rail
+    addition = RailAddition.new(tenant: @tenant, posture: params[:posture])
+    change = addition.submit!(actor: Current.operator)
+    return redirect_to(change_request_path(change), notice: "Adding a #{addition.posture} rail to #{@tenant.name}. It needs your approval once it is ready.") if change
+
+    @rail_addition = addition
+    show_settings
+  end
+
+  # Drop, or go on with one that stopped.
+  def drop_rail
+    drop = rail_drop or return
+    result = drop.submit!(actor: Current.operator)
+    unless result
+      @rail_drop = drop
+      return show_settings
+    end
+
+    case result
+    when ChangeRequest then redirect_to change_request_path(result), notice: "Dropping #{@tenant.name}'s #{drop.rail.posture} rail. It needs your approval once it is ready."
+    when Run then redirect_to run_path(result), notice: "Dropping #{@tenant.name}'s #{drop.rail.posture} rail: the worker is unassigning its interface in OPNsense."
+    else redirect_to tenant_path(@tenant.name, tab: "settings"), notice: "#{@tenant.name}'s #{drop.rail.posture} rail is dropped."
+    end
+  end
+
+  # As unassigned, for one rail.
+  def rail_unassigned
+    drop = rail_drop or return
+    return redirect_to(tenant_path(@tenant.name, tab: "settings"), alert: "#{@tenant.name}'s #{drop.rail.posture} rail isn't waiting for its interface to be unassigned.") unless drop.by_hand?
+
+    redirect_to run_path(Runs.start!(job_type: "tenant_unassign", parameters: { tenant: @tenant.key, step: drop.unchecked? ? "confirm" : "verify", rail: drop.rail.posture }, actor: Current.operator)),
+                notice: "Checking that #{drop.rail.interface_name} is unassigned."
+  end
+
   # The hand step's two buttons: I've assigned it (verify, with the identifier OPNsense gave it), and Try again (assign).
   def assign
     step = params[:step].presence_in(Tenant::ASSIGN_STEPS)
-    rail = @tenant.rail_for(params[:rail]) # none asked for, of several: each that waits
+    rail = (@tenant.rail_for(params[:rail]) if params[:rail].present? || !@tenant.several_rails?) # none asked for, of several: each that waits
     names = (rail ? [ rail ] : @tenant.waiting_rails).map(&:interface_name).to_sentence
     run = step && @tenant.start_assignment!(actor: Current.operator, step:, interface: params[:interface].to_s.strip.first(16), rail: (rail if @tenant.railed?))
     return redirect_to(run_path(run), notice: step == "verify" ? "Checking #{names} in OPNsense." : "Assigning #{names} in OPNsense again.") if run
@@ -90,6 +124,21 @@ class TenantNetworksController < ApplicationController
     name = params[:name].to_s
     @tenant = Tenant.current.networked.find_by(key: name)
     redirect_to(tenants_path, alert: "There is no new tenant #{name}: only a new tenant has a network to assign or delete.") unless @tenant
+  end
+
+  def rail_drop
+    rail = (@tenant.rail_for(params[:rail]) if @tenant.several_rails?)
+    return RailDrop.new(tenant: @tenant, rail:) if rail
+
+    redirect_to(tenant_path(@tenant.name, tab: "settings"), alert: "#{@tenant.name} has no #{params[:rail]} rail to drop.")
+    nil
+  end
+
+  # Its Settings again, with why nothing was done.
+  def show_settings
+    params[:tab] = "settings"
+    load_tenant_page(@tenant.reload)
+    render "tenants/show", status: :unprocessable_content
   end
 
   # A refused or unconfirmed deletion: the tenant's page again, its delete card with the reason, and a note at the top
