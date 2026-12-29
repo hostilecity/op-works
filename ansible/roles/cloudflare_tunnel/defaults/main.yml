@@ -43,3 +43,7 @@ cloudflare_tunnel_answers: /etc/op-works-maintenance/answers.json
 cloudflare_tunnel_maintenance: null
 cloudflare_tunnel_maintenance_answers: null
 cloudflare_tunnel_renamed: null
+
+# From the console's worker only: whether the change it applies installs this tunnel, so that all its routes are new and their apps'
+# certificates are looked at (TUNNEL-ORIGIN-CERT). Without it, an instance with no record of its routes counts as rebuilt.
+cloudflare_tunnel_new: false

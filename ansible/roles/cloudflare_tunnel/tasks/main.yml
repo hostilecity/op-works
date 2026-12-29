@@ -187,6 +187,7 @@
           copy: "{{ cloudflare_tunnel_maintenance }}"
           answers: "{{ cloudflare_tunnel_maintenance_answers }}"
           renamed: "{{ cloudflare_tunnel_renamed }}"
+          new: "{{ cloudflare_tunnel_new }}"
       register: cloudflare_tunnel_plan
       check_mode: false
       changed_when: ansible_check_mode and (cloudflare_tunnel_plan.stdout | from_json).changed | default(false)

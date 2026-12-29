@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -210,7 +211,9 @@ class CertificateTest(unittest.TestCase):
             for byte in b"\x16\x03\x03\x40\x00" + b"\x02" * 40:
                 connection.sendall(bytes([byte]))
                 threading.Event().wait(0.1)
+        began = time.monotonic()
         self.assertEqual(self.found(drips), "silent")
+        self.assertLess(time.monotonic() - began, 3)
 
     def test_an_app_that_is_down_for_a_moment_is_asked_again(self):
         answers = [lambda connection: None, lambda connection: None, https(*self.root.sign("app"))]
@@ -240,9 +243,9 @@ class WhichRoutesTest(unittest.TestCase):
         self.instance = Instance(self)
         self.state = self.instance.state
 
-    def check(self, routes, copy=None):
+    def check(self, routes, copy=None, **given):
         """The hostnames to look at, as the role asks before it applies these."""
-        found = self.state.plan({"tunnel": TUNNEL, "routes": routes, "copy": copy, "renamed": self.instance.renamed})
+        found = self.state.plan({"tunnel": TUNNEL, "routes": routes, "copy": copy, "renamed": self.instance.renamed, **given})
         return [r["hostname"] for r in found["check"]]
 
     def test_a_new_or_changed_https_route_and_no_other(self):
@@ -273,6 +276,11 @@ class WhichRoutesTest(unittest.TestCase):
         Path(self.state.state_path()).unlink()
         self.assertEqual(self.check([APP, SHOP]), [HOST])
         self.assertEqual(self.check([{**APP, "port": 8443}]), ["app.example.net"])
+
+    def test_a_tunnel_that_the_change_installs_has_only_new_routes(self):
+        self.assertEqual(self.check([APP, WWW, SHOP], new=True), ["app.example.net", HOST])
+        self.instance.services([APP])
+        self.assertEqual(self.check([APP, SHOP], new=True), [HOST])  # tried again after it was installed
 
     def test_one_in_maintenance_isnt_looked_at_until_it_comes_back(self):
         self.instance.services([APP])

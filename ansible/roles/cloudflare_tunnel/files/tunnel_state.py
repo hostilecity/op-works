@@ -26,7 +26,8 @@ playbook's templates never see it, and nothing here puts it anywhere but in thos
 
 plan says too which https routes are new or changed, "check": the role looks at their apps' certificates before apply
 (files/origins.py, TUNNEL-ORIGIN-CERT). One of an instance in maintenance goes to the page, so it isn't looked at: the file keeps
-its hostname, in "unchecked", and look gives it when the instance is turned off.
+its hostname, in "unchecked", and look gives it when the instance is turned off. "new", which both may be given: this change installs
+the tunnel.
 
 renamed: the console's renames of instances, oldest first, [{"at", "from", "to"}], or null from a laptop. The names here are
 those of the last run, and one may be another instance's since: the file keeps the time of the last rename it has taken
@@ -182,16 +183,16 @@ def with_renames(state, renamed):
     return {**state, "maintenance": sorted(names), "answers": answers, "routes": [{**route, "vm": vm} for route, vm in zip(state["routes"], vms)], "renamed": last}
 
 
-def fresh(old, config, routes):
+def fresh(old, config, routes, new=False):
     """The https routes that are new, or go somewhere else than on the last run: to another instance or port, or from http. old: the
     file, with the renames in. Without one, what the configuration has; and without that either, none, as on a rebuilt instance: its
-    routes served before."""
+    routes served before. new: this change installs the tunnel, so there every route is new."""
     if old is not None:
         known = {r["hostname"]: (r["vm"], r["port"], r["scheme"]) for r in old["routes"]}
         return [r for r in routes if r["scheme"] == "https" and known.get(r["hostname"]) != (r["vm"], r["port"], r["scheme"])]
-    if config is None:
+    if config is None and not new:
         return []
-    lines = config.splitlines()
+    lines = (config or "").splitlines()
     known = {line.split(": ", 1)[1]: after.strip() for line, after in zip(lines, lines[1:]) if line.startswith("  - hostname: ")}
     return [r for r in routes if r["scheme"] == "https" and known.get(r["hostname"]) not in (f"service: {PAGE_URL}", f"service: https://{r['origin']}:{r['port']}")]
 
@@ -269,7 +270,7 @@ def applied(old, given, config):
         first = {r["vm"] for r in routes if r["vm"] not in routed and r["vm"] in copy} - names
         names |= first
         answers = {**old["answers"], **{name: answer for name, answer in copied.items() if name in first}}
-    later = {r["hostname"] for r in fresh(old, config, routes)} | set((old or {}).get("unchecked", []))
+    later = {r["hostname"] for r in fresh(old, config, routes, given.get("new"))} | set((old or {}).get("unchecked", []))
     return {**unchecked(names, later, routes), "version": VERSION, "tunnel": given["tunnel"], "routes": routes, "maintenance": sorted(names), "renamed": last,
             "answers": {name: answer for name, answer in answers.items() if name in names}}
 
@@ -412,7 +413,7 @@ def plan(given):
     new = applied(old, given, config)
     # A rename alone isn't drift: the record takes it in at its next write.
     known = old and with_renames(old, given.get("renamed"))
-    check = [route for route in fresh(known, config, new["routes"]) if route["vm"] not in new["maintenance"]]
+    check = [route for route in fresh(known, config, new["routes"], given.get("new")) if route["vm"] not in new["maintenance"]]
     return {"check": check, "changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
 
 

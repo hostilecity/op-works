@@ -36,14 +36,17 @@ module Runs
     private
 
     # The problems the instance found, none when no route is new, or nil when it didn't say. content: the services file whose routes it is to have.
-    def origin_problems(log, workspace, host, content)
+    def origin_problems(change, log, workspace, host, content)
       routes = https_routes(content)
       return [] if routes.empty?
 
       after = @run.log_lines.maximum(:position) || 0
-      playbook(log, workspace, host, {}, check: true, file: "tunnel_origins.yml", extra_vars: Maintenance.playbook_vars(routes.map { _1["vm"] }))
+      playbook(log, workspace, host, {}, check: true, file: "tunnel_origins.yml", extra_vars: Maintenance.playbook_vars(routes.map { _1["vm"] }).merge(new_tunnel(change).to_h))
       reported_origins(@run, routes, after:)
     end
+
+    # What the role and tunnel_origins.yml are told of a tunnel that this change installs: with no record there, its routes would pass for a rebuilt instance's.
+    def new_tunnel(change) = ({ "cloudflare_tunnel_new" => true } if change.tunnel_values&.fetch("install", false) == true)
 
     # Only routes that were asked about, and only words known here.
     def reported_origins(run, routes, after: 0)
@@ -65,8 +68,8 @@ module Runs
     def origin_words(problems) = problems.first(3).map(&:words).join(" ")
 
     # In the change's check. Returns what its summary adds, or nil. An instance that can't be reached is the check's own to say.
-    def check_origins!(log, workspace, host, content)
-      problems = origin_problems(log, workspace, host, content).to_a
+    def check_origins!(change, log, workspace, host, content)
+      problems = origin_problems(change, log, workspace, host, content).to_a
       wrong = problems.reject(&:passing?)
       raise Runs::Failure.new("refused", "#{origin_words(wrong)} Nothing was changed", plan_again: true) if wrong.any?
       return if problems.empty?
@@ -86,7 +89,7 @@ module Runs
         file = workspace.join("repo", change.target_path)
         FileUtils.mkdir_p(file.dirname)
         file.write(content)
-        problems = origin_problems(log, workspace, ansible_host(log, workspace, change.root, change.instance_name), content)
+        problems = origin_problems(change, log, workspace, ansible_host(log, workspace, change.root, change.instance_name), content)
         refuse_unmerged!(change, "#{unlooked(change)} Nothing was merged") if problems.nil?
         problems = problems.reject(&:passing?) if change.opens_reach?
         refuse_unmerged!(change, "#{origin_words(problems)} Nothing was merged") if problems.any?
@@ -95,7 +98,7 @@ module Runs
 
     # Once the change's rules are there, and before a record moves or cloudflared is given the routes.
     def recheck_origins!(change, log, workspace, host, content)
-      problems = origin_problems(log, workspace, host, content)
+      problems = origin_problems(change, log, workspace, host, content)
       why = problems.nil? ? unlooked(change) : origin_words(problems)
       raise Runs::Failure.new("refused", "#{why} No route or DNS record was changed") if why.present?
     end

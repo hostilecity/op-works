@@ -441,6 +441,14 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         expect(given).to eq(Maintenance.playbook_vars([ "prod-shadetree" ]).as_json)
       end
 
+      it "is looked at with a tunnel that the same change installs too, whose instance has no record to tell a new route by" do
+        change = proposed(propose([ services([ route ]), { "tunnel" => values.merge("install" => true) } ], title: "Install")).last
+        given = ->(call) { call["args"].each_cons(2).filter_map { |flag, value| JSON.parse(value) if flag == "--extra-vars" && value.start_with?("{") }.reduce({}, :merge) }
+        expect(looks.map { given.(_1)["cloudflare_tunnel_new"] }).to eq([ true ])
+        approve_and_apply(change)
+        expect(tool_calls("ansible-playbook", "playbook.yml").reject { _1["args"].include?("--check") }.map { given.(_1)["cloudflare_tunnel_new"] }).to eq([ true ])
+      end
+
       it "waits for approval when the app doesn't answer or can't be told of, as the rule to it may not be there, and says that it looks again" do
         [ -> { origins(host => "silent") }, -> { origins("another.example.net" => "name") }, -> { answer("origins", "") } ].zip([ true, false, false ]).each do |found, said|
           found.call
@@ -469,9 +477,9 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         _run, change = adding
         main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
         seen = nil
-        allow_any_instance_of(Runs::ServiceApplyJob).to receive(:origin_problems).and_wrap_original do |original, log, workspace, *rest|
+        allow_any_instance_of(Runs::ServiceApplyJob).to receive(:origin_problems).and_wrap_original do |original, change, log, workspace, *rest|
           seen ||= workspace.join("repo/#{root}/instance_cloudflared.services.yml").read
-          original.call(log, workspace, *rest)
+          original.call(change, log, workspace, *rest)
         end
         stub_ci(ci_passed, head: change.head_sha)
         change.update_columns(branch: "console/change-1")
@@ -1251,8 +1259,8 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
     end
 
     it "makes no DNS record for a new route whose app's certificate is found wrong after the merge (TUNNEL-ORIGIN-CERT)" do
-      main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
       content = services_file([ route ]).content
+      main_has("#{root}/instance_cloudflared.services.yml", content)
       records!("shadetree.hostilecity.net")
       plan = tunnel_plan(records: [ "shadetree.hostilecity.net" ], install: false)
       plan_json(plan)

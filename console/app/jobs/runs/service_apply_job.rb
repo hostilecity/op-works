@@ -119,7 +119,7 @@ module Runs
             change.moves_data? ? move_data!(change, log, workspace, host) : steps.start(:update_services)
             env = env.merge(tunnel_credential(log, workspace, change.root, change.instance_name)) if change.tunnel_values
             after = run.log_lines.maximum(:position) || 0
-            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false, tags: (MOVED_TAGS if change.moves_data?))
+            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false, tags: (MOVED_TAGS if change.moves_data?), extra_vars: new_tunnel(change))
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
               refuse_unreached!(change.instance_name)

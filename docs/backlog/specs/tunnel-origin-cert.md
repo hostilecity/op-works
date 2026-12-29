@@ -27,7 +27,7 @@ A test fails when the role's version changes, so that the source is read again.
 | The app ends the handshake | web-1 refuses a secure connection for shop.example.net. Check that it has a certificate for that name, then try again. |
 | Nothing answers | web-1 doesn't answer on port 443. Check that its app is running and that the port is open to the tunnel, then try again. |
 
-**Only https routes that are new, or go to another instance or port, or were http.** The instance tells that from the routes the role last applied there. An old route's certificate never holds up another change. A rebuilt instance has no such record, and its routes served before, so none is checked. An http route is left alone.
+**Only https routes that are new, or go to another instance or port, or were http.** The instance tells that from the routes the role last applied there. An old route's certificate never holds up another change. A tunnel installed by the same change has only new ones. A rebuilt instance has no such record, and its routes served before, so none is checked. An http route is left alone.
 
 ## When
 

@@ -122,7 +122,7 @@ module Runs
         return ServicesPlan.for(content, ansible_tree(log, workspace), @move_summary).tap { run.update_columns(summary: _1.summary) }
       end
 
-      origins = check_origins!(log, workspace, host, content)
+      origins = check_origins!(change, log, workspace, host, content)
       env = secret_env(log)
       removal = change.removes_agent? ? checked(change, log, workspace, host, env, file: "fleet_agent_remove.yml") : nil
       tunnel_removal = change.removes_tunnel? ? checked(change, log, workspace, host, env, file: "cloudflare_tunnel_remove.yml") : nil
