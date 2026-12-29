@@ -535,7 +535,8 @@ module Runs
     def made_with_on_instance(change)
       return unless %w[request rebuild].include?(change.kind)
 
-      Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk, console_key: change.console_key, system_disk: nil)
+      Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk, console_key: change.console_key, ssh_keys: change.ssh_keys, system_disk: nil)
+      SshKey.used!(change.ssh_keys)
     end
 
     def grows_disk?(change, workspace)

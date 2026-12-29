@@ -35,20 +35,20 @@ module Runs
       data.nil? || data.unpack1("m").include?(@key)
     end
 
-    # Terraform's argument for var_files (paths, in the order Terraform reads them), or none when git lists the key
-    # already, whatever its comment: it is never on an instance twice.
-    def arguments(var_files)
-      listed = keys(var_files)
-      return [] if listed.any? { _1.split(" ").first(2).join(" ") == @key }
+    # Terraform's argument for var_files (paths, in the order Terraform reads them), or none when git lists every key
+    # already, whatever its comment: none is on an instance twice. deploy: the tenant's deploy key with its comment (SSH-KEYS),
+    # which is in a file of its own that Terraform isn't given.
+    def arguments(var_files, deploy: nil)
+      listed = self.class.listed(var_files)
+      missing = [ "#{@key} #{COMMENT}", deploy ].compact.reject { |key| listed.any? { _1.split(" ").first(2) == key.split(" ").first(2) } }
+      return [] if missing.empty?
 
-      [ "-var=#{VARIABLE}=#{JSON.generate([ *listed, "#{@key} #{COMMENT}" ])}" ]
+      [ "-var=#{VARIABLE}=#{JSON.generate([ *listed, *missing ])}" ]
     end
-
-    private
 
     # The keys git lists: the last file that sets them wins, as in Terraform. A list the console can't read is refused,
     # never replaced: the owner's own key would be left off.
-    def keys(var_files)
+    def self.listed(var_files)
       text = var_files.map { File.read(_1) }.reverse.find { _1.match?(/^\s*"?#{VARIABLE}"?\s*=/) } or return []
       found = LIST.match(text) or raise Failure.new("refused", "#{VARIABLE} isn't a plain list of keys in git, so the console can't add its own: nothing was planned")
 

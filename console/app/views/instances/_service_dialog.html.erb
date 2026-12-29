@@ -17,11 +17,13 @@
 <% refusal ||= form.agent_refusal if releases %>
 <% reach = form.reach if operation == "install" %>
 <% here = instance_path(instance, tab: "services", install: entry.name) %>
+<%# Its install may make PostgreSQL's password, which asks for a code as saving a secret does (MADE-PASSWORD). %>
+<% reads_password = [ *added, entry.name ].include?(MadePassword::ROLE) %>
 <% title = operation == "install" ? "Install #{entry.title} on #{instance.name}" : "#{entry.title}'s settings on #{instance.name}" %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="<%= operation == 'install' ? "install_#{entry.name}" : "edit_#{entry.name}" %>" data-action="cancel->drawer#cancel">
-  <%= form_with url: operation == "install" ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false, **(reach&.rows.present? ? { controller: "reach", reach_services_value: form.reach_roles.to_json } : {}) } do %>
+  <%= form_with url: operation == "install" ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false, **({ second_factor: true } if operation == "install" && reads_password).to_h, **(reach&.rows.present? ? { controller: "reach", reach_services_value: form.reach_roles.to_json } : {}) } do %>
     <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
     <div class="svc-dh">
       <h2 id="service_dialog_title"><%= title %></h2>
@@ -54,7 +56,7 @@
           <% values = form.services[shown.name].to_h %>
           <% values = { "tunnel_name" => Tenants::Roots.name_of(instance.tenant) }.merge(values) if shown.tunnel? && operation == "install" %>
           <% if shown.agent? %><p class="text-[13px]">Adds the fleet agent to <%= instance.name %>. fleet-cmdb upgrades it after that.</p><% end %>
-          <%= render "service_inputs", entry: shown, values:, releases: (releases if shown.agent?) %>
+          <%= render "service_inputs", entry: shown, values:, releases: (releases if shown.agent?), makes_password: operation == "install" && shown.name == MadePassword::ROLE, password: (values[MadePassword::INPUT].to_h["secret"].to_s if refused && !form.makes_password?) %>
         <% end %>
       <% end %>
       <% if placing.any? %>

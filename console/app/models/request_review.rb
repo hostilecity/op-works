@@ -63,7 +63,7 @@ class RequestReview
     entry = @request.catalog.fetch(role)
     needed_by = @request.locked[role]
     lines = needed_by ? [ "Added for #{needed_by.to_sentence}" ] : []
-    lines += entry.settings.filter_map { |input, spec| setting(spec, inputs[input]) if inputs.key?(input) }
+    lines += entry.settings.filter_map { |input, spec| role == MadePassword::ROLE && input == MadePassword::INPUT && @request.makes_password? ? "Password made for you, shown once" : setting(spec, inputs[input]) if inputs.key?(input) }
     lines << backups if @request.catalog.parts_of(role).any? { _1.name == ServicesRequest::BACKUP_ROLE }
     Service.new(role:, title: entry.title, lines:, disks: placements(role).map { disk(role, _1) })
   end

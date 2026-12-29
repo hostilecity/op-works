@@ -4,7 +4,7 @@
 # It runs in the console's worker, which has the credentials, and needs nothing of the change it checks: from a Mac, with
 # A and B the whole ids of the commits before and after,
 #
-#   git show $B:console/script/same_plans.rb | ssh <user>@<the console> "docker exec -i \$(docker ps -qf label=service=console -f label=role=worker | head -1) bin/rails runner - $A $B"
+#   git show ${B}:console/script/same_plans.rb | ssh <user>@<the console> "docker exec -i \$(docker ps -qf label=service=console -f label=role=worker | head -1) bin/rails runner - $A $B"
 #
 # It only plans, without Terraform's lock, and writes nothing: no run, no state, nothing in the database. It shares the
 # worker's memory, so it doesn't start beside a run, or shortly before the scheduled ones. It prints each root in one

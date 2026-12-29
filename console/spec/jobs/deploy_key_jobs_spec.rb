@@ -1,0 +1,102 @@
+require "rails_helper"
+
+# A tenant's deploy key on its way to an instance (SSH-KEYS): into git with the change that makes the instance, into the plan,
+# onto the approval, and onto the instance's record once it is made.
+RSpec.describe "A deploy key's change" do
+  include_context "terraform stand-ins"
+
+  let(:laptop) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "a" * 32 ].pack("Na*Na*") ].pack('m0')} laptop" }
+  let!(:tenant) { new_tenant!("fleet", interface_identifier: "opt9", root_written: true, deploy_key_not_needed: false) }
+  let(:write) { { "write" => { "name" => "web-1", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } }
+  let(:change) { ChangeRequest.propose!(root: "fleet", title: "Request web-1", files: [ write, *SshKey.files_for("fleet") ], actor: operator) }
+  let(:given) { [ laptop, "#{public_key} homelab-console-worker", "#{public_key(:second)} fleet-deploy-key" ] }
+
+  before do
+    travel_to Time.utc(2026, 12, 28, 15, 30)
+    root = fake.join("files/tf-config/tenants/fleet").tap(&:mkpath)
+    root.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
+    fake.join("files/tf-config/generated").mkpath
+    fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n]\n")
+    stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
+    plans(given)
+  end
+
+  def plans(keys)
+    json = fleet_plan_with("web-1", "create")
+    vm = json["resource_changes"].find { _1["address"] == "module.web-1.vsphere_virtual_machine.this" }
+    boot = "#cloud-config\n#{{ 'users' => [ { 'name' => 'engineer', 'ssh_authorized_keys' => keys } ] }.to_yaml}"
+    vm["change"]["after"] = vm["change"]["after"].to_h.merge("extra_config" => { "guestinfo.userdata" => [ boot ].pack("m0") })
+    plan_json(json)
+  end
+
+  def proposed
+    SshKey.make!(tenant:, public_key: public_key(:second), actor: operator) unless SshKey.deploy_of("fleet")
+    Runs::ProposeJob.perform_now(change.latest_run.id)
+    change.reload
+  end
+
+  def rows = change.plan_summary["rows"].select { [ "SSH keys", "Deploy key", "New deploy key", "Not added to", "Console's SSH key" ].include?(_1["label"]) }
+
+  it "is written beside the instance's file, given to Terraform, and shown new with who made it and where it isn't" do
+    Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true)
+    expect(proposed.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+    expect(tool_calls("git", "add").sole["args"]).to eq(%w[add -- tf-config/tenants/fleet/instance_web-1.tf tf-config/generated/ssh_keys/fleet.tfvars])
+    expect(tool_calls("terraform", "plan").sole["args"]).to include("-var=admin_ssh_public_keys=#{given.to_json}")
+    expect(change.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[laptop personal], %w[Console console], %w[fleet deploy] ])
+    expect(rows).to eq([ { "label" => "SSH keys", "value" => "laptop, Console, and fleet" },
+                         { "label" => "New deploy key", "value" => "fleet", "note" => "Made by #{operator.email}, 28 Dec 15:30 UTC, never used", "lines" => [ console_key(:second) ] },
+                         { "label" => "Not added to", "value" => "old-1", "note" => "A rebuild adds it there" } ])
+  end
+
+  it "is just one of the keys once it was on an instance" do
+    SshKey.make!(tenant:, public_key: public_key(:second), actor: operator).update!(used_at: Time.current)
+    expect(proposed && rows.map { _1["label"] }).to eq([ "SSH keys" ])
+  end
+
+  it "says so of a key on main that nobody made in this console, and refuses a file that isn't the console's" do
+    keys = fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath)
+    keys.join("fleet.tfvars").write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+    Runs::ProposeJob.perform_now(change.latest_run.id)
+    expect(change.reload && rows.second).to include("label" => "New deploy key", "note" => "Nobody made it in this console: check whose it is")
+    change.update_columns(state: "rejected")
+    keys.join("fleet.tfvars").write("deploy_ssh_public_keys = []\n")
+    again = ChangeRequest.propose!(root: "fleet", title: "Request web-1", files: [ write ], actor: operator)
+    Runs::ProposeJob.perform_now(again.latest_run.id)
+    expect(again.reload.failure).to include("fleet.tfvars isn't as the console wrote it, so fleet's deploy key can't be read").and include("Nothing was planned")
+  end
+
+  it "still says whose the deploy key is when the plan doesn't say which keys the instance gets" do
+    plan_json(fleet_plan_with("web-1", "create"))
+    made = "Made by #{operator.email}, 28 Dec 15:30 UTC"
+    console = { "label" => "Console's SSH key", "value" => console_key }
+    unread = [ "It couldn't be read from the plan", console_key(:second) ]
+    keys = fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath)
+    keys.join("fleet.tfvars").write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+    expect(proposed && rows).to eq([ console, { "label" => "New deploy key", "value" => "fleet", "note" => "#{made}, never used", "lines" => unread } ])
+    expect(change.ssh_keys).to be_nil
+    SshKey.deploy_of("fleet").update!(used_at: Time.current)
+    change.update_columns(state: "rejected")
+    again = ChangeRequest.propose!(root: "fleet", title: "Request web-1", files: [ write ], actor: operator)
+    Runs::ProposeJob.perform_now(again.latest_run.id)
+    expect(again.reload.plan_summary["rows"]).to include(console, { "label" => "Deploy key", "value" => "fleet", "note" => made, "lines" => unread })
+  end
+
+  it "tells two keys of one name apart, so none passes for the owner's" do
+    plans([ *given, "#{public_key(:third)} laptop" ])
+    expect(proposed && rows.first["value"]).to match(%r{\Alaptop \(SHA256:\S{8}…\), laptop \(SHA256:\S{8}…\), Console, and fleet\z})
+  end
+
+  it "is on the instance's record, and used, once it is made" do
+    proposed
+    Instance.create!(tenant: "fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, removed_at: 1.day.ago)
+    stub_ci(ci_passed, branch: change.branch)
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+    answer("head", "c" * 40)
+    fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath).join("fleet.tfvars").write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+    change.approve!(actor: operator, plan_hash: change.plan_hash)
+    Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+    expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
+    expect(SshKey.deploy_of("fleet").used_at).to be_present
+    expect(SshKey.deploy_of("fleet").spread(Instance.where(tenant: "fleet"))).to eq([ [ Instance.find_by!(name: "web-1") ], [] ])
+  end
+end
