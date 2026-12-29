@@ -47,7 +47,7 @@ The owner decided: "Version for new instances could just be configurable by the 
 
 ## Amendment: an instance's deploy key (DEPLOY-KEY-INSTANCE, waiting for the owner's approval)
 
-The owner decided on 2026-12-28 that a deploy key belongs to one instance. How it is kept in git waits for his approval, and it isn't built. It takes the place of the amendment before it.
+The owner decided on 2026-12-28 that a deploy key belongs to one instance. How it is kept in git waits for his approval, and it isn't built. It takes the place of what is said above of a tenant's deploy key.
 
 - **One file per instance that has a deploy key,** `instance_<name>.deploy.pub`, beside the instance's file: the key's public half, one line. It is one of the instance's generated files, so it is renamed, moved and retired with them.
 - **A new or rebuilt instance's file reads it.** An instance file that exists stays as it is until its next rebuild.
