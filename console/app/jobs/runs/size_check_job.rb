@@ -78,9 +78,8 @@ module Runs
     # The play's reports, one debug line per subject ("msg": "OP_WORKS_SIZE [kind, subject, bytes, capacity]"), each
     # checked for its shape. The run sets Ansible's default output, so the lines are the same whatever ansible.cfg says.
     def reported(run)
-      messages = run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"OP_WORKS_SIZE%").order(:position).pluck(:text).map do |line|
-        JSON.parse("{#{line.strip.delete_suffix(',')}}").fetch("msg")
-      end
+      lines = run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"OP_WORKS_SIZE%").order(:position).pluck(:text)
+      messages = lines.map { JSON.parse("{#{_1.strip.delete_suffix(',')}}").fetch("msg") }
       @database_error = messages.find { _1.start_with?(ERROR) }&.then { JSON.parse(_1.delete_prefix(ERROR)).to_s.presence || "no message" }
       messages.select { _1.start_with?(MARKER) }.map do |message|
         row = JSON.parse(message.delete_prefix(MARKER))
@@ -89,6 +88,7 @@ module Runs
         row
       end
     rescue JSON::ParserError, KeyError, TypeError
+      refuse_cut!(run, MARKER, lines)
       raise Runs::Failure.new("error", "The play's report isn't the shape sizes.yml prints.")
     end
 

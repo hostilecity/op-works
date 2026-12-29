@@ -340,6 +340,8 @@ RSpec.describe "Moving a service's data" do
       allow(job).to receive_messages(playbook: nil, steps: nil)
       allow(job).to receive(:follow_move) { run.log_lines.create!(position: 2, stream: "out", text: %(    "msg": "OP_WORKS_POSTGRES_MOVE {oops")) }
       expect { job.send(:move_play, opened, nil, nil, host, "move") }.to raise_error(Runs::Failure, "A line the play printed isn't the shape it prints.")
+      allow(job).to receive(:follow_move) { run.log_lines.create!(position: 3, stream: "out", text: %(    "msg": "OP_WORKS_POSTGRES_MOVE {).ljust(RunLog::MAX_REPORT, "x")) }
+      expect { job.send(:move_play, opened, nil, nil, host, "move") }.to raise_error(Runs::Failure, "The play's PostgreSQL report is too long to read.")
     end
   end
 
