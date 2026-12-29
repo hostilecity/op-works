@@ -54,8 +54,11 @@ RSpec.describe Runs::ConsoleKey do
   # second is modules/vm's own test (tests/first_boot.tftest.hcl).
   describe "main's own files" do
     it "has a list it can read" do
-      found = key.arguments([ Rails.root.join("../tf-config/shared.tfvars").to_s ]).sole
-      expect(found).to include("op-works-admin", own)
+      shared, keys = Rails.root.join("../tf-config/shared.tfvars").to_s, Rails.root.join("../tf-config/generated/ssh_keys.tfvars")
+      expect(described_class.listed([ shared ])).to eq([]) # its line left for the console's own file (SSH-KEYS)
+      expect(key.arguments([ shared, keys.to_s ]).sole).to include("op-works-admin", own)
+      expect(Generated::Header.state(keys.read)).to eq(:intact)
+      expect(Generated::PersonalKeysFile.new(lines: described_class.listed([ keys ])).content).to eq(keys.read)
     end
 
     it "uses the list only in cloud-init, whose output only modules/vm takes, as data it ignores once the instance exists" do

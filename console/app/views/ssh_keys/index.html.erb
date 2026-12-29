@@ -2,12 +2,13 @@
 <% content_for :title, "Settings" %>
 <% content_for :own_header, "1" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<% turbo_exempts_page_from_cache %><%# A key typed here is in no copy of the page. %>
 <div hidden><%= turbo_stream_from :runs %></div>
 <% deploy, extras = @page.deploy, @page.by_hand %>
 <div class="tl">
   <%= render "integrations/top" %>
-  <h2 class="keys-h">On every instance</h2>
-  <%= render "ssh_keys/list", rows: @page.everywhere, color: :grn %>
+  <div class="keys-top"><h2 class="keys-h">On every instance</h2><% unless @page.adding %><%= link_to "Add key", ssh_keys_path(dialog: "add"), id: "add_key", class: "bs", data: { turbo_prefetch: false } %><% end %></div>
+  <%= render "ssh_keys/list", rows: @page.everywhere, color: :grn, adding: @page.adding %>
   <% if deploy.any? %>
     <h2 class="keys-h">Deploy keys</h2>
     <%= render "ssh_keys/list", rows: deploy, color: :gry %>
@@ -37,3 +38,4 @@
     </div>
   <% end %>
 </div>
+<% if params[:dialog] == "add" || @refused %><%= render "ssh_keys/add", refused: @refused, name: @typed_name %><% end %>

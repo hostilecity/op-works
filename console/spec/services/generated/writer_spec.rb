@@ -201,7 +201,7 @@ RSpec.describe Generated::Writer do
   describe "tf-config/generated (ADR 0021)" do
     it "refuses any other path there, the old version file's too, never deletes the tenants file, and won't follow a link" do
       expect { writer.delete("tf-config/generated/fleet_agent.tfvars") }
-        .to raise_error(Generated::Refused, /access_tenant_<name>.tf in the network project's, tf-config\/generated\/tenants.tfvars, a new tenant's deploy key in tf-config\/generated\/ssh_keys and a new tenant's root files \(backend.tf, providers.tf, variables.tf, .terraform.lock.hcl\), not/)
+        .to raise_error(Generated::Refused, /access_tenant_<name>.tf in the network project's, tf-config\/generated\/tenants.tfvars, a new tenant's deploy key in tf-config\/generated\/ssh_keys, tf-config\/generated\/ssh_keys.tfvars and a new tenant's root files \(backend.tf, providers.tf, variables.tf, .terraform.lock.hcl\), not/)
       expect { writer.delete(Generated::TenantsFile::PATH) }.to raise_error(Generated::Refused, /never deletes/) # review R106-10
       FileUtils.mkdir_p(at("elsewhere"))
       FileUtils.mkdir_p(at("tf-config"))

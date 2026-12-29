@@ -161,4 +161,69 @@ RSpec.describe "A deploy key's change" do
       expect(change.puts_key_on).to eq([])
     end
   end
+
+  describe "a key for every instance" do
+    let(:added) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "n" * 32 ].pack("Na*Na*") ].pack('m0')}" }
+    let(:list) { fake.join("files/tf-config/generated/ssh_keys.tfvars") }
+
+    before do
+      Instance.create!(tenant: "fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, power_state: "on")
+      Instance.create!(tenant: "fleet", name: "off-1", address: "module.off-1", in_git: true, in_state: true, power_state: "off")
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+      Tenants::Roots.vm.each { fake.join("files", Tenants::Roots.path(_1)).mkpath }
+      list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{public_key} homelab-console-worker" ]).content)
+      plan_json(JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}))
+    end
+
+    def propose!(change)
+      Runs::ProposeJob.perform_now(change.latest_run.id)
+      change.reload
+    end
+
+    it "joins main's own list, planned in every instance root, waits for an approval, then goes on the instances", :records_steps do
+      change = propose!(SshKey.add!(name: "laptop-2", public_key: "#{added} jane@home", actor: operator))
+      expect(change.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+      expect(change.roots).to eq(Tenants::Roots.vm)
+      expect(tool_calls("terraform", "plan").size).to eq(change.roots.size)
+      expect(tool_calls("terraform", "plan").first["args"].join(" ")).to include("generated/ssh_keys.tfvars")
+      expect(change.files.first["personal_keys"]["lines"]).to eq([ laptop, "#{public_key} homelab-console-worker", "#{added} laptop-2" ])
+      expect(change.plan_summary["rows"]).to eq([ { "label" => "New SSH key", "value" => "laptop-2", "lines" => [ Integrations::InstanceAccess.fingerprint(added) ] },
+                                                  { "label" => "Goes on", "value" => "off-1 and web-1", "note" => "off-1 is off: it goes on once it's back" } ])
+      expect(change.plan_summary).to include("nothing" => false, "effects" => [ { "level" => "note", "text" => "Whoever has it can do anything on every instance" } ])
+      stub_ci(ci_passed, branch: change.branch)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+      answer("head", "c" * 40)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
+      expect(SshKey.personal.last).to have_attributes(name: "laptop-2", public_key: added, everywhere_at: be_present, stranger: false, made_by_label: operator.email)
+      expect(Run.where(job_type: "ssh_keys").pluck(:root)).to eq(%w[fleet])
+      expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Save the key", :done ] ])
+    end
+
+    it "stands though its runs can't be started" do
+      change = SshKey.add!(name: "laptop-2", public_key: added, actor: operator)
+      change.update_columns(state: "applied")
+      allow(Runs).to receive(:put_owed_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      log = instance_double(RunLog, console: nil)
+      Runs::ApplyJob.new.send(:put_personal_key, change, log)
+      expect(log).to have_received(:console).with("Couldn't start adding the key to the instances (ConnectionTimeoutError): the daily run does.")
+      expect(SshKey.personal.last.everywhere_at).to be_present
+    end
+
+    it "is refused when main has it, or a list that isn't the console's" do
+      list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{added} other" ]).content)
+      change = propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator))
+      expect(change.failure).to include("main has that key already: nothing was pushed")
+      list.write("admin_ssh_public_keys = []\n")
+      change.update_columns(state: "rejected")
+      expect(propose!(SshKey.add!(name: "laptop-2", public_key: added, actor: operator)).failure).to include("isn't as the console wrote it, so its keys can't be changed here").and include("Nothing was pushed")
+    end
+
+    it "takes no other shape" do
+      [ [ { "personal_keys" => { "add" => nil, "roots" => [ "fleet" ], "lines" => [ laptop ] } } ], [ { "personal_keys" => { "add" => {}, "roots" => [], "lines" => [ laptop ] } } ] ].each do |files|
+        expect(ChangeRequest.new(root: "network", kind: "ssh_key", title: "x", files:, **ChangeRequest.requested_by(operator)).tap(&:valid?).errors[:files]).to include("must add one key to the list of those on every instance")
+      end
+    end
+  end
 end

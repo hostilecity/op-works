@@ -64,6 +64,18 @@ RSpec.describe "SSH keys from main and from plans" do
     end
   end
 
+  it "takes main's first list as it is, and says of one that comes later that nobody added it here" do
+    list = ->(*lines) { repo.join("tf-config/generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines:).content) }
+    list.("#{public_key} laptop")
+    sync
+    list.("#{public_key} laptop", "#{public_key(:second)} other")
+    sync
+    expect(SshKey.personal.map { [ _1.name, _1.stranger ] }).to eq([ [ "laptop", false ], [ "other", true ] ])
+    SshKey.personal.last.update!(stranger: false)
+    sync
+    expect(SshKey.personal.where(stranger: true)).to be_empty
+  end
+
   describe Runs::InstanceKeys do
     def given(text) = described_class.of({ "change" => { "after" => { "extra_config" => { "guestinfo.userdata" => [ text ].pack("m0") } } } }, console: console_key, deploy: public_key(:second), tenant: "shop")
 

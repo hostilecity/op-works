@@ -1,15 +1,26 @@
 <%# Keys and where each is (SSH-KEYS). A deploy key's row opens its tenant's Settings. %>
-<%# locals: (rows:, color:) %>
-<% if rows.empty? %><div class="blank"><strong>None known yet</strong></div><% else %>
+<%# locals: (rows:, color:, adding: nil) %>
+<% if rows.empty? && adding.nil? %><div class="blank"><strong>None known yet</strong></div><% else %>
 <%= list_columns "c-key", "Key", "Status", "" %>
 <ul class="list" role="list">
   <% rows.each do |row| %>
     <% path = tenant_path(row.tenant.name, tab: "settings", anchor: "deploy_key") if row.tenant %>
-    <% kind, words, detail = ssh_key_status(row) %>
+    <% kind, words, detail, to = ssh_key_status(row) %>
     <%= render layout: "shared/list_row", locals: { css: "c-key", path:, label: "Open #{row.name}'s deploy key" } do %>
       <div class="who"><%= list_tile :key, color %><span><strong><%= row.name %></strong><small><%= short_fingerprint(row.fingerprint) %></small></span></div>
-      <div class="sta"><%= list_status kind, words, detail: %></div>
-      <% if path %><%= row_arrow %><% end %>
+      <div class="sta"><%= list_status kind, words, detail:, path: to %></div>
+      <% if path %><%= row_arrow %>
+      <% elsif row.key&.stranger %><div class="act"><%= button_to "Keep it", keep_ssh_key_path(row.key), class: "bs", form: { data: { turbo: false, second_factor: true } } %></div>
+      <% elsif kind == :warn && row.key&.everywhere_at && row.missing.any? { _1.power_state != "off" } %><div class="act"><%= button_to "Try again", try_ssh_key_again_path(row.key), class: "bs", form: { data: { turbo: false } } %></div>
+      <% end %>
+    <% end %>
+  <% end %>
+  <% if adding %>
+    <% key = adding.files.first["personal_keys"]["add"] %>
+    <%= render layout: "shared/list_row", locals: { css: "c-key", path: change_request_path(adding), label: "Open change ##{adding.id}", id: "key_adding" } do %>
+      <div class="who"><%= list_tile :key, color %><span><strong><%= key["name"] %></strong><small><%= short_fingerprint(Integrations::InstanceAccess.fingerprint(key["public_key"])) %></small></span></div>
+      <div class="sta"><%= adding.waiting_for_approval? ? list_status(:wait, "Waits for your approval") : list_status(:run, "Being added") %></div>
+      <%= row_arrow %>
     <% end %>
   <% end %>
 </ul>

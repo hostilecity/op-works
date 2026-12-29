@@ -63,6 +63,16 @@ RSpec.describe "tf-config/bin/tf" do
     expect(given.call).to eq(%(-var=admin_ssh_public_keys=["#{key}"]))
   end
 
+  it "passes the keys on every instance after the shared values, and a deploy key goes beside them (SSH-KEYS)" do
+    expect(tf("fleet", "plan").first).not_to include("ssh_keys.tfvars")
+    @dir.join("shared.tfvars").write("a = 1\n")
+    @dir.join("generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines: [ "#{public_key(:second)} laptop" ]).content)
+    expect(tf("fleet", "plan").first).to include("-var-file=./shared.tfvars -var-file=./generated/ssh_keys.tfvars")
+    @dir.join("generated/ssh_keys").mkpath
+    @dir.join("generated/ssh_keys/web.tfvars").write(Generated::DeployKeyFile.new(tenant: "web", public_key:).content)
+    expect(tf("tenants/web", "plan").first).to include(%(-var=admin_ssh_public_keys=["#{public_key(:second)} laptop","#{public_key} web-deploy-key"]))
+  end
+
   # Infra CI's validate and test of every folder, four at a time.
   describe "ci-each" do
     before do

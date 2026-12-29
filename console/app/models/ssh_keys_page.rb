@@ -3,8 +3,8 @@
 # added by hand, or is what an instance kept from the tenant it was in.
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
-  Row = Data.define(:name, :fingerprint, :instances, :elsewhere, :tenant) do
-    def initialize(tenant: nil, elsewhere: [], **) = super
+  Row = Data.define(:name, :fingerprint, :instances, :elsewhere, :tenant, :key) do
+    def initialize(tenant: nil, key: nil, elsewhere: [], **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
@@ -22,9 +22,12 @@ class SshKeysPage
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
   def everywhere
-    [ *SshKey.personal.map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:) },
+    [ *SshKey.personal.map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:, key: _1) },
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
+
+  # The open change that adds one to them, or nil.
+  def adding = @adding ||= SshKey.adding_change
 
   def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: elsewhere(key)) }
 

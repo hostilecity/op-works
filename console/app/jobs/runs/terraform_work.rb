@@ -177,7 +177,7 @@ module Runs
 
     # A committed value for a credential-bound variable fails the run before any credential is used.
     def refuse_bound_values!(workspace, root)
-      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::TenantsFile::PATH), *root.glob("*.tfvars"), *root.glob("*.tfvars.json") ].select(&:file?)
+      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::PersonalKeysFile::PATH), workspace.join("repo", Generated::TenantsFile::PATH), *root.glob("*.tfvars"), *root.glob("*.tfvars.json") ].select(&:file?)
       pattern = /^\s*"?(#{self.class::BOUND_VARIABLES.join('|')})"?\s*[=:]/
       found = files.filter_map { |file| (name = file.read[pattern, 1]) && "#{name} in #{file.relative_path_from(workspace.join('repo'))}" }
       return if found.empty?
@@ -474,7 +474,7 @@ module Runs
       key = root_key(workspace, root).to_s
       reads = Tenants::Roots.reads_tenants?(key) || Tenants::Roots.declares_tenants?(root.join("variables.tf"))
       tenants = workspace.join("repo", Generated::TenantsFile::PATH) if reads
-      [ workspace.join("repo/tf-config/shared.tfvars"), tenants, root.join("terraform.auto.tfvars") ]
+      [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::PersonalKeysFile::PATH), tenants, root.join("terraform.auto.tfvars") ]
         .compact.select(&:file?).map { "-var-file=#{_1}" }
     end
 

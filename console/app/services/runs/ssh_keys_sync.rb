@@ -20,15 +20,21 @@ module Runs
     private
 
     def personal
-      file = @repo.join("tf-config/shared.tfvars")
+      files = [ "tf-config/shared.tfvars", Generated::PersonalKeysFile::PATH ].map { @repo.join(_1) }.select(&:file?)
       own = Integrations::InstanceAccess.current
-      found = (file.file? ? ConsoleKey.listed([ file ]) : []).to_h do |line|
+      found = ConsoleKey.listed(files).to_h do |line|
         key, comment = SshKey.read(line), line.split(" ", 3)[2]
         [ Integrations::InstanceAccess.fingerprint(key), { name: (comment.presence || "Unnamed").first(255), public_key: key } ]
       end.except(own)
       SshKey.transaction do
+        RequestLock.take
         SshKey.personal.where.not(fingerprint: found.keys).delete_all
-        found.each { |fingerprint, values| SshKey.personal.find_or_initialize_by(fingerprint:).update!(kind: "personal", main_at: @now, **values) }
+        first = SshKey.personal.none? # a new console takes main's list as it is
+        found.each do |fingerprint, values|
+          row = SshKey.personal.find_or_initialize_by(fingerprint:)
+          row.stranger = !first if row.new_record?
+          row.update!(kind: "personal", main_at: @now, **values)
+        end
       end
     end
 

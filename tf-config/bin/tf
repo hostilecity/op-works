@@ -68,11 +68,13 @@ cmd="${1:-}"
 case "$cmd" in
   plan|apply|destroy|refresh|import|console)
     shift
-    # Later files win: shared values, the tenants file (ADR 0021) for the roots that read it, then the root's own (given
+    # Later files win: shared values, the keys on every instance, the tenants file (ADR 0021) for the roots that read it, then the root's own (given
     # again so it beats them), then the credentials.
     shared="-var-file=$here/shared.tfvars"
     tenant_vars="-var-file=$here/generated/tenants.tfvars"
     [ -f "$here/generated/tenants.tfvars" ] && [ "$reads_tenants" = 1 ] || tenant_vars="-var-file=/dev/null"
+    keys_vars="-var-file=$here/generated/ssh_keys.tfvars" # who may sign in to every instance (SSH-KEYS)
+    [ -f "$here/generated/ssh_keys.tfvars" ] || keys_vars="-var-file=/dev/null"
     project_vars="-var-file=$root/terraform.auto.tfvars"
     local_vars="-var-file=$here/terraform.tfvars"
     [ -f "$here/shared.tfvars" ] || shared="-var-file=/dev/null"
@@ -81,12 +83,12 @@ case "$cmd" in
     if [ -f "${keys:-}" ]; then
       intact "$keys" || { echo "$keys isn't as the console wrote it: put it back as it was first" >&2; exit 2; }
       listed=""
-      for file in "$here/shared.tfvars" "$root/terraform.auto.tfvars" "$here/terraform.tfvars"; do # the last that sets it wins
+      for file in "$here/shared.tfvars" "$here/generated/ssh_keys.tfvars" "$root/terraform.auto.tfvars" "$here/terraform.tfvars"; do # the last that sets it wins
         [ -f "$file" ] && grep -Eq '^[[:space:]]*"?admin_ssh_public_keys"?[[:space:]]*=' "$file" && listed="$(items "$file" admin_ssh_public_keys)"
       done
       set -- "-var=admin_ssh_public_keys=[${listed:+$listed,}$(items "$keys" deploy_ssh_public_keys)]" "$@"
     fi
-    exec terraform -chdir="$root" "$cmd" "$shared" "$tenant_vars" "$project_vars" "$local_vars" "$@" ;;
+    exec terraform -chdir="$root" "$cmd" "$shared" "$keys_vars" "$tenant_vars" "$project_vars" "$local_vars" "$@" ;;
   *)
     exec terraform -chdir="$root" "$@" ;;
 esac

@@ -121,6 +121,7 @@ module Runs
       grow_system_disk(change, log)
       measure_disks(change, log)
       put_deploy_key(change, log)
+      put_personal_key(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
@@ -134,7 +135,7 @@ module Runs
     # rebuild have theirs in Runs::VolumeSequence, a move in Runs::MoveWork, and a kind whose roots are each a step in
     # roots_applied.
     APPLY_STEP = { "request" => :create_instance, "resize" => :resize_instance, "retire" => :delete_instance, "volume_add" => :attach_volume, "volume_attach" => :attach_volume, "access" => :update_firewall,
-                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back, "put_back" => :put_back, "deploy_key" => :save_key }.freeze
+                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back, "put_back" => :put_back, "deploy_key" => :save_key, "ssh_key" => :save_key }.freeze
     # One that is the console's own record, after the apply.
     LAST_STEP = { "revert" => :release_hold, "access_list" => :save_list }.freeze
 
@@ -484,6 +485,16 @@ module Runs
       log.console("Adding #{change.root}'s deploy key to #{change.puts_key_on.to_sentence}, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start adding #{change.root}'s deploy key to its instances (#{e.class.name.demodulize}): Try again in the tenant's Settings starts it.")
+    end
+
+    # A key for every instance goes on them, in a run for each tenant.
+    def put_personal_key(change, log)
+      return unless change.applied? && change.kind == "ssh_key"
+
+      Runs.put_owed_keys!(SshKey.added_by(change))
+      log.console("Adding the key to the instances, in a run for each tenant.")
+    rescue StandardError => e
+      log.console("Couldn't start adding the key to the instances (#{e.class.name.demodulize}): the daily run does.")
     end
 
     # What the volumes run is for, as a step of each kind's change.

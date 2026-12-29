@@ -50,6 +50,7 @@ module Runs
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
           drop_deploy_key!(change, repo)
+          list_personal_key!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
@@ -590,6 +591,20 @@ module Runs
       change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
     end
 
+    # A key for every instance (SSH-KEYS) goes to main's own list, as it is then.
+    def list_personal_key!(change, repo)
+      return unless change.kind == "ssh_key"
+
+      values = change.files.first["personal_keys"]
+      lines = Generated::PersonalKeysFile.read(repo)
+      key = values["add"]["public_key"]
+      raise Runs::Failure.new("refused", "main has that key already: nothing was pushed") if lines.any? { _1.start_with?("#{key} ") }
+
+      change.update!(files: [ { "personal_keys" => values.merge("lines" => [ *lines, "#{key} #{values['add']['name']}" ]) } ])
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without
     # them, or deleted with its last. Main's file must hold every volume the request takes from it (attaches), and nothing
     # the console doesn't know of; each attached volume's size is main's.
@@ -647,7 +662,7 @@ module Runs
       operations.each_with_index.map do |(operation, target), i|
         later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
         result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || root_file_expected?(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || change.kind == "ssh_key" || root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
         result
       end

@@ -11,7 +11,7 @@ class ChangeList
   TYPES = { "instances" => "Instances", "disks" => "Disks", "services" => "Services", "access" => "Access", "tenants" => "Tenants" }.freeze
   KINDS = {
     "instances" => %w[request rename resize rebuild retire move tidy revert put_back], "disks" => %w[volume_add volume_attach volume_grow volume_detach volume_delete], "services" => %w[services agent_version],
-    "access" => %w[access access_migrate access_control access_list], "tenants" => %w[tenant tenant_root deploy_key]
+    "access" => %w[access access_migrate access_control access_list ssh_key], "tenants" => %w[tenant tenant_root deploy_key]
   }.freeze
   # What the list's first row offers beside All, with how many there are (NEW-LOOK); the Status select has every status.
   SEGMENTS = { "needs_you" => "Needs you", "in_progress" => "Under way", "needs_attention" => "Didn't finish" }.freeze
