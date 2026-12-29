@@ -516,6 +516,35 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(page.css("section").last.text.squish).to include("Its public key", "when the key was rotated")
     end
 
+    it "shows the line to add where a snapshot from before the switch was restored, until the console gets in again" do
+      denied = Runs::Reach.words(:sign_in, "web-1").delete_suffix(".")
+      web = instance!("web-1", old, new, ssh_keys_note: denied)
+      rotation = console_rotation!("putting", confirmed: [ web.id ])
+      box = -> { get(ssh_keys_path) && page.at_css("#keys_left_out")&.text&.squish }
+      expect(box.call).to be_nil # its old key still works
+      Integration.for("vm_access").update!(check_results: [ { "ok" => true, "text" => "Its public key: #{public_key(:second)}" } ])
+      %w[switched clearing finished].each do |state|
+        rotation.update!(state:)
+        expect(box.call).to include("The console can't sign in to web-1. Add its new key to ~engineer/.ssh/authorized_keys", public_key(:second))
+      end
+      rotation.update!(state: "clearing")
+      get ssh_keys_path
+      expect(status).to eq("Old key is being removed Can't sign in to web-1")
+      rotation.update!(state: "finished")
+      web.update!(ssh_keys_note: "Can't reach web-1: check that it's on and that its address is right")
+      expect(box.call).to be_nil # nothing to add
+      web.update!(ssh_keys_unread: denied)
+      expect(box.call).to be_present
+      web.update!(ssh_keys_unread: nil, ssh_keys: [ { "fingerprint" => old } ])
+      expect(box.call).to be_nil
+      rotation.update!(state: "clearing")
+      expect(box.call).to be_present
+      web.update!(ssh_keys: nil)
+      expect(box.call).to be_nil # nobody knows
+      web.update!(ssh_keys_unread: denied)
+      expect(box.call).to be_present
+    end
+
     it "is stopped with a new code, only before the switch" do
       instance!("web-1", old, new)
       rotation = console_rotation!

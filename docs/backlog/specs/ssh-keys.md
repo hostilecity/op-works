@@ -164,6 +164,8 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 
 **Finishing without it:** the old key goes from the others, after the backup, and is deleted. The console can't sign in there any more: no checks, installs or updates. It shows the line to add by hand, or the instance is rebuilt. His own key still works there.
 
+**An instance that is put back to a snapshot from before the switch** has only the old key, and refuses the console. The page shows the same line to add there by hand. Once Read again gets in, the rotation goes on.
+
 **Replacing the key in Integrations** stays for the case where the console has lost it. It is refused while a rotation is under way, with a link to it. Until step 4 the rotation can be stopped there: the new key is taken off where it was put, and deleted. After it, it can only be finished.
 
 **What else trusts the console's key:**

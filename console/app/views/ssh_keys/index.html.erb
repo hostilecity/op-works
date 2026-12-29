@@ -9,10 +9,10 @@
   <%= render "integrations/top" %>
   <div class="keys-top"><h2 class="keys-h">On every instance</h2><% if @page.addable? && !@page.changing %><%= link_to "Add key", ssh_keys_path(dialog: "add"), id: "add_key", class: "bs", data: { turbo_prefetch: false } %><% end %></div>
   <%= render "ssh_keys/list", rows: @page.everywhere, color: :grn, adding: @page.adding, changing: @page.changing, fixed: !@page.addable?, removed: @page.removed %>
-  <% if @page.left_out.any? && (key = Integrations::InstanceAccess.public_key) %>
-    <% names = @page.left_out.map(&:name).to_sentence %>
+  <% if @page.shut_out.any? && (key = Integrations::InstanceAccess.public_key) %>
+    <% names = @page.shut_out.map(&:name).to_sentence %>
     <div class="svc-callout keys-left" id="keys_left_out">
-      <p>The console can't sign in to <%= names %>. Add its new key to <code>~<%= Integration.for("vm_access").settings["user"] %>/.ssh/authorized_keys</code> there, then press Read again. Or rebuild <%= @page.left_out.one? ? "it" : "them" %>.</p>
+      <p>The console can't sign in to <%= names %>. Add its new key to <code>~<%= Integration.for("vm_access").settings["user"] %>/.ssh/authorized_keys</code> there, then press Read again. Or rebuild <%= @page.shut_out.one? ? "it" : "them" %>.</p>
       <pre tabindex="0"><%= "#{key} #{Runs::ConsoleKey::COMMENT}" %></pre>
     </div>
   <% end %>
