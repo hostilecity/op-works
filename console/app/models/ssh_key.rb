@@ -113,16 +113,13 @@ class SshKey < ApplicationRecord
       end
     end
 
-    # main hasn't got the key that an applied change removed. An instance that was being made with it when Remove was pressed has it.
+    # main hasn't got the key that a merged change removed.
     def removed_from_main!(change)
-      return unless change.removes_key?
-
-      deploy.where(tenant: change.root).where.not(removing_at: nil).each do |key|
-        by = key.removed_by&.email || "System"
-        key.destroy!
-        SshKeyRemoval.ask_again!(Instance.current.opened_with(key.fingerprint), fingerprint: key.fingerprint, key_name: key.file_name, by:)
-      end
+      deploy.where(tenant: change.root).where.not(removing_at: nil).each(&:gone!) if change.removes_key?
     end
+
+    # What a reject of its removal comes to: main has the key still, or hasn't.
+    def removal_rejected!(change) = change.merged? ? removed_from_main!(change) : kept!(change)
 
     # A rejected removal ends what the code allowed: the key stays, and goes on nothing by itself. Where it came off already, the
     # tenant's Settings offers to add it.
@@ -223,6 +220,13 @@ class SshKey < ApplicationRecord
     end
   end
 
+  # It is off main: an instance that still has it, or was being made with it when Remove was pressed, loses it too.
+  def gone!
+    by = removed_by&.email || "System"
+    destroy!
+    SshKeyRemoval.ask_again!(Instance.current.opened_with(fingerprint), fingerprint:, key_name: file_name, by:)
+  end
+
   # It isn't removed after all: no instance is still to lose it. Another tenant's that has it is named again, with Remove.
   def keep!
     SshKeyRemoval.pending.where(fingerprint:).delete_all
@@ -245,7 +249,9 @@ class SshKey < ApplicationRecord
   # As whoever gave the code, whose approval it is (Runs::ProposeJob#approve_removal!).
   def propose_removal!
     entry = { "fingerprint" => fingerprint, "name" => file_name, "tenant" => tenant, "on" => removing_at.utc.to_date.iso8601 }
-    ChangeRequest.propose!(root: tenant, kind: "deploy_key", title: "Remove #{tenant}'s deploy key", files: [ { "delete" => Generated::DeployKeyFile.path_for(tenant) }, { "removed_keys" => { "keys" => [ entry ] } } ], actor: removed_by || Audit::SYSTEM)
+    files = [ { "delete" => Generated::DeployKeyFile.path_for(tenant) }, { "removed_keys" => { "keys" => [ entry ] } } ]
+    # In a savepoint, so that what is refused here leaves the caller's transaction as it was.
+    self.class.transaction(requires_new: true) { ChangeRequest.propose!(root: tenant, kind: "deploy_key", title: "Remove #{tenant}'s deploy key", files:, actor: removed_by || Audit::SYSTEM) }
   rescue ChangeRequest::Held, ActiveRecord::RecordNotUnique
     nil # a move holds the tenant, and the daily run tries again; or there is one already
   end

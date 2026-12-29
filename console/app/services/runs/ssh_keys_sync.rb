@@ -36,7 +36,9 @@ module Runs
     def gone(row)
       return unless row
 
-      row.removing_at || row.made_at.nil? ? row.destroy! : row.update!(main_at: nil)
+      return row.gone! if row.removing_at
+
+      row.made_at ? row.update!(main_at: nil) : row.destroy!
     end
 
     def deploy

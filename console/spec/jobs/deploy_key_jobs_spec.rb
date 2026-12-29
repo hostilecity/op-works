@@ -265,6 +265,38 @@ RSpec.describe "A deploy key's change" do
       expect { key.remove_again!(actor: operator) }.to raise_error(SshKey::Refused, /isn't waiting to be removed again/)
     end
 
+    it "is done when its reject comes after the merge: the key is off main, and an instance that was off still loses it" do
+      Instance.create!(tenant: "fleet", name: "off-1", address: "module.off-1", in_git: true, in_state: true, power_state: "off", ssh_keys: [ { "fingerprint" => console_key(:second), "kind" => "deploy" } ])
+      change = remove!
+      change.update_columns(state: "waiting_for_approval", merge_sha: "c" * 40, merged_at: Time.current, pr_number: 42)
+      expect(change.reload.reject!(actor: operator)).to be(true)
+      expect(SshKey.deploy_of("fleet")).to be_nil
+      expect(SshKeyRemoval.pending.map { _1.instance.name }).to match_array(%w[off-1 web-1])
+      expect(SshKey.files_for("fleet")).to eq([]) # so no later change writes it back
+    end
+
+    it "is done at once when main hasn't got the key any more, as after a merge whose answer was lost" do
+      change = remove!
+      file.delete
+      expect(propose!(change)).to have_attributes(state: "applied", failure: nil, pr_number: nil), lines(change.latest_run).last
+      expect(tool_calls("git", "add")).to be_empty
+      expect([ SshKey.deploy_of("fleet"), SshKeyRemoval.pending.count ]).to eq([ nil, 1 ])
+    end
+
+    it "leaves its caller's transaction whole when there is one already, and takes the change's lock before the key's" do
+      change = remove!
+      SshKey.transaction do
+        key.propose_removal!
+        expect(ChangeRequest.count).to eq(1)
+      end
+      locks = []
+      watch = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| locks << payload[:sql][/FROM "(\w+)"/, 1] if payload[:sql].include?("FOR UPDATE") }
+      allow_any_instance_of(SshKey).to receive(:removal_allows?).and_wrap_original { |allows, *given| allows.call(*given).tap { locks << "asked" } }
+      propose!(change)
+      ActiveSupport::Notifications.unsubscribe(watch)
+      expect(locks[..locks.index("asked")].last(3)).to eq(%w[change_requests ssh_keys asked])
+    end
+
     it "holds up no other tenant's while it waits for him" do
       plan_json(fleet_plan_with("web-1", "update"))
       expect(propose!(remove!).state).to eq("waiting_for_approval")
@@ -302,7 +334,7 @@ RSpec.describe "A deploy key's change" do
       SshKey.finish_removals!
       expect(ChangeRequest.count).to eq(1) # one that failed isn't made again by itself
       fake.join("files/tf-config/generated/ssh_keys_removed.yml").write("removed: []\n")
-      file.delete
+      file.write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
       key.reload.remove_again!(actor: operator)
       expect(propose!(key.removal_change).failure).to include("ssh_keys_removed.yml isn't as the console wrote it")
     end

@@ -231,6 +231,10 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       change = key.removal_change # with no instance, at once
       get change_request_path(change)
       expect(page.text).to include("tf-config/generated/ssh_keys/shop.tfvars", "tf-config/generated/ssh_keys_removed.yml")
+      change.update_columns(state: "applied")
+      get change_request_path(change) # as one that found nothing left to do
+      expect(response).to have_http_status(:ok)
+      change.update_columns(state: "proposing")
       again = lambda { |**code|
         travel 31.seconds
         post remove_tenant_deploy_key_again_path("shop"), params: code

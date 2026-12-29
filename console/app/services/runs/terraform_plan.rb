@@ -330,8 +330,8 @@ module Runs
     # Each output the plan changes: { name => its change }.
     def output_changes = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }
 
-    # Whether applying it would do nothing at all, not even to the state: no resource, output or record that moves, and no rebuild
-    # marker (marker_create?). And Terraform finished it, with no check that failed.
+    # Whether applying it would change nothing: no resource or output, no record that moves in the state, and no rebuild marker
+    # (marker_create?). The state may still be written with what the plan read. And Terraform finished it, with no check that failed.
     def does_nothing? = changes.empty? && moves.empty? && output_changes.empty? && unread_changes.empty? && unfinished.nil? && failed_checks.empty?
 
     # The checks (check blocks, conditions) that failed, or that Terraform couldn't make.

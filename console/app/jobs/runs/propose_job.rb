@@ -50,6 +50,7 @@ module Runs
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
           drop_deploy_key!(change, repo)
+          next key_gone!(change, log) if change.removes_key? && !repo.join(change.files.first["delete"]).exist?
           list_removed_key!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
@@ -593,6 +594,16 @@ module Runs
       change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
     end
 
+    # main hasn't got the key that this change would remove: an earlier one was merged, and GitHub's answer was lost. So it is done.
+    def key_gone!(change, log)
+      ChangeRequest.transaction do
+        change.update!(state: "applied", failure: nil)
+        SshKey.removed_from_main!(change)
+      end
+      SshKey.finish_removals!
+      log.console("main hasn't got #{change.root}'s deploy key any more: nothing is left to do.")
+    end
+
     # A deploy key's removal (SSH-KEYS): main's file must have that very key, and the list of removed keys is main's with it.
     def list_removed_key!(change, repo)
       return unless change.removes_key?
@@ -613,9 +624,9 @@ module Runs
     def approve_removal!(change, plan, log)
       return false unless change.removes_key? && plan.does_nothing?
 
-      approved = SshKey.transaction do
+      approved = change.with_lock do # the change first, then its key, as reject! takes them
         key = SshKey.lock.find_by(kind: "deploy", tenant: change.root)
-        key&.removal_allows?(change.reload) && change.approve!(actor: key.removed_by, plan_hash: change.plan_hash)
+        key&.removal_allows?(change) && change.approve!(actor: key.removed_by, plan_hash: change.plan_hash)
       end
       return false unless approved
 
