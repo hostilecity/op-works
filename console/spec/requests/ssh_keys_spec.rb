@@ -164,6 +164,16 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(response).to have_http_status(:not_found)
     end
 
+    it "approves no new instance while main lists one that nobody added here, and says why" do
+      SshKey.personal.sole.update!(stranger: true)
+      write = { "name" => "web-1", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" }
+      change = ChangeRequest.propose!(root: "shop", title: "Request web-1", files: [ { "write" => write } ], actor: operator)
+      change.update_columns(state: "waiting_for_approval", plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40, pr_number: 42)
+      post approve_change_request_path(change), params: { plan_hash: "f" * 64 }
+      expect(flash[:alert]).to eq("Nothing was approved: Main lists the SSH key laptop, which nobody added here, and a new instance would get it. Look at it in Settings, SSH keys.")
+      expect(change.reload.state).to eq("waiting_for_approval")
+    end
+
     it "asks about one that main lists and nobody added here, and keeps it for a code" do
       secret = enrol_second_factor(operator).first
       row = SshKey.personal.sole.tap { _1.update!(stranger: true) }

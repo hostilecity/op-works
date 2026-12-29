@@ -48,7 +48,7 @@ RSpec.describe Generated::PersonalKeysFile do
       shared
       expect(refusal).to include("is missing")
       body = content.split("\n\n", 2).last
-      [ "admin_ssh_public_keys = []\n", "", content.sub("laptop", "lapdog"), Generated::Header.wrap("admin_ssh_public_keys = []\n"), Generated::Header.wrap("#{body}vsphere_server = \"x\"\n"),
+      [ "admin_ssh_public_keys = []\n", "", content.sub("laptop", "lapdog"), Generated::Header.wrap("admin_ssh_public_keys = []\n"), Generated::Header.wrap(described_class.body_of([])), Generated::Header.wrap("#{body}vsphere_server = \"x\"\n"),
         Generated::Header.wrap(body.sub("#{public_key} laptop", "from=\\\"x\\\" #{public_key} laptop")) ].each do |text|
         file.write(text)
         expect(refusal).to start_with("tf-config/generated/ssh_keys.tfvars isn't as the console wrote it"), text
