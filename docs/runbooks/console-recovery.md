@@ -66,7 +66,7 @@ Names only. GitHub never shows a secret again, so its copy can deploy but you ca
 | `SECRET_KEY_BASE`, `DEPLOY_TOKEN` | Make new ones. Everyone signs in again |
 | `TLS_CERT`, `TLS_KEY` | Make a new Origin CA certificate in Cloudflare for `console-vm.hostilecity.net` |
 | `GOOGLE_CLIENT_SECRET`, `SMTP_PASSWORD`, `SENTRY_DSN` | Make or read them again at Google, the mail provider and Sentry |
-| Your own SSH key (`op-works-admin` in `tf-config/shared.tfvars`) | Put another key there in step 3 |
+| Your own SSH key (`op-works-admin` in `tf-config/generated/ssh_keys.tfvars`) | Put another in its place [before step 3](#your-own-key-is-lost) |
 | ESXi's user and password, Cloudflare's token, OPNsense's API key: `tf-config/terraform.tfvars` | Make new ones there |
 | Your logins: Google (the state and Backup buckets), GitHub, Cloudflare, OPNsense with its TOTP, the VPN | Each one's own recovery codes |
 
@@ -197,7 +197,17 @@ Use your copy. **With none, your laptop builds one,** in about an hour: [images/
 4. **Reserve its IP address for the new card, before it starts.** OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations: change `10.27.192.19`'s MAC address to `00:50:56:3f:00:01`, or add it in `10.27.192.16/28`. **Apply**. Then nothing that uses the old address has to change.
 
    **You see** under **Leases DHCPv4** no live lease of `10.27.192.19`. If there's one, wait until it has run out.
-5. **Keys.** The new instance trusts only those in `admin_ssh_public_keys` (`tf-config/shared.tfvars`). On main that is yours and the console's worker's. Add Deploy's, for this apply only: `ssh-keygen -y -f "$SAFE/deploy.key"` prints it.
+5. **Keys.** The new instance trusts only those in `admin_ssh_public_keys` (`tf-config/generated/ssh_keys.tfvars`). On main that is yours and the console's worker's. Deploy's has to be there too, for this apply only. **Leave that file as it is:** `bin/tf` refuses to plan when it was edited. Put the whole list in your own `tf-config/terraform.tfvars` instead, which git ignores and which is read last. Copy the lines from `generated/ssh_keys.tfvars` and add Deploy's, which `ssh-keygen -y -f "$SAFE/deploy.key"` prints:
+
+   ```hcl
+   admin_ssh_public_keys = [
+     "ssh-ed25519 AAAA... op-works-admin",
+     "ssh-ed25519 AAAA... homelab-console-worker",
+     "ssh-ed25519 AAAA... deploy",
+   ]
+   ```
+
+   <a id="your-own-key-is-lost"></a>**Your own key is lost,** so another must stay in its place: change its line in that file on main, and its checksum: `sed 1,4d tf-config/generated/ssh_keys.tfvars | shasum -a 256` goes after `sha256:` on its line 3. Commit it with step 4's pull request, and use the new key in the list above. Once the console is back, **Settings, SSH keys** says that nobody added it there: press **Keep it**.
 6. Plan it and read it:
 
    ```sh
@@ -260,7 +270,7 @@ The rules are in `tf-config/projects/network/access_tenant_op-works.tf` unless i
 
 ### 4. Put its file right, on main
 
-Take the lines marked `+` out again, and Deploy's key out of `shared.tfvars`. Keep `disk_label = "disk0"` and `mac_address`. The image is on your laptop, so with `ovf_path` left in, every plan the console makes would fail. Then:
+Take the lines marked `+` out again, and `admin_ssh_public_keys` out of your `terraform.tfvars`: left there, it would win over main's list in every plan from your laptop. Keep `disk_label = "disk0"` and `mac_address`. The image is on your laptop, so with `ovf_path` left in, every plan the console makes would fail. Then:
 
 ```sh
 sed 1,4d $DIR/instance_console.tf | shasum -a 256     # put this after "sha256:" on line 3

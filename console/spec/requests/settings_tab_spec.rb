@@ -92,7 +92,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(text("#resize .setting-state")).to eq("2 vCPU · 4 GB")
       expect(text("#move .setting-state")).to eq("fleet")
       expect(text("#retire")).to eq("Retire instance Removes db-1 and its system disk Retire")
-      expect(page.css(".settings a.setting-act").map { [ _1.text, _1["href"] ] })
+      expect(page.css(".settings a.setting-act, .settings .dk-acts a").map { [ _1.text, _1["href"] ] })
         .to eq([ [ "Rename", "rename" ], [ "Resize", "resize" ], [ "Reboot", "reboot" ], [ "Choose", "system" ], [ "Rebuild", "rebuild" ], [ "Make and download", "deploy_key" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
       expect(text("#move_blocked")).to eq("Can't move with volumes") # owner, 2026-12-21
       expect(page.at_css("#move_blocked a")["href"]).to eq(instance_path(db, tab: "disks"))

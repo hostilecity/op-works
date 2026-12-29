@@ -37,7 +37,7 @@ RSpec.describe Runs::MainMoved do
     %w[shop ci].each_with_index { |name, i| new_tenant!(name, vlan_id: 2701 + i, subnet: "10.27.19#{i}.0/28", root_written: true) }
     write(%w[shop ci].to_h { [ "tf-config/tenants/#{_1}/providers.tf", %(p = try(var.tenants["#{_1}"].interface, null)\n) ] }
       .merge(%w[shop ci].to_h { [ "tf-config/tenants/#{_1}/instance_old.tf", "old\n" ] })
-      .merge("tf-config/modules/vm/main.tf" => "vm\n", "tf-config/shared.tfvars" => "a = 1\n", TENANTS => tenants("shop", "ci"), "ansible/roles/docker/tasks/main.yml" => "[]\n",
+      .merge("tf-config/modules/vm/main.tf" => "vm\n", "tf-config/shared.tfvars" => "a = 1\n", "tf-config/generated/ssh_keys.tfvars" => personal_keys_file, TENANTS => tenants("shop", "ci"), "ansible/roles/docker/tasks/main.yml" => "[]\n",
              "tf-config/projects/network/main.tf" => "n\n", "README.md" => "x\n"))
     fake.join("git").write(<<~SH)
       #!/bin/sh

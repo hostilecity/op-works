@@ -37,7 +37,7 @@ The VMs are `shape-created` and `shape-imported` (the spec calls them `shape-new
 - Run from the laptop, on the VPN: it must reach the ESXi host's API and its host client, as for any `tf-config/bin/tf` run.
 - Install **Terraform 1.17.3 exactly**, as Infra CI and the worker use (`terraform version`), plus `jq` and `dig`.
 - Use a clone of this pull request's branch. `tf-config/terraform.tfvars` must hold the vSphere and Cloudflare credentials, as `bin/tf` uses them.
-- Your SSH key must be one of `admin_ssh_public_keys` in `tf-config/shared.tfvars`. shape-created gets those keys, and step 3 logs in with yours.
+- Your SSH key must be one of `admin_ssh_public_keys` in `tf-config/generated/ssh_keys.tfvars`. shape-created gets those keys, and step 3 logs in with yours.
 - Keep a local copy of the current promoted image's OVA (`images/output/<version>/<version>.ova`, or the console's Images page).
 - Check that nothing already uses the names. Each of these should print nothing, and the host client should list no `shape-*` VM:
   ```sh
@@ -67,7 +67,7 @@ moved_disk_label       = "disk0"
 TFVARS
 
 # plan and destroy, in one root, with the shared values, the credentials, then the spike's own (later files win).
-tfs() { r=$1 c=$2; shift 2; terraform -chdir="$r" "$c" -var-file=../../shared.tfvars -var-file=../../terraform.tfvars -var-file=../spike.tfvars "$@"; }
+tfs() { r=$1 c=$2; shift 2; terraform -chdir="$r" "$c" -var-file=../../shared.tfvars -var-file=../../generated/ssh_keys.tfvars -var-file=../../terraform.tfvars -var-file=../spike.tfvars "$@"; }
 
 terraform -chdir=today init
 terraform -chdir=one-shape init
