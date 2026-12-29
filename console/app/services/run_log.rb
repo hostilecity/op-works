@@ -3,10 +3,19 @@
 # leaves this class.
 class RunLog
   MAX_LINE = 4_000 # a longer line is cut, so one runaway line can't fill the database
+  # A play's report to the worker is one line of JSON, as long as what it is about (every container, every table): in a run that reads
+  # reports it is kept whole up to here, as a cut one can't be read. All of a run's together have a limit too, and past it a report is
+  # cut as any line is, so nothing that prints such lines can fill the database either.
+  MAX_REPORT = 256_000
+  MAX_REPORTS = 1_024_000
+  # As Ansible prints a debug task's message, on a line of its own. What a program printed is never that: Ansible escapes its quotes.
+  REPORT = /\A\s+"msg": "OP_WORKS_[A-Z_]+ /
   MAX_LINES = 50_000 # per run; past it, lines are dropped with one note (review R71-12)
 
-  def initialize(run, secrets: {})
+  # reports: whether the run reads its plays' reports back from here (Runs::AnsibleWork#play_messages).
+  def initialize(run, secrets: {}, reports: false)
     @run = run
+    @reports_room = reports ? MAX_REPORTS : 0
     @masker = Masker.new(secrets)
     @position = run.log_lines.maximum(:position) || 0
   end
@@ -18,6 +27,18 @@ class RunLog
 
   # The worker's own notes: what it runs, how it ended.
   def console(text) = write(text.to_s.split(/\r?\n/, -1).presence || [ "" ], "console")
+
+  # Whether a line was too long to be kept whole.
+  def self.cut?(text) = [ MAX_LINE, MAX_REPORT ].include?(text.length)
+
+  # Once the run has read its reports and succeeded, they are cut as other lines are: an hourly read's would only pile up.
+  def cut_reports
+    return unless @reported
+
+    RunLogLine.where(run_id: @run.id).where("length(text) > ?", MAX_LINE).update_all([ "text = left(text, ?) || '…'", MAX_LINE ])
+  rescue ActiveRecord::ActiveRecordError => e
+    Rails.logger.warn("[runs] run #{@run.id}'s reports couldn't be cut: #{e.class}")
+  end
 
   # A secret learnt while the run goes on (a token a test obtains): masked in everything written from now on.
   def add_secret(name, value) = @masker.add(name, value)
@@ -109,9 +130,21 @@ class RunLog
       lines = lines.first([ room, 0 ].max)
       @cut = true
     end
-    rows = lines.map { |raw| { run_id: @run.id, position: @position += 1, stream:, text: @masker.call(raw.to_s.scrub).first(MAX_LINE) } }
+    rows = lines.map { |raw| { run_id: @run.id, position: @position += 1, stream:, text: kept(@masker.call(raw.to_s.scrub), stream) } }
     rows << { run_id: @run.id, position: @position += 1, stream: "console", text: "The log was cut at #{MAX_LINES} lines; later lines were not kept." } if @cut
     insert(rows)
+  end
+
+  # What is kept of a line, once it is masked.
+  def kept(text, stream)
+    return text.first(MAX_LINE) unless text.length > MAX_LINE && stream == "out" && REPORT.match?(text)
+
+    whole = text.first(MAX_REPORT)
+    return text.first(MAX_LINE) if whole.length > @reports_room
+
+    @reported = true
+    @reports_room -= whole.length
+    whole
   end
 
   def insert(rows, retried: false)
