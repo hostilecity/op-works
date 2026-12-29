@@ -290,6 +290,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/config/workflows_spec.rb" => { 'Rails.root.join("../.github/workflows", name)' => ".github/workflows/*.yml" },
     "spec/jobs/data_move_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/jobs/detach_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
+    "spec/jobs/online_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/jobs/propose_job_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/jobs/backup_folder_spec.rb" => { 'Rails.root.join("../ansible/roles/backup_agent")' => "ansible/roles/backup_agent/**/*" },
     "spec/jobs/service_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
