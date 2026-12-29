@@ -451,6 +451,8 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(status).to eq("Its new key waits for your approval")
       get edit_integration_path("vm_access")
       expect(page.at_css("#key_rotating a")["href"]).to eq(ssh_keys_path)
+      expect(page.css("#integration_secret, #integration_settings_user, input[value='Save and test']")).to be_empty
+      expect(page.text).to include("Test the saved settings")
     end
 
     it "shows where the new key is, what is waited for and what went wrong, with both keys" do
@@ -548,7 +550,17 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(status).to eq("Old key is being removed It's still on db-1 and web-1")
       rotation.update!(note: "It was rejected")
       get ssh_keys_path
-      expect(status).to eq("Old key is being removed It was rejected")
+      expect([ status, acts ]).to eq([ "Old key is being removed It was rejected", [ "Try again" ] ])
+      OperatorAllowlistEntry.find_or_create_by!(email: operator.email)
+      rotation.change.update_columns(state: "rejected")
+      rotation.update!(removal_change_id: rotation.change_request_id)
+      get ssh_keys_path
+      expect(console_line.at_css("form")["action"]).to eq(remove_console_key_again_path)
+      post remove_console_key_again_path
+      expect(rotation.reload.removal_change_id).to eq(rotation.change_request_id)
+      post remove_console_key_again_path, params: code
+      expect(rotation.reload.removal_change_id).to be > rotation.change_request_id
+      rotation.removal_change.update_columns(state: "rejected")
       rotation.update!(removal_change_id: rotation.change_request_id)
       rotation.change.update_columns(state: "waiting_for_approval")
       get ssh_keys_path

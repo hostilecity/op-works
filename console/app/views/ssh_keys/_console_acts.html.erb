@@ -3,7 +3,8 @@
 <% rotation = row.rotation %>
 <% acts = capture do %>
   <% if rotation %>
-    <% if kind == :warn %><%= button_to "Try again", try_console_key_again_path, class: "bs", form: { data: { turbo: false } } %><% end %>
+    <% if rotation.going? && rotation.removal_ended? %><%= button_to "Try again", remove_console_key_again_path, class: "bs", form: { data: { turbo: false, second_factor: true } } %>
+    <% elsif kind == :warn %><%= button_to "Try again", try_console_key_again_path, class: "bs", form: { data: { turbo: false } } %><% end %>
     <% if rotation.without.any? %><%= link_to "Finish without #{rotation.without.one? ? 'it' : 'them'}", ssh_keys_path(dialog: "without"), id: "finish_without", class: "bs bad", data: { turbo_prefetch: false } %><% end %>
     <% if rotation.state == "putting" %><%= button_to "Stop", stop_console_key_path, class: "bs", "aria-label": "Stop rotating the console's key", form: { data: { turbo: false, second_factor: true } } %><% end %>
   <% elsif fixed || changing %>

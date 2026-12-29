@@ -204,6 +204,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_009000) do
     t.bigint "change_request_id"
     t.bigint "removal_change_id"
     t.bigint "approved_by_id"
+    t.datetime "approved_at"
     t.bigint "backup_run_id"
     t.jsonb "confirmed", default: [], null: false
     t.jsonb "given_up", default: [], null: false

@@ -8,6 +8,7 @@ class SshKeysController < ApplicationController
 
   require_second_factor "remove_ssh_key", only: :finish_console, words: -> { "finish rotating the console's SSH key" }, button: "Finish", back: -> { ssh_keys_path }, carry: %i[seen]
   require_second_factor "remove_ssh_key", only: :stop_console, words: -> { "stop rotating the console's SSH key" }, button: "Stop", back: -> { ssh_keys_path }
+  require_second_factor "remove_ssh_key", only: :remove_console_again, words: -> { "take the console's SSH key off main" }, button: "Try again", back: -> { ssh_keys_path }
 
   # ?dialog=add or without: the page with that dialog. ?remove=<id>: with the one that asks before a key is removed.
   # ?rotate=<id>: with the one that takes its new public key.
@@ -85,6 +86,12 @@ class SshKeysController < ApplicationController
     redirect_to ssh_keys_path
   rescue SshKey::Refused => e
     redirect_to ssh_keys_path, alert: e.message
+  end
+
+  # One of the rotation's keys off main once more, after that was rejected or failed: with a new code, which approves it.
+  def remove_console_again
+    ConsoleKeyRotation.current&.remove_again!(actor: Current.operator)
+    redirect_to ssh_keys_path
   end
 
   # What didn't work, now rather than later.

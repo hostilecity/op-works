@@ -146,9 +146,25 @@ RSpec.describe ConsoleKeyRotation do
       expect(SshKey.without_earlier(lines)).to eq(lines.last(1))
     end
 
-    it "doesn't wait for one that the console never signed in to" do
-      stranger = instance!("by-hand-1", ssh_keys_note: nil).tap { _1.update!(console_key: nil, ssh_keys: nil, ssh_keys_read_at: nil) }
-      expect(rotation!).to have_attributes(never_let_in: [ stranger ], instances: [ own, web ])
+    it "waits for one that has been off since before the console kept when it signed in, until he goes on without it" do
+      old_one = instance!("old-1", power_state: "off").tap { _1.update!(console_key: nil, ssh_keys: nil, ssh_keys_read_at: nil) }
+      [ web, own ].each { _1.update!(ssh_keys: has(old, new)) }
+      rotation = rotation!(confirmed: [ web.id, own.id ])
+      expect([ rotation.unconfirmed, rotation.without ]).to eq([ [ old_one ], [ old_one ] ])
+      described_class.go_on!
+      expect(runs("console_key").count).to eq(0)
+      expect { rotation.switch!(results: [ { "ok" => true, "text" => "yes" } ]) }.to raise_error(Runs::Failure, /old-1 hasn't let the new key in yet/)
+      rotation.finish_without!(actor: operator, seen: rotation.without_as)
+      expect([ rotation.given_up, runs("console_key").count ]).to eq([ [ old_one.id ], 1 ])
+    end
+
+    it "takes no earlier sign-in for one that hasn't got the key any more" do
+      [ web, own ].each { _1.update!(ssh_keys: has(old, new)) }
+      rotation = rotation!(confirmed: [ web.id, own.id ])
+      web.update!(ssh_keys: has(old)) # a read after its snapshot was restored
+      expect(rotation.unconfirmed).to eq([ web ])
+      expect { rotation.switch!(results: [ { "ok" => true, "text" => "yes" } ]) }.to raise_error(Runs::Failure, /web-1 hasn't let the new key in yet/)
+      expect(access.credential).to eq(VmAccessSupport.pair(:first).first)
     end
   end
 
@@ -172,7 +188,9 @@ RSpec.describe ConsoleKeyRotation do
       rotation.update!(confirmed: [])
       expect(rotation.without).to eq([])
       rotation.update!(confirmed: [ web.id ])
+      web.update!(ssh_keys: has(old, new))
       own.update!(power_state: "off")
+      expect(rotation.unconfirmed).to eq([ own ])
       expect(rotation.without).to eq([]) # its backup comes next
     end
 
@@ -305,7 +323,12 @@ RSpec.describe ConsoleKeyRotation do
       removal.reload.reject!(actor: operator)
       expect(rotation.reload).to have_attributes(state: "clearing", old_box: "old", note: "The change that takes it off main was rejected")
       rotation.try_again!
-      expect(rotation.reload).to have_attributes(note: nil, removal_change_id: be > removal.id)
+      expect(rotation.reload).to have_attributes(removal_change_id: removal.id, note: "The change that takes it off main was rejected") # that needs a new code
+      travel 2.weeks
+      rotation.remove_again!(actor: operator)
+      expect(rotation.reload).to have_attributes(note: nil, removal_change_id: be > removal.id, approved_at: be_within(1.second).of(Time.current))
+      expect { rotation.remove_again!(actor: operator) }.not_to(change { rotation.reload.removal_change_id })
+      travel 2.weeks # an instance was off
       expect(described_class.removal_allows(rotation.removal_change)).to eq(operator)
       expect(described_class.removal_allows(removal)).to be_nil
       OperatorAllowlistEntry.delete_all
@@ -330,6 +353,10 @@ RSpec.describe ConsoleKeyRotation do
       expect(rotation).to have_attributes(state: "stopping", new_box: nil)
       expect([ described_class.going, runs("ssh_keys").pluck(:root), access.credential ]).to eq([ { new => "Console's new key" }, [ "shop" ], VmAccessSupport.pair(:first).first ])
       expect(rotation.removal_change.files.first["personal_keys"].values_at("remove", "lines")).to eq([ { "fingerprint" => new, "name" => "Console's new key", "console" => true }, [ "#{public_key} homelab-console-worker" ] ])
+      expect(described_class.removal_allows(rotation.removal_change)).to eq(operator)
+      travel 25.hours do
+        expect(described_class.removal_allows(rotation.removal_change)).to be_nil # the code was for a day
+      end
       rotation.removal_change.update_columns(state: "applied")
       web.update!(ssh_keys: has(old))
       described_class.go_on!

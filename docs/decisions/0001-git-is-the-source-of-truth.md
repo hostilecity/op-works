@@ -79,7 +79,7 @@ It covers nothing else. How it is built:
 - **Rejecting the change ends it.** The key stays.
 - **A key that has no file of its own in git yet,** as it was its tenant's, waits for an approval: no key leaves the repository.
 - The apply checks the merged commit's plan against the approved one, as for any change.
-- **Rotating the console's own key: "One approval covers both"** (the owner, 2026-12-29). The approval to rotate that key also covers the second pull request, which takes its old key off main, once the new backup of the console's database has passed its check. The approval's page names the old key and says so. It covers no other key and nothing else in that pull request, which is checked as above; as an instance may be off for weeks, the day doesn't count. Stopping a rotation, or finishing it without an instance, asks for a new code for that key.
+- **Rotating the console's own key: "One approval covers both"** (the owner, 2026-12-29). The approval to rotate that key also covers the second pull request, which takes its old key off main, once the new backup of the console's database has passed its check. The approval's page names the old key and says so. It covers no other key and nothing else in that pull request, which is checked as above. For the old key's removal alone the day doesn't count, as an instance may be off for weeks. Finishing without an instance asks for a new code, which then stands for that approval. Stopping a rotation takes the new key off main instead: its code is for that, and counts for a day. Once such a change was rejected or failed, another needs a new code.
 
 ## Amendment: applying main as it is (APPLY-MAIN; owner, 2026-12-26)
 

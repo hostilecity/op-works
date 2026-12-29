@@ -13,6 +13,7 @@ class RotateTheConsolesKey < ActiveRecord::Migration[8.1]
       t.bigint :change_request_id
       t.bigint :removal_change_id
       t.bigint :approved_by_id
+      t.datetime :approved_at
       t.bigint :backup_run_id
       t.jsonb :confirmed, null: false, default: []
       t.jsonb :given_up, null: false, default: []

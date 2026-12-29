@@ -81,10 +81,12 @@ class ConsoleKeyRotation < ApplicationRecord
     # Whether it is the old one, while instances still need it: an instance that is made meanwhile has both.
     def keeps?(fingerprint) = current&.then { !_1.going? && _1.old_fingerprint == fingerprint } || false
 
-    # Whoever approves the change that takes one of the two off main: the code that was given for this very key does (ADR 0001).
+    # Whoever approves the change that takes one of the two off main (ADR 0001): the approval of the rotation covers the old key's, however
+    # long an instance was off. For the new one's, after Stop, the code that was given for that counts, for a day as any.
     def removal_allows(change)
       rotation = current or return
       return unless rotation.removal_change_id == change.id && rotation.going.key?(change.removes_common)
+      return if rotation.state == "stopping" && !rotation.approved_at&.after?(InstanceKey::REMOVAL_CODE.ago)
 
       Operator.find_by(id: rotation.approved_by_id)&.then { _1 if _1.allowlisted? && change.requested_by_id == _1.id }
     end
@@ -109,10 +111,9 @@ class ConsoleKeyRotation < ApplicationRecord
 
   def going = { "clearing" => { old_fingerprint => NAMES["clearing"] }, "stopping" => { new_fingerprint => NAMES["stopping"] } }.fetch(state, {})
 
-  # Those it waits for: not one that the console never signed in to, nor one it goes on without.
-  def instances = SshKey.instances.reject { never_let_in?(_1) || given_up.include?(_1.id) }
-
-  def never_let_in = SshKey.instances.select { never_let_in?(_1) }
+  # Those it waits for: every one, but those it goes on without. One that the console has no sign-in on record for may have been off since
+  # before it kept any, so only he can say that it isn't waited for (finish_without!).
+  def instances = SshKey.instances.reject { given_up.include?(_1.id) }
 
   # Those that aren't known to have the new key.
   def missing = instances.reject { _1.opened_by?(new_fingerprint) }
@@ -166,8 +167,8 @@ class ConsoleKeyRotation < ApplicationRecord
   # The console signed in with the new key alone on these, and couldn't on those.
   def confirmed!(signed_in, failed) = with_lock { update!(confirmed: (confirmed | signed_in.map(&:id)) - failed.map(&:id)) }
 
-  # Those that it never has.
-  def unconfirmed = instances.reject { confirmed.include?(_1.id) }
+  # Those that it hasn't, or that haven't got the key any more, as after a snapshot was restored.
+  def unconfirmed = instances.reject { confirmed.include?(_1.id) && _1.opened_by?(new_fingerprint) }
 
   # Makes the new key the console's, in the place of the old one, which is kept sealed here. Only when the console signed in with it alone
   # on every instance. results: what Instance access's own test says of it.
@@ -195,10 +196,24 @@ class ConsoleKeyRotation < ApplicationRecord
   def failed!(why, again: AGAIN) = update!(note: why.to_s.delete_suffix(".").first(300), next_try_at: again.from_now)
 
   def try_again!
-    with_lock { update!(note: nil, next_try_at: nil, backup_run_id: (backup_run_id unless state == "switched"), removal_change_id: (removal_change_id unless removal_ended?)) }
+    with_lock { update!(note: nil, next_try_at: nil, backup_run_id: (backup_run_id unless state == "switched")) }
     going? ? SshKey.take_off! : put!
     go_on!
   end
+
+  # Asks once more to take the key off main, after that was rejected or failed: with a new code, which counts from now on.
+  def remove_again!(actor:)
+    with_lock do
+      return unless going? && removal_ended?
+
+      update!(note: nil, next_try_at: nil, removal_change_id: nil, approved_by_id: actor.id, approved_at: Time.current)
+      Audit.record(actor:, action: Audit::Actions::SSH_KEY_REMOVED, target_label: going.values.first, changes: { "fingerprint" => going.keys.first })
+    end
+    go_on!
+  end
+
+  # Whether the change that takes the key off main can't go on.
+  def removal_ended? = removal_change_id.present? && !removal_change&.then { _1.applied? || _1.pull_live? }
 
   # Those it could be finished without: each is off, or was tried and why it didn't work is known, and every other one has let the new key
   # in. Never the console's own, whose backup comes next.
@@ -218,7 +233,7 @@ class ConsoleKeyRotation < ApplicationRecord
       raise SshKey::Refused, "The instances that are left are others by now. Check them again" unless without.any? && seen == without_as
 
       names = without.map(&:name)
-      update!(given_up: given_up | without.map(&:id), approved_by_id: actor.id, note: nil, next_try_at: nil)
+      update!(given_up: given_up | without.map(&:id), approved_by_id: actor.id, approved_at: Time.current, note: nil, next_try_at: nil)
       Audit.record(actor:, action: Audit::Actions::CONSOLE_KEY_WITHOUT, target_label: "Console's SSH key", changes: { "without" => names })
     end
     go_on!
@@ -229,7 +244,7 @@ class ConsoleKeyRotation < ApplicationRecord
     with_lock do
       raise SshKey::Refused, "The new key is the console's by now: it can only be finished" unless state == "putting"
 
-      update!(state: "stopping", new_box: nil, approved_by_id: actor.id, note: nil, next_try_at: nil)
+      update!(state: "stopping", new_box: nil, approved_by_id: actor.id, approved_at: Time.current, note: nil, next_try_at: nil)
       Audit.record(actor:, action: Audit::Actions::CONSOLE_KEY_STOPPED, target_label: "Console's SSH key", changes: { "fingerprint" => new_fingerprint })
     end
     SshKey.take_off!
@@ -257,7 +272,7 @@ class ConsoleKeyRotation < ApplicationRecord
   end
 
   def approved!
-    update!(state: "putting", approved_by_id: Operator.find_by(email: change.approved_by_label)&.id)
+    update!(state: "putting", approved_by_id: Operator.find_by(email: change.approved_by_label)&.id, approved_at: change.approved_at)
     put!
   end
 
@@ -333,8 +348,6 @@ class ConsoleKeyRotation < ApplicationRecord
     in_turn(there).select { _1.ssh_keys_note.nil? }.map(&:tenant).uniq.each { Runs.put_owed_keys!(_1) } unless Run.exists?(job_type: "ssh_keys", state: %w[queued running])
   end
 
-  def removal_ended? = removal_change_id.present? && !removal_change&.then { _1.applied? || _1.pull_live? }
-
   # In the name of whoever's code it is.
   def propose_removal!
     RequestLock.take
@@ -355,7 +368,4 @@ class ConsoleKeyRotation < ApplicationRecord
     update!(state: as, old_box: nil, new_box: nil, note: nil, next_try_at: nil)
     Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::CONSOLE_KEY_ENDED, target_label: "Console's SSH key", changes: { "state" => as })
   end
-
-  # Signed in to the console with a code, never yet.
-  def never_let_in?(instance) = instance.console_key.nil? && instance.ssh_keys_read_at.nil? && !instance.opened_by?(old_fingerprint) && !instance.opened_by?(new_fingerprint)
 end

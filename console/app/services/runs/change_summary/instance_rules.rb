@@ -103,16 +103,14 @@ module Runs
         return about_removed_common_key if @change.removes_common_key?
 
         key, console = @change.files.first["personal_keys"]["add"], @change.rotates_consoles_key?
-        out = console ? ConsoleKeyRotation.current&.never_let_in.to_a : []
         row(key["rotates"] ? "New key" : "New SSH key", console ? "Console, Ed25519" : key["name"], lines: [ Integrations::InstanceAccess.fingerprint(key["public_key"]) ])
-        there = Instance.current.where(in_git: true, in_state: true).order(:name).to_a - out
+        there = Instance.current.where(in_git: true, in_state: true).order(:name).to_a
         off = there.select { _1.power_state == "off" }.map(&:name)
         names = there.map(&:name).to_sentence
         note = [ (names if there.many?), ("#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?) ].compact.join(". ")
         row("Goes on", there.many? ? "All #{there.size} instances" : names.presence || "Every new instance", note:)
         if key["rotates"] # mockup keys-rotate-approve.html
           row("Old key", console ? "Taken off once the console has signed in with the new one on #{there.one? ? 'it' : "all #{there.size}"}, in a second pull request that this approves too" : "Comes off as the new one goes on", lines: [ key["rotates"] ])
-          row("Not on", out.map(&:name).to_sentence, note: "The console never signed in there") if out.any?
           row("Restarts", "Nothing")
         end
         said = "The console's database is backed up before the old key goes" if console

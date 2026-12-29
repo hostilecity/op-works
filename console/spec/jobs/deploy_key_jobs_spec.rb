@@ -560,7 +560,6 @@ RSpec.describe "A deploy key's change" do
       def kept = [ RunLogLine.pluck(:text), ChangeRequest.all.map { _1.attributes.to_json }, AuditEvent.all.map { _1.attributes.to_json }, Run.all.map { _1.attributes.to_json } ].flatten.join("\n")
 
       it "is made and sealed by the worker, goes on main beside the old one, and the same approval takes the old one off main" do
-        Instance.create!(tenant: "fleet", name: "by-hand-1", address: "module.by-hand-1", in_git: true, in_state: true, power_state: "on")
         change = proposed(ConsoleKeyRotation.start!(actor: operator))
         expect(change).to have_attributes(state: "waiting_for_approval", title: "Rotate the console's SSH key"), change.failure
         secret = rotation.new_key
@@ -570,7 +569,7 @@ RSpec.describe "A deploy key's change" do
         expect(change.plan_summary["rows"].map { _1.values_at("label", "value", "lines") }).to eq([
           [ "New key", "Console, Ed25519", [ rotation.new_fingerprint ] ], [ "Goes on", "All 2 instances", nil ],
           [ "Old key", "Taken off once the console has signed in with the new one on all 2, in a second pull request that this approves too", [ console_key ] ],
-          [ "Not on", "by-hand-1", nil ], [ "Restarts", "Nothing", nil ] ])
+          [ "Restarts", "Nothing", nil ] ])
         expect(change.plan_summary["effects"].map { _1["text"] || _1.values.last }).to include("The console's database is backed up before the old key goes")
 
         applied(change)

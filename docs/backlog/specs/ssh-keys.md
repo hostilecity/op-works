@@ -171,7 +171,7 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 | What | In a rotation |
 |---|---|
 | The console's own instance | Like the others, and last. Docker and PostgreSQL aren't touched |
-| Instances of legacy tenants, or made by hand | Like the others, if the console can sign in and has sudo. One it never could is named and not waited for |
+| Instances of legacy tenants, or made by hand | Like the others. One the console can't sign in to is waited for, or he finishes without it: it may have been off since before the console kept when it signed in |
 | `shared.tfvars` | Its line moves to the generated file, so no old key stays behind there |
 | Image test boots | They are given the generated file in place of `shared.tfvars`' line. Nobody signs in to one, and it is destroyed |
 | Changes that wait for approval and make an instance | Planned again, and approved again, as when the key is replaced today |
