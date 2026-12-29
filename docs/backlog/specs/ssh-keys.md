@@ -160,7 +160,7 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 
 **Why the backup comes before the old key goes:** a database restored from before step 4 has only the old key, and the console would be locked out of everything. Without a backup set up for the console's own database, Rotate says so in the button's place. If the backup fails, both keys stay and the page says why.
 
-**One instance is left:** both keys are kept, also on those that are done, and the page names it. For its other work the worker tries the new key first and then the old. That is never what confirms an instance: only the sign-in with one key is. When the instance is back, it finishes by itself.
+**One instance is left:** both keys are kept, also on those that are done, and the page names it. The worker does its other work with the old key until the switch and with the new one after it, since each is on every instance then. Only a sign-in with the new key alone confirms an instance. When the instance is back, it finishes by itself.
 
 **Finishing without it:** the old key goes from the others, after the backup, and is deleted. The console can't sign in there any more: no checks, installs or updates. It shows the line to add by hand, or the instance is rebuilt. His own key still works there.
 
@@ -171,7 +171,7 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 | What | In a rotation |
 |---|---|
 | The console's own instance | Like the others, and last. Docker and PostgreSQL aren't touched |
-| Instances of legacy tenants, or made by hand | Like the others, if the console can sign in and has sudo. One it never could is named and not waited for |
+| Instances of legacy tenants, or made by hand | Like the others. One the console can't sign in to is waited for, or he finishes without it: it may have been off since before the console kept when it signed in |
 | `shared.tfvars` | Its line moves to the generated file, so no old key stays behind there |
 | Image test boots | They are given the generated file in place of `shared.tfvars`' line. Nobody signs in to one, and it is destroyed |
 | Changes that wait for approval and make an instance | Planned again, and approved again, as when the key is replaced today |
@@ -219,6 +219,6 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
    - **2b, seen.** Settings, SSH keys: where each key is, as a daily run reads it on each instance (`ssh_keys_read`), keys added by hand, and a deploy key that an instance kept when it moved to another tenant. It changes nothing on them. **Built.**
    - **2c, off.** Remove: for a deploy key ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)), and for a personal key. Every root that has instances is planned for the second, and the code stands for the approval only when none of those plans does anything. **Built.**
    - **2e, Add for a key on every instance,** and those keys' own file. The list left `shared.tfvars` in a pull request of its own, once that release was live: only then does Add show. A key on main that nobody added here stops the run and is asked about, but for the console's own earlier key, which only has to go from main. **Built.**
-3. **Rotating** the laptop's key (**built**) and the console's. Replace and download for a deploy key in use is built in [DEPLOY-KEY-INSTANCE](deploy-key-instance.md).
+3. **Rotating** the laptop's key and the console's. **Built.** Replace and download for a deploy key in use is built in [DEPLOY-KEY-INSTANCE](deploy-key-instance.md).
 
 A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.

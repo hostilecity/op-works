@@ -153,6 +153,47 @@ RSpec.describe Runs::SshKeysJob do
     end
   end
 
+  describe "for the console's new key" do
+    let(:old) { console_key }
+    let(:new) { console_key(:third) }
+    let(:both) { [ laptop, "#{public_key} homelab-console-worker", "#{public_key(:third)} homelab-console-worker" ] }
+    let!(:rotation) { ConsoleKeyRotation.create!(state: "putting", old_public_key: public_key, old_fingerprint: old, new_public_key: public_key(:third), new_fingerprint: new) }
+    let!(:web) { instance!("web-1", deploy_key: nil, console_key: old, ssh_keys: [ { "fingerprint" => old } ]) }
+
+    before do
+      fake.join("instance_web-1.deploy.pub").delete
+      fake.join("shared.tfvars").write("admin_ssh_public_keys = #{both.to_json}\n")
+    end
+
+    it "puts it beside the old one, keeps that, and has the rotation go on" do
+      %w[put keep].each { answer("web-1", _1, { changed: true, token:, keys: listed(*both) }) }
+      expect(run!).to have_attributes(state: "succeeded", summary: "The console's new key is on web-1 now.")
+      asked = JSON.parse(plays.first[4])
+      expect([ asked["ssh_keys_wanted"], asked["ssh_keys_removed"] ]).to eq([ both, [] ])
+      expect([ web.reload.opened_by?(new), web.opened_by?(old), ConsoleKeyRotationJob ]).to match([ true, true, have_been_enqueued ])
+    end
+
+    it "says so when it isn't there after all" do
+      answer("web-1", "put", { changed: false, token: nil, keys: listed(*both.first(2)) })
+      expect(run!.state).to eq("failed")
+      expect(web.reload.ssh_keys_note).to eq("web-1 doesn't report the console's new key it was given")
+    end
+
+    it "takes the old one off once the new one is the console's, though main still lists it, and never the one it signs in with" do
+      vm_access_was = Integration.for("vm_access")
+      rotation.update!(state: "stopped")
+      vm_access!(:third)
+      rotation.update!(state: "clearing")
+      expect(vm_access_was.reload.credential).to eq(VmAccessSupport.pair(:third).first)
+      web.update!(ssh_keys: [ { "fingerprint" => old }, { "fingerprint" => new } ])
+      %w[put keep].each { answer("web-1", _1, { changed: true, token:, keys: listed(both.first, both.last) }) }
+      expect(run!).to have_attributes(state: "succeeded", summary: "What was removed is off web-1 now.")
+      asked = JSON.parse(plays.first[4])
+      expect([ asked["ssh_keys_wanted"], asked["ssh_keys_removed"] ]).to eq([ [ both.first, both.last ], [ old ] ])
+      expect(web.reload.opened_by?(old)).to be(false)
+    end
+  end
+
   describe "for a key that was taken off every instance" do
     let(:old) { console_key(:third) }
     let!(:web) { instance!("web-1", ssh_keys: [ { "fingerprint" => console_key(:second) }, { "fingerprint" => old } ]) }

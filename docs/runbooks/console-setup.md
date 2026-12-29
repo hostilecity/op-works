@@ -32,7 +32,7 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 4. **Settings → Service secrets.** Set each name the page lists as "Not set", such as `SHADETREE_DB_PASSWORD`, to the value the service uses today. Values must be 8 characters or more, on one line. They're sealed to the worker and never shown again.
 5. **Check.** On an instance with services, press **Check now**. The run should end "In sync" or "Drifted". "Drifted" means Ansible would change something, and nothing was changed.
 
-**Replacing the key.** Add the new public key to each instance before you save the new private key, then remove the old one from them once Settings, Instance access lists none with an earlier key. The daily size check updates that list. New and rebuilt instances get the new key. A change waiting for approval is planned again with it, and asks for approval again.
+**Replacing the key.** While the console can sign in, use **Rotate** on its key in Settings, SSH keys: it does all of this by itself. By hand, when the console has lost its key: add the new public key to each instance before you save the new private key, then remove the old one from them once Settings, Instance access lists none with an earlier key. The daily size check updates that list. New and rebuilt instances get the new key. A change waiting for approval is planned again with it, and asks for approval again.
 
 If main lists the old key, Settings, SSH keys says "The console's earlier key. Take it off main". The console gives it to no instance meanwhile; `tf-config/bin/tf` still does. Delete its line in a pull request, as below.
 

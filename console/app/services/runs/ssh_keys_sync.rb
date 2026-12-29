@@ -42,7 +42,7 @@ module Runs
         taken = SshKey.taken?
         first = !taken && SshKey.personal.none? # a new console takes main's list as it is, once: asked before any goes
         SshKey.taken!(found.reject { |_, values| values[:name] == ConsoleKey::COMMENT }.keys) unless taken
-        found = found.except(own)
+        found = found.except(own, *ConsoleKeyRotation.fingerprints)
         # While its own isn't known, as after a test that failed, that one is neither a person's nor an earlier one.
         found = found.reject { |fingerprint, _| SshKey.earlier_console?(fingerprint, own: nil) } unless own
         # A plan that read main before a key was taken off it still finds it there.

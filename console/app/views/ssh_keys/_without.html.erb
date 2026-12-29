@@ -1,0 +1,24 @@
+<%# Finish the rotation of the console's key without the instances that are left (SSH-KEYS; mockup keys-give-up.html). Asks for a new code. %>
+<%# locals: (rotation:) %>
+<% names, others = rotation.without.map(&:name).to_sentence, (rotation.instances - rotation.without).size %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="without_dialog" class="svc-dialog" open aria-labelledby="without_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= ssh_keys_path %>"
+        data-drawer-opener-value="finish_without" data-action="cancel->drawer#cancel">
+  <%= form_with url: finish_console_key_path, data: { turbo: false, second_factor: true } do %>
+    <%= hidden_field_tag :seen, rotation.without_as, id: nil %>
+    <div class="svc-dh">
+      <h2 id="without_dialog_title">Finish without <%= names %>?</h2>
+      <%= link_to ssh_keys_path, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <p>The old key is taken off the other <%= others %> and deleted.</p>
+      <p><strong>The console can't sign in to <%= names %> after that</strong>, until you add the new key there yourself or rebuild <%= rotation.without.one? ? "it" : "them" %>.</p>
+      <% mine = SshKey.staying.where(stranger: false).select { |key| rotation.without.all? { _1.opened_by?(key.fingerprint) } } %>
+      <% if mine.any? %><p>Your own key still works on <%= names %>.</p><% else %><p class="svc-callout">None of your own keys is known to be on <%= names %>.</p><% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", ssh_keys_path, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn-danger">Finish without <%= names %></button>
+    </div>
+  <% end %>
+</dialog>

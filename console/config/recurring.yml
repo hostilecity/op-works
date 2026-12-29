@@ -35,6 +35,10 @@ production:
   put_owed_ssh_keys:
     class: OwedSshKeysJob
     schedule: "10 5 * * * Etc/UTC"
+  # The rotation of the console's own key goes on (SSH-KEYS), when there is one.
+  go_on_with_console_key:
+    class: ConsoleKeyRotationJob
+    schedule: every 5 minutes
   # Which keys open each instance (SSH-KEYS): Settings, SSH keys.
   read_ssh_keys:
     class: SshKeysReadsJob
