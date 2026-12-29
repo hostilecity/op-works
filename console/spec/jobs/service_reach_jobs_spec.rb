@@ -589,6 +589,59 @@ RSpec.describe "Changes that open what a service must reach" do
       expect([ done, instance.port_exposures.count, change.reach_opened? ]).to eq([ [], 0, false ])
     end
 
+    it "ends once main no longer has it, whichever way it was changed back, and holds nothing" do
+      installed!(had)
+      change = PostgresUse.new(instance:, to: "other_instances").submit!(actor: operator)
+      port_plan(change)
+      propose(change)
+      allow(PostgresUse).to receive(:stale).and_return(nil, "the rails of payments changed since this was planned")
+      apply(change)
+      allow(PostgresUse).to receive(:stale).and_call_original
+      main = fake.join("files/tf-config/tenants/payments/instance_db-1.services.yml")
+      open = main.read
+      main.write(Generated::ServicesFile.new(tenant: "payments", name: "db-1", services: { "docker" => {}, "postgres" => had }, catalog:).content)
+      expect(change.plan_again!(actor: operator)).to be(true)
+      propose(change)
+      expect(change).to have_attributes(state: "superseded", superseded_by: nil, failure: "Main no longer has it, so it ended. Nothing more was done.")
+      expect([ done, instance.port_exposures.count, ServicesRequest.new(instance:).pending_change ]).to eq([ [], 0, nil ])
+
+      back = change.dup.tap { |own| own.update!(reach: { "use" => "own", "rules" => [] }, files: [ change.files.first ], state: "proposing", superseded_by: nil, plan_run: nil, apply_run: nil) }
+      main.write(open)
+      Runs.start!(job_type: "service_propose", parameters: { tenant: "payments", change_request: back.id }, actor: operator)
+      propose(back)
+      expect(back.state).to eq("superseded")
+    end
+
+    it "applies nothing when main was changed back after its approval" do
+      installed!(had)
+      change = PostgresUse.new(instance:, to: "other_instances").submit!(actor: operator)
+      port_plan(change)
+      propose(change)
+      change.update_columns(merge_sha: "c" * 40, merged_at: Time.current)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      fake.join("files/tf-config/tenants/payments/instance_db-1.services.yml").write(Generated::ServicesFile.new(tenant: "payments", name: "db-1", services: { "docker" => {}, "postgres" => had }, catalog:).content)
+      perform("service_apply", Runs::ServiceApplyJob)
+      expect([ change.reload.state, done, instance.port_exposures.count ]).to eq([ "superseded", [], 0 ])
+    end
+
+    it "is open again when its taking back can't be planned" do
+      installed!(had)
+      change = PostgresUse.new(instance:, to: "other_instances").submit!(actor: operator)
+      change.update_columns(state: "failed", failure: "It stopped", merge_sha: "c" * 40, merged_at: Time.current, approved_at: Time.current)
+      back = PostgresUse.new(instance: instance.reload, to: "").submit!(actor: operator)
+      stub_request(:post, %r{/pulls\z}).to_return(status: 500)
+      propose(back)
+      expect([ back.state, back.merged?, change.reload.state, change.superseded_by ]).to eq([ "failed", false, "failed", nil ])
+
+      # tried again, once its pull request was closed on GitHub
+      back.update_columns(pr_number: 42, replan_head_sha: "c" * 40)
+      expect(back.plan_again!(actor: operator)).to be(true)
+      expect(change.reload.state).to eq("superseded")
+      stub_request(:get, %r{/pulls/42\z}).to_return(status: 200, body: { number: 42, state: "closed", merged: false, base: { ref: "main" }, head: { ref: back.branch, repo: { full_name: "hostilecity/op-works" } } }.to_json)
+      propose(back)
+      expect([ back.failure, change.reload.state, change.superseded_by ]).to match([ include("was closed on GitHub"), "failed", nil ])
+    end
+
     it "exposes the port alone where no rail is in front, asking nothing of OPNsense" do
       instance.update!(rail: "protected")
       installed!(had)

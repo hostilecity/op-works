@@ -75,7 +75,17 @@ RSpec.describe "Who uses PostgreSQL", :signed_in, type: :request do
     expect(page.css("#pg_dialog input[type=radio]").map { [ _1["id"], _1.key?("checked"), _1.key?("disabled") ] }).to eq([ [ "postgres_use_own", true, false ], [ "postgres_use_others", false, true ] ])
     expect(page.at_css("#postgres_use_others").parent.text).to include("Try change ##{change.id} again.")
     post who_uses_postgres_instance_path(db), params: { postgres_use: { to: "" } }
-    expect(change.reload.superseded_by).to eq(ChangeRequest.last)
+    back = ChangeRequest.last
+    expect(change.reload.superseded_by).to eq(back)
+    get change_request_path(change)
+    expect(page.at_css("#change_replaced p").text.squish).to end_with("Stop other instances using PostgreSQL on db-1, change ##{back.id}, takes its place once it is applied.")
+    back.failed!(from: "proposing", message: "GitHub didn't answer", final: true)
+    get change_request_path(change)
+    expect(page.at_css("#change_replaced")).to be_nil
+    expect(page.css("button, a").map { _1.text.squish }).to include("Try again")
+    change.reload.end_off_main!(actor: operator)
+    get change_request_path(change)
+    expect(page.at_css("#change_replaced").text.squish).to eq("Main no longer has it, so it ended. Nothing more was done.")
   end
 
   it "isn't removed while apps on other instances use it" do

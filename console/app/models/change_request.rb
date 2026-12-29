@@ -599,27 +599,28 @@ class ChangeRequest < ApplicationRecord
   # doesn't fill the disk it was for.
   def drop_first_copy!(actor:) = (Runs.remove_old_copy!(change: self, actor:) if !merged? && Runs::DataMove.left_copy?(self))
 
-  # The stopped move that this one takes back: its place is taken for good only once this one is on main. One change of a
-  # file is open at a time, so while this one is, that one isn't.
-  def takes_back = (self.class.find_by(id: data_move["takes_back"]) if moves_data? && data_move["takes_back"])
+  # The stopped move, or opening of PostgreSQL (PostgresUse), that this one takes back: its place is taken for good only once this
+  # one is on main. One change of a file is open at a time, so while this one is, that one isn't.
+  def takes_back = (data_move || reach).to_h["takes_back"]&.then { self.class.find_by(id: _1) }
 
   # Tried again, it is taken again. False when that isn't possible: it is running itself.
   def take_back_again!(actor:)
-    move = takes_back&.lock!
-    return true if move.nil? || merged? || move.superseded? || move.applied?
-    return false unless move.move_to_take_back?
+    taken = takes_back&.lock!
+    return true if taken.nil? || merged? || taken.superseded? || taken.applied?
+    return false unless taken.move_to_take_back? || taken.use_to_take_back?
 
-    move.superseded!(by: self, actor:)
+    taken.superseded!(by: self, actor:)
     true
   end
 
-  # The stopped move that this one was to take back is open again once this one failed or ended unmerged, whatever may
-  # still become of this one: main names its disk, and the data may be on the other.
+  # What this one was to take back is open again once this one failed or ended unmerged, whatever may still become of this one:
+  # main names a move's disk, and the data may be on the other; or main says that others use PostgreSQL, and the next play opens it.
+  # In the transaction that ends this one, so that one of the two is always open.
   def reopen_taken_back!
-    return if merged? || !moves_data? || self.class.pending.exists?(target_path:)
+    return if merged? || !(moves_data? || use) || self.class.pending.exists?(target_path:)
 
-    move = self.class.where(superseded_by_id: id, state: "superseded").where.not(merge_sha: nil).find(&:moves_data?) or return
-    move.update!(state: "failed", superseded_by: nil, failure: move.failure.to_s.delete_suffix("Superseded by change ##{id}.").strip)
+    taken = self.class.where(superseded_by_id: id, state: "superseded").where.not(merge_sha: nil).find { moves_data? ? _1.moves_data? : _1.use } or return
+    taken.update!(state: "failed", superseded_by: nil, failure: taken.failure.to_s.delete_suffix("Superseded by change ##{id}.").strip)
   end
 
   # An instance's changes that move a service's data, under each name it had: none of an earlier instance's, retired since.
@@ -1377,14 +1378,13 @@ class ChangeRequest < ApplicationRecord
 
     values = { state: "failed", failure: message.to_s.first(1000), put_back_root:, dismissed_at: nil, dismissed_by_label: nil, updated_at: Time.current }
     values.merge!(APPROVAL_CLEARED) if final && !merged?
-    failed = self.class.where(id:, state: from).update_all(values).positive?
-    if failed && !reload.plan_again?
+    failed = self.class.transaction { self.class.where(id:, state: from).update_all(values).positive?.tap { |ended| reload.reopen_taken_back! if ended } }
+    if failed && !plan_again?
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
       close_pull!(actor: Audit::SYSTEM)
       drop_first_copy!(actor: Audit::SYSTEM)
     end
-    reopen_taken_back! if failed
     InstanceKey.kept!(self) if failed && !merged? && removes_key?
     SshKey.kept!(self) if failed && !merged? && removes_common_key?
     ConsoleKeyRotation.settle!(self) if failed && (rotates_consoles_key? || removes_consoles_key?)

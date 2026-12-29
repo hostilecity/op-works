@@ -111,6 +111,7 @@ module Runs
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       refuse_console_restart!(change, YAML.safe_load(content) || {})
+      refuse_off_main!(change, content)
       rules = reach_plan(change, log, workspace)
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)

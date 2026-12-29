@@ -71,6 +71,14 @@ module Runs
       log.console("Applied #{Tenants::Roots.path(Tenants::Roots::NETWORK)}: #{change.reach_rules.size} #{'rule'.pluralize(change.reach_rules.size)} #{change.closes_reach? ? 'removed' : 'added'}.")
     end
 
+    # Ends a merged change of who uses PostgreSQL that main says the opposite of. content: main's services file.
+    def refuse_off_main!(change, content)
+      return if change.use.nil? || !change.merged? || PostgresUse.others?(YAML.safe_load(content) || {}) == (change.use == PostgresUse::OTHERS)
+
+      change.end_off_main!(actor: Audit::SYSTEM)
+      raise Runs::Final.new("refused", "main no longer has it: nothing was changed")
+    end
+
     # PostgreSQL's port is exposed, or isn't any more (PostgresUse), as soon as its rules are applied: they may stay without the rest.
     def expose_port!(change, log)
       port = change.reach.to_h["port"] or return

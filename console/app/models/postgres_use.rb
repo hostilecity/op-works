@@ -37,14 +37,32 @@ class PostgresUse
 
   def now? = self.class.others?(main)
 
-  # Whether they did when its services were last applied, or nil when the console never applied any with it. Main may say otherwise: by a
-  # change that isn't finished, or an edit by hand.
-  def self.applied?(tenant, name)
-    instance = Instance.current.find_by(tenant:, name:) or return
-    last = ChangeRequest.through_renames(instance) { |was| Generated::ServicesFile.path_for(tenant, was) }.where(kind: "services", state: "applied").order(:merged_at, :id).last or return
-    services = last.files.first.dig("services", "services").to_h
-    others?(services) if services.key?(ROLE)
+  # Whether playing main's services, as they are, may open or close its port: they say other than what was last applied, by a change that
+  # isn't finished or an edit by hand. Where nothing is known of what was applied (it was imported, or moved from another tenant), it is
+  # taken to be its own instance's alone, the default, so only an opening is said.
+  def self.unsaid?(tenant, name, services)
+    others = others?(services)
+    instance = Instance.current.find_by(tenant:, name:) or return others
+    last = applied(instance)
+    others?(last ? services_of(last) : {}) != others || changes_of(instance).where(kind: "services", state: %w[failed superseded], apply_run_id: (last&.apply_run_id.to_i + 1)..).where.not(merge_sha: nil).any? { _1.use && (_1.use == OTHERS) != others }
   end
+
+  # The last change that applied its services, by when that ran: one that checks main as it is merges nothing, and a request's are
+  # installed after it. None of an earlier instance's of its name.
+  def self.applied(instance)
+    installed = ->(change) { change.services_file && change.after_runs.exists?(job_type: "service_install", state: "succeeded") }
+    changes_of(instance).where(state: "applied").order(Arel.sql("apply_run_id DESC NULLS LAST"), id: :desc).find { _1.kind == "services" || installed.(_1) }
+  end
+
+  def self.changes_of(instance)
+    made = ChangeRequest.through_renames(instance) { |was| Generated::Writer.path_for(instance.tenant, was) }
+    retired = made.where(kind: "retire", state: "applied").maximum(:id).to_i
+    ChangeRequest.through_renames(instance) { |was| Generated::ServicesFile.path_for(instance.tenant, was) }.where(kind: "services").or(made.where(kind: "request")).where(id: (retired + 1)..)
+  end
+
+  def self.services_of(change) = (change.services_file || change.files.first["services"]).fetch("services").to_h
+
+  private_class_method :applied, :changes_of, :services_of
 
   # The open change of who uses it, or nil: until it is done, neither of the two is so.
   def changing = request.open_change&.then { _1 if _1.use }
@@ -59,7 +77,7 @@ class PostgresUse
   def refusal = request.refusal || (port_request.refusal unless ending) || (preparing_refusal if others?)
 
   # The merged change that opens the port and isn't finished, whose place taking it back takes; or nil.
-  def ending = others? ? nil : changing&.then { _1 if _1.use == OTHERS && _1.merged? && !_1.applying? }
+  def ending = others? ? nil : changing&.then { _1 if _1.use_to_take_back? }
 
   def pending_change = request.pending_change
 
@@ -107,7 +125,7 @@ class PostgresUse
     raise ArgumentError, errors.full_messages.first.delete_suffix(".") unless valid?
 
     file, rules = others? ? opening : closing
-    port = { "operation" => others? ? "expose" : "remove", "instance" => instance.id, "vm" => instance.name, **spec, "front" => front&.key }.compact if others? || (exposure && closes?)
+    port = { "operation" => others? ? "expose" : "remove", "instance" => instance.id, "vm" => instance.name, **spec, "front" => front&.key }.compact if others? || closes_port?
     [ [ file ].compact, { "use" => others? ? OTHERS : OWN, "rules" => rules, "closes" => (true if rules.any? && !others?), "port" => port }.compact ]
   end
 
@@ -119,8 +137,13 @@ class PostgresUse
     use = new(instance:, to: change.use)
     return "the rails of #{use.tenant&.name || 'its tenant'} changed since this was planned" if use.others? && use.front&.key != change.reach.dig("port", "front")
 
-    "#{TenantAccessRequest.source_label(use.rules.first)}'s rule uses its port" if use.rules.any?
+    return "#{TenantAccessRequest.source_label(use.rules.first)}'s rule uses its port" if use.rules.any?
+
+    "its port was exposed since this was planned" if !use.others? && change.reach["port"].nil? && use.closes_port?
   end
+
+  # Whether taking it back closes a port that is exposed.
+  def closes_port? = exposure.present? && closes?
 
   private
 

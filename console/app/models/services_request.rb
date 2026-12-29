@@ -250,7 +250,7 @@ class ServicesRequest
   def replaced_change = stopped_takeover || stopped_use
 
   # The one that opens PostgreSQL to other instances, merged and stopped: main says that they use it, until this takes it back.
-  def stopped_use = (open_change if takes_back && open_change&.use == PostgresUse::OTHERS && open_change.merged? && !open_change.applying?)
+  def stopped_use = (open_change if takes_back && open_change&.use_to_take_back?)
 
   # The merged change whose routes these services take out again, when its apply stopped before their DNS records moved: this
   # one takes its place, as Plan again can't finish it once a record was deleted or made again in Cloudflare.
@@ -290,12 +290,13 @@ class ServicesRequest
       file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence, "runner_before" => runner_before,
                "runner_change" => (true if services[ServiceCatalog::RUNNER] != current[ServiceCatalog::RUNNER]) }.compact
       replaced = replaced_change&.lock!
-      if replaced && (replaced.applying? || !(replaced.stopped_takeover? || replaced.use))
+      if replaced && (replaced.applying? || !(replaced.stopped_takeover? || replaced.use_to_take_back?))
         errors.add(:base, "Change ##{replaced.id} is running again.")
         raise ActiveRecord::Rollback
       end
       replaced&.update!(state: "superseded") if port # its rules' file is this one's to write
       rules, opens = port ? port.change_parts : operation == "install" ? reach.change_parts : [ [], nil ]
+      opens = opens.merge("takes_back" => replaced.id) if port && replaced
       files = [ { "services" => file }, *tunnel_files, *rules ]
       replaced&.update!(state: "superseded") # one open change for each file
       ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, reach: opens, audit: { "services" => [ current.keys, names ] })

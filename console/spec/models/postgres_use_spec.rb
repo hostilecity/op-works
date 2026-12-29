@@ -19,6 +19,8 @@ RSpec.describe PostgresUse do
 
   def errors(form) = form.tap(&:validate).errors.full_messages
 
+  def ran(job_type, parameters: {}) = Run.create!(job_type:, root: "payments", state: "succeeded", parameters:, **Run.starter_columns(operator))
+
   def open! = had["postgres"].merge("used_by" => "other_instances")
 
   it "opens the port to the rail in front, exposes it, and says so, in one change of its services file" do
@@ -145,8 +147,77 @@ RSpec.describe PostgresUse do
       expect(back.reach["rules"].pluck("id")).to eq(change.reach["rules"].pluck("id"))
       expect(change.reload).to have_attributes(state: "superseded", superseded_by: back)
       back.update_columns(state: "rejected")
-      change.update_columns(state: "applying", approved_plan_hash: "a" * 64, approved_head_sha: "b" * 40, approved_at: Time.current, approved_by_label: "jane@example.com")
-      expect(choose("").refusal).to include("Change ##{change.id}") # not while it is at work
+      %w[proposing applying].each do |running| # not while it is at work
+        change.update_columns(state: running, superseded_by_id: nil, approved_plan_hash: "a" * 64, approved_head_sha: "b" * 40, approved_at: Time.current, approved_by_label: "jane@example.com")
+        expect([ choose("").refusal, choose("").submit!(actor: operator) ]).to match([ include("Change ##{change.id}"), nil ])
+      end
+    end
+
+    # Every way a change ends, for the opening and for what takes it back: main isn't left saying that others use it with neither open.
+    describe "and taken back" do
+      let(:change) { choose("other_instances").submit!(actor: operator).tap { merged!(_1, apply_run_id: opening_run.id) } }
+      let(:opening_run) { ran("service_apply") }
+      let(:back) { choose("").submit!(actor: operator) }
+
+      before { installed!; change; back }
+
+      def open_ones = ChangeRequest.pending.where(target_path: change.target_path).to_a
+
+      def given_back = have_attributes(state: "failed", superseded_by: nil, failure: "It stopped.", merged_reject_refusal: be_present, plan_again?: true)
+
+      it "is open again once that is rejected" do
+        back.update_columns(state: "waiting_for_approval")
+        expect(back.reject!(actor: operator)).to be(true)
+        expect(change.reload).to given_back
+        expect(open_ones).to eq([ change ])
+      end
+
+      it "is open again once that fails, before its pull request, for good, or for something outside it" do
+        [ {}, { final: true }, { replan: true } ].each do |how|
+          back.update_columns(pr_number: 90, replan_head_sha: ("b" * 40 if how[:replan]))
+          expect(back.failed!(from: "proposing", message: "The push failed", final: how[:final] || false)).to be(true)
+          expect(change.reload).to given_back
+          expect(open_ones).to eq([ change ])
+          change.superseded!(by: back, actor: operator)
+          back.update_columns(state: "proposing")
+        end
+      end
+
+      it "is taken back again when that is tried again, but not while it is at work itself" do
+        back.update_columns(pr_number: 90, replan_head_sha: "b" * 40)
+        back.failed!(from: "proposing", message: "GitHub didn't answer")
+        change.reload.update_columns(state: "proposing")
+        expect(back.reload.plan_again!(actor: operator)).to be(false)
+        change.update_columns(state: "failed")
+        expect(back.plan_again!(actor: operator)).to be(true)
+        expect(change.reload).to have_attributes(state: "superseded", superseded_by: back)
+        expect(open_ones).to eq([ back ])
+      end
+
+      it "is taken back by another, once that failed" do
+        back.failed!(from: "proposing", message: "The push failed", final: true)
+        again = choose("").submit!(actor: operator)
+        expect([ again.takes_back, change.reload.superseded_by, open_ones ]).to eq([ change, again, [ again ] ])
+      end
+
+      it "stays taken back once that is merged, which is then what is open" do
+        merged!(back)
+        back.update_columns(state: "applying", approved_plan_hash: "a" * 64, approved_head_sha: "b" * 40, approved_by_label: "jane@example.com")
+        back.failed!(from: "applying", message: "Ansible stopped")
+        expect([ change.reload.state, open_ones, back.reload.reject!(actor: operator) ]).to eq([ "superseded", [ back ], false ])
+      end
+
+      it "leaves neither open for no moment: that doesn't end when this can't be given back" do
+        allow_any_instance_of(ChangeRequest).to receive(:reopen_taken_back!).and_raise(ActiveRecord::StatementInvalid)
+        expect { back.failed!(from: "proposing", message: "x") }.to raise_error(ActiveRecord::StatementInvalid)
+        expect([ back.reload.state, change.reload.state ]).to eq(%w[proposing superseded])
+      end
+
+      it "doesn't close a port that was exposed since it was planned" do
+        expect(described_class.stale(back)).to be_nil
+        db.port_exposures.create!(name: "postgres", ports: [ "5432" ], protocol: "TCP")
+        expect(described_class.stale(back)).to eq("its port was exposed since this was planned")
+      end
     end
 
     it "is said by any other change whose play would open or close the port" do
@@ -158,17 +229,46 @@ RSpec.describe PostgresUse do
       end
       more = ->(services) { services.merge("postgres" => services["postgres"].merge("app_databases" => %w[pay_production more])) }
       opened = had.merge("postgres" => open!)
-      expect(facts.(opened, more.(opened))).to eq([ [ "PostgreSQL: Databases", "pay_production, more" ] ]) # nothing is known of what was applied
-      applied = ->(services) { ChangeRequest.create!(root: "payments", kind: "services", title: "Applied", state: "applied", merge_sha: "f" * 40, merged_at: Time.current, files: [ { "services" => { "name" => "db-1", "services" => services } } ], **ChangeRequest.requested_by(operator)) }
-      applied.(had)
+      made = ->(services, **values) { ChangeRequest.create!(root: "payments", kind: "services", title: "Applied", state: "applied", merge_sha: "f" * 40, merged_at: Time.current, apply_run: ran("service_apply"), files: [ { "services" => { "name" => "db-1", "services" => services } } ], **ChangeRequest.requested_by(operator), **values) }
+      applied = ->(services) { made.(services) }
       rules_on_main!(payments, vms: { "db-1" => { "host" => "db-1.example.net", "rail" => "payments/private", "ports" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } } } }, openings: [ { "id" => "o00000a", "from" => "payments/protected", "vm" => "db-1", "port" => "postgres" } ])
+      quiet = [ [ "PostgreSQL: Databases", "pay_production, more" ] ]
       opens = [ [ "PostgreSQL", "Apps on other instances can use it" ], [ "Can reach it", "payments' protected rail" ], [ "Also", "db-1's own rail" ], [ "Restarts", "PostgreSQL on db-1" ] ]
-      expect(facts.(opened, more.(opened))).to eq([ [ "PostgreSQL: Databases", "pay_production, more" ], *opens ])
+      expect(facts.(opened, more.(opened))).to eq([ *quiet, *opens ]) # nothing is known of what was applied
+      expect(facts.(had, more.(had))).to eq(quiet) # its own instance's alone is the default
+      applied.(had)
+      expect(facts.(opened, more.(opened))).to eq([ *quiet, *opens ])
       expect(facts.(opened, opened)).to eq(opens) # Check and approve, of main as it is
       applied.(opened)
       expect(facts.(opened, more.(opened)).size).to eq(1)
       expect(facts.(had, more.(had))).to eq([ [ "PostgreSQL: Databases", "pay_production, more" ], [ "PostgreSQL", "Only apps on db-1 can use it" ], [ "Restarts", "PostgreSQL on db-1" ] ])
       expect(facts.(had, had.except("postgres")).map(&:first)).to eq([ "Service" ])
+      made.(opened, merge_sha: nil, merged_at: nil) # Check and approve, which merges nothing
+      applied.(had)
+      expect(facts.(had, more.(had))).to eq(quiet)
+      expect(facts.(opened, opened)).to eq(opens)
+      # an opening that began and was changed back on GitHub: nobody knows how far it got
+      made.(opened, state: "superseded", reach: { "use" => "other_instances", "rules" => [] })
+      expect(facts.(had, more.(had)).size).to eq(3)
+      applied.(had)
+      expect(facts.(had, more.(had))).to eq(quiet)
+    end
+
+    it "reads what an instance came with, once that is installed, and nothing of an earlier one of its name" do
+      db
+      opened = had.merge("postgres" => open!)
+      made = ->(kind, files) { ChangeRequest.create!(root: "payments", kind:, title: "Made", files:, state: "applied", merge_sha: "f" * 40, merged_at: Time.current, apply_run: ran("apply"), **ChangeRequest.requested_by(operator)).tap { |change| change.update_columns(target_path: Generated::Writer.path_for("payments", "db-1")) if kind != "services" } }
+      made.("services", [ { "services" => { "name" => "db-1", "services" => opened } } ])
+      expect([ described_class.unsaid?("payments", "db-1", opened), described_class.unsaid?("payments", "db-1", had) ]).to eq([ false, true ])
+      retired = made.("services", [ { "services" => { "name" => "db-1", "services" => {} } } ])
+      retired.update_columns(kind: "retire", target_path: Generated::Writer.path_for("payments", "db-1"))
+      expect([ described_class.unsaid?("payments", "db-1", opened), described_class.unsaid?("payments", "db-1", had) ]).to eq([ true, false ])
+      request = made.("services", [ { "services" => { "name" => "db-1", "services" => opened } } ])
+      request.update_columns(kind: "request", target_path: Generated::Writer.path_for("payments", "db-1"))
+      expect(described_class.unsaid?("payments", "db-1", opened)).to be(true) # not installed
+      ran("service_install", parameters: { "tenant" => "payments", "change_request" => request.id })
+      expect([ described_class.unsaid?("payments", "db-1", opened), described_class.unsaid?("payments", "db-1", had) ]).to eq([ false, true ])
+      expect(described_class.unsaid?("payments", "gone", opened)).to be(true)
     end
   end
 

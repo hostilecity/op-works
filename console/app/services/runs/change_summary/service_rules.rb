@@ -93,8 +93,7 @@ module Runs
         role, key = ServiceCatalog::USED_BY
         return if @services.after[role].nil? || @services.before.to_h[role].to_h[key] != @services.after[role].to_h[key]
 
-        applied = PostgresUse.applied?(@change.root, @name)
-        used_by(@services.after[role].to_h[key], unsaid: true) unless applied.nil? || applied == PostgresUse.others?(@services.after)
+        used_by(@services.after[role].to_h[key], unsaid: true) if PostgresUse.unsaid?(@change.root, @name, @services.after)
       end
 
       # Who uses PostgreSQL (POSTGRES-LISTEN): what is opened with it, or closed, and its restart. What its check would change is this.

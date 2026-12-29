@@ -38,6 +38,19 @@ module ChangeReach
   # Who is to use PostgreSQL (PostgresUse): OTHERS or OWN, or nil for a change that is of nothing like it.
   def use = reach.to_h["use"]
 
+  # Main lets others use PostgreSQL, and it isn't done: it is tried again, or taken back (PostgresUse#ending).
+  def use_to_take_back? = use == PostgresUse::OTHERS && merged? && (failed? || waiting_for_approval?)
+
+  # Main no longer says what this one, merged, was to do: it was changed back on GitHub, or by a change merged there. Nothing of it is
+  # left to finish, and it would hold the instance's other changes for good. What main says then is the next one's to say (PostgresUse.unsaid?).
+  def end_off_main!(actor:)
+    with_lock do
+      was = state
+      update!(state: "superseded", replan_head_sha: nil, failure: "Main no longer has it, so it ended. Nothing more was done.")
+      Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => [ was, "superseded" ] })
+    end
+  end
+
   # Its rules go, and none is made.
   def closes_reach? = reach.to_h["closes"] == true
 
