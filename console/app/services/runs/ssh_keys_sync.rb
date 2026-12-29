@@ -61,12 +61,13 @@ module Runs
     # an instance that is being moved or renamed, whose file has the other name or tenant already (as Runs::InstanceSync).
     def deploy
       InstanceKey.carry_over!(@tenant)
-      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.moved_since(@tenant, @now) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
       Instance.current.where(tenant: @tenant, in_git: true).where.not(name: moving).order(:name).each do |instance|
         next if (since = instance.deploy_key&.fetch("main_at", nil)) && Time.zone.parse(since) >= @now
 
         found = Generated::InstanceKeyFile.read(@repo, @tenant, instance.name)
         kept = instance.deploy_key
+        instance.update!(old_deploy_keys: Generated::OldKeysFile.read(@repo, @tenant, instance.name).pluck("fingerprint"))
         next (instance.update!(deploy_key: nil) if kept&.fetch("main_at", nil)) unless found
 
         fingerprint = Integrations::InstanceAccess.fingerprint(found)
@@ -75,7 +76,8 @@ module Runs
         merged = InstanceKey.merged(@tenant, instance.name)
         next instance.update!(deploy_key: InstanceKey.record(merged)) if merged&.fetch("public_key") == found
 
-        instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true })
+        had = kept ? [ *kept["instead_of"], (kept["fingerprint"] unless kept["stranger"]) ].compact - [ fingerprint ] : []
+        instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true, "instead_of" => had.presence }.compact)
       end
     end
   end

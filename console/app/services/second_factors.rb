@@ -34,12 +34,13 @@ module SecondFactors
     "start_instance" => "starting an instance",
     "change_maintenance" => "turning maintenance on or off",
     "add_ssh_key" => "adding an SSH key to instances",
+    "remove_ssh_key" => "removing an SSH key",
     "show_container_logs" => "showing a container's logs"
   }.freeze
 
   # Whether an accepted code covers a purpose for the working session, or it needs a new code every time (CODE-DIALOG,
   # FR-S.2; owner, 2026-12-22). Every purpose is on one of the two: one on neither stops the app here, as it loads.
-  ALWAYS_ASKED = %w[delete_volume replace_database remove_access_protection change_integration replace_second_factor replace_recovery_codes].freeze
+  ALWAYS_ASKED = %w[delete_volume replace_database remove_access_protection change_integration replace_second_factor replace_recovery_codes remove_ssh_key].freeze
   ONCE_A_SESSION = %w[approve resume_move abandon_move change_service_secret upgrade_postgres promote_image change_host_capacity skip_rebuild_backup reboot_instance stop_instance start_instance change_maintenance show_container_logs add_ssh_key].freeze
 
   # The purposes that aren't on exactly one list.

@@ -6,7 +6,7 @@ RSpec.describe "Which routes need a second factor" do
   # restore only when it replaces a database, and rebuild only without its backup.
   gated = {
     "change_requests" => %w[approve resume abandon], "disks" => %w[delete_volume], "images" => %w[promote], "instances" => %w[restore rebuild reboot stop start maintenance container_logs],
-    "access_control" => %w[unprotect empty_list], "postgres" => %w[upgrade], "integrations" => %w[update], "service_secrets" => %w[create destroy], "deploy_keys" => %w[keep], "ssh_keys" => %w[keep], "sizes" => %w[update],
+    "access_control" => %w[unprotect empty_list], "postgres" => %w[upgrade], "integrations" => %w[update], "service_secrets" => %w[create destroy], "deploy_keys" => %w[keep remove], "ssh_keys" => %w[keep], "sizes" => %w[update],
     "second_factors" => %w[verify create_recovery_codes]
   }
   open = {

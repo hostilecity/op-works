@@ -66,6 +66,7 @@ Rails.application.routes.draw do
     member do
       post "deploy-key" => "deploy_keys#create", as: :deploy_key
       post "deploy-key/keep" => "deploy_keys#keep", as: :keep_deploy_key
+      post "deploy-key/remove" => "deploy_keys#remove", as: :remove_deploy_key
       post "deploy-key/try-again" => "deploy_keys#try_again", as: :try_deploy_key_again
     end
     # The Disks tab (INSTANCE-DISKS-TAB): each opens a change request.

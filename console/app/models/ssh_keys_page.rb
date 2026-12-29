@@ -32,7 +32,10 @@ class SshKeysPage
   # The open change that adds one to them, or nil.
   def adding = @adding ||= SshKey.adding_change
 
-  def deploy = instances.select(&:deploy_key).map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key["fingerprint"], instances: [ instance ], instance:) }
+  # One that was taken off is there until it is known to be off.
+  def deploy
+    instances.select { _1.deploy_key || _1.deploy_key_owed? }.map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key&.fetch("fingerprint") || instance.old_deploy_keys.last, instances: [ instance ], instance:) }
+  end
 
   # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
   # says nothing of a line added since.
@@ -60,5 +63,5 @@ class SshKeysPage
 
   def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
 
-  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint)
 end
