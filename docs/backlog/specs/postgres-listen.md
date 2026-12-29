@@ -1,6 +1,6 @@
 # POSTGRES-LISTEN: PostgreSQL for apps on other instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.2, FR-6.7. Decisions: [ADR 0026](../../decisions/0026-tenant-rails.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). The owner approved the mockups and the three picks below on 2026-12-28. The role has it (`used_by: other_instances` in the services file); nothing in the console sets it yet.
+Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.2, FR-6.7. Decisions: [ADR 0026](../../decisions/0026-tenant-rails.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). The owner approved the mockups and the three picks below on 2026-12-28. The role has it (`used_by: other_instances` in the services file), and the PostgreSQL tab's "Who uses it" changes it (`PostgresUse`). The install doesn't ask yet.
 
 Today only containers on the database's own instance can use it: the role publishes no port, and no setting changes that. A database on a private rail would be of no use to the apps on the protected one, whatever the firewall allows.
 
@@ -33,7 +33,8 @@ The change writes the services file and, where there is something to open, the t
 
 - **The port is exposed in the same change,** as `postgres`, 5432/tcp. One that is exposed already is used as it is.
 - **Instances on the same rail need no rule,** and none can stop them: their traffic never passes OPNsense. The dialog and the approval say so.
-- **Back to this instance only:** the rule goes first, then the port. Refused while another tenant's rule uses the port, with that rule in the button's place, as Remove is today.
+- **Back to this instance only:** the rule goes first, then the port. A port that is exposed with others under one name stays: closing it would close those too. Refused while another tenant's rule uses the port, with that rule in the button's place, as Remove is today.
+- **Checked again before the merge:** if the rails in front changed since, or another tenant's rule uses the port by then, nothing is merged.
 - **It waits for RAILS-CREATE** for the openings between rails. The rest works in today's tenants.
 
 ## What the restart is

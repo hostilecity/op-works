@@ -5,7 +5,8 @@
 <% dialog = params[:dialog].presence_in(PostgresHelper::DIALOGS) %>
 <% dialog ||= "backup_settings" if @backup_policy&.errors&.any? %>
 <% dialog ||= "restore_confirm" if @restore %>
-<% back = instance_path(instance, tab: "postgres", anchor: { "vacuum" => "hygiene", "reindex" => "hygiene", "terminate" => "hygiene" }.fetch(dialog, "backups")) %>
+<% dialog ||= "who" if @postgres_use %>
+<% back = instance_path(instance, tab: "postgres", anchor: { "vacuum" => "hygiene", "reindex" => "hygiene", "terminate" => "hygiene", "who" => "about_heading" }.fetch(dialog, "backups")) %>
 <% run = Run.where(root: instance.tenant).where("parameters->>'instance' = ?", instance.name).find_by(id: params[:run]) if params[:run].present? %>
 <% pgbackrest = inputs&.dig("method") == "pgbackrest" %>
 <% title = nil %>
@@ -193,6 +194,26 @@
   <% foot = safe_join([ link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }), tag.button("Upgrade", type: "submit", class: "btn", disabled: refusal.present?) ]) %>
   <% form_url = upgrade_postgres_instance_path(instance) %>
   <% form_data = { second_factor: true } %>
+<% when "who" %>
+  <% now = PostgresUse.new(instance:) %>
+  <% others = @postgres_use ? @postgres_use.others? : now.now? %>
+  <% use = PostgresUse.new(instance:, to: PostgresUse::OTHERS) %>
+  <% using = now.now? ? now.rules : [] %>
+  <% refusal = now.refusal || (use.refusal unless now.now?) if use.offered? %>
+  <% title = "Who uses PostgreSQL on #{instance.name}?" %>
+  <% body = capture do %>
+    <% if @postgres_use&.errors&.any? %><div class="notice-alert" role="alert"><div>Nothing was opened. <%= @postgres_use.errors.full_messages.to_sentence %></div></div>
+    <% elsif refusal %><p class="svc-callout"><%= with_settings_link(refusal) %><% if now.pending_change %> <%= link_to "Review change ##{now.pending_change.id}", change_request_path(now.pending_change), class: "underline" %><% end %></p><% end %>
+    <% if use.offered? %>
+      <fieldset class="flex flex-col gap-2"><legend class="sr-only">Who uses it?</legend>
+        <label class="svc-opt"><%= radio_button_tag "postgres_use[to]", "", !others, id: "postgres_use_own", disabled: using.any? %><b>Apps on <%= instance.name %></b><span><% if using.any? %><%= html_sentence(using.map { link_to("#{TenantAccessRequest.source_label(_1).upcase_first}'s rule", tenant_access_url(use.tenant, drawer: "edit", rule: _1["id"]), class: "underline") }) %> <%= using.one? ? "uses" : "use" %> its port. Remove it there first.<% else %>No other instance can connect.<% end %></span></label>
+        <label class="svc-opt"><%= radio_button_tag "postgres_use[to]", PostgresUse::OTHERS, others, id: "postgres_use_others" %><b>Apps on other instances too</b><span><%= use.opens %></span></label>
+      </fieldset>
+      <p class="svc-callout">PostgreSQL restarts. Its apps lose their connection for some seconds.</p>
+    <% else %><p>Only apps on <%= instance.name %> can use it.</p><% end %>
+  <% end %>
+  <% foot = safe_join([ needs_approval, link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }), tag.button("Save", type: "submit", class: "btn", disabled: refusal.present? || !use.offered? || using.any?) ]) %>
+  <% form_url = who_uses_postgres_instance_path(instance) %>
 <% else %>
   <% if run %>
     <% label = pg_run_title(run) %>

@@ -24,6 +24,13 @@
       <% end %>
     </dl>
   <% end %>
+  <%# PostgreSQL's port for other instances (POSTGRES-LISTEN), which restarts it: a line of its own. %>
+  <% if entry.name == PostgresUse::ROLE && !kept && !moving && (use = PostgresUse.new(instance:)).offered? %>
+    <%= render layout: "shared/setting", locals: { title: "Who uses it", state: use.now? ? "Apps on other instances too" : "Apps on #{instance.name}" } do %>
+      <% if refusal %><%= tag.button "Change", type: "button", class: "bs", disabled: true, "aria-label": "Change who uses PostgreSQL", "aria-describedby": "pg_backups_refused" %>
+      <% else %><%= link_to "Change", instance_path(instance, tab: entry.name, dialog: "who"), id: "pg_who", class: "bs", "aria-label": "Change who uses PostgreSQL" %><% end %>
+    <% end %>
+  <% end %>
   <%= render layout: "shared/setting", locals: { title: "Remove #{entry.title}", state: ("The console stops managing it" unless entry.uninstalls?) } do %>
     <% if moving %>
     <% elsif kept %><span class="act-why" id="<%= entry.name %>_kept">Runs this console: change it by hand</span>
@@ -34,6 +41,7 @@
       <dt>Service</dt><dd><span class="mono"><%= entry.name %></span>, version <%= entry.version %></dd>
       <% if entry.name == "postgres" %>
         <dt>Image</dt><dd class="mono"><%= marketplace.current.dig("backup_agent", "method") == "pgbackrest" ? "op-works/postgres-pgbackrest:17" : "postgres:17" %></dd>
+        <dt>Hosts</dt><dd><% if PostgresUse.others?(marketplace.current) && instance.dns_name %><span class="mono"><%= instance.dns_name %></span><small>Port <%= PostgresUse::PORT %>, from other instances</small><% end %><span class="mono"><%= MadePassword::HOST %></span><small>Port <%= PostgresUse::PORT %>, from containers on the Docker network <%= inputs["kamal_network"] || MadePassword::OWN_NETWORK %></small></dd>
         <dt>Password auth</dt><dd><%= read&.server&.dig("password_encryption") || "scram-sha-256" %>, set by the postgres role</dd>
       <% end %>
       <% if entry.depends_on.any? %><dt>Needs</dt><dd><%= entry.depends_on.map { marketplace.catalog.fetch(_1).title }.to_sentence %></dd><% end %>

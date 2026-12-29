@@ -94,6 +94,7 @@ module Runs
           end
 
           open_reach!(change, log) # first: what is installed needs them
+          expose_port!(change, log)
 
           # Before any play too: a tunnel change's own is read once its Terraform is applied, below.
           env = env.merge(tunnel_env(log, workspace, change.root, change.instance_name, content)) unless terraform

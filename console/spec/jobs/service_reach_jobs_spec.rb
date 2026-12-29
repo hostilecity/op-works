@@ -477,4 +477,115 @@ RSpec.describe "Changes that open what a service must reach" do
       expect(agent.reach_rules.map { _1["tenant"] }).to eq(%w[shop fleet])
     end
   end
+
+  # POSTGRES-LISTEN (PostgresUse): PostgreSQL's port, opened to the rail in front and exposed, or closed, before Ansible restarts it.
+  describe "who uses PostgreSQL" do
+    let(:payments) { railed_tenant!("payments", "protected", "private", interfaces: { "protected" => "opt11", "private" => "opt12" }) }
+    let(:instance) { on_rail!(payments, "db-1", "private", family: "debian13") }
+    let(:own) { "module.access_tenant_payments.opnsense_firewall" }
+    let(:had) { { "app_user" => "pay", "app_databases" => [ "pay_production" ], "app_password" => { "secret" => "PAY_DB_PASSWORD" } } }
+    let(:files) { Generated::TenantAccessFile }
+
+    def installed!(postgres)
+      ServiceSecret.put!(name: "PAY_DB_PASSWORD", value: "only-for-this-spec", actor: operator)
+      InstanceService.create!(tenant: "payments", name: "db-1", state: "generated", services: { "docker" => {}, "postgres" => postgres }, commit_sha: "a" * 40, synced_at: 1.day.ago)
+      FileUtils.mkdir_p(fake.join("files/tf-config/tenants/payments"))
+      FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible")) # the commit's catalog, for the summary
+      answer("inventory.json", { "_meta" => { "hostvars" => { "db-1.example.net" => { "instance_tenant" => "payments", "instance_name" => "db-1" } } } }.to_json)
+      answer("recap", "db-1.example.net : ok=9 changed=4 unreachable=0 failed=0 skipped=0")
+      fake.join("files/tf-config/tenants/payments/instance_db-1.services.yml").write(Generated::ServicesFile.new(tenant: "payments", name: "db-1", services: { "docker" => {}, "postgres" => postgres }, catalog:).content)
+    end
+
+    def port_plan(change, *other, action: "create", from: "protected", to: files.host_alias("db-1"))
+      rail = TenantRail.by_key("payments/#{from}")
+      things = { %(filter.openings["#{change.reach_rules.sole['id']}"]) => firewall_rule(source: rail.alias_name, on: rail.interface_identifier, to:, port: files.port_alias("db-1", "postgres")),
+                 'alias.hosts["db-1"]' => firewall_alias(files.host_alias("db-1"), "db-1.example.net"), 'alias.ports["db-1/postgres"]' => firewall_alias(files.port_alias("db-1", "postgres"), %w[5432], type: "port") }
+      made = things.map { |at, values| planned("#{own}_#{at}", [ action ], **(action == "create" ? { after: values, unknown: { "id" => true } } : { before: values })) }
+      network_plan(rules_plan(change, *made, *other, only: []))
+    end
+
+    def written!(change)
+      change.file_operations.each { |operation, file| operation == :delete ? FileUtils.rm_f(fake.join("files", file)) : (FileUtils.mkdir_p(fake.join("files", File.dirname(file.path))) && fake.join("files", file.path).write(file.content)) }
+    end
+
+    def apply(change)
+      stub_ci(ci_passed, branch: change.branch)
+      written!(change)
+      answer("head", change.head_sha)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      perform("service_apply", Runs::ServiceApplyJob).tap { change.reload }
+    end
+
+    def facts(change) = change.plan_summary["rows"].map { [ _1["label"], _1["value"], _1["was"], _1["note"] ] }
+
+    it "opens the port first and exposes it, then restarts PostgreSQL, under one approval that says all of it", :records_steps do
+      installed!(had)
+      change = PostgresUse.new(instance:, to: "other_instances").submit!(actor: operator)
+      port_plan(change)
+      expect(propose(change).failure_said).to be_nil
+      expect(change.state).to eq("waiting_for_approval")
+      expect(facts(change)).to eq([ [ "PostgreSQL", "Apps on other instances can use it", nil, "With its user and password, on 5432" ], [ "Can reach it", "payments' protected rail", nil, "Every instance on it" ],
+                                    [ "Also", "db-1's own rail", nil, "Instances beside it need no rule" ], [ "Restarts", "PostgreSQL on db-1", nil, "Its apps lose their connection for some seconds" ] ])
+      expect(a_request(:post, %r{/pulls\z}).with { JSON.parse(_1.body)["body"].include?("Also opens port 5432 of `db-1` to `payments/protected` (POSTGRES-LISTEN)") }).to have_been_made
+      run = apply(change)
+      expect([ run.failure_said, change.state ]).to eq([ nil, "applied" ])
+      expect(done).to eq([ "tf-config/projects/network", "play" ])
+      expect(lines(run)).to include("Applied tf-config/projects/network: 1 rule added.", "postgres is exposed on db-1.")
+      expect(instance.port_exposures.sole).to have_attributes(name: "postgres", ports: [ "5432" ], protocol: "TCP")
+      expect(ChangeSteps.new(change).to_a.map(&:label)).to eq([ "Final checks", "Open its port", "Update db-1's services" ])
+    end
+
+    it "closes it first, with the file that had only that, and exposes it no more" do
+      installed!(had.merge("used_by" => "other_instances"))
+      instance.port_exposures.create!(name: "postgres", ports: [ "5432" ], protocol: "TCP")
+      rules_on_main!(payments, vms: { "db-1" => { "host" => "db-1.example.net", "rail" => "payments/private", "ports" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } } } },
+                               openings: [ { "id" => "o00000a", "from" => "payments/protected", "vm" => "db-1", "port" => "postgres" } ])
+      fake.join("files/tf-config/projects/network/access_tenant_payments.tf").write(ChangeRequest.last.file_operations.sole.last.content)
+      change = PostgresUse.new(instance:, to: "").submit!(actor: operator)
+      port_plan(change, action: "delete")
+      expect(propose(change).failure_said).to be_nil
+      expect(facts(change)).to eq([ [ "PostgreSQL", "Only apps on db-1 can use it", nil, nil ], [ "Can reach it", "Deleted", "payments' protected rail", nil ], [ "Restarts", "PostgreSQL on db-1", nil, "Its apps lose their connection for some seconds" ] ])
+      answer("recap", "db-1.example.net : ok=9 changed=1 unreachable=0 failed=1 skipped=0")
+      run = apply(change)
+      expect(change.state).to eq("failed")
+      expect(lines(run)).to include("Applied tf-config/projects/network: 1 rule removed.", "postgres is no longer exposed on db-1.")
+      expect([ instance.port_exposures.count, ChangeRequest.tenant_access_state("payments"), change.reach_opened? ]).to eq([ 0, nil, true ])
+      expect(ApplicationController.helpers.reach_stays(change)).to eq("Payments' protected rail can't reach db-1 on 5432 any more. That stays.")
+    end
+
+    it "is refused when the plan opens anything else, or to anyone else" do
+      installed!(had)
+      other = planned("#{own}_filter.openings[\"o999999\"]", %w[create], after: {})
+      { ->(change) { port_plan(change, other) } => "the plan would also create", ->(change) { port_plan(change, from: "private") } => "the plan would also create", ->(change) { port_plan(change, to: "any") } => "the plan would also create",
+        ->(change) { port_plan(change, action: "delete") } => "the plan would also delete", ->(change) { network_plan(rules_plan(change, only: [])) } => "the plan doesn't add the rule to db-1" }.each do |plan, why|
+        change = PostgresUse.new(instance: instance.reload, to: "other_instances").submit!(actor: operator)
+        plan.(change)
+        propose(change)
+        expect(change).to have_attributes(state: "failed", failure: include(why))
+        change.update_columns(state: "rejected")
+      end
+      expect(instance.port_exposures).to be_empty
+    end
+
+    it "merges nothing once the rails in front aren't those that its approval names" do
+      installed!(had)
+      change = PostgresUse.new(instance:, to: "other_instances").submit!(actor: operator)
+      port_plan(change)
+      propose(change)
+      allow(PostgresUse).to receive(:stale).and_return("the rails of payments changed since this was planned")
+      apply(change)
+      expect(change).to have_attributes(merge_sha: nil, failure: include("the rails of payments changed since this was planned: nothing was merged"))
+      expect([ done, instance.port_exposures.count ]).to eq([ [], 0 ])
+    end
+
+    it "exposes the port alone where no rail is in front, asking nothing of OPNsense" do
+      instance.update!(rail: "protected")
+      installed!(had)
+      change = PostgresUse.new(instance: instance.reload, to: "other_instances").submit!(actor: operator)
+      propose(change)
+      expect(facts(change).second).to eq([ "Can reach it", "db-1's own rail", nil, "Instances beside it need no rule" ])
+      apply(change)
+      expect([ change.state, done, instance.port_exposures.count ]).to eq([ "applied", [ "play" ], 1 ])
+    end
+  end
 end

@@ -476,6 +476,8 @@ class ChangeSteps
 
   # [the step's name on the page, and after "Couldn't" where that needs more than it].
   def words(name, subject)
+    return [ @change.closes_reach? ? "Close its port" : "Open its port", "#{@change.closes_reach? ? 'close' : 'open'} its port" ] if name == "allow_reach" && @change.reach_rules.all? { _1["opening"] }
+
     return [ "Put #{Tenants::Roots.label(subject)} back" ] if name == "put_back" && subject
 
     fixed = WORDS[name] and return fixed

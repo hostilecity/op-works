@@ -835,7 +835,7 @@ module Runs
       return if change.tenant_rail && operation == :delete && result == :deleted # its tenant's last rules went with it (RailDrop)
       return refuse_unexpected_rail_move!(target, result) if change.moves_rail?
       return if EXPECTED.fetch(change.kind).include?(result)
-      return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
+      return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE), or a tenant's last rules (PostgresUse)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.
       return if change.kind == "request" && Generated::VolumesFile::PATH.match?(operation == :write ? target.path : target.to_s) && %i[updated deleted].include?(result)
 
@@ -925,6 +925,8 @@ module Runs
 
     def reach_body(change)
       return "" unless change.opens_reach?
+
+      return "Also #{change.closes_reach? ? 'closes' : 'opens'} port #{PostgresUse::PORT} of `#{change.instance_name}` to #{change.reach_rules.map { "`#{_1['from']}`" }.to_sentence} (POSTGRES-LISTEN), in the network project, applied first under the same approval.\n\n" if change.reach_rules.all? { _1["opening"] }
 
       rules = change.reach_rules.map { |rule| rule["alias"] ? "tenant `#{rule['tenant']}` to `#{rule['alias']}` on #{rule['ports']}/#{rule['protocol']}" : "tenant `#{rule['from']}` to `#{rule['vm']}`'s #{rule['port']} (#{rule['ports'].join(', ')}/#{rule['protocol']}) in tenant `#{rule['tenant']}`" }
       "Also allows #{rules.to_sentence} (SERVICE-REACH), in the network project, applied first under the same approval.\n\n"

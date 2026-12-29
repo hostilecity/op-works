@@ -118,6 +118,7 @@ Rails.application.routes.draw do
       post "postgres/refresh" => "postgres#refresh", as: :refresh_postgres
       post "postgres/backup" => "postgres#back_up_now", as: :back_up_now
       post "postgres/maintain" => "postgres#maintain", as: :maintain_postgres
+      post "postgres/who" => "instances#who_uses_postgres", as: :who_uses_postgres
       post "postgres/upgrade" => "postgres#upgrade", as: :upgrade_postgres
     end
     # An instance's size samples as CSV, from the PostgreSQL tab; Disks has every instance's.

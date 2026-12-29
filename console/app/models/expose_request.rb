@@ -96,9 +96,8 @@ class ExposeRequest
     nil
   end
 
-  # A change's port is exposed, or isn't any more: its rules are applied (Runs::ApplyJob). The same when it is applied again.
-  def self.exposure_applied!(change)
-    said = change.exposure
+  # A change's port is exposed, or isn't any more: its rules are applied (Runs::ApplyJob, Runs::ReachWork). The same when it is applied again.
+  def self.exposure_applied!(change, said = change.exposure)
     instance = Instance.current.find_by(id: said["instance"]) or return
     held = instance.port_exposures.find_by(name: said["name"])
     if said["operation"] == "expose"
@@ -168,6 +167,8 @@ class ExposeRequest
         errors.add(:base, "#{words.to_sentence.upcase_first} #{using.one? ? 'uses' : 'use'} this port. Remove it from the #{using.one? ? 'rule' : 'rules'} first.")
       elsif own_file_using?(exposure.name)
         errors.add(:base, "#{instance.name}'s own access file still uses #{exposure.name}: move its tenant's rules into the tenant's file first.")
+      elsif exposure.ports.include?(PostgresUse::PORT) && PostgresUse.new(instance:).now?
+        errors.add(:base, "Apps on other instances use PostgreSQL through it. Change that on its PostgreSQL tab.")
       end
     else errors.add(:base, "Choose what to change.")
     end

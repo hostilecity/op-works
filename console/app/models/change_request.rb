@@ -1047,14 +1047,14 @@ class ChangeRequest < ApplicationRecord
   def self.touching_tenant_access(key = nil)
     own = key ? tenant_access.where(target_path: Generated::TenantAccessFile.path_for(key)) : tenant_access
     own = own.or(where(kind: [ "rename", "tenant", "rail_move", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
-    # The drop of a rail that had its last rules (RailDrop).
-    own.or(where(kind: %w[tenant rail_move]).where(key ? [ "files @> ?", [ { delete: Generated::TenantAccessFile.path_for(key) } ].to_json ] : [ "jsonb_path_exists(files, ?::jsonpath)", '$[*].delete ? (@ starts with "tf-config/projects/network/access_tenant_")' ]))
+    # The drop of a rail that had its last rules (RailDrop), or a port's that had (PostgresUse).
+    own.or(where(kind: %w[tenant rail_move services]).where(key ? [ "files @> ?", [ { delete: Generated::TenantAccessFile.path_for(key) } ].to_json ] : [ "jsonb_path_exists(files, ?::jsonpath)", '$[*].delete ? (@ starts with "tf-config/projects/network/access_tenant_")' ]))
   end
 
   # The state this change leaves each tenant's access file in: { tenant => state, or nil when it deletes it }.
   def tenant_access_entries
     written = files.filter_map { _1["tenant_access"] }.to_h { [ _1["tenant"], _1["state"] ] }
-    gone = %w[tenant rail_move].include?(kind) ? files.last["delete"].to_s : target_path.to_s
+    gone = %w[tenant rail_move services].include?(kind) ? files.last["delete"].to_s : target_path.to_s
     written.empty? && (match = Generated::TenantAccessFile::PATH.match(gone)) ? { match[:tenant] => nil } : written
   end
 
@@ -1810,7 +1810,7 @@ class ChangeRequest < ApplicationRecord
       next rename_delete_allowed(target.to_s) if kind == "rename"
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
-      next if moves_rail? && target.to_s == Generated::TenantAccessFile.path_for(root)
+      next if (moves_rail? || (kind == "services" && closes_reach?)) && target.to_s == Generated::TenantAccessFile.path_for(root) # its last rules
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
               ([ Generated::ServicesFile, Generated::InstanceKeyFile, Generated::OldKeysFile ].filter_map { _1::PATH.match(target.to_s) }.first if kind == "retire") ||

@@ -8,6 +8,10 @@
 #   outbound  { "id" => "e1a2b3", "tenant" => whose rule it is, "to", "alias", "ports", "protocol" }
 #   inbound   { "id" => "t1a2b3", "tenant" => the other tenant, whose rule it is, "from" => this one, "to", "vm", "port", "ports", "protocol" }
 # The worker applies no network plan that does anything but add these (Runs::ReachWork).
+#
+# Who uses a PostgreSQL (POSTGRES-LISTEN, PostgresUse) is such a change too. Its rule is the opening of the port to the rail in front:
+#   { "id" => "o1a2b3", "opening" => true, "tenant", "from" => the rail in front, "to", "vm", "port", "ports", "protocol" }
+# With "closes" => true its rules go instead, and "port" is what is exposed, or isn't any more, once they are applied.
 module ChangeReach
   extend ActiveSupport::Concern
 
@@ -21,7 +25,7 @@ module ChangeReach
     scope :opening_reach, -> { pending.where("change_requests.reach IS NOT NULL AND change_requests.reach->>'opened_at' IS NULL") }
   end
 
-  def reach_files = KINDS.include?(kind) && files_shaped? ? files.select { _1.key?("tenant_access") } : []
+  def reach_files = KINDS.include?(kind) && files_shaped? ? files.select { _1.key?("tenant_access") || (_1.key?("delete") && Generated::TenantAccessFile::PATH.match?(_1["delete"].to_s)) } : []
 
   # Its files without those.
   def own_files = files - reach_files
@@ -30,6 +34,9 @@ module ChangeReach
 
   # Its rules are still to be applied.
   def opens_reach? = reach_rules.any? && reach["opened_at"].nil?
+
+  # Its rules go, and none is made.
+  def closes_reach? = reach.to_h["closes"] == true
 
   def reach_opened? = reach_rules.any? && reach["opened_at"].present?
 
@@ -79,11 +86,11 @@ module ChangeReach
   def reach_matches_files
     return errors.add(:reach, "is for a service's change or a request") unless KINDS.include?(kind)
 
-    written = reach_files.to_h { |file| [ file["tenant_access"]["tenant"], file["tenant_access"]["state"].to_h ] }
+    written = reach_files.to_h { |file| file.key?("delete") ? [ Generated::TenantAccessFile::PATH.match(file["delete"])[:tenant], {} ] : [ file["tenant_access"]["tenant"], file["tenant_access"]["state"].to_h ] }
     said = reach_rules.group_by { _1["tenant"] }
     fits = written.keys.sort == said.keys.sort && said.all? do |tenant, rules|
-      ids = Array(written[tenant]["egress"]).map { _1["id"] } + Array(written[tenant]["rules"]).flat_map { |rule| Array(rule["targets"]).map { _1["id"] } }
-      (rules.map { _1["id"] } - ids).empty?
+      ids = Array(written[tenant]["egress"]).map { _1["id"] } + Array(written[tenant]["rules"]).flat_map { |rule| Array(rule["targets"]).map { _1["id"] } } + Array(written[tenant]["openings"]).map { _1["id"] }
+      closes_reach? ? !ids.intersect?(rules.map { _1["id"] }) : (rules.map { _1["id"] } - ids).empty?
     end
     errors.add(:reach, "must be the rules its files add") unless fits && (files - key_files).last(written.size) == reach_files
   end

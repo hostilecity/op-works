@@ -78,11 +78,27 @@ module Runs
         (was.keys | now.keys).each do |key|
           next if was[key] == now[key]
           next routes(Array(was[key]), Array(now[key])) if key == "routes"
+          next used_by(now[key]) if [ role, key ] == ServiceCatalog::USED_BY
           next if entry.placements.key?(key) && @change.moves_data? # said as one, below
           next row(entry.placement_label(key), disk_words(now[key]), was: disk_words(was[key])) if entry.placements.key?(key)
 
           row("#{entry.title}: #{input_label(entry, key)}", input_words(now[key]), was: input_words(was[key]))
         end
+      end
+
+      # Who uses PostgreSQL (POSTGRES-LISTEN): what is opened with it, or closed, and its restart. What its check would change is this.
+      def used_by(value)
+        opened = @change.reach_rules.select { _1["opening"] }.map { PostgresUse.rail_words(_1["from"]) }
+        if value == PostgresUse::OTHERS
+          front = @change.reach.to_h.dig("port", "front")
+          row("PostgreSQL", "Apps on other instances can use it", note: "With its user and password, on #{PostgresUse::PORT}")
+          row("Can reach it", PostgresUse.rail_words(front), note: "Every instance on it") if front
+          row(front ? "Also" : "Can reach it", "#{@name}'s own rail", note: "Instances beside it need no rule")
+        else
+          row("PostgreSQL", "Only apps on #{@name} can use it")
+          opened.each { gone("Can reach it", _1) }
+        end
+        row("Restarts", "PostgreSQL on #{@name}", note: "Its apps lose their connection for some seconds")
       end
 
       def routes(was, now)

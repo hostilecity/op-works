@@ -1,0 +1,169 @@
+# Who uses an instance's PostgreSQL (POSTGRES-LISTEN; mockups listen-*.html): apps on its own instance alone, or on others too.
+# One change of its services file (ServiceCatalog::USED_BY), which restarts it, with what lets others reach it: its port is exposed
+# in the same change, and opened to the rail in front, if there is one (RailOpenings). Taken back, the port's opening goes first,
+# then the port. A port that is exposed already is used as it is, and only one of PostgreSQL's port alone is closed.
+#
+# With the change (ChangeReach): { "rules" => its openings, "closes" => true when they go, "port" => { "operation" => "expose" or "remove",
+# "instance", "vm", "name", "ports", "protocol", "front" => the rail in front } }.
+class PostgresUse
+  include ActiveModel::Model
+
+  ROLE, INPUT = ServiceCatalog::USED_BY
+  OTHERS = ServiceCatalog::OTHERS
+  PORT = "5432".freeze
+  NAME = "postgres".freeze
+
+  attr_reader :instance
+
+  validate :possible
+  validate :fits, if: -> { errors.none? }
+
+  # to: OTHERS, or anything else for its own instance's apps alone.
+  def initialize(instance:, to: nil)
+    @instance = instance
+    @to = to
+  end
+
+  def others? = @to == OTHERS
+
+  # Whether they do now, as main has it.
+  def self.others?(services) = services[ROLE].to_h[INPUT] == OTHERS
+
+  def now? = self.class.others?(main)
+
+  # Whether it can be chosen here at all: never on the console's own instance, nor on a legacy tenant's, whose network isn't the
+  # console's to open or close.
+  def offered? = tenant.present? && !MoveRequest.console_vm?(instance)
+
+  def refusal = request.refusal || port_request.refusal || (preparing_refusal if others?)
+
+  def pending_change = request.pending_change
+
+  # The other tenants' rules that use its port, which has to stay for them.
+  def rules = others? || exposure.nil? ? [] : port_request.rules_using(exposure.name)
+
+  def tenant = port_request.tenant
+
+  def rail = port_request.rail
+
+  def front = port_request.front
+
+  def submit!(actor:)
+    return nil unless valid?
+
+    request.errors.clear
+    change = request.submit!(actor:, title: self.class.title(others?, instance), port: self)
+    request.errors.each { errors.add(:base, _1.message) } unless change
+    change
+  rescue ArgumentError => e # its rules, under the lock
+    errors.add(:base, "#{e.message.upcase_first}.") if errors.none?
+    nil
+  end
+
+  def self.title(others, instance) = "#{others ? 'Let' : 'Stop'} other instances #{others ? 'use' : 'using'} PostgreSQL on #{instance.name} in #{instance.tenant_label}"
+
+  # What choosing others opens, for its choice in a form.
+  def opens
+    return "Opens port #{PORT} to #{self.class.rail_words(front.key).delete_suffix(' rail')} instances, and to #{instance.name}'s own rail." if front
+
+    "Opens port #{PORT} to #{tenant.several_rails? ? "#{instance.name}'s own rail" : "the other instances in #{tenant.name}"}."
+  end
+
+  # A rail by its key, in words: "payments' protected rail".
+  def self.rail_words(key)
+    tenant = Tenants::Roots.label(TenantRail.tenant_of(key))
+    "#{tenant}#{tenant.end_with?('s') ? "'" : "'s"} #{TenantRail.by_key(key)&.posture || key.split('/').last} rail"
+  end
+
+  # The files and the record of it, under the lock: [[a rules file], reach]. ArgumentError with why not.
+  def change_parts
+    reset_checks
+    raise ArgumentError, errors.full_messages.first.delete_suffix(".") unless valid?
+
+    file, rules = others? ? opening : closing
+    port = { "operation" => others? ? "expose" : "remove", "instance" => instance.id, "vm" => instance.name, **spec, "front" => front&.key }.compact if others? || closes?
+    reach = { "rules" => rules, "closes" => (true if rules.any? && !others?), "port" => port }.compact
+    [ [ file ].compact, reach.except("rules").empty? ? nil : reach ]
+  end
+
+  # Why what an unmerged change lists isn't what it would do now, or nil: the rails in front changed, or another tenant uses the port.
+  def self.stale(change)
+    port = change.reach.to_h["port"] or return
+    instance = Instance.current.find_by(id: port["instance"]) or return "#{port['vm']} is gone"
+    use = new(instance:, to: (OTHERS if port["operation"] == "expose"))
+    return "the rails of #{use.tenant&.name || 'its tenant'} changed since this was planned" unless use.front&.key == port["front"]
+
+    "another tenant's rule uses its port" if use.rules.any?
+  end
+
+  private
+
+  def main = request.current
+
+  def request
+    @request ||= ServicesRequest.new(instance:).then do |request|
+      had = request.current
+      next request unless had.key?(ROLE)
+
+      ServicesRequest.new(instance:, services: had.merge(ROLE => others? ? had[ROLE].merge(INPUT => OTHERS) : had[ROLE].except(INPUT)))
+    end
+  end
+
+  def port_request = (@port_request ||= ExposeRequest.new(instance:, operation: others? ? "expose" : "remove", params: spec.merge("ports" => PORT)))
+
+  # The port it has exposed already, whatever its name, or nil.
+  def exposure
+    return @exposure if defined?(@exposure)
+
+    @exposure = instance.port_exposures.order(:id).select { |port| port.protocol.split("/").include?("TCP") && port.ports.any? { |range| Range.new(*range.split(":").map(&:to_i).minmax).cover?(PORT.to_i) } }.min_by { alone?(_1) ? 0 : 1 }
+  end
+
+  # Of PostgreSQL's port and no other: one of more isn't this change's to close.
+  def alone?(port) = port.ports == [ PORT ] && port.protocol == "TCP"
+
+  def closes? = exposure.present? && alone?(exposure)
+
+  def spec = { "name" => exposure&.name || NAME, "ports" => exposure&.ports || [ PORT ], "protocol" => exposure&.protocol || "TCP" }
+
+  # Its openings on main: the rail in front reaches it already.
+  def openings = tenant ? Array(ChangeRequest.tenant_access_state(tenant.key).to_h["openings"]).select { _1.values_at("vm", "port") == [ instance.name, spec["name"] ] } : []
+
+  def opening
+    return [ nil, [] ] if front.nil? || openings.any? { _1["from"] == front.key }
+
+    file = TenantAccessRequest.new(tenant:).opening([ RailOpenings.new(tenant).opening(front, rail, instance, PortExposure.new(instance:, **spec)) ])
+    made = file["tenant_access"]["state"]["openings"].select { _1.values_at("from", "vm", "port") == [ front.key, instance.name, spec["name"] ] }
+    [ file, made.map { rule(_1) } ]
+  end
+
+  def closing
+    gone = closes? ? openings : []
+    gone.any? ? [ TenantAccessRequest.new(tenant:).closing(gone.pluck("id")), gone.map { rule(_1) } ] : [ nil, [] ]
+  end
+
+  # An opening as its approval shows it, and the worker compares it (ChangeReach).
+  def rule(opening) = { "id" => opening["id"], "opening" => true, "tenant" => tenant.key, "from" => opening["from"], "to" => instance.name, "vm" => instance.name, "port" => opening["port"], **spec.slice("ports", "protocol") }
+
+  def preparing_refusal = ("#{instance.name} has no DNS record yet: choose this once it has one." if instance.dns_name.blank?)
+
+  def possible
+    return errors.add(:base, "PostgreSQL isn't on #{instance.name}.") unless main.key?(ROLE)
+    return errors.add(:base, "Only apps on #{instance.name} can use its PostgreSQL.") unless offered?
+
+    reason = refusal
+    errors.add(:base, reason) if reason
+  end
+
+  def fits
+    if others?
+      return errors.add(:base, "Its application user is PostgreSQL's superuser, which can't connect from other instances.") if main[ROLE]["app_user"] == "postgres"
+
+      errors.add(:base, "#{instance.name} exposes something else as #{NAME}. Give that another name first.") if exposure.nil? && instance.port_exposures.exists?(name: NAME)
+    else
+      using = rules
+      errors.add(:base, "#{using.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{using.one? ? 'uses' : 'use'} its port. Remove it there first.") if using.any?
+    end
+  end
+
+  def reset_checks = %i[@request @port_request @exposure].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+end

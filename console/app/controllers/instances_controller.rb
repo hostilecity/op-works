@@ -8,7 +8,7 @@ class InstancesController < ApplicationController
   include ShowsMadePassword
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move move_rail reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner refresh_repositories restart_runner restart_services refresh_docker prune_docker container_logs]
+  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move move_rail reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups who_uses_postgres sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner refresh_repositories restart_runner restart_services refresh_docker prune_docker container_logs]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show choose_system rename resize retire rebuild move move_rail restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   before_action :read_restore_time, only: :restore # the same: what is confirmed is a moment
@@ -150,6 +150,18 @@ class InstancesController < ApplicationController
     return render(:show, status: :unprocessable_content) unless change
 
     redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s backups. It needs your approval once it is ready."
+  end
+
+  # Who uses its PostgreSQL (POSTGRES-LISTEN): one change of its services file, with its port and what that opens or closes.
+  def who_uses_postgres
+    form = params[:postgres_use].is_a?(ActionController::Parameters) ? params[:postgres_use] : ActionController::Parameters.new
+    return redirect_to(instance_path(@instance, tab: "postgres", dialog: "who"), alert: "Choose who uses it.") unless [ "", PostgresUse::OTHERS ].include?(form[:to])
+
+    @postgres_use = PostgresUse.new(instance: @instance, to: form[:to])
+    change = @postgres_use.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Changing who uses PostgreSQL on #{@instance.name}. It needs your approval once it is ready."
   end
 
   # Check backups now and Test a restore now (P5-RUNS, FR-5.4): read-only, and a scratch restore on the VM.

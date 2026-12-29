@@ -270,7 +270,8 @@ class ServicesRequest
 
   # title: the pull request's, when another form (BackupPolicy) says better what changes. code_passed: whether this very
   # request's check of a code passed. Without it no password is made, whatever led here, and nothing is opened.
-  def submit!(actor:, title: nil, code_passed: false)
+  # port: who uses PostgreSQL (PostgresUse), whose port and rules are in the same change.
+  def submit!(actor:, title: nil, code_passed: false, port: nil)
     return nil unless valid?
     return refuse_without_code if makes_password? && !code_passed
 
@@ -286,7 +287,7 @@ class ServicesRequest
         errors.add(:base, "Change ##{replaced.id} is running again.")
         raise ActiveRecord::Rollback
       end
-      rules, opens = operation == "install" ? reach.change_parts : [ [], nil ]
+      rules, opens = port ? port.change_parts : operation == "install" ? reach.change_parts : [ [], nil ]
       files = [ { "services" => file }, *tunnel_files, *rules ]
       replaced&.update!(state: "superseded") # one open change for each file
       ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, reach: opens, audit: { "services" => [ current.keys, names ] })
