@@ -45,11 +45,18 @@ class ChangeTitle
     when "rail_move" then "Move #{@name} to the #{@change.rail_to} rail"
     when "tidy" then "Tidy up after moving #{@name}"
     when "revert" then "Undo moving #{@name}"
+    when "put_back" then @change.puts_back_several? ? several : stored
     else stored
     end
   end
 
   def stored = @change.title.to_s
+
+  # Without the tenants that it leaves out.
+  def several
+    kept = @change.put_back_kept.presence || @change.put_back_tenants
+    kept.one? ? "Put #{Tenants::Roots.name_of(kept.first)} back as it should be" : PutBackSeveralRequest.title(kept.size)
+  end
 
   def data_move = (@data_move ||= DataMovePage.new(@change, []))
 

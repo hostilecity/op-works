@@ -196,6 +196,62 @@ RSpec.describe "Put it back", :signed_in, type: :request do
     end
   end
 
+  describe "several tenants under one approval" do
+    let(:change) { PutBackSeveralRequest.new(tenants: %w[lab payments shop].map { Tenant.find_by!(key: _1) }).submit!(actor: operator) }
+
+    before { %w[lab payments].each { overview_tenant!(_1) } }
+
+    def dns(name) = planned("module.#{name}.cloudflare_record.this[0]", "update", before: record(name, ttl: 3600), after: record(name))
+
+    def waits!(left_out: {}, **plans)
+      change.put_back_found!(left_out:, as_is: [])
+      plan = plans.one? ? plans.values.first : Runs::CombinedPlan.new(plans.transform_keys(&:to_s))
+      run = Run.find_by!(job_type: "propose")
+      run.update!(state: "succeeded", summary: plan.summary)
+      change.waiting_on!(plan_run: run, plan:, head_sha: "a" * 40, base_sha: nil, summary: Runs::ChangeSummary.for(change, plan))
+    end
+
+    it "lists the DNS records by tenant, and nothing else when there is nothing" do
+      waits!(lab: plan_of(dns("lab-1"), dns("lab-2")), payments: plan_of(dns("queue-1")), shop: plan_of(dns("db-1")))
+      show(change_request_path(change))
+      dump("several")
+      expect(text("h1")).to eq("Put 3 tenants back as they should be")
+      expect(text(".chg-times h2")).to eq("DNS records remembered for 1 hour → becomes 5 minutes")
+      expect(page.css(".chg-times .chg-rows > div").map { |row| [ row.at_css("dt").text, *row.css("dd span").map(&:text) ] }).to eq([ %w[lab lab-1.example.net lab-2.example.net], %w[payments queue-1.example.net], %w[shop db-1.example.net] ])
+      expect(page.at_css("#other_differences, #left_out")).to be_nil
+      expect(page.css(".chg-effects li").map { _1.text.squish }).to eq([ "Nothing else changes" ])
+      show(activity_path(tenant: "payments"))
+      expect(page.css(".list").text.squish).to include("Put 3 tenants back as they should be", "3 tenants")
+      show(tenant_path("payments", tab: "activity"))
+      expect(page.text).to include("Put 3 tenants back as they should be")
+    end
+
+    it "sets every other difference apart, first, and names who is left out" do
+      was, now = old_vm("db-1", cpus: 6), old_vm("db-1", cpus: 4)
+      disk = planned("vsphere_virtual_disk.old_logs", "update", before: volume_file("volumes/old/logs.vmdk", 10), after: volume_file("volumes/old/logs.vmdk", 20))
+      waits!(left_out: { "payments" => "The console can't reach registry.terraform.io." }, lab: plan_of(dns("lab-1"), disk), shop: plan_of(dns("db-1"), planned(vm, "update", before: was, after: now)))
+      show(change_request_path(change))
+      dump("several-more")
+      expect(text("h1")).to eq("Put 2 tenants back as they should be")
+      expect(page.css(".chg-story > *").first(3).map { _1["id"] || _1["class"] }).to eq([ "other_differences", "left_out", "chg-times" ])
+      expect(text("#other_differences h2")).to eq("2 other differences")
+      expect(page.css("#other_differences h3").map(&:text)).to match_array(%w[lab shop])
+      expect(page.css("#other_differences li").map { _1.text.squish }).to match_array([ "db-1's vCPU: 6 → becomes 4", "vsphere_virtual_disk.old_logsupdated in place: size 10 → 20" ])
+      expect(text("#left_out")).to eq("Left out payments: The console can't reach registry.terraform.io.")
+      expect(page.css(".chg-times dt").map(&:text)).to eq(%w[lab shop])
+      expect(page.css(".chg-effects li").map { _1.text.squish }).to include("db-1 restarts")
+      expect(page.text).not_to include("Nothing else changes")
+    end
+
+    it "says whose changes may be half done when nothing says where it stopped" do
+      waits!(lab: plan_of(dns("lab-1")), shop: plan_of(dns("db-1")))
+      change.update_columns(state: "failed", failure: "the worker stopped", approved_at: Time.current, touched_at: Time.current)
+      show(change_request_path(change))
+      expect(text("h1")).to eq("Couldn't put 3 tenants back as they should be")
+      expect(text("#change_notice .now")).to eq("It failed partway, so some of its tenants may be partly changed.")
+    end
+  end
+
   # put-back-refused.html
   describe "a change that stopped because more than it asks for would change" do
     let(:grow) do

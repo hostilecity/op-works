@@ -262,13 +262,14 @@ class ChangePage
   # The tenant the change is in: its root's, or for a network change the tenant it is about, its last rule's removal
   # included. nil when it is about none.
   def tenant
+    return (change.put_back_kept.first if change.put_back_kept.one?) if change.puts_back_several?
     return change.root unless Tenants::Roots.system?(change.root)
 
     change.tenant_key || change.tenant_access_entries.keys.first || change.files.first.to_h.dig("access", "state", "tenant")
   end
 
   # Every tenant it is about: the one it is in, those whose roots it changes, and the one it moves from.
-  def tenants = [ tenant, change.source_root, *change.roots, *change.reach_rules.map { _1["tenant"] } ].compact.uniq
+  def tenants = [ tenant, change.source_root, *(change.puts_back_several? ? change.put_back_kept : change.roots), *change.reach_rules.map { _1["tenant"] } ].compact.uniq
 
   def undone? = change.superseded? && change.superseded_by_id.nil? && change.kind == "move"
 
@@ -444,6 +445,8 @@ class ChangePage
     return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
     return "#{title.now} didn't finish" if data_move&.moved? || (data_move&.cancel? && change.merged?)
     return "Couldn't #{steps.stopped.failing}" if steps.stopped && !UNNAMED.include?(steps.stopped.name)
+    # Not "Put shop back as it should be stopped".
+    return "Couldn't #{title.now.sub(/\APut/, 'put')}" if change.puts_back?
 
     change.merged? ? "#{title.now} didn't finish" : "#{title.now} stopped"
   end
@@ -547,6 +550,7 @@ class ChangePage
   def partly_changed = "It failed partway, so #{subject} may be partly changed."
 
   def subject
+    return (at = steps.stopped&.subject) ? Tenants::Roots.label(at) : "some of its tenants" if change.puts_back_several?
     return Tenants::Roots.label(change.root) if change.puts_back?
     return "the firewall" if (ChangeRequest::NETWORK_KINDS.include?(change.kind) && change.kind != "tenant") || change.opens_reach? # its rules come before all else
 

@@ -7,9 +7,10 @@
 #   protected  takes any tenant, the legacy /24s and VMs on them, never the internet; outbound by rule only
 #   private    takes only protected tenants; outbound by rule only
 #
-# Whatever the posture, a tenant keeps DNS to its gateway, time (NTP, NTS-KE) to anywhere, the baseline (tenant_baseline), SSH from the
-# management network (tenant_management) and the final block. A public tenant also blocks every private range (8900)
-# before its web rule.
+# Whatever the posture, a tenant keeps DNS to its gateway, time (NTP, NTS-KE) to its gateway and to anywhere that is no
+# tenant's network, the baseline (tenant_baseline), SSH from the
+# management network (tenant_management) and the final block. A public tenant also blocks the private networks first
+# (4105, RAILS-WALL), and every private range (8900) before its web rule.
 #
 # rail: of a tenant with several (ADR 0026), the one it is on, whose posture is what counts; by default the first.
 # tenant: the VM's tenant (a new Tenant), or nil for a VM still on a legacy /24 (network: which one, or nil if unknown).
@@ -124,7 +125,7 @@ class AccessPosture
   end
 
   # The outbound rows every VM of a tenant has (modules/tenant), in its rules' order: DNS to its gateway and time (NTP,
-  # NTS-KE) to anywhere, the baseline's destinations (tenant_baseline) and the web (8910, public only). Only what is
+  # NTS-KE), the baseline's destinations (tenant_baseline) and the web (8910, public only). Only what is
   # allowed (owner, 2026-12-16): the blocks (8900, 9000) are implied, not rows. None on a legacy /24, whose outbound
   # traffic follows OPNsense's own rules.
   def outbound_builtins
@@ -133,7 +134,7 @@ class AccessPosture
     baseline = setting&.baseline.to_h.sort.map do |name, entry|
       Builtin.new(ports: "#{entry['port']}/#{entry['protocol'].to_s.downcase}", service: name.tr("_", " "), kind: :gateway, label: entry["net"], detail: "baseline", note: name.humanize)
     end
-    [ Builtin.new(ports: "53, 123, 4460", service: "dns, ntp, nts-ke", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time to anywhere"),
+    [ Builtin.new(ports: "53, 123, 4460", service: "dns, ntp, nts-ke", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time"),
       *baseline,
       *web ]
   end

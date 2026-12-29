@@ -1596,6 +1596,13 @@
   .chg-list ul { @apply m-0 list-none p-0 font-mono text-[13px] leading-6; }
   .chg-also { @apply flex flex-col gap-2 rounded-lg border border-[#e8cf8a] bg-[#fffaf0] px-4 py-3.5; }
   .chg-also h2 { @apply text-sm font-semibold; }
+  .chg-also h3 { @apply mt-1 text-[13px] font-semibold text-muted; }
+  /* The DNS records of several tenants (_several). */
+  .chg-times { @apply flex flex-col gap-3.5; }
+  .chg-times h2 { @apply text-lg font-semibold; }
+  .chg-times h2 .was { @apply font-normal text-muted; }
+  .chg-times .chg-rows > div { @apply py-2 first:pt-0 last:pb-0; }
+  .chg-times .chg-rows dd { @apply flex flex-col text-[15px] font-normal; }
   .chg-also ul { @apply m-0 flex list-none flex-col gap-2 p-0 text-[13px]; }
   .chg-also li { @apply leading-relaxed [overflow-wrap:anywhere]; }
   .chg-also .font-mono { @apply text-[12.5px]; }
