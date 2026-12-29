@@ -1,0 +1,30 @@
+<%# Add key (SSH-KEYS), with the field of the mockup keys-refused.html: drawn open by the server, made modal by the drawer controller.
+    A private key is refused before it is sent (deploy-key#check), and here for a page without script. %>
+<%# locals: (refused:, name:) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="add_key_dialog" class="svc-dialog" open aria-labelledby="add_key_dialog_title" data-controller="drawer deploy-key" data-drawer-close-url-value="<%= ssh_keys_path %>" data-drawer-opener-value="add_key"
+        data-action="cancel->drawer#cancel">
+  <%= form_with url: ssh_keys_path, data: { turbo: false } do %>
+    <div class="svc-dh">
+      <h2 id="add_key_dialog_title">Add key</h2>
+      <%= link_to ssh_keys_path, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <div>
+        <label class="field-label" for="ssh_key_name">Name</label>
+        <input type="text" id="ssh_key_name" name="name" value="<%= name %>" class="field-input" required maxlength="63" autocomplete="off" spellcheck="false" placeholder="laptop">
+      </div>
+      <div>
+        <label class="field-label" for="ssh_key_public_key">Public key</label>
+        <p class="field-error" role="alert" id="ssh_key_error" data-deploy-key-target="error"<%= " hidden" unless refused %>><%= refused %></p>
+        <textarea id="ssh_key_public_key" name="public_key" rows="4" required maxlength="2048" spellcheck="false" autocomplete="off" class="field-input font-mono" placeholder="ssh-ed25519 AAAA… laptop"
+                  aria-describedby="ssh_key_error"<%= ' aria-invalid="true"'.html_safe if refused %> data-deploy-key-target="typed"></textarea>
+      </div>
+    </div>
+    <div class="svc-df">
+      <%= needs_approval %>
+      <%= link_to "Cancel", ssh_keys_path, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn" data-action="deploy-key#check">Add</button>
+    </div>
+  <% end %>
+</dialog>

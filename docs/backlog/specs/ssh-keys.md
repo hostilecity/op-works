@@ -1,6 +1,6 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2a and 2b are built. **Since then the owner decided that a deploy key belongs to one instance:** [below](#a-deploy-key-belongs-to-one-instance).
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2a, 2b and 2e are built. **Since then the owner decided that a deploy key belongs to one instance:** [below](#a-deploy-key-belongs-to-one-instance).
 
 ## Decided by the owner, 2026-12-28
 
@@ -32,7 +32,7 @@ He approved the drawings with these answers:
 
 ## A deploy key belongs to one instance
 
-The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what was live before that. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) has taken its place: its steps 1 and 2 are built. He approved its drawings that day (#710). His laptop's and the console's key are as below.
+The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what was live before that. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) has taken its place: it is built. He approved its drawings that day (#710). His laptop's and the console's key are as below.
 
 ## Which key goes where
 
@@ -94,7 +94,7 @@ It asks nothing. The plan takes the lists as they are then: every personal key, 
 
 Public keys only, in files the console generates:
 
-- `tf-config/generated/ssh_keys.tfvars` sets `admin_ssh_public_keys`: the personal keys and the console's. The line leaves `shared.tfvars` in the pull request that builds this, with the same keys, so nothing changes.
+- `tf-config/generated/ssh_keys.tfvars` sets `admin_ssh_public_keys`: the personal keys and the console's. The line left `shared.tfvars` with the same keys, so nothing changed.
 - `tf-config/generated/ssh_keys/<tenant>.tfvars` has the tenant's `deploy_ssh_public_keys`. No root declares it: the worker (`Runs::ConsoleKey`) and `bin/tf` read the file and add the key to `admin_ssh_public_keys` for that tenant's root. So no root and no instance file that exists had to change for it.
 - `tf-config/generated/ssh_keys_removed.yml` has the fingerprint of each key that was taken off, with its name, its tenant and when. An instance that was off then loses it from this.
 
@@ -216,7 +216,8 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 2. **Instances that exist,** in two parts:
    - **2a, on.** The run, which only adds. A deploy key goes on the tenant's instances with the approval of a new instance (**Also goes on**), with a change of its own (kind `deploy_key`, when main hasn't got the key), or from the tenant's Settings with a code (when main has it and it was approved before). Settings says where it is, where it isn't and why, with Try again. An instance that is off gets it after a start from the console, or at the daily run. **Built.**
    - **2b, seen.** Settings, SSH keys: where each key is, as a daily run reads it on each instance (`ssh_keys_read`), keys added by hand, and a deploy key that an instance kept when it moved to another tenant. It changes nothing on them. **Built.**
-   - **2c, off.** Remove: for a deploy key, for the one a moved instance kept, and for a personal key. Then Add, and the personal keys' own file.
+   - **2c, off.** Remove: for a deploy key, for the one a moved instance kept, and for a personal key.
+   - **2e, Add for a key on every instance,** and those keys' own file. The list left `shared.tfvars` in a pull request of its own, once that release was live: only then does Add show. A key on main that nobody added here stops the run and is asked about, but for the console's own earlier key, which only has to go from main. **Built.**
 3. **Rotating** the laptop's and the console's key, and Replace and download for a deploy key in use.
 
 A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.

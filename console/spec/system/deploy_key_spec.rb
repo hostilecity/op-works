@@ -104,10 +104,15 @@ RSpec.describe "Making an instance's deploy key", type: :system do
     visit vm_request_step_path(@draft, "review")
     expect(page).to have_field("Public key")
     expect(page).to have_no_button("Make and download")
-    fill_in "Public key", with: VmAccessSupport.pair(:first).first
-    click_on "Save"
-    expect(page).to have_css("[role=alert]", text: "That's a private key. It wasn't kept.")
-    expect(find_field("Public key").value).to eq("")
+    page.execute_script("window.sent = 0; const real = window.fetch; window.fetch = (...given) => { window.sent += 1; return real(...given) }")
+    # A one-line field takes a file's lines as one. PuTTY's form says "Private-Lines", not "PRIVATE KEY".
+    [ VmAccessSupport.pair(:first).first, "PuTTY-User-Key-File-3: ssh-ed25519 Private-Lines: 1 AAAA" ].each do |private_key|
+      fill_in "Public key", with: private_key
+      click_on "Save"
+      expect(page).to have_css("[role=alert]", text: "That's a private key. It wasn't kept.")
+      expect(find_field("Public key").value).to eq("")
+    end
+    expect(page.evaluate_script("window.sent")).to eq(0) # the server would refuse it too, once it had been sent
     fill_in "Public key", with: public_key
     click_on "Save"
     expect(page).to have_text("Saved the deploy key")
@@ -142,6 +147,17 @@ RSpec.describe "Making an instance's deploy key", type: :system do
       click_on "Go to the approval"
       expect(page).to have_css("h1", text: "Add web-1's deploy key")
       expect(change).to have_attributes(kind: "deploy_key", state: "proposing")
+    end
+
+    it "is replaced there, by a pair that names the one it replaces" do
+      web.update!(deploy_key: { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com", "at" => "2026-12-28T15:30:00Z", "main_at" => "2026-12-28T16:00:00Z" }, ssh_keys: [ { "fingerprint" => console_key } ], ssh_keys_read_at: Time.current)
+      visit instance_path(web, tab: "settings")
+      click_on "Replace and download"
+      within("#deploy_key_dialog:modal") { click_on "Replace and download" }
+      expect(page).to have_text("Downloaded as web-1-deploy-key")
+      click_on "Go to the approval"
+      expect(page).to have_css("h1", text: "Replace web-1's deploy key")
+      expect(ChangeRequest.sole.replaces_key).to eq(console_key)
     end
 
     it "leaves nothing of a key behind on the page it was made or typed on" do

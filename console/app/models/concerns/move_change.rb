@@ -58,6 +58,11 @@ module MoveChange
       renaming(key).flatten + where(kind: "move").where.not(merge_sha: nil).where.not(state: %w[applied superseded]).where("root = :key OR source_root = :key", key:).map(&:instance_name)
     end
 
+    # The instances a move or its revert took out of this tenant or into it after a plan began, which may have read main from before.
+    def moved_since(key, since)
+      where(kind: %w[move revert], updated_at: since..).where.not(merge_sha: nil).where("root = :key OR source_root = :key", key:).map(&:instance_name)
+    end
+
     # The newest applied move of a VM's name whose tidy change was never opened or was closed unapplied, or nil: its
     # import and removed files are still on main, so the VM isn't retired or resized until it is.
     def untidy_move_of(name)

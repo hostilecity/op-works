@@ -113,6 +113,11 @@ def check(image):
             log, again = one.play(ssh_keys_wanted=wanted)
             expect("Again changes nothing", again is not None and not again["changed"] and not one.waits(), log)
 
+            gone = next(key["fingerprint"] for key in again["keys"] if key["comment"] == "laptop")
+            log, said = one.play(ssh_keys_wanted=[one.key["console"]], ssh_keys_removed=[gone])
+            log, kept = one.play(fresh=True, ssh_keys_keep=said["token"]) if said else (log, None)
+            expect("A key is taken off, and no longer lets its owner in", kept is not None and one.lines() == by_hand and not one.signs_in("laptop") and one.signs_in("friend"), log)
+
             print("     (2 minutes)", flush=True)
             one.root("sh", "-c", f"sed -i '/ laptop$/d' {FILE}")
             log, said = one.play(ssh_keys_wanted=wanted)

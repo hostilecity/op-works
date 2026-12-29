@@ -1,6 +1,7 @@
 require "rails_helper"
 require Rails.root.join("db/migrate/20261228230000_put_deploy_keys_on_instances.rb").to_s
 require Rails.root.join("db/migrate/20261229000000_read_ssh_keys.rb").to_s
+require Rails.root.join("db/migrate/20261229003000_add_personal_ssh_keys.rb").to_s
 require Rails.root.join("db/migrate/20261229004000_give_instances_their_deploy_keys.rb").to_s
 
 # Each migration of SSH-KEYS adds its own types to the lists the database checks, whatever they hold by then, and takes only those
@@ -8,7 +9,8 @@ require Rails.root.join("db/migrate/20261229004000_give_instances_their_deploy_k
 RSpec.describe "The migrations of SSH-KEYS" do
   # What each adds, by table.
   added = { PutDeployKeysOnInstances => { change_requests: %w[deploy_key], runs: %w[ssh_keys] },
-            ReadSshKeys => { runs: %w[ssh_keys_read] } }
+            ReadSshKeys => { runs: %w[ssh_keys_read] },
+            AddPersonalSshKeys => { change_requests: %w[ssh_key] } }
 
   let(:constraints) { { change_requests: %w[kind change_requests_kind], runs: %w[job_type runs_job_type_listed] } }
 

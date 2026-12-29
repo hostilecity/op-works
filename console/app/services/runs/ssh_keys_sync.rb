@@ -13,24 +13,47 @@ module Runs
     end
 
     def call
-      personal
-      deploy
-    rescue Runs::Failure, Generated::Refused, SshKey::Refused, ActiveRecord::RecordInvalid => e
-      @log.console("The SSH keys on main weren't recorded: #{e.message}")
+      record { personal }
+      record { deploy }
     end
 
     private
 
+    # What is wrong with the one says nothing of the other.
+    def record
+      yield
+    rescue Runs::Failure, Generated::Refused, SshKey::Refused, ActiveRecord::RecordInvalid => e
+      @log.console("The SSH keys on main weren't recorded: #{e.message}")
+    end
+
     def personal
-      file = @repo.join("tf-config/shared.tfvars")
+      Generated::PersonalKeysFile.check!(@repo)
+      files = [ Generated::PersonalKeysFile::SHARED, Generated::PersonalKeysFile::PATH ].map { @repo.join(_1) }.select(&:file?)
       own = Integrations::InstanceAccess.current
-      found = (file.file? ? ConsoleKey.listed([ file ]) : []).to_h do |line|
+      found = ConsoleKey.listed(files).to_h do |line|
         key, comment = SshKey.read(line), line.split(" ", 3)[2]
         [ Integrations::InstanceAccess.fingerprint(key), { name: (comment.presence || "Unnamed").first(255), public_key: key } ]
-      end.except(own)
+      end
       SshKey.transaction do
+        RequestLock.take
+        SshKey.addable! unless Generated::PersonalKeysFile.shared_lines(@repo)
+        SshKey.console_seen!(own) if found.key?(own)
+        taken = SshKey.taken?
+        first = !taken && SshKey.personal.none? # a new console takes main's list as it is, once: asked before any goes
+        SshKey.taken!(found.reject { |_, values| values[:name] == ConsoleKey::COMMENT }.keys) unless taken
+        found = found.except(own)
+        # While its own isn't known, as after a test that failed, that one is neither a person's nor an earlier one.
+        found = found.reject { |fingerprint, _| SshKey.earlier_console?(fingerprint, own: nil) } unless own
         SshKey.personal.where.not(fingerprint: found.keys).delete_all
-        found.each { |fingerprint, values| SshKey.personal.find_or_initialize_by(fingerprint:).update!(kind: "personal", main_at: @now, **values) }
+        found.each do |fingerprint, values|
+          row = SshKey.personal.find_or_initialize_by(fingerprint:)
+          approved = SshKey.merged_with(values[:public_key]) if row.new_record? || row.stranger
+          row.stranger = !first if row.new_record?
+          row.assign_attributes(stranger: false, everywhere_at: nil) if row.earlier_console?
+          row.assign_attributes(stranger: false, made_by_label: approved.requested_by_label, made_at: approved.created_at) if approved
+          row.everywhere_at ||= @now if approved&.state == "applied"
+          row.update!(kind: "personal", main_at: @now, **values)
+        end
       end
     end
 
@@ -38,12 +61,13 @@ module Runs
     # an instance that is being moved or renamed, whose file has the other name or tenant already (as Runs::InstanceSync).
     def deploy
       InstanceKey.carry_over!(@tenant)
-      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.moved_since(@tenant, @now) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
       Instance.current.where(tenant: @tenant, in_git: true).where.not(name: moving).order(:name).each do |instance|
         next if (since = instance.deploy_key&.fetch("main_at", nil)) && Time.zone.parse(since) >= @now
 
         found = Generated::InstanceKeyFile.read(@repo, @tenant, instance.name)
         kept = instance.deploy_key
+        instance.update!(old_deploy_keys: Generated::OldKeysFile.read(@repo, @tenant, instance.name).pluck("fingerprint"))
         next (instance.update!(deploy_key: nil) if kept&.fetch("main_at", nil)) unless found
 
         fingerprint = Integrations::InstanceAccess.fingerprint(found)
@@ -52,7 +76,8 @@ module Runs
         merged = InstanceKey.merged(@tenant, instance.name)
         next instance.update!(deploy_key: InstanceKey.record(merged)) if merged&.fetch("public_key") == found
 
-        instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true })
+        had = kept ? [ *kept["instead_of"], (kept["fingerprint"] unless kept["stranger"]) ].compact - [ fingerprint ] : []
+        instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true, "instead_of" => had.presence }.compact)
       end
     end
   end

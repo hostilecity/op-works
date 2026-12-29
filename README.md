@@ -24,7 +24,7 @@ Each instance file names its VM's DNS zone, as `dns_zone = "hostilecity.net"`, a
 gcloud auth login
 ```
 
-- Variable values are split in two (ADR 0012). Non-secret values are committed: those every project shares in `tf-config/shared.tfvars`, such as the SSH public keys and the fleet agent settings, and a project's own in its `terraform.auto.tfvars`. The console's plans read them from git. Credentials (vSphere, Cloudflare) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with both files:
+- Variable values are split in two (ADR 0012). Non-secret values are committed: those every project shares in `tf-config/shared.tfvars`, such as the Cloudflare account, and a project's own in its `terraform.auto.tfvars`. The SSH keys that open every instance are in `tf-config/generated/ssh_keys.tfvars`, which the console writes. The console's plans read them from git. Credentials (vSphere, Cloudflare) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with both files:
 
 ```
 tf-config/bin/tf platform init       # a legacy tenant's root, while it's on main; again after adding or changing a module
