@@ -1323,7 +1323,7 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
       given = ->(play) { play["args"].each_cons(2).filter_map { |flag, value| JSON.parse(value) if flag == "--extra-vars" && !value.start_with?("@") } }
       applied(approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan))
-      expect(given.(tool_calls("ansible-playbook").sole)).to eq([ { "cloudflare_tunnel_maintenance" => [ "prod-shadetree" ], "cloudflare_tunnel_maintenance_answers" => sent, "cloudflare_tunnel_renamed" => [] } ])
+      expect(given.(tool_calls("ansible-playbook").sole)).to eq([ { "cloudflare_tunnel_maintenance" => [ "prod-shadetree" ], "cloudflare_tunnel_maintenance_answers" => sent, "cloudflare_tunnel_renamed" => [], "cloudflare_tunnel_new" => true } ])
       expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(state: "queued", parameters: { "tenant" => "apps", "instance" => "cloudflared" })
       run = Run.where(job_type: "service_check").sole # it follows the apply
       stub_const("Runs::ServiceCheckJob::WORKSPACES", -> { workspaces })
