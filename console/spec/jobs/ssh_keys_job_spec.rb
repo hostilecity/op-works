@@ -167,7 +167,7 @@ RSpec.describe Runs::SshKeysJob do
     expect(run!.state).to eq("failed")
     expect(JSON.parse(plays.sole[4])["ssh_keys_wanted"].last).to eq("#{public_key(:third)} db-1-deploy-key")
     expect(db.reload.opened_by?(console_key(:third))).to be(true)
-    expect(web.reload).to have_attributes(ssh_keys: nil, ssh_keys_note: "web-1's deploy key was changed while it was being added")
+    expect(web.reload).to have_attributes(ssh_keys: nil, ssh_keys_note: "web-1's deploy key was changed while the run was under way")
   end
 
   it "goes on past one it can't get into and one that is off, says why of each, and tries them again when that may help" do

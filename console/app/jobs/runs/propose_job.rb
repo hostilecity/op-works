@@ -607,14 +607,14 @@ module Runs
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
 
-    # The deploy keys that are taken off the instance, as main lists them, with the one whose place this change's key takes. Its own key is
-    # none of them, though it was taken off before.
+    # The deploy keys that are taken off the instance, as main lists them, with the one whose place this change's key takes, and those that
+    # one took the place of by hand (InstanceKey.going). Its own key is none of them, though it was taken off before.
     def list_old_keys!(change, repo)
       return list_removed_key!(change, repo) if change.removes_key?
       return unless change.kind == "deploy_key" && (key = change.instance_key)
 
       was = Generated::OldKeysFile.read(repo, change.root, key["name"])
-      now = was + [ change.replaces_key ].compact.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } }
+      now = was + change.replaced_keys.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } }
       now = now.uniq { _1["fingerprint"] }.reject { _1["fingerprint"] == Integrations::InstanceAccess.fingerprint(key["public_key"]) }
       list = { "old_keys" => { "tenant" => change.root, "name" => key["name"], "keys" => now } }
       change.update!(files: [ change.files.first, (list unless now == was) ].compact)
@@ -622,7 +622,8 @@ module Runs
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
 
-    # A removal takes the very key off that its instance has, as whoever asked for it saw it. One that was a tenant's has no file of its own
+    # A removal takes the very key off that its instance has, as whoever asked for it saw it, and those it took the place of by hand
+    # (InstanceKey.going). One that was a tenant's has no file of its own
     # yet, so it is only listed.
     def list_removed_key!(change, repo)
       name = change.instance_name
@@ -630,8 +631,9 @@ module Runs
       key = Generated::InstanceKeyFile.read(repo, change.root, name)
       raise Runs::Failure.new("refused", "main has another deploy key for #{name} than the one that was removed: nothing was pushed") if key ? key != kept["public_key"] : kept["main_at"]
 
-      others = Generated::OldKeysFile.read(repo, change.root, name).reject { _1["fingerprint"] == kept["fingerprint"] }
-      list = { "old_keys" => { "tenant" => change.root, "name" => name, "keys" => [ *others, { "fingerprint" => kept["fingerprint"], "on" => Date.current.iso8601 } ] } }
+      going = [ *kept["instead_of"], kept["fingerprint"] ]
+      others = Generated::OldKeysFile.read(repo, change.root, name).reject { going.include?(_1["fingerprint"]) }
+      list = { "old_keys" => { "tenant" => change.root, "name" => name, "keys" => [ *others, *going.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } } ] } }
       change.update!(files: [ ({ "delete" => Generated::InstanceKeyFile.path_for(change.root, name) } if key), list ].compact)
     end
 

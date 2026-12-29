@@ -48,7 +48,7 @@ module Runs
       key = Instance.current.find_by(id: instance.id)&.deploy_key
       repo = workspace.join("repo")
       return none_on_main!(instance, repo) if key.nil? && instance.deploy_key.nil?
-      raise Runs::Failure.new("refused", "#{instance.name}'s deploy key was changed while it was being added") unless key && instance.deploy_key && key["fingerprint"] == instance.deploy_key["fingerprint"] && !key["stranger"]
+      raise Runs::Failure.new("refused", "#{instance.name}'s deploy key was changed while the run was under way") unless key && instance.deploy_key && key["fingerprint"] == instance.deploy_key["fingerprint"] && !key["stranger"]
 
       main = Generated::InstanceKeyFile.read(repo, instance.tenant, instance.name) || SshKey.where(kind: "deploy", fingerprint: key["fingerprint"]).pick(:tenant)&.then { Generated::DeployKeyFile.read(repo, _1) }
       raise Runs::Failure.new("refused", "main has #{main ? 'another' : 'no'} deploy key for #{instance.name}") unless main == key["public_key"]

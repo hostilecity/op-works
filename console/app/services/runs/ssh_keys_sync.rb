@@ -53,7 +53,8 @@ module Runs
         merged = InstanceKey.merged(@tenant, instance.name)
         next instance.update!(deploy_key: InstanceKey.record(merged)) if merged&.fetch("public_key") == found
 
-        instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true })
+        had = kept ? [ *kept["instead_of"], (kept["fingerprint"] unless kept["stranger"]) ].compact - [ fingerprint ] : []
+        instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true, "instead_of" => had.presence }.compact)
       end
     end
   end

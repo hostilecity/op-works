@@ -55,15 +55,21 @@ module Runs
       end
 
       def about_removed_key(names)
-        row("Deploy key", "Comes off #{@name}", note: "Deploys with it stop working", lines: [ @change.removes ].compact)
+        row("Deploy key", "Comes off #{@name}", note: "Deploys with it stop working", lines: removed_keys)
         @puts_key = { "puts_key_on" => names }
         @carries_on = true
+      end
+
+      # The fingerprints it takes off: its key's last, after those it took the place of by hand (InstanceKey.going).
+      def removed_keys
+        has = Instance.current.find_by(tenant: @change.root, name: @name)
+        has&.deploy_key&.fetch("fingerprint") == @change.removes && @change.removes ? InstanceKey.going(has) : [ @change.removes ].compact
       end
 
       # One key in another's place, in one write (mockup deploy-key-replace-approve.html).
       def replaced_key_rows
         deploy_key_row(@change.instance_key, label: "New key goes on")
-        row("Old key comes off", "Stops working at the same time", lines: [ @change.replaces_key ])
+        row("Old key comes off", "Stops working at the same time", lines: @change.replaced_keys - [ Integrations::InstanceAccess.fingerprint(@change.instance_key["public_key"]) ])
         row("Restarts", "Nothing")
       end
 

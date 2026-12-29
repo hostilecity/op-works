@@ -484,10 +484,10 @@ module Runs
 
         Instance.current.where(tenant: change.root, name: names, deploy_key: nil).find_each { InstanceKey.keep_tenants!(_1, key) }
       end
-      steps.following(change.removes_key? ? :take_key_off : :put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:), root: change.root)
+      steps.following(change.removes_key? ? :take_key_off : :put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:, behind: true), root: change.root)
       log.console("#{change.removes_key? ? 'Taking the deploy key off' : 'Adding the deploy key to'} #{names.to_sentence}, in a run of its own.")
     rescue StandardError => e
-      log.console("Couldn't start adding the deploy key to #{names.to_sentence} (#{e.class.name.demodulize}): Try again in the instance's Settings starts it.")
+      log.console("Couldn't start changing the deploy key on #{names.to_sentence} (#{e.class.name.demodulize}): Try again in the instance's Settings starts it.")
     end
 
     # What the volumes run is for, as a step of each kind's change.

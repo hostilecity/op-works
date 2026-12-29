@@ -152,7 +152,7 @@ RSpec.describe "A deploy key's change" do
     change = proposed(InstanceKey.propose!(instance: Instance.find_by!(name: "web-1"), key:, actor: operator))
     allow(Runs).to receive(:put_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
     applied(change)
-    expect(lines(change.apply_run)).to include("Couldn't start adding the deploy key to web-1 (ConnectionTimeoutError): Try again in the instance's Settings starts it.")
+    expect(lines(change.apply_run)).to include("Couldn't start changing the deploy key on web-1 (ConnectionTimeoutError): Try again in the instance's Settings starts it.")
     Instance.update_all(deploy_key: nil)
     main.join("instance_web-1.deploy.pub").write("#{public_key} by-hand\n")
     expect(proposed(InstanceKey.propose!(instance: Instance.find_by!(name: "web-1"), key:, actor: operator)).failure).to include("has another key than the one that was approved")
@@ -193,6 +193,30 @@ RSpec.describe "A deploy key's change" do
       expect(change.files.last["old_keys"]["keys"]).to eq(off(console_key, console_key(:second))), change.failure
       proposed(change) # planned again: the same
       expect(change.files.last["old_keys"]["keys"]).to eq(off(console_key, console_key(:second)))
+    end
+
+    it "takes off the approved key too, where somebody put another in its file by hand" do
+      web
+      main.join("instance_web-1.deploy.pub").write("#{public_key} x\n")
+      log = instance_double(RunLog, console: nil)
+      Runs::SshKeysSync.new(repo: fake.join("files"), tenant: "fleet", log:, now: Time.current).call
+      expect(web.reload.deploy_key).to include("stranger" => true, "fingerprint" => console_key)
+      nothing_planned
+      change = proposed(replace!)
+      expect(change.files.last["old_keys"]["keys"]).to eq(off(console_key(:second), console_key)), change.failure
+      expect(change.plan_summary["rows"].find { _1["label"] == "Old key comes off" }["lines"]).to eq([ console_key(:second), console_key ])
+      applied(change)
+      expect(web.reload).to have_attributes(deploy_key: include("fingerprint" => console_key(:third)).and(satisfy { !_1.key?("instead_of") }), old_deploy_keys: [ console_key(:second), console_key ], old_key_works?: true)
+    end
+
+    it "gets a run of its own behind one that began before it was approved" do
+      nothing_planned
+      change = proposed(replace!)
+      busy = Runs.put_keys!(tenant: "fleet", actor: operator)
+      busy.update_columns(state: "running", started_at: Time.current, heartbeat_at: Time.current)
+      applied(change)
+      expect(Run.where(job_type: "ssh_keys", state: "queued").sole.parameters["change_request"]).to eq(change.id)
+      expect(Runs.put_keys!(tenant: "fleet", actor: operator, behind: true)).to be_nil # one waits already
     end
 
     it "is refused where main has another key than the one it replaces, or its list was edited" do
@@ -240,6 +264,18 @@ RSpec.describe "A deploy key's change" do
       expect(web.reload).to have_attributes(deploy_key: nil, old_deploy_keys: [ console_key(:third), console_key(:second) ], deploy_key_owed?: true)
       expect(Run.find_by!(job_type: "ssh_keys").parameters).to eq("tenant" => "fleet", "change_request" => change.id)
       expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Take the key off the list", :done ], [ "Take the deploy key off", :queued ] ])
+    end
+
+    it "takes off the approved key too, where somebody put another in its file by hand" do
+      file.write("#{public_key} x\n")
+      Runs::SshKeysSync.new(repo: fake.join("files"), tenant: "fleet", log: instance_double(RunLog, console: nil), now: Time.current).call
+      expect(web.reload.deploy_key).to include("stranger" => true, "fingerprint" => console_key)
+      change = proposed(remove!)
+      expect(change.state).to eq("applying"), change.failure
+      expect(change.old_keys).to eq([ console_key(:second), console_key ])
+      expect(change.plan_summary["rows"].sole["lines"]).to eq([ console_key(:second), console_key ])
+      InstanceKey.saved!(change)
+      expect(web.reload).to have_attributes(deploy_key: nil, old_key_works?: true) # the approved one is still there
     end
 
     it "waits for an approval when its plan does anything at all" do
