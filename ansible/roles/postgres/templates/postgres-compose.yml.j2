@@ -17,6 +17,10 @@ services:
         source: /opt/postgres/.pgpass
         target: /run/pgpass
         read_only: true
+{% if postgres_used_by is defined %}
+    ports:
+      - "{{ postgres_port_published }}"
+{% endif %}
     networks:
       - postgres_net
 {% if postgres_kamal_network is defined %}

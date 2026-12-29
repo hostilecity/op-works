@@ -7,5 +7,12 @@ postgres_db: postgres
 # on a volume, read from meta/console.yml so the role never names them itself.
 postgres_catalog_data: "{{ (lookup('ansible.builtin.file', role_path ~ '/meta/console.yml') | from_yaml).inputs.data_volume }}"
 
+# Its port, published for other instances (POSTGRES-LISTEN): over IPv4, and on every address, as the instance's own changes when it
+# moves to another rail. Docker sends it on past the instance's firewall: OPNsense says who gets here.
+postgres_port_published: "0.0.0.0:5432:5432"
+postgres_hba: >-
+  {{ ['python3', '-I', '-c', lookup('ansible.builtin.file', role_path ~ '/files/opw-postgres-hba.py'),
+      postgres_hba_step, postgres_data_dir ~ '/pgdata', postgres_user] + (['--check'] if ansible_check_mode else []) }}
+
 # A check of an instance whose Docker is only installed by the same apply.
 postgres_docker_later: "{{ ansible_check_mode and not postgres_docker.stat.exists }}"

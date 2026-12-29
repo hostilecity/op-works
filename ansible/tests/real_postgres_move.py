@@ -107,11 +107,14 @@ PARTS = {
         "test_6c_a_cancel_stops_nothing_and_drops_the_first_copy_that_was_left",
         "test_7_after_all_that_it_still_moves",
     ],
+    # All of it with PostgreSQL open to other instances, from its first test to its last.
     "size and waiting": [
+        "test_2b_opened_to_other_instances_only_the_apps_user_signs_in",
         "test_7_after_all_that_it_still_moves",
         "test_7b_a_cancel_with_the_data_on_the_new_disk_says_so_and_touches_nothing",
         "test_8_the_stop_goes_with_what_changed_and_not_with_how_much_there_is",
         "test_9_a_container_that_removes_itself_is_waited_for_and_never_stopped",
+        "test_9b_taken_back_it_is_as_it_was",
     ],
 }
 # Says each row's number only once PostgreSQL has said that it is committed.
@@ -134,6 +137,8 @@ def there(path):
 
 
 class RealMoveTest(unittest.TestCase):
+    opened = {}  # the postgres role's setting, once other instances may use it
+
     @classmethod
     def setUpClass(cls):
         cls.dir = Path(tempfile.mkdtemp())
@@ -229,7 +234,7 @@ class RealMoveTest(unittest.TestCase):
         play = self.dir / "role.yml"
         play.write_text(PLAY)
         placed = {"postgres_data_volume": volume, "postgres_data_volume_path": PLACED} if volume else {"postgres_data_volume_path": SYSTEM}
-        done = RealMoveTest.play(self, play, {"postgres_app_user": "app", "postgres_app_databases": ["app"], "postgres_app_password": PASSWORD, **placed}, flags=flags)
+        done = RealMoveTest.play(self, play, {"postgres_app_user": "app", "postgres_app_databases": ["app"], "postgres_app_password": PASSWORD, **placed, **self.opened}, flags=flags)
         self.said = done.stdout
         return re.findall(r"^TASK \[(.+?)\] \**\n(?:(?!TASK|PLAY).*\n)*?changed: ((?:(?!TASK|PLAY).*\n)*)", done.stdout, re.M)
 
@@ -270,6 +275,7 @@ class RealMoveTest(unittest.TestCase):
     def settled(self, where):
         self.assertEqual(self.where(), where)
         self.assertEqual((self.up("postgres"), self.up("web")), ("true unless-stopped", "true always"))
+        self.assertEqual(sh("docker", "port", "postgres").stdout.strip(), "5432/tcp -> 0.0.0.0:5432" if self.opened else "")
         self.assertEqual(self.psql("SELECT count(*) FROM filler"), "200000")
         self.assertEqual(self.psql("SELECT 1", "Second one"), "1")
         self.assertEqual(root("systemctl", "is-active", "op-works-backup-full.timer", "op-works-backup-diff.timer").stdout.split(), ["active"] * 2)
@@ -471,6 +477,51 @@ class RealMoveTest(unittest.TestCase):
         self.assertEqual(self.step("discard", "", number=self.number)[0]["state"], "discarded")
         self.assertEqual(root(*unmount).returncode, 0)
         root("mount", self.device, f"/srv/{VOLUME}")
+
+    def from_outside(self, user="app", password=PASSWORD, database="app"):
+        """What PostgreSQL answers one that isn't on its Docker network, at the address of this machine."""
+        address = sh("hostname", "-I").stdout.split()[0]
+        done = sh("docker", "run", "--rm", "--network", "elsewhere", "--env", f"PGPASSWORD={password}", "--env", "PGCONNECT_TIMEOUT=10", "postgres:17",
+                  "psql", "-qtAX", "-h", address, "-U", user, "-d", database, "-c", "SELECT current_user", check=False)
+        return done.stdout.strip() or done.stderr.strip()
+
+    def files(self):
+        return self.read(COMPOSE / "postgres.yml"), self.read(f"{self.where()}/pgdata/pg_hba.conf")
+
+    def test_2b_opened_to_other_instances_only_the_apps_user_signs_in(self):
+        cls = type(self)
+        cls.closed = self.files()
+        self.assertEqual(self.role(""), [])
+        self.assertIn("refused", self.from_outside().lower())
+        cls.opened = {"postgres_used_by": "other_instances"}
+        sh("docker", "run", "--detach", "--name", "taken", "--publish", "127.0.0.1:5432:5432", "postgres:17", "sleep", "infinity")
+        self.assertRaisesRegex(AssertionError, "listens on port 5432 already", self.role, "")
+        sh("docker", "rm", "--force", "taken")
+        names = [name for name, _ in self.role("", "--check")]
+        self.assertIn("postgres : Create compose file", names)
+        self.assertIn("postgres : Let only the app's user in from other instances", names)
+        self.assertEqual(self.files(), self.closed, "nothing was written so far")
+        self.role("")
+        self.settled(SYSTEM)
+        self.assertEqual(self.from_outside(), "app")
+        self.assertIn("password authentication failed", self.from_outside(password="another"))
+        own = self.read(PASSWORD_FILE)
+        self.assertIn("pg_hba.conf rejects connection", self.from_outside("postgres", own, "postgres"))
+        self.assertIn("pg_hba.conf rejects connection", self.from_outside("postgres", own))
+        self.assertEqual(self.role(""), [], "the role finds nothing left to change")
+        self.archived()
+        self.backed_up()
+
+    def test_9b_taken_back_it_is_as_it_was(self):
+        self.assertEqual(self.from_outside(), "app", "after the moves too")
+        type(self).opened = {}
+        where = self.where()
+        on = VOLUME if where == PLACED else ""
+        self.role(on)
+        self.settled(where)
+        self.assertIn("refused", self.from_outside().lower())
+        self.assertEqual(self.files(), (self.closed[0].replace(f"source: {SYSTEM}\n", f"source: {where}\n"), self.closed[1]))
+        self.assertEqual(self.role(on), [])
 
     def start(self, number, recovers=True, runs="/usr/local/sbin/opw-postgres-move", ready=lambda: None):
         """The first copy, then the move in its unit, as postgres_move.yml starts it. ready is called in between."""

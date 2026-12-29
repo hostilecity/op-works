@@ -54,6 +54,17 @@ RSpec.describe ServicesRequest do
     expect(bad.errors.full_messages).to include("Backup_agent.keep_full isn't a valid count")
   end
 
+  # POSTGRES-LISTEN: it opens a port, so no form of the settings sets it, and an edit of another one doesn't drop it.
+  it "keeps who uses PostgreSQL as main has it, whatever a settings form is sent" do
+    expect(form(inputs: { "postgres" => postgres.merge("used_by" => "other_instances") }).services["postgres"].keys).to eq(%w[app_user app_databases app_password])
+    main = { "app_user" => "shadetree", "app_databases" => %w[shadetree_staging], "app_password" => { "secret" => "STG_DB_PASSWORD" }, "used_by" => "other_instances" }
+    recorded(services: { "docker" => {}, "postgres" => main })
+    expect(described_class.edit(instance:, service: "postgres", inputs: { "postgres" => postgres.merge("used_by" => "") }).services["postgres"]).to include("used_by" => "other_instances", "app_databases" => %w[shadetree_staging shadetree_staging_cache])
+    expect(form.services["postgres"]).to include("used_by" => "other_instances")
+    expect(catalog.fetch("postgres").settings.keys).to eq(%w[app_user app_databases app_password kamal_network kamal_subnet])
+    expect { catalog.check_inputs("postgres", main.merge("used_by" => "everyone")) }.to raise_error(ServiceCatalog::Invalid, "postgres.used_by isn't a valid choice")
+  end
+
   it "starts from what main has, and refuses no change, a missing input, a missing dependency and a second open change" do
     recorded(services: { "docker" => {} })
     expect(described_class.new(instance:).services).to eq("docker" => {})
