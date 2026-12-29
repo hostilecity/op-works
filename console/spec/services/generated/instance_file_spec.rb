@@ -261,7 +261,8 @@ RSpec.describe Generated::InstanceFile do
     it "reads the instance's own deploy key as Infra CI tests it" do
       line = web.body[/ssh_keys\s+= (.*)$/, 1]
       expect(line).to include(%("#{described_class.key_file('web')}"))
-      %w[none first second].each { |one| expect(Rails.root.join("../tf-config/modules/vm/tests/deploy_key", one, "main.tf").read).to include("  ssh_keys = #{line}\n"), one }
+      [ Rails.root.join("../tf-config/modules/vm/tests/deploy_key/none/main.tf"), Rails.root.join("../tf-config/modules/vm/tests/deploy_key/first/main.tf"),
+        Rails.root.join("../tf-config/modules/vm/tests/deploy_key/second/main.tf") ].each { expect(_1.read).to include("  ssh_keys = #{line}\n"), _1.to_s }
       expect(web(image_ovf: nil).body).not_to include("deploy.pub")
     end
 
