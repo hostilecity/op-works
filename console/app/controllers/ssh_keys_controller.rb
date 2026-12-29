@@ -2,14 +2,16 @@
 class SshKeysController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
-  before_action :load_key, only: %i[keep try_again remove]
+  before_action :load_key, only: %i[keep try_again remove rotate]
   require_second_factor "add_ssh_key", only: :keep, words: -> { "keep the SSH key #{@key.name}" }, button: "Keep it", back: -> { ssh_keys_path }
   require_second_factor "remove_ssh_key", only: :remove, words: -> { "remove the SSH key #{@key.name}" }, button: "Remove", back: -> { ssh_keys_path }, carry: %i[seen]
 
   # ?dialog=add: the page with that dialog. ?remove=<id>: with the one that asks before a key is removed.
+  # ?rotate=<id>: with the one that takes its new public key.
   def index
     @page = SshKeysPage.new
     @removing = SshKey.staying.find_by(id: params[:remove].to_s)&.then { _1 if _1.removable? } if params[:remove]
+    @rotating = SshKey.staying.find_by(id: params[:rotate].to_s)&.then { _1 if _1.rotatable? } if params[:rotate]
   end
 
   # A key for every instance (mockup keys-refused's field): a change to approve. What was typed is never drawn again.
@@ -20,6 +22,15 @@ class SshKeysController < ApplicationController
     redirect_to change_request_path(change), notice: "Adding #{params[:name].to_s.strip}. It needs your approval once it is ready."
   rescue SshKey::Refused => e
     @page, @refused, @typed_name = SshKeysPage.new, e.message, params[:name].to_s.first(63)
+    render :index, status: :unprocessable_content
+  end
+
+  # Another in its place, which works beside it until the old one is removed: a change to approve. What was typed is never drawn again.
+  def rotate
+    change = SshKey.add!(rotates: @key, public_key: params[:public_key], actor: Current.operator)
+    redirect_to change_request_path(change), notice: "Rotating #{@key.name}. It needs your approval once it is ready."
+  rescue SshKey::Refused => e
+    @page, @rotating, @rotate_refused = SshKeysPage.new, @key, e.message
     render :index, status: :unprocessable_content
   end
 

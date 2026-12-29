@@ -1,13 +1,15 @@
 # Settings, SSH keys (SSH-KEYS): where a key is, in words.
 module SshKeysHelper
   # A row's one status, as list_status takes it: [ kind, words, detail ]. What is wrong comes before what isn't known.
-  def ssh_key_status(row)
+  def ssh_key_status(row, changing: nil)
     all = row.instances.size
     count = "On #{row.on.size} of #{all}"
     limited = "Limited on #{few_instances(row.limited)}" if row.limited.any?
     return instance_key_status(row.instance) if row.instance
 
-    if row.key&.removing then common_removal_status(row.key)
+    if changing && row.key && changing.rotates_key == row.fingerprint then changing.waiting_for_approval? ? [ :wait, "Its new key waits for your approval", nil, change_request_path(changing) ] : [ :run, "Its new key is being added", nil, change_request_path(changing) ]
+    elsif row.old then rotation_status(row)
+    elsif row.key&.removing then common_removal_status(row.key)
     elsif row.key&.earlier_console? then [ :warn, "The console's earlier key", "Take it off main" ]
     elsif row.key&.stranger then [ :warn, "Nobody added it here", "Until you keep it, no instance is made and no key goes on one" ]
     elsif all.zero? then [ :idle, "No instances", nil ]
@@ -18,10 +20,27 @@ module SshKeysHelper
     end
   end
 
+  # A key that was rotated, while the old one still works (mockups keys-both.html, keys-rotating.html).
+  def rotation_status(row)
+    return common_removal_status(row.old, "Old key is being removed", "Removing the old key waits for your approval") if row.old.removing
+
+    count = "New key on #{row.on.size} of #{row.instances.size}"
+    if (missing = row.missing).any?
+      off, on = missing.partition { _1.power_state == "off" }
+      run = Run.where(job_type: "ssh_keys", root: missing.map(&:tenant), state: %w[queued running]).last
+      return [ :run, count, nil, run_path(run) ] if run
+      return [ :held, count, "#{few_instances(off)} #{off.one? ? 'is' : 'are'} off. It goes on when #{off.one? ? "#{off.first.name} is" : "they're"} back" ] if on.empty?
+
+      [ :warn, count, [ "Not on #{few_instances(on)}", (on.first.ssh_keys_note if on.one?) ].compact.join(". ") ]
+    elsif row.unread.any? then [ :idle, count, "Not known for #{few_instances(row.unread)}" ]
+    else [ :wait, "Old and new both work", "Sign in with the new one, then remove the old" ]
+    end
+  end
+
   # A key that is being taken off every instance, and off main.
-  def common_removal_status(key)
+  def common_removal_status(key, going = "Being removed", waits = "Its removal waits for your approval")
     change = key.removal_change
-    change&.waiting_for_approval? ? [ :wait, "Its removal waits for your approval", nil, change_request_path(change) ] : [ :run, "Being removed", nil, (change_request_path(change) if change) ]
+    change&.waiting_for_approval? ? [ :wait, waits, nil, change_request_path(change) ] : [ :run, going, nil, (change_request_path(change) if change) ]
   end
 
   # One that was, on those that still have it.

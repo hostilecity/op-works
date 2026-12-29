@@ -3,9 +3,10 @@
 # hand.
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
-  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own.
-  Row = Data.define(:name, :fingerprint, :instances, :instance, :key) do
-    def initialize(instance: nil, key: nil, **) = super
+  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own. old: the
+  # one it takes the place of (Rotate), while that one still works.
+  Row = Data.define(:name, :fingerprint, :instances, :instance, :key, :old) do
+    def initialize(instance: nil, key: nil, old: nil, **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
@@ -23,7 +24,9 @@ class SshKeysPage
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
   def everywhere
-    [ *SshKey.personal.map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:, key: _1) },
+    keys = SshKey.personal.to_a
+    olds = keys.index_by(&:fingerprint).slice(*keys.filter_map(&:replaces))
+    [ *(keys - olds.values).map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:, key: _1, old: olds[_1.replaces]) },
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
@@ -33,7 +36,7 @@ class SshKeysPage
   def changing = @changing ||= SshKey.list_change
 
   # The one that adds a key, or nil.
-  def adding = (changing unless changing&.removes_common_key?)
+  def adding = (changing unless changing&.removes_common_key? || changing&.rotates_key)
 
   # Those that were taken off every instance, while one is known to have it still.
   def removed = @removed ||= RemovedSshKey.order(:name).select { _1.on.any? }

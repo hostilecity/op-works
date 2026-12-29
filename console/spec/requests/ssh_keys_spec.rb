@@ -233,10 +233,73 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(row.reload).to have_attributes(removing: nil, everywhere_at: nil)
       Run.delete_all
       get ssh_keys_path
-      expect(page.css(".c-key .act").first.text.squish).to eq("Put it back Remove")
+      expect(page.css(".c-key .act").first.text.squish).to eq("Put it back Rotate Remove")
       post keep_ssh_key_path(row), params: { second_factor_code: code.() }
       expect([ row.reload.everywhere_at.present?, Run.where(job_type: "ssh_keys").count ]).to eq([ true, 1 ])
       expect(db.reload.opened_by?(laptop)).to be(true)
+    end
+
+    it "rotates one: the new key goes on beside the old one, which stays until it is removed" do
+      secret = enrol_second_factor(operator).first
+      row = SshKey.personal.sole
+      web = instance!("web-1", laptop, console_key)
+      get ssh_keys_path
+      expect(page.css(".c-key .bs").map { _1["aria-label"] }).to eq([ "Rotate laptop" ])
+      get ssh_keys_path(rotate: row.id)
+      expect(page.at_css("#rotate_key_dialog").text.squish).to eq("Rotate laptop New public key The old key keeps working until you remove it. Needs approval Cancel Rotate")
+      typed = VmAccessSupport.pair(:second).first
+      post rotate_ssh_key_path(row), params: { public_key: typed }
+      expect([ response.status, page.at_css("#new_public_key_error").text ]).to eq([ 422, SshKey::ITS_PRIVATE_HALF ])
+      expect(page.text).not_to include(typed.lines[1].strip)
+      post rotate_ssh_key_path(row), params: { public_key: "#{added} jane@home" }
+      change = ChangeRequest.sole
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change.files.first["personal_keys"]["add"]).to eq("name" => "laptop", "public_key" => added, "rotates" => laptop)
+      follow_redirect!
+      expect(page.at_css("h1").text).to include("Rotate SSH key laptop")
+      get ssh_keys_path
+      expect([ rows.first, rows.size, page.css(".c-key .bs") ]).to match([ [ "laptop", "Its new key is being added" ], 2, be_empty ])
+      change.update_columns(state: "waiting_for_approval")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Its new key waits for your approval" ])
+
+      change.update_columns(state: "applied")
+      fresh = SshKey.added_by(change)
+      expect([ fresh.old, row.newer, fresh.rotatable?, row.rotatable? ]).to eq([ row, fresh, false, false ])
+      post rotate_ssh_key_path(row), params: { public_key: public_key(:third) }
+      expect(page.at_css("#new_public_key_error").text).to eq("laptop can't be rotated now. Reload the page")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "New key on 0 of 1 Not on web-1" ])
+      expect(page.css(".c-key small").first.text.squish).to eq("New: #{fresh.fingerprint.first(15)}…Old: #{laptop.first(15)}…")
+      expect(page.css(".c-key .act").first.text.squish).to eq("Try again Remove old key")
+      fresh.put!
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "New key on 0 of 1" ])
+      Run.delete_all
+      web.update!(power_state: "off")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "New key on 0 of 1 web-1 is off. It goes on when web-1 is back" ])
+      web.update!(ssh_keys_unread: "It's off")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "New key on 0 of 1 Not known for web-1" ])
+      get activity_path
+      expect(page.at_css("section[aria-labelledby=bell_keys]")).to be_nil
+
+      web.update!(power_state: "on", ssh_keys_unread: nil, ssh_keys: [ laptop, console_key, fresh.fingerprint ].map { { "fingerprint" => _1 } })
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Old and new both work Sign in with the new one, then remove the old" ])
+      expect(page.at_css("section[aria-labelledby=bell_keys]").text.squish).to include("Remove laptop's old SSH key", "Old and new both work")
+      get ssh_keys_path(remove: row.id)
+      expect(page.at_css("#remove_key_dialog h2").text).to eq("Remove laptop's old key?")
+      post remove_ssh_key_path(row), params: { seen: row.removal_as, second_factor_code: totp_code(secret) }
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Old key is being removed" ])
+      ChangeRequest.last.update_columns(state: "waiting_for_approval")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Removing the old key waits for your approval" ])
+      expect(page.at_css("section[aria-labelledby=bell_keys]")).to be_nil
+      row.destroy!
+      expect([ fresh.reload.old, fresh.rotatable? ]).to eq([ nil, true ])
     end
 
     it "says of one that was removed where it still is, and tries again" do

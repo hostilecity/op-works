@@ -7,7 +7,7 @@
   <%= form_with url: remove_ssh_key_path(key), data: { turbo: false, second_factor: true } do %>
     <%= hidden_field_tag :seen, key.removal_as, id: nil %>
     <div class="svc-dh">
-      <h2 id="remove_key_dialog_title">Remove <%= key.name %>?</h2>
+      <h2 id="remove_key_dialog_title">Remove <%= key.newer ? "#{key.name}'s old key" : key.name %>?</h2>
       <%= link_to ssh_keys_path, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>
     <div class="svc-db">

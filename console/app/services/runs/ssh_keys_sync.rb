@@ -54,7 +54,7 @@ module Runs
           approved = SshKey.merged_with(values[:public_key]) if row.new_record? || row.stranger
           row.stranger = !first if row.new_record?
           row.assign_attributes(stranger: false, everywhere_at: nil) if row.earlier_console?
-          row.assign_attributes(stranger: false, made_by_label: approved.requested_by_label, made_at: approved.created_at) if approved
+          row.assign_attributes(stranger: false, made_by_label: approved.requested_by_label, made_at: approved.created_at, replaces: approved.rotates_key) if approved
           row.everywhere_at ||= @now if approved&.state == "applied"
           row.update!(kind: "personal", main_at: @now, **values)
         end

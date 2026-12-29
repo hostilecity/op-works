@@ -1,7 +1,8 @@
 # A public key that may sign in to instances (SSH-KEYS; docs/backlog/specs/ssh-keys.md). Never a private one.
 #
 # personal: one main lists in admin_ssh_public_keys but the console's own, as the worker last read it (Runs::SshKeysSync),
-# by its comment. On every new and rebuilt instance.
+# by its comment. On every new and rebuilt instance. replaces: the fingerprint of the one whose place it takes (Rotate), which works beside
+# it until it is removed.
 #
 # deploy: what was a tenant's one deploy key, before a key was one instance's (InstanceKey). None is made any more. The rows stay for a
 # rollback, and for the instances that have such a key (InstanceKey.carry_over!) or were promised it by a change that waited.
@@ -38,12 +39,13 @@ class SshKey < ApplicationRecord
       going.any? ? Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).select { |instance| instance.ssh_keys.nil? || going.any? { instance.opened_by?(_1) } } : []
     end
 
-    # Asks to add a key to every instance: its change, which waits for an approval, or Refused.
-    def add!(name:, public_key:, actor:)
+    # Asks to add a key to every instance: its change, which waits for an approval, or Refused. rotates: the key whose place it takes, and
+    # whose name it has. That one stays where it is.
+    def add!(public_key:, actor:, name: nil, rotates: nil)
       raise Refused, "No key can be added yet" unless addable?
 
       key = read(public_key)
-      named = name.to_s.strip
+      named = rotates ? rotates.name : name.to_s.strip
       raise Refused, "Give it a name of letters, digits, spaces and . _ @ -" unless Generated::PersonalKeysFile::NAME.match?(named)
 
       raise Refused, "That name is the console's own. Give it another" if RESERVED.include?(named.downcase)
@@ -52,12 +54,13 @@ class SshKey < ApplicationRecord
         RequestLock.take
         refuse_twice!(Integrations::InstanceAccess.fingerprint(key))
         raise Refused, "That was the console's own key. Use another" if earlier_console?(Integrations::InstanceAccess.fingerprint(key))
-        raise Refused, "#{named} is another key's name. Give it one of its own" if personal.exists?([ "lower(name) = ?", named.downcase ])
+        raise Refused, "#{named} is another key's name. Give it one of its own" if rotates.nil? && personal.exists?([ "lower(name) = ?", named.downcase ])
+        raise Refused, "#{named} can't be rotated now. Reload the page" if rotates && !rotates.reload.rotatable?
         raise Refused, "Change ##{list_change.id} changes these keys already. Finish or reject it first" if list_change
         raise Refused, "There is no tenant yet" if (roots = Tenants::Roots.vm).empty?
 
         # The worker writes main's own list with it (Runs::ProposeJob#list_personal_key!).
-        ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "ssh_key", title: "Add SSH key #{named}", files: [ { "personal_keys" => { "add" => { "name" => named, "public_key" => key }, "roots" => roots, "lines" => [ "#{key} #{named}" ] } } ], actor:)
+        ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "ssh_key", title: "#{rotates ? 'Rotate' : 'Add'} SSH key #{named}", files: [ { "personal_keys" => { "add" => { "name" => named, "public_key" => key, "rotates" => rotates&.fingerprint }.compact, "roots" => roots, "lines" => [ "#{key} #{named}" ] } } ], actor:)
       end
     rescue ChangeRequest::Held => e
       raise Refused, e.message
@@ -129,7 +132,7 @@ class SshKey < ApplicationRecord
     def added_by(change)
       key = change.files.first["personal_keys"]["add"]
       personal.find_or_initialize_by(fingerprint: Integrations::InstanceAccess.fingerprint(key["public_key"])).tap do |row|
-        row.update!(kind: "personal", name: key["name"], public_key: key["public_key"], made_by_label: change.requested_by_label, made_at: change.created_at, main_at: Time.current, everywhere_at: Time.current, stranger: false)
+        row.update!(kind: "personal", name: key["name"], public_key: key["public_key"], made_by_label: change.requested_by_label, made_at: change.created_at, main_at: Time.current, everywhere_at: Time.current, stranger: false, replaces: key["rotates"])
         RemovedSshKey.where(fingerprint: row.fingerprint).delete_all
       end
     end
@@ -223,6 +226,14 @@ class SshKey < ApplicationRecord
   rescue ChangeRequest::Held => e
     raise Refused, e.message
   end
+
+  # The key whose place this one takes and that still works, or nil; and the one that takes this one's.
+  def old = replaces && self.class.personal.find_by(fingerprint: replaces)
+
+  def newer = self.class.personal.find_by(replaces: fingerprint)
+
+  # One at a time: not while its old one still works, nor for that one.
+  def rotatable? = !stranger && removing.nil? && !earlier_console? && old.nil? && newer.nil?
 
   # The change that takes it off main, or nil.
   def removal_change = removing && ChangeRequest.find_by(id: removing["change"])
