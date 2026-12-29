@@ -1,5 +1,5 @@
 # Create a tenant (ACCESS-SEGMENTS, TENANT-CREATE, FR-6.7, ADR 0021, ADR 0023 point 3; mockup tenant-new.html): a name
-# and a posture, the posture's next free VLAN ID and /28, and change 1: the tenants file with it added, and its own
+# and what will run in it, for each posture that asks for a rail with its next free VLAN ID and /28 (ADR 0026), and change 1: the tenants file with it added, and its own
 # generated, empty root at tf-config/tenants/<name>/ (Generated::TenantRoot), which plans and applies the host root (its
 # port group), the network project (its VLAN device) and the new root (no changes) under one approval. Allocated and
 # proposed together under the request lock, so two requests can't take one VLAN, /28 or name.
@@ -14,7 +14,7 @@
 class TenantRequest
   include ActiveModel::Model
 
-  attr_reader :name, :posture
+  attr_reader :name, :postures
 
   validate :creatable
 
@@ -28,9 +28,11 @@ class TenantRequest
 
   NAME_RULE = "Use lower-case letters, digits and hyphens, starting with a letter, 24 at most: for example fleet-db.".freeze
 
-  def initialize(name: nil, posture: nil)
+  # postures: a rail for each (ADR 0026), at least one.
+  def initialize(name: nil, postures: nil)
     @name = name.to_s.strip
-    @posture = posture.to_s
+    @postures = Tenants::POSTURES & (asked = Array(postures).map(&:to_s).compact_blank)
+    @unknown = asked - Tenants::POSTURES
   end
 
   # Why no tenant can be created now, whatever the form says, or nil.
@@ -74,7 +76,7 @@ class TenantRequest
     settings = Tenants.posture_for(posture)
     others = (Tenants::POSTURES - [ posture ]).join(" or ")
     taken = Tenant.vlan_free?(settings) ? "every /28 in #{settings.pool}/#{settings.pool.prefix}" : "every VLAN ID in #{settings.vlans.first}–#{settings.vlans.last}"
-    "#{posture.capitalize} is full: #{taken} is taken. Delete a #{posture} tenant first, or choose #{others}."
+    "#{posture.capitalize} is full: #{taken} is taken. Delete a tenant first, or choose #{others}."
   end
 
   # The current legacy tenant with this name, if any: allowed, and the form says so.
@@ -84,12 +86,13 @@ class TenantRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      tenant = Tenant.allocate!(name:, posture:)
+      tenant = Tenant.allocate_rails!(name:, postures:)
       bucket = Integration.for("state_bucket").settings.fetch("bucket")
       files = [ { "tenants" => { "tenant" => name, "step" => "create", "entries" => Tenant.file_entries } },
-                *Generated::TenantRoot::FILES.map { { "tenant_root" => { "tenant" => name, "file" => _1, "bucket" => bucket } } } ]
-      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Create tenant #{name} (#{posture})", actor:, files:,
-                                      audit: { "tenant" => name, "posture" => posture, "vlan" => tenant.vlan_id, "subnet" => tenant.cidr, "root" => tenant.root })
+                *Generated::TenantRoot.entries(tenant: name, bucket:, rails: postures) ]
+      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Create tenant #{name} (#{TenantRail.words(postures)})", actor:, files:,
+                                      audit: { "tenant" => name, "posture" => postures.to_sentence, "vlan" => tenant.all_rails.map(&:vlan_id).then { _1.one? ? _1.first : _1.to_sentence },
+                                               "subnet" => tenant.all_rails.map(&:cidr).to_sentence, "root" => tenant.root })
       tenant.update!(change_request: change)
       change
     end
@@ -117,9 +120,9 @@ class TenantRequest
     if (taken = Tenant.find_by(key: name))
       return errors.add(:name, "#{name} is a tenant already (#{taken.state.humanize(capitalize: false)}). A new name can match a legacy tenant's, never another new tenant's.")
     end
-    return errors.add(:posture, "Choose a posture: #{Tenants::POSTURES.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')}.") unless Tenants::POSTURES.include?(posture)
+    return errors.add(:postures, "Choose what will run here.") if postures.empty? || @unknown.any?
 
-    full = self.class.full(posture) and errors.add(:posture, full)
+    postures.filter_map { self.class.full(_1) }.each { errors.add(:postures, _1) }
   end
 
   def reserved_message

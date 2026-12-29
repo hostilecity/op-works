@@ -6,7 +6,9 @@
 <section class="chg-card" id="change_story" aria-label="What changes">
   <div class="chg-story<%= " slim" unless waiting %>">
     <% if facts %>
-      <% rows = facts["rows"] %>
+      <% several = change.puts_back_several? %>
+      <% if several %><%= render "several", change:, facts: %><% end %>
+      <% rows = several ? [] : facts["rows"].reject { _1["technical"] } %>
       <% if rows.any? && rows.size <= 2 && rows.all? { _1["was"] && _1["was"].size + _1["value"].size <= 28 } %>
         <% rows.each do |row| %>
           <div class="chg-diff">
@@ -31,7 +33,7 @@
       <% end %>
       <%= render "reach", change: %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
-      <% if facts["also"].any? %>
+      <% if facts["also"].any? && !several %>
         <%# Its own instance's settings nothing above says, then what isn't this request's at all. %>
         <% facts["also"].partition { _1["own"] }.zip([ "Also changes", "Also changes, from outside this request" ], %w[also_own also_changes]).each do |list, heading, id| %>
         <% next if list.empty? %>
@@ -49,20 +51,24 @@
       <%# What approving brings; once it's approved, the page says what happened instead. %>
       <% bounds = change_bounds(change, facts) if waiting %>
       <% backup = change.rebuild_backup if waiting %>
-      <% if waiting && (facts["effects"].any? || bounds || backup || change.moves_swap) %>
+      <% closing = RailClosing.new(change).words %>
+      <% if waiting && (facts["effects"].any? || bounds || backup || change.moves_swap || closing) %>
         <ul class="chg-effects">
           <% facts["effects"].each do |effect| %>
             <li><%= effect_mark(effect["level"]) %><span class="<%= { "bad" => "d", "note" => "q" }[effect["level"]] %>"><%= effect["text"] %></span></li>
           <% end %>
+          <% if closing %><li id="open_connections"><%= effect_mark(change.closing["clears"] && !change.closing["lasts"] ? "note" : "warn") %><span><%= closing.chomp(".") %></span></li><% end %>
           <% if change.moves_swap %><li id="moves_swap"><%= effect_mark("warn") %><span><%= SystemDisk::MOVES_SWAP %></span></li><% end %>
           <% if backup %><li id="rebuild_backup"><%= render "rebuild_backup", backup: %></li><% end %>
           <% if bounds %><li id="nothing_else"><%= effect_mark("note") %><span class="q"><%= bounds %></span></li><% end %>
         </ul>
       <% end %>
+      <% if !waiting && closing && change.applied? %><p class="flex gap-2.5" id="open_connections"><%= effect_mark("warn") %><span><%= closing %></span></p><% end %>
       <% if waiting && facts["log"] && change.plan_run %><p><%= link_to "View log", run_path(change.plan_run) %></p><% end %>
     <% else %>
       <p id="no_summary"><%= change.plan_run&.summary.presence || "The plan is in Technical details." %></p>
       <%= render "reach", change: %>
+      <% if (closing = RailClosing.new(change).words) %><p id="open_connections"><%= closing %></p><% end %>
       <% if waiting && change.moves_swap %><p id="moves_swap"><%= SystemDisk::MOVES_SWAP %>.</p><% end %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
       <% if (backup = change.rebuild_backup) %><p id="rebuild_backup" class="flex gap-2.5"><%= render "rebuild_backup", backup: %></p><% end %>

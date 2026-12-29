@@ -12,16 +12,17 @@ class TenantNetworksController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :load_tenant, only: %i[destroy unassigned assign root]
 
-  # The posture starts at protected, or the first with room when protected has none; name and posture as a change that
+  # Protected is chosen at first, or the first with room when protected has none; name and postures as a change that
   # failed had them (MakeAgainHelper).
   def new
-    posture = params[:posture].presence_in(Tenants::POSTURES) || [ "protected", *Tenants::POSTURES ].find { Tenant.next_free(_1) } || "protected"
-    @request = TenantRequest.new(name: params[:name].to_s.first(24), posture:)
+    postures = Tenants::POSTURES & Array(params[:postures]).map(&:to_s)
+    postures = [ [ "protected", *Tenants::POSTURES ].find { Tenant.next_free(_1) } || "protected" ] if postures.empty?
+    @request = TenantRequest.new(name: params[:name].to_s.first(24), postures:)
   end
 
   def create
     form = params[:tenant_request].is_a?(ActionController::Parameters) ? params[:tenant_request] : ActionController::Parameters.new
-    @request = TenantRequest.new(**form.permit(:name, :posture).to_h.symbolize_keys)
+    @request = TenantRequest.new(**form.permit(:name, postures: []).to_h.symbolize_keys)
     change = @request.submit!(actor: Current.operator)
     return render(:new, status: :unprocessable_content) unless change
 
@@ -63,14 +64,16 @@ class TenantNetworksController < ApplicationController
 
     step = helpers.unchecked_hand_step?(@tenant) ? "confirm" : "verify"
     run = Runs.start!(job_type: "tenant_unassign", parameters: { tenant: @tenant.key, step: }, actor: Current.operator)
-    redirect_to run_path(run), notice: step == "confirm" ? "Going on with #{@tenant.interface_name} unassigned, as you confirmed." : "Checking that #{@tenant.interface_name} is unassigned."
+    redirect_to run_path(run), notice: step == "confirm" ? "Going on with #{@tenant.rail_to_unassign.interface_name} unassigned, as you confirmed." : "Checking that #{@tenant.rail_to_unassign.interface_name} is unassigned."
   end
 
   # The hand step's two buttons: I've assigned it (verify, with the identifier OPNsense gave it), and Try again (assign).
   def assign
     step = params[:step].presence_in(Tenant::ASSIGN_STEPS)
-    run = step && @tenant.start_assignment!(actor: Current.operator, step:, interface: params[:interface].to_s.strip.first(16))
-    return redirect_to(run_path(run), notice: step == "verify" ? "Checking #{@tenant.interface_name} in OPNsense." : "Assigning #{@tenant.interface_name} in OPNsense again.") if run
+    rail = @tenant.rail_for(params[:rail]) # none asked for, of several: each that waits
+    names = (rail ? [ rail ] : @tenant.waiting_rails).map(&:interface_name).to_sentence
+    run = step && @tenant.start_assignment!(actor: Current.operator, step:, interface: params[:interface].to_s.strip.first(16), rail: (rail if @tenant.railed?))
+    return redirect_to(run_path(run), notice: step == "verify" ? "Checking #{names} in OPNsense." : "Assigning #{names} in OPNsense again.") if run
 
     redirect_to tenant_path(@tenant.name, anchor: "assign"), alert: "Tenant #{@tenant.name} can't take that step now: its first change isn't applied, it isn't waiting for it, or a run is already assigning it."
   rescue Runs::Refused => e

@@ -41,7 +41,8 @@
 # passed in, and its apply plans main again and applies those plans (of_main?). A put_back change (APPLY-MAIN, PutBackRequest)
 # has no file and no pull request either ([{ "put_back" => { "name" => the instance it was asked for on, or nil } }]): it plans
 # its whole root from main as it is, so what was changed outside the console, and what main has that was never applied,
-# becomes as main says.
+# becomes as main says. For several tenants under one approval (PutBackSeveralRequest) it holds "tenants" (their keys),
+# "left_out" (key => why it couldn't be planned) and "done" (put back before the change stopped) as well.
 # target_path
 # is that file's path: an instance has at most one pending change, which the database enforces
 # (review R91-1).
@@ -130,6 +131,7 @@ class ChangeRequest < ApplicationRecord
   validates :volume_path, absence: true, unless: -> { VOLUME_PATH_KINDS.include?(kind) }
   validate :files_are_generated_files, unless: :legacy?
   validate :files_match_kind, unless: :legacy?
+  validate :exposure_in_files, if: :exposure
   validate :image_not_retired
 
   before_validation :render_services_files, on: :create
@@ -227,7 +229,7 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("personal_keys")
         [ :write, Generated::PersonalKeysFile.new(lines: file.fetch("personal_keys").fetch("lines")) ]
       elsif file.key?("tenant_root")
-        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access").symbolize_keys) ]
+        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails").symbolize_keys) ]
       elsif file.key?("access_control")
         values = file.fetch("access_control")
         [ :write, Generated::AccessControlFile.new(tenant: values.fetch("tenant"), name: values.fetch("name"), hostnames: values.fetch("hostnames"), **moved_from(file)) ]
@@ -309,6 +311,7 @@ class ChangeRequest < ApplicationRecord
     return [ root, source_root, Tenants::Roots::NETWORK ] if %w[move revert].include?(kind)
     return rename_roots if kind == "rename"
     return files.first.fetch("access_list").fetch("roots") if kind == "access_list"
+    return put_back_roots if puts_back_several?
     return files.first.fetch("personal_keys").fetch("roots") if kind == "ssh_key"
     return [ root, *AccessControl.entries(self).map { AccessControl.owner(_1.first).first } ].uniq if kind == "access_control"
     return [ root, source_root ] if kind == "tidy"
@@ -326,6 +329,17 @@ class ChangeRequest < ApplicationRecord
   # deleting, drop (its interface taken out: its rules, Kea subnet and alias go) or remove (the tenant taken out: its
   # VLAN device and port group go); root, its root's files alone (Write its root).
   def tenant_key = kind == "tenant" ? (files.first["tenants"] || files.first["tenant_root"])&.fetch("tenant", nil) : nil
+
+  # The rail that the instance it writes is on, by posture, or nil.
+  def rail = files_shaped? ? files.first.dig("write", "rail") : nil
+
+  # The openings between a tenant's rails that it lists, by their ids: of a port it exposes, or of a rail that becomes ready.
+  def opens = exposure ? (exposure["operation"] == "expose" ? exposure["opens"].map { _1["id"] } : []) : (tenant_step == "assign" ? Array(tenant_access_for(tenant_key).to_h["openings"]).map { _1["id"] } : [])
+
+  # The rules a port it exposes or closes has, as Runs::ReachWork compares them, and the file's state with them.
+  def exposure_rules = exposure["opens"].map { |opening| { "id" => opening["id"], "opening" => true, "tenant" => TenantRail.tenant_of(opening["from"]), "from" => opening["from"], "to" => exposure["vm"], "vm" => exposure["vm"], "port" => exposure["name"], **exposure.slice("ports", "protocol") } }
+
+  def exposure_state = tenant_access_entries.values.first.to_h
 
   def tenant_step = kind == "tenant" ? (files.first.key?("tenant_root") ? "root" : files.first.dig("tenants", "step")) : nil
 
@@ -484,11 +498,40 @@ class ChangeRequest < ApplicationRecord
   # Put it back (APPLY-MAIN).
   def puts_back? = kind == "put_back"
 
+  # Put it back for several tenants under one approval (PutBackSeveralRequest): { "name" => nil, "tenants" => their keys,
+  # "left_out" => { key => why it has no part in the plan that waits }, "done" => those an earlier apply of it put back }.
+  def puts_back_several? = puts_back? && put_back_tenants.any?
+
+  def put_back_tenants = Array(files.first.to_h.dig("put_back", "tenants"))
+
+  def put_back_left_out = files.first.to_h.dig("put_back", "left_out").to_h
+
+  # Those it is about: all but the left out.
+  def put_back_kept = put_back_tenants - put_back_left_out.keys
+
+  # Those it still plans and applies.
+  def put_back_roots = (put_back_kept - Array(files.first.dig("put_back", "done"))).presence || put_back_kept.presence || put_back_tenants
+
+  # Each of its tenants not put back yet, a left out one too: what is looked at whenever it is planned.
+  def put_back_wanted = put_back_tenants - Array(files.first.dig("put_back", "done"))
+
+  # What its planning found, before the plan waits for its approval. as_is: those with nothing to put back, which are done once
+  # some of it was applied, and otherwise never had a part in it. Its root is always a tenant that it is about, so a left out one's
+  # Activity and open changes don't have it.
+  def put_back_found!(left_out:, as_is:)
+    values = files.first["put_back"]
+    tenants = touched_at ? values["tenants"] : values["tenants"] - as_is
+    return if tenants.empty?
+
+    update!(root: (tenants - left_out.keys).first || root, files: [ { "put_back" => values.merge("tenants" => tenants, "left_out" => left_out, "done" => touched_at ? Array(values["done"]) | as_is : []) } ])
+  end
+
   # One that failed once its apply had started: part of it may be done, so it is tried again, or rejected.
   def unfinished_put_back? = puts_back? && failed? && touched_at.present?
 
   # Why one can't go on now, or nil: a change that is merged and not applied, whose own page finishes it.
-  def put_back_refusal = (PutBackRequest.unapplied_words(root) if puts_back?)
+  # One for several tenants leaves such a tenant out instead (Runs::SeveralPlans).
+  def put_back_refusal = (PutBackRequest.unapplied_words(root) if puts_back? && !puts_back_several?)
 
   # The list an access_list change saves, or an access_control change empties: { "name", "addresses" }, or nil.
   def access_list = files.find { _1.is_a?(Hash) && _1.key?("access_list") }&.fetch("access_list")
@@ -970,7 +1013,7 @@ class ChangeRequest < ApplicationRecord
   # Every change that writes or deletes a tenant's access file, or any tenant's: those, and renames (INSTANCE-RENAME).
   def self.touching_tenant_access(key = nil)
     own = key ? tenant_access.where(target_path: Generated::TenantAccessFile.path_for(key)) : tenant_access
-    own.or(where(kind: [ "rename", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
+    own.or(where(kind: [ "rename", "tenant", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
   end
 
   # The state this change leaves each tenant's access file in: { tenant => state, or nil when it deletes it }.
@@ -1016,7 +1059,16 @@ class ChangeRequest < ApplicationRecord
   def self.for_tenant(key, names)
     where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
-                   .or(touching_tenant_access(key))
+                   .or(touching_tenant_access(key)).or(putting_back(key))
+  end
+
+  # The changes that put this tenant back, alone or with others, but those that left it out.
+  def self.putting_back(key)
+    said = "change_requests.files -> 0 -> 'put_back'"
+    where(kind: "put_back").where(<<~SQL.squish, key:)
+      CASE WHEN #{said} -> 'tenants' IS NULL THEN change_requests.root = :key
+           ELSE jsonb_exists(#{said} -> 'tenants', :key) AND NOT COALESCE(jsonb_exists(#{said} -> 'left_out', :key), FALSE) END
+    SQL
   end
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
@@ -1026,7 +1078,7 @@ class ChangeRequest < ApplicationRecord
   # joins meanwhile (joined_from's operations); or one that couldn't be prepared, which holds rules nothing else has. Any
   # other open change is refused.
   def self.joinable?(change)
-    return false if change.nil? || change.merged?
+    return false if change.nil? || change.merged? || change.exposure # one port's, which its approval names
 
     (change.waiting_for_approval? && change.pr_number.present? && change.head_sha.present?) || (change.proposing? && change.joined_from.to_h.key?("operations")) || change.replan?
   end
@@ -1037,7 +1089,8 @@ class ChangeRequest < ApplicationRecord
   end
 
   def self.unprepared_tenant_accesses(key = nil)
-    touching_tenant_access(key).where(kind: "access", state: "failed", merge_sha: nil, approved_at: nil).order(:id).select(&:replan?)
+    # Not a port's that couldn't be exposed or closed: asking for it again is all there is to it.
+    touching_tenant_access(key).where(kind: "access", state: "failed", merge_sha: nil, approved_at: nil, exposure: nil).order(:id).select(&:replan?)
   end
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
@@ -1368,7 +1421,7 @@ class ChangeRequest < ApplicationRecord
 
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
-    return self.target_path = "put_back/#{root}" if puts_back?
+    return self.target_path = puts_back_several? ? "put_back_several" : "put_back/#{root}" if puts_back?
     return self.target_path = (files_shaped? ? "access_list/#{access_list.to_h['name']}" : nil) if kind == "access_list"
 
     self.target_path = files_shaped? ? paths.first : nil
@@ -1523,8 +1576,17 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Put it back: no file, only the instance it was asked for on, if any.
+  def several_match(values)
+    tenants, left_out, done = values["tenants"], values.fetch("left_out", {}), values.fetch("done", [])
+    whole = values["name"].nil? && (values.keys - %w[name tenants left_out done]).empty? && [ tenants, done ].all?(Array) && left_out.is_a?(Hash) && tenants.any? && tenants.uniq == tenants
+    return if whole && (done + left_out.keys - tenants).empty? && (!new_record? || (tenants - Tenants::Roots.vm).empty?) && (tenants + [ root ]).all? { Tenants::Roots::KEY.match?(_1.to_s) }
+
+    errors.add(:files, "must name the tenants that it puts back")
+  end
+
   def put_back_matches(shape)
     values = files.first["put_back"]
+    return several_match(values) if shape == [ [ "put_back" ] ] && values.is_a?(Hash) && values.key?("tenants")
     return if shape == [ [ "put_back" ] ] && values.is_a?(Hash) && values.keys == [ "name" ] && (values["name"].nil? || Generated::InstanceFile::NAME.match?(values["name"].to_s))
 
     errors.add(:files, "must only say which instance it was asked for on, for a put_back")
@@ -1584,8 +1646,18 @@ class ChangeRequest < ApplicationRecord
   # A tenant change names its tenant, in the file, and its step. The tenants file comes first, then the tenant's own root
   # files: written by change 1 (create), deleted by the last change of its deletion (remove), each all four or none.
   # Write its root (root) is the four root files alone.
+  # The port it exposes or closes (ExposeRequest) is what its one file opens, or no longer does.
+  def exposure_in_files
+    ids = Array(tenant_access_entries.values.first.to_h["openings"]).map { _1["id"] }
+    said = Array(exposure["opens"]).map { _1["id"] }
+    fits = kind == "access" && said.any? && (exposure["operation"] == "expose" ? (said - ids).empty? : (said & ids).empty?)
+    errors.add(:exposure, "must be what its file opens or closes") unless fits
+  end
+
   def tenant_file_matches
     root_files = files.drop(1)
+    # The rules of a rail that comes beside others open the ports between them (RailOpenings).
+    root_files = [] if tenant_step == "assign" && root_files.map { _1.dig("tenant_access", "tenant") } == [ tenant_key ]
     return tenant_root_files_match(files, "write its root") if tenant_step == "root"
     return errors.add(:files, "must be the tenants file first for a tenant change") unless files.first.keys == [ "tenants" ]
 

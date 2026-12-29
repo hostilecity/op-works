@@ -132,7 +132,7 @@ module InstanceSettingsHelper
       ("#{target} has no web access out until you add a rule." if move.web_egress_warning),
       ("From the #{move.legacy_network} network, only #{and_list(grants)} on #{name} can be reached." if grants.any?),
       grants_lost_line(instance, move),
-      ("Rules for #{name} can take up to an hour to follow its new address." if move.access_before.to_h["grants"].present?) ].compact
+      ("Rules for #{name} can take up to 10 minutes to follow its new address." if move.access_before.to_h["grants"].present?) ].compact
   end
 
   # What a retire takes with it besides the instance and its system disk, one line each.
@@ -212,6 +212,7 @@ module InstanceSettingsHelper
   def blocked_path(instance, target)
     case target
     when :disks then instance_path(instance, tab: "disks")
+    when :network then instance_path(instance, anchor: "network_heading")
     when :images then images_path
     when :services then instance_path(instance, tab: "services")
     when :runner then instance_path(instance, tab: ServiceCatalog::RUNNER)

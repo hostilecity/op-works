@@ -11,6 +11,10 @@ module ChangeRequestsHelper
     change = page.change
     return if change.legacy?
 
+    if change.exposure
+      instance = Instance.current.find_by(id: change.exposure["instance"])
+      return [ instance.name, instance_path(instance) ] if instance
+    end
     if change.kind != "tenant" && (instance = Instance.current.find_by(name: page.steps.name_now))
       kind = ChangeList.type_of(change)
       return [ instance.name, instance_path(instance, tab: (kind if kind.in?(%w[disks services]))) ]
@@ -23,6 +27,8 @@ module ChangeRequestsHelper
   def change_place(page)
     change = page.change
     return "#{change.source_label} → #{change.target_label}" if change.kind == "move"
+
+    return pluralize(change.put_back_kept.size, "tenant") if page.tenant.nil? && change.puts_back_several?
 
     page.tenant && Tenants::Roots.label(page.tenant)
   end

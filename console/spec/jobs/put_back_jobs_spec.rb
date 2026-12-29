@@ -71,6 +71,19 @@ RSpec.describe "Put it back's runs" do
     expect(facts["effects"].map { _1["text"] }).to include("vsphere_virtual_disk.old_logs has changes on main that were never applied, and gets them too")
   end
 
+  # DNS-TTL: a record's time to live is no difference on any page, so tenants:apply_main asks for it.
+  it "says how long each record is remembered for, when main has another time, and lists a time no rule has words for" do
+    dns = ->(name, was) { planned("module.#{name}.cloudflare_record.this[0]", "update", before: record(name, ttl: was), after: record(name)) }
+    plan!(dns.("db-1", 3600), dns.("web-1", 60), drift: [])
+    facts = propose!.plan_facts
+    expect(facts["rows"]).to eq([ { "label" => "db-1.example.net's DNS record is remembered for", "was" => "1 hour", "value" => "5 minutes" } ])
+    expect(facts["also"].sole).to include("address" => "module.web-1.cloudflare_record.this[0]", "changes" => [ { "name" => "ttl", "was" => "60", "value" => "300" } ])
+    expect(facts["power_off"]).to eq([])
+    plan!(planned("module.db-1.cloudflare_record.this[0]", "update", before: record("db-1"), after: record("db-1", ttl: 3600)), drift: []) # the way back
+    change.update!(state: "failed")
+    expect(propose!(put_back!(nil)).plan_facts["rows"].sole).to include("was" => "5 minutes", "value" => "1 hour")
+  end
+
   it "says what main has for an instance that was never applied, beside what was changed outside" do
     ahead = resized
     ahead["change"]["before"]["num_cpus"] = 2 # nobody changed the vCPU: main asks for more than was ever applied

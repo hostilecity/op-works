@@ -1,6 +1,6 @@
 # ADR 0026: A tenant has one to three rails, each its own VLAN, /28 and posture
 
-- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". Step 1 (TENANT-RAILS) is built: every tenant has the one rail it had.
+- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". TENANT-RAILS (every tenant has the one rail it had) and RAILS-CREATE (a tenant with several, and what is open between them) are built.
 - Decision issue: DEC-26 (TENANT-RAILS)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`
 - Amends:
@@ -99,8 +99,8 @@ With no protected rail, Public and Private have nothing between them.
 
 **Those blocks aren't enough today.** What comes before them can reach a private address: time (4110, to anywhere), the baseline (4120) and an outbound rule to an alias of the owner's (5000). So, in a change of its own between steps 1 and 2 (RAILS-WALL), which adds rules to today's tenants:
 
-- **Every public rail gets a block of the private pool** (`10.29.192.0/20`), right after DNS and before time. Nothing may open it: a private rail takes no public one.
-- **Time goes to the gateway, and to anywhere that isn't a tenant's network.** The rule's destination becomes the three pools, inverted, with a rule for the gateway before it. Otherwise UDP 123 and TCP 4460 would be open between all rails, exposed or not. A grant or an opening on those ports still works, as it comes later.
+- **Every public rail gets a block of the private pool** (`10.29.192.0/20`) and the old private /24, right after DNS and before time. Nothing may open it: a private rail takes no public one.
+- **Time goes to the gateway, and to anywhere that isn't a tenant's network.** The rule's destination becomes one alias of the three pools and the old private /24, inverted, with a rule for the gateway before it. One alias, because three inverted rules would each let the other pools through. Otherwise UDP 123 and TCP 4460 would be open between all rails, exposed or not. A grant or an opening on those ports still works, as it comes later.
 
 What the owner puts in the baseline or in an alias can still lead from Protected to Private. That is his to write, and it is said beside those settings.
 
@@ -116,7 +116,7 @@ It stays as today on a rail with none in front: Public always, and any tenant wi
 
 **A port shows as exposed only once its change is applied.** While that waits it shows as pending, and after a reject it isn't there. The row is made by the apply, not by the form.
 
-**Closing a rule doesn't end what is connected.** OPNsense keeps an open connection until it ends. So after a change that closes something, the worker clears the states between the two sides. If OPNsense's API or the key can't do that, the approval says that open connections last until they end. The homelab test decides which.
+**Closing a rule doesn't end what is connected.** OPNsense keeps an open connection until it ends. So after a change that closes something, the worker clears the states between the two sides. The key needs one more privilege for that (Diagnostics: Show States), which is looked for before the approval is shown. Without it, the approval says that open connections last until they end. If clearing fails after the apply, the change says that they may still be open.
 
 ### 6. Other tenants, and what a rail reaches
 
@@ -180,9 +180,9 @@ This is lighter than TENANT-MOVE. There is no import, no `removed` block, no sec
 
 **What else names the old address** is what `MoveRequest::HOLDERS` lists today.
 
-**The old address lingers.** OPNsense follows the instance's DNS name, whose record lives an hour today (`ttl = 3600`).
+**The old address lingers.** OPNsense follows the instance's DNS name, whose record lived an hour (`ttl = 3600`) until DNS-TTL.
 
-- **The record's life becomes 5 minutes,** in a change of its own before RAILS-MOVE (DNS-TTL).
+- **The record's life is 5 minutes,** by a change of its own before RAILS-MOVE (DNS-TTL).
 - **For 10 minutes after a move, nothing new is put on the rail it left,** so its old address isn't given to another instance while a rule may still point there. One time on the rail says until when.
 - **The approval says that connections to the instance may fail for some minutes.**
 

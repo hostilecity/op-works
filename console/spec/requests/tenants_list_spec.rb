@@ -391,11 +391,4 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
     expect(count.call).to eq(few)
     expect(names.size).to eq(10)
   end
-
-  it "has the room left in each posture on Create tenant" do
-    tenant!("shop")
-    get new_tenant_path
-    dump("create")
-    expect(%w[public protected private].map { text("#room_#{_1}") }).to eq([ "98 of 99 networks left", "99 of 99 networks left", "99 of 99 networks left" ])
-  end
 end

@@ -95,7 +95,7 @@ module Runs
 
           refuse_stuck_volumes!(change, plan.new_volume_files)
           open_reach!(change, log) # before anything of its own
-          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) }
+          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) } unless change.puts_back_several?
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
           Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
@@ -109,6 +109,7 @@ module Runs
             ChangeRequest.settle_renames!(rebuilt: [ change.root, change.instance_name ]) if change.kind == "rebuild" # it starts with its own name
             change.stopped_takeovers_retired.each { _1.superseded!(by: change, actor: run.starter) }
             list_saved(change, run, log)
+            ExposeRequest.exposure_applied!(change) if change.exposure
           end
           steps.done
           made_with_on_instance(change)
@@ -124,6 +125,7 @@ module Runs
       put_deploy_key(change, log)
       put_personal_key(change, log)
       retire_fleet_host(change, run, log)
+      end_connections(change, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
       exposures_retired(change, log)
@@ -156,6 +158,7 @@ module Runs
       case change.kind
       when "access_control", "access_list" then steps.start(:update_access, subject: key)
       when "tenant" then steps.start(tenant_root_step(change, key))
+      when "put_back" then steps.start(:put_back, subject: key) if change.puts_back_several?
       end
     end
 
@@ -262,6 +265,8 @@ module Runs
     # Another change's apply on a root a move holds (TENANT-MOVE) is refused, naming the move; the move's own revert
     # isn't. Unmerged, the change waits again with its plan.
     def refuse_held!(change)
+      return if change.puts_back_several? # a held tenant is left out (Runs::SeveralPlans)
+
       hold = RootHold.on(change.planned_roots)
       return unless hold && [ change.id, change.move_change_request_id ].exclude?(hold.change_request_id)
 
@@ -345,13 +350,13 @@ module Runs
       return if change.tenant_step == "root"
 
       if change.tenant_step == "assign"
-        # Only the tenant's own change 2, for the interface it recorded, makes it ready.
-        return unless tenant.assign_change_request_id == change.id && tenant.interface_identifier.present?
+        # Only the tenant's own change 2, for the interfaces it recorded, makes it ready: each rail that it has rules for.
+        ready = tenant.rails_ready!(change)
+        return if ready.empty?
 
-        tenant.update!(state: "ready")
-        log.console("Tenant #{tenant.name} is ready.")
+        log.console("Tenant #{tenant.name} is ready#{" on #{ready.map(&:label).to_sentence}" if tenant.several_rails?}.")
       elsif assignment_started?(tenant, run)
-        log.console("Assigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
+        log.console("Assigning #{tenant.all_rails.map(&:interface_name).to_sentence}'s #{tenant.several_rails? ? 'interfaces' : 'interface'} in OPNsense in a run of its own.")
       end
     rescue StandardError => e
       log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the tenant's page offers it again.")
@@ -373,8 +378,8 @@ module Runs
       steps.follows(:unassign_interface) if change.tenant_step == "drop"
       result = Tenant.transaction { tenant.advance_deletion!(actor: run.starter) }
       steps.following(:unassign_interface, result, root: tenant.key) if change.tenant_step == "drop"
-      log.console(result == :cleared ? "Tenant #{tenant.name} is deleted: VLAN #{tenant.vlan_id} and #{tenant.cidr} are free again." :
-                                       "Unassigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
+      log.console(result == :cleared ? "Tenant #{tenant.name} is deleted: #{tenant.all_rails.map { "VLAN #{_1.vlan_id} and #{_1.cidr}" }.to_sentence} are free again." :
+                                       "Unassigning #{tenant.all_rails.map(&:interface_name).to_sentence}'s #{tenant.several_rails? ? 'interfaces' : 'interface'} in OPNsense in a run of its own.")
     end
 
     # A request with services (SERVICES-MARKETPLACE): once the VM is created, the worker installs them with Ansible from
@@ -607,15 +612,25 @@ module Runs
       ci_wait!(run, log, { "state" => (verdict || :error).to_s, "since" => since.iso8601, "said" => ci_words(change, states, error) })
     end
 
-    # The earliest apply that this one waits for: one on its own concurrency key, or while it has rules to apply (SERVICE-REACH), or is
-    # a change of the network project, one that has any there. Two applies never wait for each other: only for one started before.
-    def earlier_apply(change, run) = earlier_on_key(change, run) || earlier_on_network(change, run)
+    # The earliest apply that this one waits for: one on its own concurrency key, or one that applies any root that this one does
+    # with Terraform (the network project too, while either has rules to apply there: SERVICE-REACH). Its lock would only refuse this
+    # one, after the merge. Two applies never wait for each other: only for one started before.
+    def earlier_apply(change, run) = earlier_on_key(change, run) || earlier_on_roots(change, run)
 
-    def earlier_on_network(change, run)
-      return unless change.planned_roots.include?(Tenants::Roots::NETWORK)
+    def earlier_on_roots(change, run)
+      roots = terraform_roots(change)
+      return if roots.empty?
 
       others = Run.where(job_type: %w[apply service_apply], id: ...run.id).where("state = 'running' OR (state = 'queued' AND queued_job_id IS NOT NULL)").order(:id)
-      others.find { |other| ChangeRequest.find_by(id: other.parameters["change_request"])&.planned_roots.to_a.include?(Tenants::Roots::NETWORK) }
+      others.find { |other| ChangeRequest.find_by(id: other.parameters["change_request"])&.then { terraform_roots(_1).intersect?(roots) } }
+    end
+
+    # The roots that an apply plans or applies with Terraform, the network project while it has rules to open. A tenant left out of a
+    # Put it back for several is planned again too.
+    def terraform_roots(change)
+      return change.put_back_wanted if change.puts_back_several?
+
+      [ *turn_roots(change), *(Tenants::Roots::NETWORK if change.opens_reach?) ]
     end
 
     # The earliest apply started before this one on the same concurrency key, not ended: running (parked or not), or
@@ -677,7 +692,7 @@ module Runs
       end
       case first
       when nil then ci_waited(run)
-      when ChangeRequest then ci_wait!(run, log, { "state" => "runs", "said" => "Waiting for change ##{first.id} on #{change.instance_name} to end first." })
+      when ChangeRequest then ci_wait!(run, log, { "state" => "runs", "said" => "Waiting for change ##{first.id} on #{(change.puts_back? ? first : change).instance_name} to end first." })
       when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
       when ->(run) { DockerRequest::JOBS.include?(run.job_type) }
         ci_wait!(run, log, { "state" => "docker", "said" => "Waiting for the #{first.job_type == 'docker_prune' ? 'image clean-up' : 'container restart'} on #{first.parameters['instance']} to end first." })
@@ -732,7 +747,7 @@ module Runs
 
     # The instances as they are now. The apply already succeeded, so a failure here is only logged (review R88-8).
     def refresh(change, log)
-      Runs.refresh_plans!(roots: %w[access_control access_list].include?(change.kind) ? change.roots : [ change.root, *change.source_root ], actor: Audit::SYSTEM)
+      Runs.refresh_plans!(roots: %w[access_control access_list].include?(change.kind) || change.puts_back_several? ? change.roots : [ change.root, *change.source_root ], actor: Audit::SYSTEM)
     rescue StandardError => e
       log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
       Rails.error.report(e, handled: true, source: "runs")

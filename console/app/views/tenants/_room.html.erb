@@ -2,6 +2,13 @@
 <%# locals: (page:, row:) %>
 <%= render layout: "shared/card", locals: { title: "Room", id: "room_heading", css: "cap" } do %>
   <% if row.legacy? %><p class="bn"><b><%= row.places.size %></b> <%= "instance".pluralize(row.places.size) %> left</p>
+  <% elsif row.tenant.several_rails? %>
+    <ul class="rooms">
+      <% row.by_rail.each do |rail, places| %>
+        <li><span><%= rail.label %></span><%= rail_places(places) %><span><%= rail.ready? ? "#{places.size} of #{Tenants::VM_ADDRESSES}" : "Not ready" %></span></li>
+      <% end %>
+    </ul>
+    <% if page.only_full? %><small id="request_refused">Full: retire an instance to request another.</small><% end %>
   <% else %>
     <p class="bn"><b><%= row.places.size %></b> of <%= Tenants::VM_ADDRESSES %> places used</p>
     <%= tenant_places(row) %>

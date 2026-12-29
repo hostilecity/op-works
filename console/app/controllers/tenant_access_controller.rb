@@ -13,7 +13,7 @@ class TenantAccessController < ApplicationController
 
   def change
     form = params[:tenant_access_request].is_a?(ActionController::Parameters) ? params[:tenant_access_request] : ActionController::Parameters.new
-    values = form.permit(:operation, :source, :id, :reason, :alias, :ports, :protocol, :destination, :source_tenant, :target, targets: [], aliases: [], wan_ports: {}).to_h
+    values = form.permit(:operation, :source, :id, :reason, :alias, :ports, :protocol, :destination, :source_tenant, :target, :rail, targets: [], aliases: [], wan_ports: {}).to_h
     tenant, operation = @tenant, values.delete("operation")
     tenant, operation, values = outbound(values) if operation == "outbound"
     @access_attempt = TenantAccessRequest.new(tenant:, operation:, params: values)
@@ -41,11 +41,11 @@ class TenantAccessController < ApplicationController
   # destination type picked says which, whatever is left selected under the other one.
   def outbound(values)
     kind, rest = values.delete("destination").to_s.split(":", 2)
-    return [ @tenant, "egress", values.slice("aliases", "ports", "protocol") ] unless (params[:destination_type].presence || kind) == "port"
+    return [ @tenant, "egress", values.slice("aliases", "ports", "protocol", "rail") ] unless (params[:destination_type].presence || kind) == "port"
 
     key, target = rest.to_s.split(":", 2)
     other = Tenant.current.networked.find_by(key: key.to_s) || @tenant
-    [ other, "allow_from", values.slice("reason").merge("source_tenant" => @tenant.key, "target" => target.to_s) ]
+    [ other, "allow_from", values.slice("reason").merge("source_tenant" => (@tenant.rail_for(values["rail"]) || @tenant).key, "target" => target.to_s) ]
   end
 
   # The page it came from, with the drawer that sent it open and the reasons at its top.

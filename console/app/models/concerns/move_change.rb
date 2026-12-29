@@ -40,6 +40,7 @@ module MoveChange
       if keys.include?(Tenants::Roots::NETWORK) # a move plans the network project too, and so does a rename whose instance has rules
         scope = scope.or(pending.where(kind: %w[move revert])).or(pending.where(kind: "rename").where("files @> ?", [ { tenant_access: {} } ].to_json)).or(opening_reach)
       end
+      scope = keys.reduce(scope) { |found, key| found.or(pending.putting_back(key)) }
       scope = scope.where.not(id: except) if except
       scope.order(:id)
     end
@@ -101,6 +102,12 @@ module MoveChange
   def target_label = Tenants::Roots.label(root)
 
   def target_tenant = Tenant.by_key(root)
+
+  # Where it goes, as the form has it (MoveRequest).
+  def move_choice = [ root, rail ].compact.join("/")
+
+  # The rail it goes onto: of a tenant with several, the one its file names (ADR 0026).
+  def target_rail = target_tenant&.rail_for(rail)
 
   # The move's tidy change and revert, newest first.
   def follow_ups = ChangeRequest.where(move_change_request_id: id).order(id: :desc)

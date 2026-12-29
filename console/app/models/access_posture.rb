@@ -7,10 +7,12 @@
 #   protected  takes any tenant, the legacy /24s and VMs on them, never the internet; outbound by rule only
 #   private    takes only protected tenants; outbound by rule only
 #
-# Whatever the posture, a tenant keeps DNS to its gateway, time (NTP, NTS-KE) to anywhere, the baseline (tenant_baseline), SSH from the
-# management network (tenant_management) and the final block. A public tenant also blocks every private range (8900)
-# before its web rule.
+# Whatever the posture, a tenant keeps DNS to its gateway, time (NTP, NTS-KE) to its gateway and to anywhere that is no
+# tenant's network, the baseline (tenant_baseline), SSH from the
+# management network (tenant_management) and the final block. A public tenant also blocks the private networks first
+# (4105, RAILS-WALL), and every private range (8900) before its web rule.
 #
+# rail: of a tenant with several (ADR 0026), the one it is on, whose posture is what counts; by default the first.
 # tenant: the VM's tenant (a new Tenant), or nil for a VM still on a legacy /24 (network: which one, or nil if unknown).
 class AccessPosture
   # A row of a rule list that isn't the owner's: ports and their service names, what it reaches or comes from (kind picks
@@ -50,16 +52,24 @@ class AccessPosture
 
   def self.web_egress?(posture) = WEB_EGRESS.include?(posture.to_s)
 
-  attr_reader :tenant, :network
+  attr_reader :tenant, :network, :rail
 
-  def initialize(tenant:, network: nil)
+  # What refuses a source on every rail of a tenant's, so that no rule can be from it, or nil. source_tenant: a Tenant, or one of
+  # its rails.
+  def self.refusal(tenant, from, source_tenant: nil)
+    refusals = tenant.all_rails.map { |rail| new(tenant:, rail:).source_refusal(from, source_tenant:) }
+    refusals.first if refusals.all?
+  end
+
+  def initialize(tenant:, network: nil, rail: nil)
     @tenant = tenant
+    @rail = rail
     @network = network
   end
 
   def legacy? = tenant.nil?
 
-  def posture = tenant&.posture
+  def posture = (rail || tenant)&.posture
 
   # Whether its inbound rules may come from this kind of source (a rule's from: tenant, network, instance,
   # internet), and for a tenant source, from that tenant. A VM on a legacy /24 takes every kind, as before tenants.
@@ -67,7 +77,9 @@ class AccessPosture
 
   # Why a source can't be picked, in one line, or nil when it can.
   def source_refusal(from, source_tenant: nil)
-    return "Same tenant: already allowed." if from.to_s == "tenant" && tenant && source_tenant&.key == tenant.key
+    if from.to_s == "tenant" && tenant && source_tenant && TenantRail.tenant_of(source_tenant.key) == tenant.key
+      return tenant.several_rails? ? "Same tenant: expose the port instead." : "Same tenant: already allowed."
+    end
     return nil if accepts?(from, source_tenant:)
     return internet_refusal if from.to_s == "internet"
     return "#{source_tenant&.posture.to_s.capitalize}: #{posture} never takes traffic from #{source_tenant&.posture} tenants." if from.to_s == "tenant"
@@ -113,7 +125,7 @@ class AccessPosture
   end
 
   # The outbound rows every VM of a tenant has (modules/tenant), in its rules' order: DNS to its gateway and time (NTP,
-  # NTS-KE) to anywhere, the baseline's destinations (tenant_baseline) and the web (8910, public only). Only what is
+  # NTS-KE), the baseline's destinations (tenant_baseline) and the web (8910, public only). Only what is
   # allowed (owner, 2026-12-16): the blocks (8900, 9000) are implied, not rows. None on a legacy /24, whose outbound
   # traffic follows OPNsense's own rules.
   def outbound_builtins
@@ -122,7 +134,7 @@ class AccessPosture
     baseline = setting&.baseline.to_h.sort.map do |name, entry|
       Builtin.new(ports: "#{entry['port']}/#{entry['protocol'].to_s.downcase}", service: name.tr("_", " "), kind: :gateway, label: entry["net"], detail: "baseline", note: name.humanize)
     end
-    [ Builtin.new(ports: "53, 123, 4460", service: "dns, ntp, nts-ke", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time to anywhere"),
+    [ Builtin.new(ports: "53, 123, 4460", service: "dns, ntp, nts-ke", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time"),
       *baseline,
       *web ]
   end

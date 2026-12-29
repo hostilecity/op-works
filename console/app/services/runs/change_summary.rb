@@ -15,7 +15,7 @@ module Runs
   # Values Terraform marks sensitive are never read (Runs::PlanAction), and one without a rule is shown only when its
   # setting is known to hold no secret (Runs::PlanSettings.readable?).
   #
-  # The stored form: { "rows" => [{ "label", "was", "value", "note", "lines", "gone" }], "effects" => [{ "level", "text" }],
+  # The stored form: { "rows" => [{ "label", "was", "value", "note", "lines", "gone", "technical" }], "effects" => [{ "level", "text" }],
   # "also" => [{ "address", "root", "action", "changes" => [{ "name", "was", "value", "note" }] }], "complete", "nothing",
   # "destroys", "power_off" => [names], "log" }.
   class ChangeSummary
@@ -26,6 +26,7 @@ module Runs
     include InstanceRules
     include CloudflareRules
     include FirewallRules
+    include ExposureRules
     include MoveRules
     include RenameRules
     include TenantRules
@@ -95,7 +96,9 @@ module Runs
     # Whether a rule takes the action. That isn't enough for it to count as described: vouched? checks the rule's words.
     def by_rule?(action)
       @acting = action
-      marker?(action).present? || (RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true)
+      return true if marker?(action).present?
+
+      @change.exposure ? exposure?(action) == true : RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true
     ensure
       @acting = nil
     end
@@ -172,7 +175,8 @@ module Runs
     def row(label, value, was: nil, note: nil, lines: nil, gone: false)
       return false if label.blank? || (value.blank? && lines.nil?) # the plan doesn't say what it is about
 
-      @rows << { "label" => label, "was" => was&.to_s, "value" => value.to_s, "note" => note.presence, "lines" => lines, "gone" => gone || nil }.compact
+      tenant = Tenants::Roots.label(@acting.root) if @acting && @change.puts_back_several?
+      @rows << { "label" => label, "was" => was&.to_s, "value" => value.to_s, "note" => note.presence, "lines" => lines, "gone" => gone || nil, "tenant" => tenant }.compact
       written(label, was, value, note, *lines)
     end
 

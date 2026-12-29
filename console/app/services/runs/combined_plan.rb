@@ -23,6 +23,9 @@ module Runs
 
     def approved_as?(hash) = [ fingerprint, fingerprint(whole: true) ].include?(hash) # as TerraformPlan's
 
+    # Whether an apply would do nothing in any of them.
+    def no_changes? = plans.values.all?(&:no_changes?)
+
     def power_off? = plans.values.any?(&:power_off?)
 
     def powering_off = plans.values.flat_map(&:powering_off).uniq

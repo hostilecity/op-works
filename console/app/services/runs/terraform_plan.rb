@@ -11,14 +11,16 @@ module Runs
     # network and declared: what the instance's module call in git says (review of ACCESS-SEGMENTS part 3), nil for a
     # call with for_each or count or one not in git. network: the port group its network_id names. declared: its values
     # as Generated::InstanceFile takes them, when every one is a literal, for checking the file against that form.
+    # rail: of its tenant's rails, the one its network_id names (ADR 0026), by posture.
     # mac_address: its network card's, as state holds it (VOLUME-REBUILD): never given out again (MacAddress).
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
                            :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :ovf_path, :network, :declared, :disk_label,
-                           :disk_count, :mac_address) do
-      def initialize(mac_address: nil, **rest) = super
+                           :disk_count, :mac_address, :rail) do
+      def initialize(mac_address: nil, rail: nil, **rest) = super
     end
-    # modules/placement's outputs a network_id names: tenant_network_id, or network_ids.<legacy network>.
+    # modules/placement's outputs a network_id names: tenant_network_id, network_ids.<legacy network>, or rail_network_ids.<posture>.
     NETWORK_REFERENCE = /\Amodule\.placement\.(?:(tenant)_network_id|network_ids\.(public|protected|private))\z/
+    RAIL_REFERENCE = /\Amodule\.placement\.rail_network_ids\.(public|protected|private)\z/
 
     # modules/vm, the one VM module, for created, imported and moved VMs alike (VM-ONE-SHAPE).
     VM_MODULE = %r{(?:\A|/)modules/vm\z}
@@ -387,11 +389,12 @@ module Runs
 
     # What an apply would do that wasn't changed outside Terraform: what main has that was never applied. Each thing by its
     # instance's name, or its address. What only the apply will know isn't one.
-    def ahead
+    # but: a change to leave out.
+    def ahead(&but)
       outside = Array(@plan["resource_drift"]).index_by { _1["address"] }
       managed_changes.filter_map do |change|
         drift = outside[change["address"]]
-        next if drift && change.dig("change", "actions") != %w[update]
+        next if (drift && change.dig("change", "actions") != %w[update]) || but&.call(change)
 
         changed = PlanAction.new(change, root: nil).changed.reject { _1.unknown || PlanSettings.provider_only?(change["type"], _1) }.map(&:top)
         moved = drift ? PlanAction.new(drift, root: nil).changed.map(&:top) : []
@@ -756,7 +759,7 @@ module Runs
                    dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:,
                    # The OVA it was (or will be) created from, as state or the plan records it (P3-PROMOTE): one retirement keeps.
                    ovf_path: Array(vm["ovf_deploy"]).first&.dig("local_ovf_path").presence,
-                   network: (network(base) if plain?(base, key || index)), declared: (declared(base) if plain?(base, key || index)),
+                   network: (network(base) if plain?(base, key || index)), rail: (rail(base) if plain?(base, key || index)), declared: (declared(base) if plain?(base, key || index)),
                    disk_label: disks.first&.fetch("label", nil).presence, disk_count: (disks.size if vm.key?("disk")),
                    mac_address: self.class.mac_address(vm))
     end
@@ -765,12 +768,16 @@ module Runs
 
     # The port group the call's network_id names, from the references Terraform lists for it.
     def network(base)
+      return Generated::InstanceFile::TENANT if rail(base)
+
       Array(vm_calls.fetch(base).dig("expressions", "network_id", "references")).filter_map { NETWORK_REFERENCE.match(_1)&.captures&.compact&.first }.first
     end
 
     # The call's arguments as InstanceFile's values, or nil when one it needs isn't a literal: a file from before
     # VM-DNS-ZONE, whose zone was a variable, has none. image_ovf, dns_name and disk_label (a file from before VM-ONE-SHAPE
     # has none) are left out when the call doesn't set them.
+    def rail(base) = Array(vm_calls.fetch(base).dig("expressions", "network_id", "references")).filter_map { _1[RAIL_REFERENCE, 1] }.first
+
     def declared(base)
       expressions = vm_calls.fetch(base)["expressions"].to_h
       literal = ->(key) { expressions.dig(key, "constant_value") }
@@ -786,7 +793,7 @@ module Runs
       values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path"), "disk_label" => literal.("disk_label"),
                    "fleet_agent" => ([ true, false ].include?(agent) ? agent : nil), "disk_uuid" => (true if literal.("enable_disk_uuid") == true),
                    "volumes" => volumes, "rebuild" => (literal.("rebuild") if literal.("rebuild").is_a?(String)),
-                   "mac_address" => (literal.("mac_address") if literal.("mac_address").is_a?(String))).compact
+                   "mac_address" => (literal.("mac_address") if literal.("mac_address").is_a?(String)), "rail" => rail(base)).compact
     end
 
     # The call's volumes as InstanceFile's values (VOLUME-DISKS): nil for a call without any, :unreadable when they aren't
