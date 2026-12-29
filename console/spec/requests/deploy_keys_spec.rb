@@ -98,7 +98,7 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
     key.update!(used_at: Time.current, main_at: Time.current)
     Instance.create!(tenant: "shop", name: "web-2", address: "module.web-2", in_git: true, in_state: true, ssh_keys: [ { "name" => "shop", "fingerprint" => console_key, "kind" => "deploy" } ])
     get tenant_path("shop", tab: "settings")
-    expect(keys).to eq("Deploy key shop #{console_key.first(15)}… On web-2 Not known to be on web-1 Add to web-1 Whoever has it can do anything on this tenant's instances.")
+    expect(keys).to eq("Deploy key shop #{console_key.first(15)}… On web-2 Not known to be on web-1 Add to web-1 Whoever has it can do anything on this tenant's instances. Remove")
     key.update!(used_at: nil, made_at: nil, made_by_label: nil)
     get tenant_path("shop", tab: "settings")
     expect(keys).to include("Nobody made it in this console")
@@ -182,6 +182,73 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       expect(there.()).to eq("Still on pay-1 It's off. The key goes once it's back")
       moved.update!(ssh_keys: [])
       expect(there.()).to be_nil
+    end
+
+    it "is removed for good with a new code, after a dialog that says from where, and is on no request meanwhile" do
+      secret = enrol_second_factor(operator).first
+      key.update!(main_at: Time.current, used_at: Time.current)
+      settings
+      expect(page.at_css("#remove_deploy_key")["href"]).to eq(tenant_path("shop", tab: "settings", remove: "deploy_key"))
+      get tenant_path("shop", tab: "settings", remove: "deploy_key")
+      dialog = page.at_css("#remove_deploy_key_dialog")
+      expect(dialog.text.squish).to eq("Remove shop's deploy key? It goes from db-1 and web-1. Deploys with it stop working. db-1 is off: it goes once it's back. Sessions that are open stay open. Cancel Remove")
+      shown = dialog.at_css("input[name=seen]")["value"]
+      remove = ->(code: nil, seen: shown) { post remove_tenant_deploy_key_path("shop"), params: { seen:, second_factor_code: code }.compact }
+      remove.()
+      expect(response).to have_http_status(:forbidden)
+      expect(page.text.squish).to include("remove shop's deploy key")
+      remove.(code: totp_code(secret), seen: "another")
+      expect(said).to include("The key or the instances are others by now. Check them again")
+      travel 31.seconds
+      remove.(code: totp_code(secret))
+      expect(key.reload).to have_attributes(removing_at: be_present, removed_by: operator, everywhere_at: nil)
+      expect(SshKeyRemoval.pending.map { _1.instance.name }).to match_array(%w[db-1 web-1])
+      expect(Run.where(job_type: "ssh_keys_remove").sole.root).to eq("shop")
+      expect(settings).to include("Being removed No instance is made with it any more").and(satisfy { !_1.include?("Replace") && !_1.include?("Add to") })
+      get ssh_keys_path
+      expect(page.css(".tn.c-key .stt").map { _1.text.squish }).to include("Being removed")
+      travel 31.seconds
+      remove.(code: totp_code(secret))
+      expect(said).to include("being removed already")
+      [ [ :put, "is being removed" ], [ :propose, "is being removed" ] ].each do |verb, words|
+        travel 31.seconds
+        post public_send(:"#{verb}_tenant_deploy_key_path", "shop"), params: { second_factor_code: totp_code(secret) }
+        expect(said).to include(words)
+      end
+      post tenant_deploy_key_path("shop"), params: { public_key: public_key(:second), replaces: key.fingerprint }
+      expect(said).to include("shop's deploy key is being removed. Try again once that is done")
+      ask(review: true)
+      expect(page.at_css(".rs-foot .say").text.squish).to start_with("The deploy key is being removed")
+      send_request
+      expect(ChangeRequest.where(kind: "request")).to be_empty
+    end
+
+    it "says why its change didn't take it off main, and makes another when asked" do
+      key.update!(main_at: Time.current, used_at: Time.current)
+      Instance.update_all(removed_at: Time.current)
+      key.remove!(actor: operator, seen: key.removal_as)
+      change = key.removal_change # with no instance, at once
+      post remove_tenant_deploy_key_again_path("shop")
+      expect(ChangeRequest.count).to eq(1)
+      change.update_columns(state: "failed", failure: "CI failed")
+      expect(settings).to include("Not removed yet CI failed Try again")
+      post remove_tenant_deploy_key_again_path("shop")
+      expect(ChangeRequest.count).to eq(2)
+      ChangeRequest.last.update_columns(state: "rejected", failure: nil)
+      expect(settings).to include("Not removed yet Its change was rejected")
+    end
+
+    it "is just forgotten when no instance and no change ever had it, and refused while either is getting it" do
+      key.update!(everywhere_at: Time.current, main_at: Time.current)
+      run = Runs.put_keys!(tenant: "shop", actor: operator)
+      expect { key.remove!(actor: operator, seen: key.removal_as) }.to raise_error(SshKey::Refused, /being added to instances now/)
+      run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
+      key.update!(main_at: nil, everywhere_at: nil)
+      change = key.propose!(actor: operator)
+      expect { key.remove!(actor: operator, seen: key.removal_as) }.to raise_error(SshKey::Refused, "Change ##{change.id} has this key. Finish or reject it first")
+      change.update_columns(state: "rejected")
+      key.remove!(actor: operator, seen: key.removal_as)
+      expect([ SshKey.count, SshKeyRemoval.count ]).to eq([ 0, 0 ])
     end
 
     it "asks for a code for one that main has, for the key and the instances the page showed" do

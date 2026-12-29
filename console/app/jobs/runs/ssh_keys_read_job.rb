@@ -29,10 +29,11 @@ module Runs
       run.update_columns(commit_sha: clone(log, workspace))
       deploy = SshKey.deploy_of(run.root)
       console = Integrations::InstanceAccess.current
+      removed = removed_keys(workspace, log)
       instances.reject do |instance|
         host = ansible_host(log, workspace, instance.tenant, instance.name)
         found = play!(instance.name, host, log, workspace, failed: "Its keys can't be read: the run's log says why", "ssh_keys_user" => @ssh_user, "ssh_keys_only_read" => true)
-        keys = named(found["keys"], console:, deploy:)
+        keys = named(found["keys"], console:, deploy:).map { |key| key["kind"] == "personal" && removed.include?(key["fingerprint"]) ? key.merge("removed" => true) : key }
         instance.update_columns(ssh_keys: keys, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
         SshKey.found!(keys)
       rescue Runs::Failure => e
@@ -40,6 +41,14 @@ module Runs
         instance.update_columns(ssh_keys_unread: e.message.delete_suffix(".").first(300))
         false
       end
+    end
+
+    # The fingerprints of the keys that main says were removed: one that is back on an instance is shown as that.
+    def removed_keys(workspace, log)
+      Generated::RemovedKeysFile.read(workspace.join("repo")).map { _1["fingerprint"] }
+    rescue Generated::Refused => e
+      log.console(e.message)
+      []
     end
   end
 end

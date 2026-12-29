@@ -165,6 +165,8 @@ Rails.application.routes.draw do
     post "instances", action: :put, as: :put_tenant_deploy_key
     post "propose", action: :propose, as: :propose_tenant_deploy_key
     post "try-again", action: :try_again, as: :try_tenant_deploy_key_again
+    post "remove", action: :remove, as: :remove_tenant_deploy_key
+    post "remove/again", action: :remove_again, as: :remove_tenant_deploy_key_again
     post "take-off", action: :take_off, as: :take_off_tenant_deploy_key
     post "take-off/again", action: :take_off_again, as: :take_off_tenant_deploy_key_again
   end
@@ -244,5 +246,6 @@ Rails.application.routes.draw do
     # Settings → SSH keys (SSH-KEYS): who can sign in to the instances.
     get "ssh-keys" => "ssh_keys#index", as: :ssh_keys
     post "ssh-keys/read" => "ssh_keys#read", as: :read_ssh_keys
+    post "ssh-keys/removals/again" => "ssh_keys#take_off_again", as: :take_ssh_keys_off_again
   end
 end

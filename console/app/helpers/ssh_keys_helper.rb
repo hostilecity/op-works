@@ -4,12 +4,19 @@ module SshKeysHelper
   def ssh_key_status(row)
     all = row.instances.size
     count = "On #{row.on.size} of #{all}"
-    if row.elsewhere.any? then [ :warn, "Also on #{few_instances(row.elsewhere)}", "Not #{row.name}'s" ]
+    if row.removing then [ :run, "Being removed", nil ]
+    elsif row.elsewhere.any? then [ :warn, "Also on #{few_instances(row.elsewhere)}", "Not #{row.name}'s" ]
     elsif all.zero? then [ :idle, "No instances", nil ]
     elsif row.missing.any? then [ :warn, "Not on #{few_instances(row.missing)}", count ]
     elsif row.unread.any? then [ :idle, count, "Not known for #{few_instances(row.unread)}" ]
     else [ :ok, all == 1 ? "On #{row.on.first.name}" : "On all #{all}", ("Limited on #{few_instances(row.limited)}" if row.limited.any?) ]
     end
+  end
+
+  # A removed key that an instance still has: why.
+  def ssh_key_left_status(removal)
+    off = removal.instance.power_state == "off"
+    list_status(off ? :off : :warn, "#{removal.key_name} is still on #{removal.instance.name}", detail: off ? "It's off. The key goes once it's back" : removal.note)
   end
 
   # An instance whose keys nobody knows now: why, and when they were last read.

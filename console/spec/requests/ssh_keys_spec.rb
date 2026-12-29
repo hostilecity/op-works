@@ -97,6 +97,22 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
     expect(unread.last).to eq("Not known for new-1 Not read yet")
   end
 
+  it "names an instance that still has a removed key, tries again, and says of one that is back that it was removed" do
+    vm_access!
+    web = instance!("web-1", console_key, deploy, other)
+    old = instance!("old-1", console_key, power_state: "off")
+    [ [ web, "Can't reach web-1" ], [ old, "It's off" ] ].each { |instance, note| SshKeyRemoval.create!(instance:, fingerprint: deploy, key_name: "shop-deploy-key", asked_by_label: "x", note:) }
+    web.update!(ssh_keys: web.ssh_keys.map { _1["fingerprint"] == other ? _1.merge("removed" => true) : _1 })
+    get ssh_keys_path
+    expect(page.css("#keys_left li").map { _1.text.squish }).to eq([ "shop-deploy-key is still on web-1 Can't reach web-1", "shop-deploy-key is still on old-1 It's off. The key goes once it's back" ])
+    expect(page.at_css("#keys_by_hand").text.squish).to start_with("1 key added by hand web-1 old-desktop SHA256:HHHHHHHH…, removed before")
+    post take_ssh_keys_off_again_path
+    expect(Run.where(job_type: "ssh_keys_remove").sole.started_by_id).to eq(operator.id)
+    web.update!(power_state: "off")
+    get ssh_keys_path
+    expect(page.at_css("#keys_left form")).to be_nil
+  end
+
   it "says which keys options limit" do
     vm_access!
     key!("laptop", laptop)

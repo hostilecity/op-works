@@ -161,4 +161,91 @@ RSpec.describe "A deploy key's change" do
       expect(change.puts_key_on).to eq([])
     end
   end
+
+  describe "removing it" do
+    let!(:web) { Instance.create!(tenant: "fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, power_state: "on") }
+    let!(:key) { SshKey.make!(tenant:, public_key: public_key(:second), actor: operator).tap { _1.update!(main_at: Time.current, used_at: Time.current, everywhere_at: Time.current) } }
+    let(:file) { fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath).join("fleet.tfvars") }
+    let(:other) { { "fingerprint" => console_key, "name" => "old", "tenant" => nil, "on" => "2026-12-01" } }
+
+    before do
+      file.write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+      fake.join("files/tf-config/generated/ssh_keys_removed.yml").write(Generated::RemovedKeysFile.new(keys: [ other ]).content)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+      plan_json(JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}))
+    end
+
+    def remove!
+      key.remove!(actor: operator, seen: key.removal_as) unless key.removing_at
+      SshKeyRemoval.update_all(note: "Can't reach web-1") # its run tried
+      SshKey.finish_removals!
+      key.reload.removal_change
+    end
+
+    def propose!(change)
+      Runs::ProposeJob.perform_now(change.latest_run.id)
+      change.reload
+    end
+
+    it "leaves main by a pull request of its own that the code approved, with main's list of removed keys, once a run tried the instances", :records_steps do
+      key.remove!(actor: operator, seen: key.removal_as)
+      SshKey.finish_removals!
+      expect(ChangeRequest.count).to eq(0) # its run hasn't got to them
+      change = remove!
+      expect([ ChangeTitle.new(change).now, change.paths ]).to eq([ "Remove fleet's deploy key", %w[tf-config/generated/ssh_keys/fleet.tfvars tf-config/generated/ssh_keys_removed.yml] ])
+      SshKey.finish_removals!
+      expect(ChangeRequest.count).to eq(1)
+      expect(propose!(change)).to have_attributes(state: "applying", approved_by_label: operator.email), lines(change.latest_run).last
+      expect(change.files.last["removed_keys"]["keys"]).to eq([ other, { "fingerprint" => console_key(:second), "name" => "fleet-deploy-key", "tenant" => "fleet", "on" => "2026-12-28" } ])
+      expect(change.plan_summary).to include("rows" => [ include("label" => "Deploy key", "was" => "fleet", "gone" => true) ], "nothing" => false, "effects" => [ { "level" => "note", "text" => "Deploys with it stop working" } ])
+      stub_ci(ci_passed, branch: change.branch)
+      answer("head", "c" * 40)
+      file.delete
+      Runs::ApplyJob.perform_now(change.apply_run_id)
+      expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
+      expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Take the key off the list", :done ] ])
+      expect([ SshKey.deploy_of("fleet"), SshKeyRemoval.pending.count ]).to eq([ nil, 1 ]) # web-1 loses it later
+    end
+
+    it "is on no instance that is made from then on, whatever main has" do
+      key.remove!(actor: operator, seen: key.removal_as)
+      job = Runs::PlanJob.new
+      workspace = Pathname(fake).tap { _1.join("repo").make_symlink(fake.join("files")) }
+      expect(job.send(:deploy_key, workspace, "fleet")).to be_nil
+      key.update!(removing_at: nil)
+      expect(job.send(:deploy_key, workspace, "fleet")).to eq(public_key(:second))
+    end
+
+    it "waits for an approval when its plan does more, or nobody gave the code" do
+      plan_json(fleet_plan_with("web-1", "update"))
+      expect(propose!(remove!).state).to eq("waiting_for_approval")
+      ChangeRequest.delete_all
+      plan_json(JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}))
+      key.update!(removed_by: nil)
+      SshKey.finish_removals!
+      expect(propose!(ChangeRequest.last).state).to eq("waiting_for_approval")
+    end
+
+    it "touches nothing on main that isn't that key, or isn't the console's" do
+      file.write(Generated::DeployKeyFile.new(tenant: "fleet", public_key:).content)
+      expect(propose!(remove!).failure).to include("main has another deploy key for fleet than the one that was removed: nothing was pushed")
+      SshKey.finish_removals!
+      expect(ChangeRequest.count).to eq(1) # one that failed isn't made again by itself
+      fake.join("files/tf-config/generated/ssh_keys_removed.yml").write("removed: []\n")
+      file.delete
+      key.reload.propose_removal!
+      expect(propose!(key.removal_change).failure).to include("ssh_keys_removed.yml isn't as the console wrote it")
+    end
+
+    it "isn't waited for longer than an hour, and a held tenant's is tried again" do
+      key.remove!(actor: operator, seen: key.removal_as)
+      allow(ChangeRequest).to receive(:propose!).and_raise(ChangeRequest::Held, "held")
+      travel 2.hours
+      SshKey.finish_removals!
+      expect(ChangeRequest.count).to eq(0)
+      allow(ChangeRequest).to receive(:propose!).and_call_original
+      OwedSshKeysJob.perform_now
+      expect(key.reload.removal_change).to be_present
+    end
+  end
 end

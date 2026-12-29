@@ -21,6 +21,7 @@ module Runs
         console = console_public_key
         drop_kept!(tenant, workspace, console, log)
         said = SshKeyRemoval.pending.in_tenant(tenant).includes(:instance).group_by(&:instance).sort_by { |instance, _| instance.name }.map { |instance, removals| take_off(instance, removals, console, log, workspace) }
+        SshKey.finish_removals!
         run.update_columns(summary: said.map(&:last).join(" ").presence || "No key was left to remove.")
         raise Runs::Failure.new("check_failed", said.reject(&:first).map(&:last).join(" ")) unless said.all?(&:first)
       end
@@ -44,13 +45,14 @@ module Runs
       gone = removals.map(&:fingerprint)
       host = ansible_host(log, workspace, instance.tenant, name)
       found = play!(name, host, log, workspace, failed: "#{name} still has #{keys}: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => [ console_line(console) ], "ssh_keys_removed" => gone)
-      found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]
+      changed = found["changed"]
+      found = keep!(name, host, log, workspace, found["token"].to_s) if changed
       raise Runs::Failure.new("error", "#{name} still reports #{keys}") if found["keys"].any? { gone.include?(_1["fingerprint"]) }
 
       keys_now = named(found["keys"], console: Integrations::InstanceAccess.fingerprint(console), deploy: SshKey.deploy_of(instance.tenant))
       instance.update_columns(ssh_keys: keys_now, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
       removals.each { _1.update!(done_at: Time.current, note: nil) }
-      [ true, "Removed #{keys} from #{name}." ]
+      [ true, changed ? "Removed #{keys} from #{name}." : "#{name} hasn't got #{keys}." ]
     rescue Runs::Failure => e
       log.console("#{name}: #{e.message}")
       [ false, wait!(removals, e.message.delete_suffix("."), "#{e.message.delete_suffix('.')}.") ]

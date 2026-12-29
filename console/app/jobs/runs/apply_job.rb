@@ -94,7 +94,7 @@ module Runs
 
           refuse_stuck_volumes!(change, plan.new_volume_files)
           open_reach!(change, log) # before anything of its own
-          APPLY_STEP[change.kind]&.then { steps.start(_1) }
+          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) }
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
           Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
@@ -121,6 +121,7 @@ module Runs
       grow_system_disk(change, log)
       measure_disks(change, log)
       put_deploy_key(change, log)
+      SshKey.finish_removals! if change.removes_key? # the next one, if any
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)

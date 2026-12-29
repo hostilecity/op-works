@@ -6,9 +6,12 @@
 # deploy: a tenant's one deploy key, on the tenant's new and rebuilt instances. Its pair is made in the browser, and only
 # this half is sent. made_by_label and made_at: who made it and when; none when main has a key nobody made here. main_at:
 # since when main has its file (Generated::DeployKeyFile), which the next change that makes an instance writes until then.
-# everywhere_at: since when it is approved for the instances that were there (Runs::SshKeysJob). used_at: when it was first on an instance. Until then it isn't trusted for being here: saving it takes no code, so Review
+# everywhere_at: since when it is approved for the instances that were there (Runs::SshKeysJob). removing_at: since when it is
+# being removed. used_at: when it was first on an instance. Until then it isn't trusted for being here: saving it takes no code, so Review
 # and each approval say who made it and when, and it can be replaced.
 class SshKey < ApplicationRecord
+  belongs_to :removed_by, class_name: "Operator", optional: true
+
   # Said to whoever pasted or made it. Never has what was typed.
   class Refused < StandardError; end
 
@@ -88,6 +91,7 @@ class SshKey < ApplicationRecord
 
     # An applied change's key is on main, before the next plan reads it there (Runs::SshKeysSync).
     def on_main!(change)
+      removed_from_main!(change)
       keys = change.files.filter_map { _1.is_a?(Hash) && _1.dig("deploy_key", "public_key") }
       deploy.where(tenant: change.root, public_key: keys, main_at: nil).update_all(main_at: Time.current) if keys.any?
     end
@@ -98,10 +102,27 @@ class SshKey < ApplicationRecord
       row && row.main_at.nil? ? [ { "deploy_key" => { "tenant" => tenant, "public_key" => row.public_key } } ] : []
     end
 
+    # Those being removed that a run tried to take off every instance: their change, which takes them off main, one at a time, since
+    # each writes the list of removed keys. waits: how long one whose run never got to its instances is waited for.
+    def finish_removals!(waits: 1.hour)
+      deploy.where.not(removing_at: nil).order(:removing_at).each do |key|
+        break if ChangeRequest.pending.where(kind: "deploy_key").any?(&:removes_key?)
+        next if key.removal_change&.failed? || key.removal_change&.rejected?
+
+        key.propose_removal! if key.removing_at < waits.ago || SshKeyRemoval.pending.where(fingerprint: key.fingerprint, note: nil).none?
+      end
+    end
+
+    # main hasn't got the key that an applied change removed.
+    def removed_from_main!(change)
+      deploy.where(tenant: change.root).where.not(removing_at: nil).destroy_all if change.removes_key?
+    end
+
     private
 
     def refuse_taken!(tenant, row, replaces)
       return if row.nil? && replaces.nil?
+      raise Refused, "#{tenant.name}'s deploy key is being removed. Try again once that is done" if row&.removing_at
       raise Refused, "#{tenant.name}'s deploy key is another by now. Reload the page" unless row && row.fingerprint == replaces
       raise Refused, "#{tenant.name}'s deploy key is on an instance, so it can't be replaced here yet" if row.used_at
 
@@ -133,6 +154,7 @@ class SshKey < ApplicationRecord
     transaction do
       RequestLock.take
       lock!
+      raise Refused, "#{tenant}'s deploy key is being removed" if removing_at
       raise Refused, "main hasn't got #{tenant}'s deploy key yet" unless main_at
       raise Refused, "The key or the instances are others by now. Check them again" unless seen == seen_as
 
@@ -148,6 +170,45 @@ class SshKey < ApplicationRecord
   # What a page showed of those.
   def elsewhere_as = Digest::SHA256.hexdigest([ fingerprint, *elsewhere.map { [ _1.tenant, _1.name ] } ].to_json)
 
+  # The instances that Remove goes over: its tenant's, whatever is known of their keys, and those elsewhere that have it.
+  def removed_from = Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).to_a + elsewhere
+
+  # What Remove's dialog showed.
+  def removal_as = Digest::SHA256.hexdigest([ fingerprint, *removed_from.map { [ _1.tenant, _1.name ] } ].to_json)
+
+  # Asked for with a code, for the key and the instances the dialog named, or Refused. From here on no instance is made with it. It comes
+  # off the instances that answer, then its change takes it off main; the rest lose it later (SshKeyRemoval).
+  def remove!(actor:, seen:)
+    transaction do
+      RequestLock.take
+      lock!
+      raise Refused, "#{tenant}'s deploy key is being removed already" if removing_at
+      raise Refused, "#{tenant}'s deploy key is being added to instances now. Wait until that has ended" if adding
+      raise Refused, "Change ##{carried_by.id} has this key. Finish or reject it first" if carried_by
+      raise Refused, "The key or the instances are others by now. Check them again" unless seen == removal_as
+
+      instances = removed_from
+      Audit.record(actor:, action: Audit::Actions::DEPLOY_KEY_REMOVED, target: Tenant.find_by!(key: tenant), changes: { "fingerprint" => fingerprint, "instances" => instances.map(&:name) })
+      next destroy! if main_at.nil? && used_at.nil? # it never left this page
+
+      update!(removing_at: Time.current, removed_by: actor, everywhere_at: nil)
+      instances.each { |instance| SshKeyRemoval.pending.find_or_initialize_by(instance:, fingerprint:).update!(key_name: file_name, asked_by_label: actor.email, note: nil) }
+      instances.map(&:tenant).uniq.each { Runs.take_keys_off!(tenant: _1, actor:) }
+      propose_removal! if instances.empty?
+    end
+  end
+
+  # The newest change that takes it off main, or nil before there is one.
+  def removal_change = removing_at && ChangeRequest.where(kind: "deploy_key", root: tenant, created_at: removing_at..).order(:id).select(&:removes_key?).last
+
+  # As whoever gave the code, whose approval it is (Runs::ProposeJob#approve_removal!).
+  def propose_removal!
+    entry = { "fingerprint" => fingerprint, "name" => file_name, "tenant" => tenant, "on" => removing_at.utc.to_date.iso8601 }
+    ChangeRequest.propose!(root: tenant, kind: "deploy_key", title: "Remove #{tenant}'s deploy key", files: [ { "delete" => Generated::DeployKeyFile.path_for(tenant) }, { "removed_keys" => { "keys" => [ entry ] } } ], actor: removed_by || Audit::SYSTEM)
+  rescue ChangeRequest::Held
+    nil # the daily run tries again
+  end
+
   # What a page showed of it: the key, and the instances without it.
   def seen_as = Digest::SHA256.hexdigest([ fingerprint, *missing.map(&:name) ].to_json)
 
@@ -156,6 +217,7 @@ class SshKey < ApplicationRecord
     transaction do
       RequestLock.take
       reload
+      raise Refused, "#{tenant}'s deploy key is being removed" if removing_at
       raise Refused, "main has #{tenant}'s deploy key already. Reload the page" if main_at
       raise Refused, "Change ##{carried_by.id} has this key. Finish or reject it first" if carried_by
       raise Refused, "#{tenant} has no instances to add it to" if missing.empty?

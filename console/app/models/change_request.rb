@@ -73,6 +73,8 @@ class ChangeRequest < ApplicationRecord
   KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key].freeze
   # A deploy_key change (SSH-KEYS) adds a tenant's deploy key alone ([{ "deploy_key" => { "tenant", "public_key" } }]), for the
   # instances that are there: Terraform has nothing to do for it, and Runs::SshKeysJob puts it on them after the merge.
+  # Or it removes it ([{ "delete" => its file }, { "removed_keys" => { "keys" => [...] } }]), after a run took it off the instances
+  # (SshKey#remove!): the propose job writes the list of removed keys from main's, and approves it with the code that was given.
   # A rename (INSTANCE-RENAME) writes an instance's files under its new name and every other file that names it; RenameChange
   # has its files, its steps and the names.
   # A rebuild (VOLUME-REBUILD, ADR 0017) writes the instance's file again with the current image and its rebuild marker
@@ -164,6 +166,9 @@ class ChangeRequest < ApplicationRecord
 
   def audit_label = "Change ##{id}: #{title}"
 
+  # Whether it takes a tenant's deploy key off main (SSH-KEYS).
+  def removes_key? = kind == "deploy_key" && files_shaped? && files.first.key?("delete")
+
   # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
   def file_operations = own_operations + unmoved_files.map { [ :write, Generated::Moved::Dropped.new(path: _1.fetch("path"), content: _1.fetch("content")) ] }
 
@@ -184,6 +189,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("deploy_key")
         [ :write, Generated::DeployKeyFile.new(**file.fetch("deploy_key").slice("tenant", "public_key").symbolize_keys) ]
+      elsif file.key?("removed_keys")
+        [ :write, Generated::RemovedKeysFile.new(keys: file.fetch("removed_keys").fetch("keys")) ]
       elsif file.key?("tenant_root")
         [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access").symbolize_keys) ]
       elsif file.key?("access_control")
@@ -1256,6 +1263,7 @@ class ChangeRequest < ApplicationRecord
     when "removed" then Generated::MoveFiles::RemovedFile.path_for(source_root, name)
     when "tenants" then Generated::TenantsFile::PATH
     when "deploy_key" then Generated::DeployKeyFile.path_for(tenant)
+    when "removed_keys" then Generated::RemovedKeysFile::PATH
     when "tenant_root" then [ Tenants::Roots.path(tenant), values["file"] ].compact.join("/") # none: the whole folder
     when "access_control" then Generated::AccessControlFile.path_for(tenant, name)
     when "access" then Generated::AccessFile.path_for(name)
@@ -1329,6 +1337,7 @@ class ChangeRequest < ApplicationRecord
     return unless files_shaped? && errors[:files].none?
 
     return if kind == "deploy_key" && files.map(&:keys) == [ [ "deploy_key" ] ] && files.first["deploy_key"]["tenant"] == root
+    return if removes_key? && files.map(&:keys) == [ [ "delete" ], [ "removed_keys" ] ] && files.first["delete"] == Generated::DeployKeyFile.path_for(root)
     return errors.add(:files, "can only add its own tenant's deploy key, once, to an instance it makes") unless key_files_match?
 
     shape = (own_files - key_files).map(&:keys)
@@ -1576,6 +1585,7 @@ class ChangeRequest < ApplicationRecord
     file_operations.each do |operation, target|
       next unless operation == :delete # a tenant_root change's folder is checked with its kind (root_deletion_matches)
 
+      next if kind == "deploy_key" # its own tenant's, as files_match_kind has it
       if kind == "access"
         errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s) || Generated::TenantAccessFile::PATH.match?(target.to_s)
         next

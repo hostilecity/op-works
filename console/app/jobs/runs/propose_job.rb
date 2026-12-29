@@ -50,6 +50,7 @@ module Runs
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
           drop_deploy_key!(change, repo)
+          list_removed_key!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
@@ -66,6 +67,8 @@ module Runs
           plan = replannable(change, head) { plan_change(log, workspace, change) }
           run.update_columns(summary: plan.summary)
           waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:)
+          next if approve_removal!(change, plan, log)
+
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
         end
       end
@@ -590,6 +593,32 @@ module Runs
       change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
     end
 
+    # A deploy key's removal (SSH-KEYS): main's file must have that very key, and the list of removed keys is main's with it.
+    def list_removed_key!(change, repo)
+      return unless change.removes_key?
+
+      entry = change.files.last["removed_keys"]["keys"].last
+      key = Generated::DeployKeyFile.read(repo, change.root)
+      raise Runs::Failure.new("refused", "main has another deploy key for #{change.root} than the one that was removed: nothing was pushed") if key && Integrations::InstanceAccess.fingerprint(key) != entry["fingerprint"]
+
+      others = Generated::RemovedKeysFile.read(repo).reject { _1["fingerprint"] == entry["fingerprint"] }
+      change.update!(files: [ change.files.first, { "removed_keys" => { "keys" => [ *others, entry ] } } ])
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
+    # Whoever removed the key gave a code for it, and the run took it off the instances already: a change that does nothing else needs
+    # no other approval (owner, 2026-12-28). One whose plan has more to do waits for one, as ever.
+    def approve_removal!(change, plan, log)
+      return false unless change.removes_key? && change.requested_by_type == "operator" && plan.managed_changes.empty? && nothing_else?(plan)
+
+      operator = Operator.find_by(id: change.requested_by_id)
+      return false unless operator && change.reload.approve!(actor: operator, plan_hash: change.plan_hash)
+
+      log.console("It only takes the key off main: approved with the code that was given for it.")
+      true
+    end
+
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without
     # them, or deleted with its last. Main's file must hold every volume the request takes from it (attaches), and nothing
     # the console doesn't know of; each attached volume's size is main's.
@@ -647,7 +676,7 @@ module Runs
       operations.each_with_index.map do |(operation, target), i|
         later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
         result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || root_file_expected?(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || change.kind == "deploy_key" || root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
         result
       end

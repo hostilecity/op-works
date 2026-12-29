@@ -54,6 +54,7 @@ module Audit
     DEPLOY_KEY_REPLACED = "tenant.deploy_key_replaced"
     DEPLOY_KEY_PUT = "tenant.deploy_key_put"
     DEPLOY_KEY_TAKEN_OFF = "tenant.deploy_key_taken_off"
+    DEPLOY_KEY_REMOVED = "tenant.deploy_key_removed"
     DEPLOY_KEY_NOT_NEEDED = "tenant.deploy_key_not_needed"
     TENANT_DELETING = "tenant.deleting"
     TENANT_DELETED = "tenant.deleted"
@@ -125,6 +126,7 @@ module Audit
       DEPLOY_KEY_REPLACED => "Deploy key replaced",
       DEPLOY_KEY_PUT => "Deploy key added to instances",
       DEPLOY_KEY_TAKEN_OFF => "Deploy key removed from instances",
+      DEPLOY_KEY_REMOVED => "Deploy key removed",
       DEPLOY_KEY_NOT_NEEDED => "Deploy key not needed",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",

@@ -1,0 +1,12 @@
+<%# A deploy key that is being removed (SSH-KEYS): off the instances first, then off main. %>
+<%# locals: (tenant:, key:, instances:) %>
+<% change = key.removal_change %>
+<p><b class="font-semibold"><%= key.name %></b> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
+<% if change&.failed? || change&.rejected? %>
+  <div id="deploy_key_removing">
+    <p><%= list_status :warn, "Not removed yet", detail: change.failure.presence || "Its change was rejected", path: change_request_path(change) %></p>
+    <% if instances %><%= button_to "Try again", remove_tenant_deploy_key_again_path(tenant.name), class: "btn-outline", form: { data: { turbo: false } } %><% end %>
+  </div>
+<% else %>
+  <p id="deploy_key_removing"><%= list_status :run, "Being removed", detail: "No instance is made with it any more", path: (change_request_path(change) if change) %></p>
+<% end %>

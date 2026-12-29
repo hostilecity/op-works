@@ -73,12 +73,20 @@ module Runs
 
       # A change that only adds the tenant's deploy key (SSH-KEYS). Its plan has nothing of its own.
       def about_deploy_key
+        return removed_deploy_key if @change.removes_key?
+
         fingerprint = Integrations::InstanceAccess.fingerprint(@change.files.first["deploy_key"]["public_key"])
         known = SshKey.deploy_of(@change.root)
         known = nil unless known&.fingerprint == fingerprint
         deploy_key_row(fingerprint, known, read: true)
         goes_on(fingerprint, known, label: "Goes on")
         effect("note", "Whoever has it can do anything on them")
+        @carries_on = true
+      end
+
+      def removed_deploy_key
+        gone("Deploy key", Tenants::Roots.label(@change.root))
+        effect("note", "Deploys with it stop working")
         @carries_on = true
       end
 

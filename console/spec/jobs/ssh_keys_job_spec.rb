@@ -54,6 +54,7 @@ RSpec.describe Runs::SshKeysJob do
         clone)
           mkdir -p "$8/ansible" "$8/tf-config/tenants/shop" "$8/tf-config/generated/ssh_keys"
           cp "#{fake}/shared.tfvars" "$8/tf-config/"
+          [ -f "#{fake}/ssh_keys_removed.yml" ] && cp "#{fake}/ssh_keys_removed.yml" "$8/tf-config/generated/"
           [ -f "#{fake}/shop.tfvars" ] && cp "#{fake}/shop.tfvars" "$8/tf-config/generated/ssh_keys/" ;;
         rev-parse) echo "#{'a' * 40}" ;;
       esac
@@ -223,6 +224,19 @@ RSpec.describe Runs::SshKeysJob do
       answer("web-1", "read", { changed: false, token: nil, keys: [ *listed(laptop).map { _1.merge(limited: true) }, *listed("#{public_key} x").map { _1.merge(limited: false) } ] })
       described_class.perform_now(reads.id)
       expect(web.reload.ssh_keys.map { _1["limited"] }).to eq([ true, nil ])
+    end
+
+    it "marks a key that main says was removed, but not one that belongs there" do
+      web = instance!("web-1")
+      answer("web-1", "read", { changed: false, token: nil, keys: listed(laptop, "#{public_key(:second)} x") })
+      gone = [ laptop, public_key(:second) ].map { { "fingerprint" => Integrations::InstanceAccess.fingerprint(_1), "name" => "x", "tenant" => nil, "on" => "2026-12-01" } }
+      fake.join("ssh_keys_removed.yml").write(Generated::RemovedKeysFile.new(keys: gone).content)
+      read!
+      expect(web.reload.ssh_keys.map { _1["removed"] }).to eq([ true, nil ])
+      fake.join("ssh_keys_removed.yml").write("removed: []\n")
+      run = read!
+      expect([ run.state, web.reload.ssh_keys.map { _1["removed"] } ]).to eq([ "succeeded", [ nil, nil ] ])
+      expect(lines(run)).to include(/ssh_keys_removed.yml isn't as the console wrote it/)
     end
 
     it "runs daily for each tenant with an instance that wasn't stopped, once at a time" do

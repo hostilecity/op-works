@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_001000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_002000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -675,6 +675,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_001000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.datetime "everywhere_at"
+    t.datetime "removing_at"
+    t.bigint "removed_by_id"
     t.index ["fingerprint"], name: "index_ssh_keys_personal", unique: true, where: "((kind)::text = 'personal'::text)"
     t.index ["tenant"], name: "index_ssh_keys_one_deploy_key", unique: true, where: "((kind)::text = 'deploy'::text)"
     t.check_constraint "(kind::text = ANY (ARRAY['personal'::character varying, 'deploy'::character varying]::text[])) AND (kind::text = 'deploy'::text) = (tenant IS NOT NULL)", name: "ssh_keys_kind"
@@ -797,6 +799,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_001000) do
   add_foreign_key "service_checks", "runs"
   add_foreign_key "size_samples", "runs", on_delete: :nullify
   add_foreign_key "ssh_key_removals", "instances", on_delete: :cascade
+  add_foreign_key "ssh_keys", "operators", column: "removed_by_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "delete_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "root_change_request_id", on_delete: :nullify

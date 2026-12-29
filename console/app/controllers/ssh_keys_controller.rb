@@ -11,4 +11,10 @@ class SshKeysController < ApplicationController
     SshKeysPage.new.instances.map(&:tenant).uniq.each { Runs.read_ssh_keys!(tenant: _1, actor: Current.operator) }
     redirect_to ssh_keys_path
   end
+
+  # Tries once more the removals that were asked for with a code (SshKeyRemoval).
+  def take_off_again
+    SshKeyRemoval.owed_tenants.each { |tenant| Runs.take_keys_off!(tenant:, actor: Current.operator) }
+    redirect_to ssh_keys_path
+  end
 end

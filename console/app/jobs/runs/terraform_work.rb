@@ -241,9 +241,13 @@ module Runs
       console_key(log)&.arguments(var_files(workspace, root).map { _1.delete_prefix("-var-file=") }, deploy: deploy && "#{deploy} #{key}-deploy-key").to_a
     end
 
-    # The tenant's deploy key in the checkout (SSH-KEYS), or nil: a legacy tenant and an image's test boot have none.
+    # The tenant's deploy key in the checkout (SSH-KEYS), or nil: a legacy tenant and an image's test boot have none, and one that is
+    # being removed goes on nothing.
     def deploy_key(workspace, key)
-      Generated::DeployKeyFile.read(workspace.join("repo"), key) if Tenants::Roots::NAME.match?(key.to_s)
+      return unless Tenants::Roots::NAME.match?(key.to_s)
+
+      found = Generated::DeployKeyFile.read(workspace.join("repo"), key)
+      found unless found && SshKey.deploy.where(tenant: key, public_key: found).where.not(removing_at: nil).exists?
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was planned")
     end

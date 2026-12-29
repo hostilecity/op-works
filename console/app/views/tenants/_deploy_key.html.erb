@@ -1,7 +1,9 @@
 <%# A tenant's deploy key (SSH-KEYS), on Request instance's Review and on the tenant's Settings, which gives its instances. Its
     pair is made by the deploy-key controller, in the browser. Its forms (deploy_key_forms) are outside the request's own. %>
 <%# locals: (tenant:, key:, instances: nil) %>
-<% if key&.used_at %>
+<% if key&.removing_at %>
+  <%= render "tenants/deploy_key_removing", tenant:, key:, instances: %>
+<% elsif key&.used_at %>
   <p><b class="font-semibold"><%= key.name %></b> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
   <% if instances %>
     <% unknown, on = key.spread(instances).first.partition(&:ssh_keys_unknown) %>
@@ -9,6 +11,9 @@
     <% if unknown.any? %><ul class="dk-missing" id="deploy_key_unknown"><% unknown.each do |instance| %><li><%= ssh_keys_unknown_status(instance) %></li><% end %></ul><% end %>
     <%= render "tenants/deploy_key_missing", tenant:, key: %>
     <p class="hint">Whoever has it can do anything on this tenant's instances.</p>
+    <% if key.main_at && !key.adding && !key.carried_by %>
+      <div class="dk-acts"><%= link_to "Remove", tenant_path(tenant.name, tab: "settings", remove: "deploy_key"), id: "remove_deploy_key", class: "bs bad", data: { turbo_prefetch: false } %></div>
+    <% end %>
   <% end %>
 <% else %>
 <% open = key&.carried_by %>

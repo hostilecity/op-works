@@ -3,8 +3,8 @@
 # added by hand, or is what an instance kept from the tenant it was in.
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
-  Row = Data.define(:name, :fingerprint, :instances, :elsewhere, :tenant) do
-    def initialize(tenant: nil, elsewhere: [], **) = super
+  Row = Data.define(:name, :fingerprint, :instances, :elsewhere, :tenant, :removing) do
+    def initialize(tenant: nil, elsewhere: [], removing: false, **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
@@ -17,7 +17,7 @@ class SshKeysPage
   end
 
   # Another key on an instance. tenant: whose deploy key it is, or nil for one added by hand.
-  Extra = Data.define(:instance, :name, :fingerprint, :limited, :tenant)
+  Extra = Data.define(:instance, :name, :fingerprint, :limited, :removed, :tenant)
 
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
@@ -26,21 +26,24 @@ class SshKeysPage
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
-  def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: key.elsewhere) }
+  def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: key.elsewhere, removing: key.removing_at.present?) }
 
   # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
   # says nothing of a line added since.
   def extras(of = instances)
     of.select(&:ssh_keys_read_at).flat_map do |instance|
       Array(instance.ssh_keys).filter_map do |key|
-        next if belongs?(key["fingerprint"], instance)
+        next if belongs?(key["fingerprint"], instance) || removals.any? { _1.instance_id == instance.id && _1.fingerprint == key["fingerprint"] }
 
-        Extra.new(instance:, name: key["name"], fingerprint: key["fingerprint"], limited: key["limited"], tenant: deploy_keys.find { _1.fingerprint == key["fingerprint"] }&.tenant)
+        Extra.new(instance:, name: key["name"], fingerprint: key["fingerprint"], limited: key["limited"], removed: key["removed"], tenant: deploy_keys.find { _1.fingerprint == key["fingerprint"] }&.tenant)
       end
     end
   end
 
   def by_hand = extras.reject(&:tenant)
+
+  # Removed keys that an instance still has, as it was off or out of reach.
+  def left = removals.select(&:note)
 
   # Those whose keys nobody knows now.
   def unread = instances.select(&:ssh_keys_unknown)
@@ -51,6 +54,8 @@ class SshKeysPage
   def reading? = Run.where(job_type: "ssh_keys_read", state: %w[queued running]).exists?
 
   private
+
+  def removals = @removals ||= SshKeyRemoval.pending.joins(:instance).merge(Instance.current).includes(:instance).order(:id).to_a
 
   def console = (@console ||= Integrations::InstanceAccess.current)
 

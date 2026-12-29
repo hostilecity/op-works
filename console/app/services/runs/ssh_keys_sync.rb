@@ -37,7 +37,7 @@ module Runs
       SshKey.transaction do
         RequestLock.take
         row = SshKey.deploy_of(@tenant)
-        next row&.update!(main_at: nil) unless key
+        next row&.removing_at ? row.destroy! : row&.update!(main_at: nil) unless key
 
         found = Integrations::InstanceAccess.fingerprint(key)
         next row.update!(main_at: @now) if row&.fingerprint == found

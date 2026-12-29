@@ -1,0 +1,26 @@
+<%# Remove asks first, then for a code (SSH-KEYS), as a service secret's does: drawn open by the server, made modal by the drawer
+    controller. %>
+<%# locals: (tenant:, key:) %>
+<% back = tenant_path(tenant.name, tab: "settings", anchor: "deploy_key") %>
+<% from = key.removed_from %>
+<% off = from.select { _1.power_state == "off" }.map(&:name) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="remove_deploy_key_dialog" class="svc-dialog" open aria-labelledby="remove_deploy_key_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="remove_deploy_key" data-action="cancel->drawer#cancel">
+  <%= form_with url: remove_tenant_deploy_key_path(tenant.name), data: { turbo: false, second_factor: true } do %>
+    <%= hidden_field_tag :seen, key.removal_as, id: nil %>
+    <div class="svc-dh">
+      <h2 id="remove_deploy_key_dialog_title">Remove <%= tenant.name %>'s deploy key?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <p><% if from.any? %>It goes from <%= from.map(&:name).to_sentence %>. <% end %>Deploys with it stop working.</p>
+      <% if off.any? %><p><%= off.to_sentence %> <%= off.one? ? "is" : "are" %> off: it goes once <%= off.one? ? "it's" : "they're" %> back.</p><% end %>
+      <p class="hint">Sessions that are open stay open.</p>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn-danger">Remove</button>
+    </div>
+  <% end %>
+</dialog>

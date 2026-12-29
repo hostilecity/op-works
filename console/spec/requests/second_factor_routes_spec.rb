@@ -6,7 +6,7 @@ RSpec.describe "Which routes need a second factor" do
   # restore only when it replaces a database, and rebuild only without its backup.
   gated = {
     "change_requests" => %w[approve resume abandon], "disks" => %w[delete_volume], "images" => %w[promote], "instances" => %w[restore rebuild reboot stop start maintenance container_logs],
-    "access_control" => %w[unprotect empty_list], "postgres" => %w[upgrade], "integrations" => %w[update], "service_secrets" => %w[create destroy], "deploy_keys" => %w[put take_off], "sizes" => %w[update],
+    "access_control" => %w[unprotect empty_list], "postgres" => %w[upgrade], "integrations" => %w[update], "service_secrets" => %w[create destroy], "deploy_keys" => %w[put take_off remove], "sizes" => %w[update],
     "second_factors" => %w[verify create_recovery_codes]
   }
   open = {
@@ -22,7 +22,7 @@ RSpec.describe "Which routes need a second factor" do
       "instances" => %w[refresh refresh_runner refresh_repositories refresh_tunnel refresh_docker check_services check_backups check_reboot check_power test_restore sync_aliases], "postgres" => %w[refresh back_up_now], "integrations" => %w[test], "ssh_keys" => %w[read],
       "legacy_tenants" => %w[check], "images" => %w[create]
     },
-    "runs again what was approved, or a restart or upkeep confirmed in its dialog" => { "deploy_keys" => %w[try_again take_off_again], "instances" => %w[install_services rebuild_volumes restart_services restart_runner prune_docker], "change_requests" => %w[retry_rename], "disks" => %w[mount], "instance_disks" => %w[grow_filesystem remove_old_copy], "postgres" => %w[maintain] },
+    "runs again what was approved, or a restart or upkeep confirmed in its dialog" => { "deploy_keys" => %w[try_again take_off_again remove_again], "ssh_keys" => %w[take_off_again], "instances" => %w[install_services rebuild_volumes restart_services restart_runner prune_docker], "change_requests" => %w[retry_rename], "disks" => %w[mount], "instance_disks" => %w[grow_filesystem remove_old_copy], "postgres" => %w[maintain] },
     "is the console's own list, and changes nothing outside it" => { "instances" => %w[expose unexpose choose_system], "instance_types" => %w[create update destroy] },
     "is the session's own, or sets up the authenticator itself" => { "sessions" => %w[destroy], "second_factors" => %w[enrol ask_again change_time_zone] },
     "has a credential of its own, or is gone" => { "deploys" => %w[pause resume], "old_paths" => %w[gone] }
