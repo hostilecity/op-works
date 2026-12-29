@@ -43,6 +43,9 @@ module Runs
       plans.values.flat_map { _1.disk_refusals(deleting:, growing:, rebuilding:, rebuilt_from:, rebuild_mac:) }
     end
 
+    # Whether every root's does nothing.
+    def does_nothing? = plans.values.all?(&:does_nothing?)
+
     def new_volume_files = plans.values.map(&:new_volume_files).reduce({}, :merge)
 
     # Named by root, since two roots may hold one address.

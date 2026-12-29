@@ -18,6 +18,7 @@
 #
 # No instance's key is compared with another's (owner, 2026-12-28): the same one may be pasted on two.
 module InstanceKey
+  REMOVAL_CODE = 1.day # how long a code counts for the removal it was given for, SshKey's too
   MADE = %w[public_key by at pasted].freeze
   NOBODYS = "Nobody made %s's deploy key in this console: look at it in its Settings first".freeze
 
@@ -119,7 +120,6 @@ module InstanceKey
 
     # Whoever gave the code whose removal this change is, or nil: only for the very key that change takes off, asked for by that
     # person, and within a day. The caller holds the change's lock.
-    REMOVAL_CODE = 1.day
     def removal_allows(change)
       instance = Instance.current.lock.find_by(tenant: change.root, name: change.instance_name)
       asked = instance&.deploy_key&.fetch("removing", nil) or return

@@ -29,6 +29,7 @@ module Runs
     def personal
       Generated::PersonalKeysFile.check!(@repo)
       files = [ Generated::PersonalKeysFile::SHARED, Generated::PersonalKeysFile::PATH ].map { @repo.join(_1) }.select(&:file?)
+      removed = Generated::RemovedKeysFile.read(@repo)
       own = Integrations::InstanceAccess.current
       found = ConsoleKey.listed(files).to_h do |line|
         key, comment = SshKey.read(line), line.split(" ", 3)[2]
@@ -44,6 +45,9 @@ module Runs
         found = found.except(own)
         # While its own isn't known, as after a test that failed, that one is neither a person's nor an earlier one.
         found = found.reject { |fingerprint, _| SshKey.earlier_console?(fingerprint, own: nil) } unless own
+        # A plan that read main before a key was taken off it still finds it there.
+        found = found.except(*RemovedSshKey.where(created_at: @now..).pluck(:fingerprint))
+        RemovedSshKey.take!(removed.reject { found.key?(_1["fingerprint"]) }, now: @now)
         SshKey.personal.where.not(fingerprint: found.keys).delete_all
         found.each do |fingerprint, values|
           row = SshKey.personal.find_or_initialize_by(fingerprint:)

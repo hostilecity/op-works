@@ -55,7 +55,7 @@ class Instance < ApplicationRecord
   # Whether it is known to have a deploy key that main says was taken off. One that is the console's own or on every instance belongs there.
   def old_key_works?
     there = (old_deploy_keys - [ deploy_key&.fetch("fingerprint") ]).select { opened_by?(_1) }
-    there.any? && (there - [ Integrations::InstanceAccess.current, *SshKey.personal.pluck(:fingerprint) ]).any?
+    there.any? && (there - [ Integrations::InstanceAccess.current, *SshKey.staying.pluck(:fingerprint) ]).any?
   end
 
   # The open change that gives it one, or another, or takes it off, or nil.

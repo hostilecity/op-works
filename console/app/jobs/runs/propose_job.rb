@@ -639,12 +639,13 @@ module Runs
     end
 
     # Whoever removed the key gave a new code for it: a change that does nothing but take that key out of git has that code for its approval
-    # (ADR 0001's exception; InstanceKey.removal_allows). Any other waits for an approval, as ever.
+    # (ADR 0001's exception; InstanceKey.removal_allows, SshKey.removal_allows). Any other waits for an approval, as ever.
     def approve_removal!(change, plan, log)
-      return false unless change.removes_key? && change.files.first.key?("delete") && change.unmoved_files.empty? && plan.does_nothing?
+      only = change.removes_common_key? || (change.removes_key? && change.files.first.key?("delete"))
+      return false unless only && change.unmoved_files.empty? && plan.does_nothing?
 
       approved = change.with_lock do
-        by = InstanceKey.removal_allows(change) and change.approve!(actor: by, plan_hash: change.plan_hash)
+        by = (change.removes_common_key? ? SshKey : InstanceKey).removal_allows(change) and change.approve!(actor: by, plan_hash: change.plan_hash)
       end
       return false unless approved
 
@@ -672,7 +673,7 @@ module Runs
       change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
     end
 
-    # A key for every instance (SSH-KEYS) goes to main's own list, as it is then.
+    # A key for every instance (SSH-KEYS) goes to main's own list, as it is then, or off it. The list of removed ones has it, or no longer.
     def list_personal_key!(change, repo)
       return unless change.kind == "ssh_key"
 
@@ -683,12 +684,28 @@ module Runs
 
       values = change.files.first["personal_keys"]
       lines = Generated::PersonalKeysFile.read(repo)
-      key = values["add"]["public_key"]
-      raise Runs::Failure.new("refused", "main has that key already: nothing was pushed") if lines.any? { _1.start_with?("#{key} ") }
-
-      change.update!(files: [ { "personal_keys" => values.merge("lines" => [ *lines, "#{key} #{values['add']['name']}" ]) } ])
+      was = Generated::RemovedKeysFile.read(repo)
+      lines, now = change.removes_common_key? ? without_key(change, lines, was) : with_key(values["add"], lines, was)
+      change.update!(files: [ { "personal_keys" => values.merge("lines" => lines) }, ({ "removed_keys" => { "keys" => now } } unless now == was) ].compact)
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
+    def with_key(key, lines, was)
+      raise Runs::Failure.new("refused", "main has that key already: nothing was pushed") if lines.any? { _1.start_with?("#{key['public_key']} ") }
+
+      [ [ *lines, "#{key['public_key']} #{key['name']}" ], was.reject { _1["fingerprint"] == Integrations::InstanceAccess.fingerprint(key["public_key"]) } ]
+    end
+
+    # Never the console's own, nor the last one but the console's, whatever the console's database had.
+    def without_key(change, lines, was)
+      gone, left = lines.partition { Integrations::InstanceAccess.fingerprint(_1) == change.removes_common }
+      raise Runs::Failure.new("refused", "main hasn't got that key: nothing was pushed") if gone.empty?
+      raise Runs::Failure.new("refused", "that is the console's own key: nothing was pushed") if change.removes_common == Integrations::InstanceAccess.current
+      raise Runs::Failure.new("refused", "it is the last key on main but the console's own: nothing was pushed") if left.all? { SshKey.console_was?(Integrations::InstanceAccess.fingerprint(_1)) }
+
+      entry = { "fingerprint" => change.removes_common, "name" => change.files.first["personal_keys"]["remove"]["name"], "on" => Date.current.iso8601 }
+      [ left, [ *was.reject { _1["fingerprint"] == change.removes_common }, entry ] ]
     end
 
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without

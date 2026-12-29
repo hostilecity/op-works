@@ -91,7 +91,7 @@ module Runs
         row("Goes on", names.to_sentence) if @change.instance_key.nil?
         off = there.select { _1.power_state == "off" }.map(&:name)
         effect("note", "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: the #{'new ' if @change.replaces_key}key goes on once #{off.one? ? "it's" : "they're"} back") if off.any?
-        also = SshKey.personal.reject { |key| there.all? { _1.opened_by?(key.fingerprint) } }.map(&:name)
+        also = SshKey.staying.reject { |key| there.all? { _1.opened_by?(key.fingerprint) } }.map(&:name)
         effect("note", "#{also.to_sentence} #{also.one? ? 'goes' : 'go'} on too, where #{also.one? ? "it's" : "they're"} missing") if also.any?
         effect("note", "Whoever has it can do anything on #{names.to_sentence}") unless @change.replaces_key
         @puts_key = { "puts_key_on" => names, "puts_key" => Integrations::InstanceAccess.fingerprint(@change.files.first["deploy_key"]["public_key"]) }
@@ -100,12 +100,19 @@ module Runs
 
       # A key that goes on every instance. Its plans have nothing of its own.
       def about_ssh_key
+        return about_removed_common_key if @change.removes_common_key?
+
         key = @change.files.first["personal_keys"]["add"]
         row("New SSH key", key["name"], lines: [ Integrations::InstanceAccess.fingerprint(key["public_key"]) ])
         there = Instance.current.where(in_git: true, in_state: true).order(:name).to_a
         off = there.select { _1.power_state == "off" }.map(&:name)
         row("Goes on", there.any? ? there.map(&:name).to_sentence : "Every new instance", note: ("#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?))
         effect("note", "Whoever has it can do anything on every instance")
+        @carries_on = true
+      end
+
+      def about_removed_common_key
+        row("SSH key", @change.files.first["personal_keys"]["remove"]["name"], note: "Comes off every instance", lines: [ @change.removes_common ])
         @carries_on = true
       end
 

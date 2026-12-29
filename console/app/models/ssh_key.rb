@@ -21,13 +21,22 @@ class SshKey < ApplicationRecord
   validates :public_key, format: { with: %r{\A[a-z0-9-]+ [A-Za-z0-9+/]+=*\z} }
 
   scope :personal, -> { where(kind: "personal").order(:name, :id) }
+  # Without those that are being removed (removing: { "change", "by", "at" }): no instance is made with one from then on.
+  scope :staying, -> { personal.where(removing: nil) }
 
   class << self
     # The keys on every instance that are approved for those that are there too.
-    def everywhere = personal.where.not(everywhere_at: nil).to_a
+    def everywhere = staying.where.not(everywhere_at: nil).to_a
 
-    # The tenant's instances that aren't known to have a key approved for them: their own deploy key, or one that is on every instance.
-    def owed(tenant) = (InstanceKey.owed(tenant) | everywhere.flat_map(&:missing).select { _1.tenant == tenant }).sort_by(&:name)
+    # The tenant's instances that aren't known to have a key approved for them, their own deploy key or one that is on every instance, or
+    # that may still have one that was taken off all.
+    def owed(tenant) = (InstanceKey.owed(tenant) | everywhere.flat_map(&:missing).select { _1.tenant == tenant } | losing(tenant)).sort_by(&:name)
+
+    # Those that are known to have a key that goes from every instance, or whose keys were never read.
+    def losing(tenant)
+      going = RemovedSshKey.going
+      going.any? ? Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).select { |instance| instance.ssh_keys.nil? || going.any? { instance.opened_by?(_1) } } : []
+    end
 
     # Asks to add a key to every instance: its change, which waits for an approval, or Refused.
     def add!(name:, public_key:, actor:)
@@ -44,7 +53,7 @@ class SshKey < ApplicationRecord
         refuse_twice!(Integrations::InstanceAccess.fingerprint(key))
         raise Refused, "That was the console's own key. Use another" if earlier_console?(Integrations::InstanceAccess.fingerprint(key))
         raise Refused, "#{named} is another key's name. Give it one of its own" if personal.exists?([ "lower(name) = ?", named.downcase ])
-        raise Refused, "Change ##{adding_change.id} adds a key already. Finish or reject it first" if adding_change
+        raise Refused, "Change ##{list_change.id} changes these keys already. Finish or reject it first" if list_change
         raise Refused, "There is no tenant yet" if (roots = Tenants::Roots.vm).empty?
 
         # The worker writes main's own list with it (Runs::ProposeJob#list_personal_key!).
@@ -54,8 +63,8 @@ class SshKey < ApplicationRecord
       raise Refused, e.message
     end
 
-    # The open change that adds one, or nil.
-    def adding_change = ChangeRequest.pending.where(kind: "ssh_key").order(:id).first
+    # The open change of the keys on every instance, or nil: one at a time, since each writes their list.
+    def list_change = ChangeRequest.pending.where(kind: "ssh_key").order(:id).first
 
     # Whether main's list was taken here once (Runs::SshKeysSync), so that whatever comes on it later was added here or is a stranger's.
     # In the audit log, since no key's own row lasts: they go when main no longer lists them.
@@ -89,10 +98,14 @@ class SshKey < ApplicationRecord
       fingerprint != own && console_was?(fingerprint) && taken&.exclude?(fingerprint) == true
     end
 
-    # Main's lines without those.
+    # Main's lines without those, and without a key that is being removed.
     def without_earlier(lines, own: Integrations::InstanceAccess.current)
+      removing = personal.where.not(removing: nil).pluck(:fingerprint)
       lines.reject do |line|
-        line.split(" ")[1] && earlier_console?(Integrations::InstanceAccess.fingerprint(line), own:)
+        next false unless line.split(" ")[1]
+
+        found = Integrations::InstanceAccess.fingerprint(line)
+        removing.include?(found) || earlier_console?(found, own:)
       end
     end
 
@@ -117,7 +130,34 @@ class SshKey < ApplicationRecord
       key = change.files.first["personal_keys"]["add"]
       personal.find_or_initialize_by(fingerprint: Integrations::InstanceAccess.fingerprint(key["public_key"])).tap do |row|
         row.update!(kind: "personal", name: key["name"], public_key: key["public_key"], made_by_label: change.requested_by_label, made_at: change.created_at, main_at: Time.current, everywhere_at: Time.current, stranger: false)
+        RemovedSshKey.where(fingerprint: row.fingerprint).delete_all
       end
+    end
+
+    # Main hasn't got the key that an applied change removed. The instances that still have it lose it.
+    def removed!(change)
+      entry = change.files.last["removed_keys"]["keys"].find { _1["fingerprint"] == change.removes_common }
+      transaction do
+        RemovedSshKey.find_or_initialize_by(fingerprint: entry["fingerprint"]).update!(name: entry["name"], removed_on: entry["on"])
+        personal.where(fingerprint: entry["fingerprint"]).delete_all
+      end
+      take_off!
+    end
+
+    # A run in each tenant with an instance that is on and may still have one that goes.
+    def take_off! = Tenants::Roots.vm.select { |tenant| losing(tenant).any? { _1.power_state != "off" } }.each { Runs.put_owed_keys!(_1, behind: true) }
+
+    # A removal that was rejected or failed before its merge: the key stays on main, and its code counts for nothing any more. The instances
+    # that lost it by then get it back only with a code (Put it back), as nobody gave one for that.
+    def kept!(change) = personal.where("removing ->> 'change' = ?", change.id.to_s).update_all(removing: nil, everywhere_at: nil)
+
+    # Whoever gave the code whose removal this change is, or nil: only for the very key it takes off, asked for by that person, and within
+    # a day (ADR 0001's exception). The caller holds the change's lock.
+    def removal_allows(change)
+      asked = personal.lock.find_by(fingerprint: change.removes_common.to_s)&.removing or return
+      return unless asked["change"] == change.id && Time.zone.parse(asked["at"]) > InstanceKey::REMOVAL_CODE.ago
+
+      Operator.find_by(id: asked["by"]) if change.requested_by_type == "operator" && change.requested_by_id == asked["by"]
     end
 
     # "type body" of what was typed, or Refused. Its comment goes, and a line with options isn't taken.
@@ -145,8 +185,50 @@ class SshKey < ApplicationRecord
     end
   end
 
+  # The owner's other keys on every instance, of which one always stays: without it nobody gets in while the console is down.
+  def others = self.class.staying.where(stranger: false).where.not(id:).reject(&:earlier_console?)
+
+  def removable? = removing.nil? && !earlier_console? && others.any?
+
+  # The instances it goes from: every one.
+  def self.instances = Instance.current.where(in_git: true, in_state: true).order(:name).to_a
+
+  # Those where none of the others is known to be.
+  def last_on = self.class.instances.reject { |instance| others.any? { instance.opened_by?(_1.fingerprint) } }
+
+  # What Remove's dialog showed.
+  def removal_as = Digest::SHA256.hexdigest([ fingerprint, *self.class.instances.map { [ _1.tenant, _1.name ] } ].to_json)
+
+  # Takes it off every instance, and off main in a change of its own that the code approves (removal_allows), or Refused. The caller has
+  # checked a new code. seen: removal_as of the page that code was given on. The instances don't wait for the change, nor it for them.
+  def remove!(actor:, seen:)
+    change = transaction do
+      RequestLock.take
+      lock!
+      raise Refused, "#{name} is being removed already" if removing
+      raise Refused, "That was the console's own key. Take it off main in a pull request" if earlier_console?
+      raise Refused, "#{name} is the last of your keys. Add another first" if others.none?
+      open = self.class.list_change and raise Refused, "Change ##{open.id} changes these keys already. Finish or reject it first"
+      raise Refused, "The key or the instances are others by now. Check them again" unless seen == removal_as
+
+      entry = { "fingerprint" => fingerprint, "name" => name, "on" => Date.current.iso8601 }
+      files = [ { "personal_keys" => { "remove" => entry.slice("fingerprint", "name"), "roots" => Tenants::Roots.vm, "lines" => others.map { "#{_1.public_key} #{_1.name}" } } }, { "removed_keys" => { "keys" => [ entry ] } } ]
+      ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "ssh_key", title: "Remove SSH key #{name}".first(120), files:, actor:).tap do |made|
+        update!(removing: { "change" => made.id, "by" => actor.id, "at" => Time.current.utc.iso8601 })
+        Audit.record(actor:, action: Audit::Actions::SSH_KEY_REMOVED, target_label: "SSH key #{name}", changes: { "fingerprint" => fingerprint })
+      end
+    end
+    self.class.take_off!
+    change
+  rescue ChangeRequest::Held => e
+    raise Refused, e.message
+  end
+
+  # The change that takes it off main, or nil.
+  def removal_change = removing && ChangeRequest.find_by(id: removing["change"])
+
   # The instances that aren't known to have it. It belongs on all of them.
-  def missing = Instance.current.where(in_git: true, in_state: true).order(:name).reject { _1.opened_by?(fingerprint) }
+  def missing = self.class.instances.reject { _1.opened_by?(fingerprint) }
 
   # Puts it on those, once it is approved for them: a run for each tenant that has one which is on, after one that is under
   # way, which may have begun before the approval. Returns the first.

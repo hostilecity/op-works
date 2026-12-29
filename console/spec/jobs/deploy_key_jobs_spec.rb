@@ -509,6 +509,89 @@ RSpec.describe "A deploy key's change" do
       expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Save the key", :done ] ])
     end
 
+    describe "removing one" do
+      let!(:spare) { SshKey.create!(kind: "personal", name: "laptop-2", public_key: added, fingerprint: Integrations::InstanceAccess.fingerprint(added)) }
+      let(:row) { SshKey.personal.find_by!(name: "laptop") }
+      let(:gone) { fake.join("files/tf-config/generated/ssh_keys_removed.yml") }
+      let(:removed) { { "fingerprint" => row.fingerprint, "name" => "laptop", "on" => "2026-12-28" } }
+
+      before { list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{added} laptop-2", "#{public_key} homelab-console-worker" ]).content) }
+
+      def remove!(by: operator) = row.reload.remove!(actor: by, seen: row.removal_as)
+
+      def again!
+        ChangeRequest.where(kind: "ssh_key").find_each { _1.update_columns(state: "rejected") }
+        row.reload.update!(removing: nil)
+      end
+
+      def empty(**more) = JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}, **more.transform_keys(&:to_s))
+
+      it "goes off main in one change that the code approved, planned in every instance root", :records_steps do
+        gone.write(Generated::RemovedKeysFile.new(keys: [ removed.merge("fingerprint" => console_key(:third), "name" => "old") ]).content)
+        entry = removed
+        change = remove!
+        expect(SshKey.without_earlier([ laptop, "#{added} laptop-2" ])).to eq([ "#{added} laptop-2" ]) # no instance is made with it from here on
+        proposed(change)
+        expect(change).to have_attributes(state: "applying", approved_by_label: operator.email), change.failure
+        expect(tool_calls("terraform", "plan").size).to eq(Tenants::Roots.vm.size)
+        expect(change.files.first["personal_keys"]["lines"]).to eq([ "#{added} laptop-2", "#{public_key} homelab-console-worker" ])
+        expect(change.files.last["removed_keys"]["keys"].last).to eq(entry)
+        expect(change.recorded_paths).to eq(change.paths)
+        expect(change.plan_summary["rows"]).to eq([ { "label" => "SSH key", "value" => "laptop", "note" => "Comes off every instance", "lines" => [ entry["fingerprint"] ] } ])
+        Instance.update_all(ssh_keys: [ { "fingerprint" => entry["fingerprint"] } ])
+        stub_ci(ci_passed, branch: change.branch)
+        answer("head", "c" * 40)
+        Runs::ApplyJob.perform_now(change.apply_run_id)
+        expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
+        expect(SshKey.personal.pluck(:name)).to eq(%w[laptop-2])
+        expect(RemovedSshKey.sole).to have_attributes(name: "laptop", removed_on: Date.new(2026, 12, 28))
+        expect(SshKey.losing("fleet").map(&:name)).to eq(%w[off-1 web-1])
+        expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Take the key off the list", :done ] ])
+
+        # Added again, it isn't one of those that go.
+        list.write(Generated::PersonalKeysFile.new(lines: change.files.first["personal_keys"]["lines"]).content)
+        gone.write(Generated::RemovedKeysFile.new(keys: change.files.last["removed_keys"]["keys"]).content)
+        back = proposed(add!(name: "laptop", public_key: laptop, actor: operator))
+        expect(back.files.last["removed_keys"]["keys"].pluck("name")).to eq(%w[old]), back.failure
+        SshKey.added_by(back)
+        expect(RemovedSshKey.count).to eq(0)
+      end
+
+      it "waits for an approval when the plan of any root does anything" do
+        plan_json(fleet_plan_with("web-1", "update"))
+        expect(proposed(remove!).state).to eq("waiting_for_approval")
+        again!
+        expect(Runs::CombinedPlan.new("a" => Runs::TerraformPlan.new(empty), "b" => Runs::TerraformPlan.new(fleet_plan_with("web-1", "update"))).does_nothing?).to be(false)
+        plan_json(empty)
+        expect(proposed(remove!).state).to eq("applying")
+      end
+
+      it "is approved only by the code that was given for this key, this change and by this person, within a day" do
+        removing = ->(**more) { row.reload.update!(removing: row.removing.merge(more.stringify_keys)) }
+        { "nobody's" => -> { row.reload.update!(removing: nil) }, "another person's" => -> { removing.(by: create(:operator, email: "joe@example.com").id) }, "another change's" => -> { removing.(change: 1) }, "an old one's" => -> { removing.(at: 25.hours.ago.iso8601) } }.each do |whose, after|
+          change = remove!
+          after.()
+          expect(proposed(change).state).to eq("waiting_for_approval"), whose
+          again!
+        end
+      end
+
+      it "is refused where main hasn't got it, or would be left with the console's keys alone, and the key stays" do
+        list.write(Generated::PersonalKeysFile.new(lines: [ "#{added} laptop-2", "#{public_key} homelab-console-worker" ]).content)
+        expect(proposed(remove!).failure).to include("main hasn't got that key: nothing was pushed")
+        expect(row.reload.removing).to be_nil
+        vm_access!
+        SshKey.console_seen!(console_key)
+        list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{public_key} homelab-console-worker" ]).content)
+        expect(proposed(remove!).failure).to include("it is the last key on main but the console's own: nothing was pushed")
+        row.reload.update_columns(fingerprint: console_key)
+        allow(row).to receive(:earlier_console?).and_return(false)
+        expect(proposed(remove!).failure).to include("that is the console's own key: nothing was pushed")
+        allow(ChangeRequest).to receive(:propose!).and_raise(ChangeRequest::Held, "held")
+        expect { remove! }.to raise_error(SshKey::Refused, "held")
+      end
+    end
+
     it "stands though its runs can't be started" do
       change = add!(name: "laptop-2", public_key: added, actor: operator)
       change.update_columns(state: "applied")
@@ -544,7 +627,7 @@ RSpec.describe "A deploy key's change" do
 
     it "takes no other shape" do
       [ [ { "personal_keys" => { "add" => nil, "roots" => [ "fleet" ], "lines" => [ laptop ] } } ], [ { "personal_keys" => { "add" => {}, "roots" => [], "lines" => [ laptop ] } } ] ].each do |files|
-        expect(ChangeRequest.new(root: "network", kind: "ssh_key", title: "x", files:, **ChangeRequest.requested_by(operator)).tap(&:valid?).errors[:files]).to include("must add one key to the list of those on every instance")
+        expect(ChangeRequest.new(root: "network", kind: "ssh_key", title: "x", files:, **ChangeRequest.requested_by(operator)).tap(&:valid?).errors[:files]).to include("must add one key to the list of those on every instance, or take one off it")
       end
     end
   end

@@ -137,7 +137,7 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       get ssh_keys_path
       expect(rows.last).to eq([ "laptop-2", "Waits for your approval" ])
       add(name: "third", public_key: public_key(:second))
-      expect(page.at_css("#ssh_key_error").text).to eq("Change ##{change.id} adds a key already. Finish or reject it first")
+      expect(page.at_css("#ssh_key_error").text).to eq("Change ##{change.id} changes these keys already. Finish or reject it first")
       get activity_path(type: "access")
       expect(page.text).to include("laptop-2")
     end
@@ -188,6 +188,72 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       add
       expect(page.at_css("#ssh_key_error").text).to include("held by move #7")
       expect(ChangeRequest.count).to eq(0)
+    end
+
+    it "removes one with a new code each time, never the last, and says how it goes" do
+      secret = enrol_second_factor(operator).first
+      code = -> { totp_code(secret).tap { travel 31.seconds } }
+      row = SshKey.personal.sole.tap { _1.update!(everywhere_at: Time.current) }
+      web = instance!("web-1", laptop, console_key)
+      db = instance!("db-1", laptop, other, console_key, power_state: "off")
+      get ssh_keys_path
+      expect(page.css(".c-key .bs.bad")).to be_empty
+      get ssh_keys_path(remove: row.id)
+      expect(page.at_css("#remove_key_dialog")).to be_nil
+      expect { row.remove!(actor: operator, seen: row.removal_as) }.to raise_error(SshKey::Refused, "laptop is the last of your keys. Add another first")
+      key!("laptop-2", other)
+      get ssh_keys_path
+      expect(page.css(".c-key .bs.bad").map { _1["aria-label"] }).to eq([ "Remove laptop", "Remove laptop-2" ])
+      get ssh_keys_path(remove: row.id)
+      dialog = page.at_css("#remove_key_dialog")
+      expect(dialog.text.squish).to eq("Remove laptop? It can't sign in to any instance after that. Sessions that are open stay open. db-1 is off: it comes off once it's back. None of your other keys is known to be on web-1. Cancel Remove")
+      seen = dialog.at_css("input[name=seen]")["value"]
+      post remove_ssh_key_path(row), params: { seen: }
+      expect([ response.status, ChangeRequest.count ]).to eq([ 403, 0 ])
+      expect(page.text.squish).to include("remove the SSH key laptop")
+      post remove_ssh_key_path(row), params: { seen: "another", second_factor_code: code.() }
+      expect(flash[:alert]).to eq("The key or the instances are others by now. Check them again")
+      post remove_ssh_key_path(row), params: { seen:, second_factor_code: code.() }
+      change = ChangeRequest.sole
+      expect(row.reload.removing).to include("change" => change.id, "by" => operator.id)
+      expect(Run.where(job_type: "ssh_keys").pluck(:root)).to eq(%w[shop]) # the instances don't wait for the change
+      get ssh_keys_path
+      expect([ rows.first, page.css(".c-key .bs.bad").size, page.at_css("#add_key") ]).to eq([ [ "laptop", "Being removed" ], 0, nil ])
+      get change_request_path(change)
+      expect(page.at_css("h1").text).to include("Remove SSH key laptop")
+      change.update_columns(state: "waiting_for_approval")
+      get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Its removal waits for your approval" ])
+      expect { row.remove!(actor: operator, seen: row.removal_as) }.to raise_error(SshKey::Refused, "laptop is being removed already")
+      expect { SshKey.personal.last.remove!(actor: operator, seen: "") }.to raise_error(SshKey::Refused, "laptop-2 is the last of your keys. Add another first")
+
+      # Rejected: it stays on main, and goes back where it came off only with a code.
+      web.update!(ssh_keys: [ { "fingerprint" => console_key } ])
+      expect(change.reload.reject!(actor: operator)).to be(true)
+      expect(row.reload).to have_attributes(removing: nil, everywhere_at: nil)
+      Run.delete_all
+      get ssh_keys_path
+      expect(page.css(".c-key .act").first.text.squish).to eq("Put it back Remove")
+      post keep_ssh_key_path(row), params: { second_factor_code: code.() }
+      expect([ row.reload.everywhere_at.present?, Run.where(job_type: "ssh_keys").count ]).to eq([ true, 1 ])
+      expect(db.reload.opened_by?(laptop)).to be(true)
+    end
+
+    it "says of one that was removed where it still is, and tries again" do
+      SshKey.personal.delete_all
+      RemovedSshKey.create!(name: "laptop", fingerprint: laptop, removed_on: "2026-12-28")
+      get ssh_keys_path
+      expect(rows.map(&:first)).to eq(%w[Console]) # no instance has it
+      web = instance!("web-1", laptop, console_key, ssh_keys_note: "Can't reach web-1")
+      get ssh_keys_path
+      expect(rows.last).to eq([ "laptop", "Not off web-1 yet Can't reach web-1. It still works" ])
+      expect(page.at_css("#keys_by_hand")).to be_nil
+      post take_ssh_keys_off_again_path
+      get ssh_keys_path
+      expect(rows.last).to eq([ "laptop", "Being removed from web-1" ])
+      web.update!(power_state: "off")
+      get ssh_keys_path
+      expect(rows.last).to eq([ "laptop", "Comes off when web-1 is back" ])
     end
 
     it "says where one is still being added, why it isn't on one, and tries again" do

@@ -95,7 +95,7 @@ module Runs
 
           refuse_stuck_volumes!(change, plan.new_volume_files)
           open_reach!(change, log) # before anything of its own
-          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) }
+          (change.removes_key? || change.removes_common_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) }
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
           Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
@@ -495,6 +495,8 @@ module Runs
     # A key for every instance goes on them, in a run for each tenant.
     def put_personal_key(change, log)
       return unless change.applied? && change.kind == "ssh_key"
+
+      return SshKey.removed!(change) if change.removes_common_key?
 
       SshKey.added_by(change).put!
       log.console("Adding the key to the instances, in a run for each tenant.")
