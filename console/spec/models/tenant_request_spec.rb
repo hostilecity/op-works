@@ -62,6 +62,7 @@ RSpec.describe TenantRequest do
     expect(name_error("new")).to eq([ "new is reserved: it's Create tenant's own page, /tenants/new. legacy, network and host are reserved too." ])
     expect(name_error("legacy-fleet")).to eq([ "legacy-fleet is reserved: names starting legacy- are kept apart from legacy tenants (Ansible's group for legacy/<name> is tenant_legacy_<name>). " \
                                                "legacy, network, host and new are reserved too." ])
+    expect(name_error("shop-private")).to eq([ "shop-private is reserved: names ending in -public, -protected or -private are kept for tenants' networks." ])
     expect(submit(name: "ci", posture: "secret").last.errors[:posture]).to eq([ "Choose a posture: public, protected, or private." ])
     expect(Tenant.networked.count).to eq(1)
   end

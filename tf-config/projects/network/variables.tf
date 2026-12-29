@@ -48,7 +48,7 @@ variable "fleet_agent_version" {
 # networks.auto.tfvars (docs/runbooks/console-setup.md).
 
 variable "tenants" {
-  description = "Tenants by project, from tf-config/generated/tenants.tfvars."
+  description = "Tenants' networks (rails, ADR 0026), from tf-config/generated/tenants.tfvars: by the tenant's name, or <tenant>/<posture> with its tenant and alias, which are otherwise the key and opw_<name>."
   type = map(object({
     name      = string
     posture   = string
@@ -59,6 +59,8 @@ variable "tenants" {
     parent    = string
     vswitch   = string
     interface = optional(string)
+    tenant    = optional(string)
+    alias     = optional(string)
   }))
   default = {}
 }

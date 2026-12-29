@@ -1,0 +1,1 @@
+../../projects/host/variables.tf

@@ -1,6 +1,6 @@
 # TENANT-RAILS: a tenant with public, protected and private rails
 
-Implementation details for the GitHub issue with this key, and what its three following steps share. Requirements: FR-6.7, FR-6.3, FR-6.4, FR-6.5. Decision: [ADR 0026](../../decisions/0026-tenant-rails.md). It says what the owner decided on 2026-12-28 and how each part works. This spec has the screens, the questions, the first step and what must be tried on the homelab. Approved by the owner on 2026-12-28; nothing is built yet.
+Implementation details for the GitHub issue with this key, and what its three following steps share. Requirements: FR-6.7, FR-6.3, FR-6.4, FR-6.5. Decision: [ADR 0026](../../decisions/0026-tenant-rails.md). It says what the owner decided on 2026-12-28 and how each part works. This spec has the screens, the questions, the first step and what must be tried on the homelab. Approved by the owner on 2026-12-28; step 1 is built (branch `tenant-rails-one`), the others aren't.
 
 Create tenant's question and its words come from TENANT-WHAT-RUNS (#660), which this supersedes: its three answers become checkboxes.
 
@@ -41,13 +41,43 @@ Nothing changes on the network or on screen.
 - **`Runs::MainMoved`** knows both kinds of key, and an entry it can't read counts as changed.
 - **Terraform.** `tenant` and `alias` as optional fields of an entry; `rail` as an optional field of an instance and of an outbound rule in `modules/tenant_access`, with the limits by the target's rail; the wider name patterns.
 - **Reserved names** for new tenants. A tenant made in this step still has the bare key.
-- **The proof:** one command that plans every root before and after, and says that nothing changes.
+- **The proof:** one command that plans every root before and after, and says that nothing changes ([below](#proving-that-nothing-changes)).
 
 **Done when:**
 - The network and host projects and every tenant's root plan no changes, shown from the real plans and by a test over a copy of today's file.
 - The tenants file and every tenant's access file are written byte for byte as they are on main.
 - A change opened before the deploy is applied after it, asked for once more where any such merge asks.
 - A tenant with no entry under its bare name plans, shown by `terraform test`.
+
+### Built, and what differs
+
+- **A tenant's rail is made from its own columns when it is asked for** (`Tenant#rail`), and nothing reads the rows of `tenant_rails` yet but a rule's check, for a rail with a long key. A row follows its tenant when that is saved. What the version before wrote during a deploy is filled in by the worker every minute.
+- **What is a rail's now:** the names and addresses, the tenants file, the rules between tenants, the checks of plans and the summaries. What reads a tenant's posture or interface alone still reads its columns, which are the same thing until RAILS-CREATE.
+- **What still takes a tenant's name for a rule's source** is RAILS-CREATE's: the Access tab, the check before a tenant is deleted, moves, and what a service reaches.
+
+### Proving that nothing changes
+
+[`console/script/same_plans.rb`](../../../console/script/same_plans.rb) plans `network`, `host` and every tenant's root at two commits and compares the plans as an approval does. It runs in the worker, which has the credentials, and needs nothing of the change it checks. So it can run before the merge. From the repository:
+
+```sh
+C=<user>@<the console>
+P=<the pull request's number>
+git fetch origin main pull/$P/head:pr-$P
+B=$(git rev-parse pr-$P)
+A=$(git merge-base origin/main $B)
+W='$(docker ps -qf label=service=console -f label=role=worker | head -1)'
+git show ${B}:console/script/same_plans.rb | ssh $C "docker exec -i $W bin/rails runner - $A $B"
+```
+
+`A` is the commit before and `B` the one after, by their whole ids, so what was compared is what is merged. The script itself comes from `B`; for a pull request without it, take it from a commit that has it.
+
+It only plans: no state is written, nothing is locked and nothing is recorded in the console. It ends with `Nothing changes: 12 roots plan the same at both.` (`network`, `host`, the old `platform` root and nine tenants, on 2026-12-28) or says which root doesn't, with the addresses and never a value. A difference that is in both, because main isn't applied there or something was changed by hand, is named and doesn't count. Something changed by hand between the two plans of a root shows as a change: run it again.
+
+**It doesn't start** while a run or a deploy is going on, or in the 25 minutes before the hourly plans (at :07) and the other large scheduled runs, since it shares the worker's memory. It says when to try again. A run that starts later isn't held up, so start none meanwhile. A folder that no root can be called by stops it too.
+
+It gives the pull request's Terraform the credentials to read with, as planning any pull request does. Run it on one that has been reviewed.
+
+**Before and after the merge** are the same command with other commits: `A` and `B` as above before it, and after it main's commit before the merge and the merge itself.
 
 ## The other steps
 

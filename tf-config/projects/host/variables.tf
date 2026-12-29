@@ -21,7 +21,7 @@ variable "vsphere_allow_unverified_ssl" {
 # The generated tenants file (tf-config/generated/tenants.tfvars, ADR 0021): each tenant by project. This root reads
 # its name, vSwitch and VLAN; the network project the rest.
 variable "tenants" {
-  description = "Tenants by project, from tf-config/generated/tenants.tfvars."
+  description = "Tenants' networks (rails, ADR 0026), from tf-config/generated/tenants.tfvars: by the tenant's name, or <tenant>/<posture> with its tenant and alias, which are otherwise the key and opw_<name>."
   type = map(object({
     name      = string
     posture   = string
@@ -32,11 +32,13 @@ variable "tenants" {
     parent    = string
     vswitch   = string
     interface = optional(string)
+    tenant    = optional(string)
+    alias     = optional(string)
   }))
   default = {}
   validation {
-    condition     = alltrue([for t in values(var.tenants) : can(regex("^t_[a-z][a-z0-9_]{0,23}$", t.name)) && t.vlan >= 2 && t.vlan <= 4094])
-    error_message = "Each tenant's port group is t_<project> and its VLAN 2-4094."
+    condition     = alltrue([for t in values(var.tenants) : can(regex("^t_[a-z][a-z0-9_]{0,33}$", t.name)) && t.vlan >= 2 && t.vlan <= 4094])
+    error_message = "Each tenant's port group is t_<project>, or t_<project>_<posture>, and its VLAN 2-4094."
   }
 }
 

@@ -1,6 +1,6 @@
 # ADR 0026: A tenant has one to three rails, each its own VLAN, /28 and posture
 
-- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". Nothing is built yet.
+- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". Step 1 (TENANT-RAILS) is built: every tenant has the one rail it had.
 - Decision issue: DEC-26 (TENANT-RAILS)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`
 - Amends:
@@ -200,7 +200,7 @@ This is lighter than TENANT-MOVE. There is no import, no `removed` block, no sec
 
 ### 12. The deploys
 
-- **Two versions run side by side for a while.** The old one may write a tenant's row after the migration has copied it. So the new one reads the old columns as what counts until a later release, and the rails are filled in again from them when it starts.
+- **Two versions run side by side for a while.** The old one may write a tenant's row after the migration has copied it. So the new one reads the old columns as what counts until a later release, and the worker fills the rails in again from them every minute.
 - **A change approved before a merge that touches `modules/` or the tenants file's readers asks for approval once more,** as any such merge does today.
 
 ## Rejected

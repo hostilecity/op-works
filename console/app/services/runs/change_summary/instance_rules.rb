@@ -132,10 +132,10 @@ module Runs
 
       LEGACY_NETWORKS = { "Public Network" => "the public network", "Protected Network" => "the protected network", "Private Network" => "the private network" }.freeze
 
-      # A port group's name in words, from what the plans looked up (modules/placement): a tenant's is t_<name>.
+      # A port group's name in words, from what the plans looked up (modules/placement): a tenant's is t_<name>, or t_<name>_<posture>.
       def network_name(id)
         name = id.present? && @plans.each_value.flat_map { _1.resources_of("vsphere_network", data: true).values }.find { _1["id"] == id }&.dig("name") or return nil
-        LEGACY_NETWORKS[name] || Tenant.networked.find { _1.interface_name == name }&.then { "tenant #{_1.name}'s network" } || "network #{name}"
+        LEGACY_NETWORKS[name] || Tenant.networked.find { |tenant| TenantRail.names_of(tenant.name).include?(name) }&.then { "tenant #{_1.name}'s network" } || "network #{name}"
       end
 
       # A volume the new instance takes: one this plan creates has its own row.

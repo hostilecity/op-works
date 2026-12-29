@@ -103,6 +103,44 @@ RSpec.describe Generated::TenantAccessFile do
     expect(file.body[/\Amodule.*?^}/m].scan(/^  (\w+) +=/).flatten - [ "source" ]).to all(be_in(variables))
   end
 
+  # What a later step writes, and this one reads (TENANT-RAILS, ADR 0026).
+  describe "an instance and an outbound rule on another rail" do
+    let(:railed) do
+      { "vms" => { "db" => { "host" => "db.example.net", "rail" => "shadetree/private", "ports" => { "pg" => { "ports" => [ "5432" ], "protocol" => "TCP" } } },
+                   "web" => { "host" => "web.example.net", "rail" => "shadetree", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
+        "rules" => [ { "id" => "r000001", "from" => "internet", "targets" => [ { "id" => "t000001", "vm" => "web", "port" => "https", "wan_port" => 8443 } ] },
+                     { "id" => "r000002", "from" => "tenant", "source" => "fleet", "targets" => [ { "id" => "t000002", "vm" => "db", "port" => "pg" } ] } ],
+        "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP", "rail" => "shadetree/private" } ], "moved" => [] }
+    end
+
+    before { new_tenant!("fleet") }
+
+    it "is written with its rail, and none for the network with the tenant's name" do
+      expect(file(railed).body).to include('"db"  = { rail = "shadetree/private", host = "db.example.net"', '"web" = { host = "web.example.net"', '{ id = "e000001", rail = "shadetree/private", alias = "Sentry"')
+      expect(described_class.new(tenant: "shadetree", state: file(railed).state).content).to eq(file(railed).content)
+    end
+
+    it "is limited by its own rail's posture, one target at a time" do
+      to_db = railed["rules"].first.merge("targets" => [ { "id" => "t000003", "vm" => "db", "port" => "pg", "wan_port" => 9443 } ])
+      expect { file(railed.merge("rules" => [ to_db ])) }.to raise_error(ArgumentError, %r{\Atenant shadetree/private is private, .*: r000001\z})
+      new_tenant!("lb", posture: "public")
+      from_public = railed["rules"].last.merge("source" => "lb")
+      expect { file(railed.merge("rules" => [ from_public ])) }.to raise_error(ArgumentError, /is private/)
+      expect { file(railed.merge("rules" => [ from_public.merge("targets" => [ { "id" => "t000004", "vm" => "web", "port" => "https" } ]) ])) }.not_to raise_error
+    end
+
+    it "is refused on a rail that isn't the tenant's" do
+      expect { file(railed.deep_merge("vms" => { "db" => { "rail" => "fleet/private" } })) }.to raise_error(ArgumentError, "db's rail must be one of tenant shadetree's")
+      expect { file(railed.merge("egress" => [ railed["egress"].first.merge("rail" => "shadetree/dmz") ])) }.to raise_error(ArgumentError, /egress e000001's rail/)
+    end
+
+    it "takes a rule from another tenant's rail" do
+      rail = TenantRail.create!(tenant: Tenant.find_by!(key: "fleet"), key: "fleet/private", posture: "private", vlan_id: 2950, subnet: "10.29.200.0/28", state: "ready")
+      from = railed["rules"].last.merge("source" => rail.key, "targets" => [ { "id" => "t000004", "vm" => "web", "port" => "https" } ])
+      expect(file(railed.merge("rules" => [ from ])).body).to include('source = "fleet/private"')
+    end
+  end
+
   it "refuses anything that isn't a value it knows" do
     rule = state["rules"].first
     target = rule["targets"].first
