@@ -4,13 +4,15 @@
 # change on Review. Only its operator can open it, and it goes a week after its last save (InstanceDraftsJob).
 #
 # form holds only the keys below. No secret is typed in the form: a secret input takes the name of one, and text that
-# can't be a name (a pasted password) isn't kept (not_names says which field it was in).
+# can't be a name (a pasted password) isn't kept (not_names says which field it was in). PostgreSQL's may be to make one
+# (MadePassword::MAKE), which is made when Review is sent, never before.
 #
 #   family, tenant, fixed, name, dns_zone, size, vcpus, memory_gb, disk_gb: as typed. accepted_for: the size that may go past 80%
 #   volumes_accepted_for: the same for its disk with its volumes
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
 #   gone: the names of volumes a request made again had and that are no more, until Volumes is saved
 #   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at", "zone" }
+#   deploy_key: its deploy key's public half and who made it (InstanceKey), or "none" once it was said that it needs none
 #   reach: { what the tenant can't reach yet => { "on" => "1", "alias" => name } }, once Services was saved (ServiceReach)
 #   disks: { role => { input => { "on" => "system" } or { "on" => "row", "row" => id } or { "on" => "gone", "name" => name } } }
 #
@@ -134,11 +136,22 @@ class InstanceDraft < ApplicationRecord
   # other row may ever get them. Nothing else is saved, and the revision stays.
   def burn_row_ids! = update_columns(next_row:)
 
+  # Its deploy key, made or pasted on Review, or "none". replaces: the fingerprint of the one the page showed, nil for none. The page
+  # that asked goes on, so the revision stays: what it sends says which key it shows (VmRequest#submit!).
+  def give_key!(key, replaces: nil)
+    with_lock do
+      raise SshKey::Refused, "This request was sent already. Reload the page" if change_request
+      raise SshKey::Refused, "The deploy key is another by now. Reload the page" unless request.deploy_key_fingerprint == replaces
+
+      update_columns(form: form.merge("deploy_key" => key), updated_at: Time.current)
+    end
+  end
+
   def rows = Array(form["rows"])
 
   # The form as the checks read it.
   def request
-    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "volumes_accepted_for", "rows", "disks", "not_names").symbolize_keys, reach_form: form["reach"],
+    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "volumes_accepted_for", "rows", "disks", "not_names").symbolize_keys, reach_form: form["reach"], given_key: form["deploy_key"],
                   services: { "selected" => Array(form["selected"]).index_with { "1" }, "inputs" => form["inputs"], "backups" => form["backups"] })
   end
 
@@ -223,9 +236,9 @@ class InstanceDraft < ApplicationRecord
     not_names = []
     inputs = given.slice(*entries.keys).to_h do |role, typed|
       specs = entries.fetch(role).settings
-      [ role, self.class.hash_of(typed).slice(*specs.keys).to_h do |input, value|
+      [ role, MadePassword.typed(role, self.class.hash_of(typed)).slice(*specs.keys).to_h do |input, value|
         value = text(value).strip
-        pasted = specs.dig(input, "type") == "secret" && value.present? && !ServiceCatalog::ENV_NAME.match?(value)
+        pasted = specs.dig(input, "type") == "secret" && value.present? && !ServiceCatalog::ENV_NAME.match?(value) && !(MadePassword.input?(role, input) && value == MadePassword::MAKE)
         not_names << "#{role}.#{input}" if pasted
         [ input, pasted ? "" : value ]
       end ]

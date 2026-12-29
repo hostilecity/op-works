@@ -252,7 +252,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:not_found)
     expect(ChangeRequest.count).to eq(0)
     get integrations_path
-    expect(page.css("nav[aria-label=Settings] a").map(&:text)).to eq([ "Integrations", "Sizes and capacity", "Service secrets" ])
+    expect(page.css("nav[aria-label=Settings] a").map(&:text)).to eq([ "Integrations", "Sizes and capacity", "Service secrets", "SSH keys" ])
   end
 
   it "refuses malformed parameters without an error page or a strange save (R73-6)" do

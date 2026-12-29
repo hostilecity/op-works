@@ -13,7 +13,11 @@
 # network roots, which make tenants from it, and new tenants' roots, which find their own port group in it. Legacy roots
 # stopped reading it with TENANT-CREATE's hand edit (ADR 0023 point 1); one that still declares the tenants variable
 # (a mapped ADR 0021 tenant's VMs not yet moved out) gets it too, as the console's worker does.
+# An instance's deploy key is in its own root (instance_<name>.deploy.pub), where the instance's file reads it into first boot's data as
+# it is. So one that isn't one plain public key stops every plan of the root here, as the console's worker refuses to make an
+# instance with it. It takes the same kinds: Ed25519, ECDSA, and RSA from about 3072 bits.
 set -eu
+
 here="$(cd "$(dirname "$0")/.." && pwd)"
 name="${1:?usage: bin/tf <root> <terraform args...> (fleet, network, host or tenants/<name>)}"
 shift
@@ -50,6 +54,20 @@ case "$cmd" in
     [ -f "$here/shared.tfvars" ] || shared="-var-file=/dev/null"
     [ -f "$root/terraform.auto.tfvars" ] || project_vars="-var-file=/dev/null"
     [ -f "$here/terraform.tfvars" ] || local_vars="-var-file=/dev/null"
+    b64='[A-Za-z0-9+/]'
+    kinds="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA${b64}{44}"
+    kinds="$kinds|ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAA${b64}{89}="
+    kinds="$kinds|ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAA${b64}{132}=="
+    kinds="$kinds|ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAA${b64}{180}=="
+    kinds="$kinds|ssh-rsa AAAAB3NzaC1yc2E${b64}{255}${b64}{255}$b64+=*"
+    for key in "$root"/instance_*.deploy.pub; do
+      [ -e "$key" ] || [ -L "$key" ] || continue # no such file: the pattern itself
+      if [ -L "$key" ] || [ ! -f "$key" ] || [ "$(wc -l < "$key")" -gt 1 ] || [ "$(LC_ALL=C grep -c '' "$key")" != 1 ] ||
+         ! LC_ALL=C grep -Eqx "($kinds)( [A-Za-z0-9._@-]+)?" "$key"; then
+        echo "$key isn't one plain public key: put it back as it was first" >&2
+        exit 2
+      fi
+    done
     exec terraform -chdir="$root" "$cmd" "$shared" "$tenant_vars" "$project_vars" "$local_vars" "$@" ;;
   *)
     exec terraform -chdir="$root" "$@" ;;

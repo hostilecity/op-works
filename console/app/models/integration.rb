@@ -117,7 +117,7 @@ class Integration < ApplicationRecord
 
   # Runs that can't succeed without the connection. A plan reaches vSphere and Cloudflare only for a root that has instances.
   # fleet-cmdb isn't among them: a run goes on without it, so what it read last says so (Instance#fleet_read_at).
-  ON_THE_INSTANCE = %w[size_check service_check backup_check postgres_read docker_read].freeze
+  ON_THE_INSTANCE = %w[size_check service_check backup_check postgres_read docker_read ssh_keys_read].freeze
   WORK = {
     "vsphere" => ->(runs) { runs.where(job_type: "plan", root: Instance.current.where(in_state: true).select(:tenant)) },
     "vsphere_network" => ->(runs) { runs.where(job_type: "plan", root: Tenants::Roots::HOST) },

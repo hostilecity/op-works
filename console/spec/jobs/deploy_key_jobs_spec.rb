@@ -1,0 +1,264 @@
+require "rails_helper"
+
+# An instance's own deploy key on its way (DEPLOY-KEY-INSTANCE): into git with the change that makes the instance or that only adds the key, onto the
+# approval, and onto the instance's record. And a change that waited with its tenant's key from before.
+RSpec.describe "A deploy key's change" do
+  include_context "terraform stand-ins"
+
+  let(:laptop) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "a" * 32 ].pack("Na*Na*") ].pack('m0')} laptop" }
+  let(:write) { { "write" => { "name" => "web-1", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } }
+  let(:key) { { "public_key" => public_key(:second), "by" => operator.email, "at" => "2026-12-28T15:28:00Z" } }
+  let(:own) { InstanceKey.file(tenant: "fleet", name: "web-1", key:) }
+  let(:main) { fake.join("files/tf-config/tenants/fleet") }
+  let(:lists) { [ laptop, "#{public_key} homelab-console-worker" ] }
+
+  before do
+    new_tenant!("fleet", interface_identifier: "opt9", root_written: true)
+    travel_to Time.utc(2026, 12, 28, 15, 30)
+    main.mkpath
+    main.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
+    fake.join("files/tf-config/generated").mkpath
+    fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n]\n")
+    stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+    plans([ *lists, "#{public_key(:second)} web-1-deploy-key" ])
+  end
+
+  def plans(keys, action = "create")
+    json = fleet_plan_with("web-1", action)
+    vm = json["resource_changes"].find { _1["address"] == "module.web-1.vsphere_virtual_machine.this" }.merge!("mode" => "managed", "type" => "vsphere_virtual_machine")
+    boot = "#cloud-config\n#{{ 'users' => [ { 'name' => 'engineer', 'ssh_authorized_keys' => keys } ] }.to_yaml}"
+    vm["change"]["after"] = vm["change"]["after"].to_h.merge("extra_config" => { "guestinfo.userdata" => [ boot ].pack("m0") })
+    plan_json(json)
+  end
+
+  def nothing_planned = plan_json(JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}))
+
+  def request!(*files) = ChangeRequest.propose!(root: "fleet", title: "Request web-1", files: [ write, *files ], actor: operator)
+
+  def proposed(change)
+    Runs::ProposeJob.perform_now(change.latest_run.id)
+    change.reload
+  end
+
+  def applied(change)
+    stub_ci(ci_passed, branch: change.branch)
+    answer("head", "c" * 40)
+    expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+    Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+    expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
+    change
+  end
+
+  def rows(change) = change.plan_summary["rows"].select { [ "SSH keys", "New deploy key", "Goes on", "Console's SSH key" ].include?(_1["label"]) }
+
+  def web! = Instance.create!(tenant: "fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, power_state: "on")
+
+  it "is written beside the instance's file, given to Terraform by that file alone, and shown with whose it is" do
+    change = proposed(request!(own))
+    expect(change.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+    expect(tool_calls("git", "add").sole["args"]).to eq(%w[add -- tf-config/tenants/fleet/instance_web-1.tf tf-config/tenants/fleet/instance_web-1.deploy.pub])
+    expect(tool_calls("terraform", "plan").sole["args"]).to include("-var=admin_ssh_public_keys=#{lists.to_json}")
+    expect(change.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[laptop personal], %w[Console console], [ "its deploy key", "deploy" ] ])
+    expect(rows(change)).to eq([ { "label" => "SSH keys", "value" => "laptop, Console, and its deploy key" },
+                                 { "label" => "New deploy key", "value" => "Opens web-1", "note" => "Made by #{operator.email}, 28 Dec 15:28 UTC", "lines" => [ console_key(:second) ] } ])
+    plan_json(fleet_plan_with("web-1", "create"))
+    change.update_columns(state: "rejected")
+    unread = proposed(request!(InstanceKey.file(tenant: "fleet", name: "web-1", key: key.merge("pasted" => true))))
+    expect(rows(unread)).to eq([ { "label" => "Console's SSH key", "value" => console_key }, { "label" => "New deploy key", "value" => "Opens web-1", "note" => "Pasted by #{operator.email}, 28 Dec 15:28 UTC", "lines" => [ "It couldn't be read from the plan", console_key(:second) ] } ])
+  end
+
+  it "tells two keys of one name apart, so none passes for the owner's" do
+    plans([ *lists, "#{public_key(:third)} laptop" ])
+    expect(rows(proposed(request!)).first["value"]).to match(%r{\Alaptop \(SHA256:\S{8}…\), laptop \(SHA256:\S{8}…\), and Console\z})
+  end
+
+  # First boot runs what is in its data, and the approval would name only the keys.
+  it "makes no instance, whatever the change is for, while a file of one that is made isn't one plain public key" do
+    other = request!
+    [ "#{public_key} a\nbootcmd: [ reboot ]\n", %(command="x" #{public_key} a\n), VmAccessSupport.pair(:first).first ].each do |text|
+      main.join("instance_web-1.deploy.pub").write(text)
+      expect(proposed(other).failure).to include("instance_web-1.deploy.pub isn't one public key").and include("Nothing was changed")
+      expect(other.failure).not_to include("bootcmd", "PRIVATE")
+      other.update_columns(state: "rejected")
+      other = request!
+    end
+    main.join("instance_web-1.deploy.pub").delete
+    main.join("instance_web-1.deploy.pub").make_symlink(main.join("variables.tf"))
+    expect(proposed(other).failure).to include("isn't one public key")
+  end
+
+  it "makes no instance with a key on main that nobody approved, whatever the change is for" do
+    file = main.join("instance_web-1.deploy.pub").tap { _1.write("#{public_key(:third)} x\n") }
+    refused = "main has a deploy key for web-1 that nobody approved in this console. Nothing was changed"
+    change = proposed(request!)
+    expect(change.failure).to include(refused)
+    change.update_columns(state: "rejected")
+    web = web! # as another change's plan sees it: made again
+    resize = { "write" => write["write"].except("image_ovf").merge("name" => "app-1") }
+    main.join("instance_app-1.tf").write(Generated::InstanceFile.new(tenant: "fleet", **resize["write"].merge("num_cpus" => 2).symbolize_keys).content)
+    other = -> { proposed(ChangeRequest.propose!(root: "fleet", kind: "resize", title: "x", files: [ resize ], actor: operator)).tap { _1.update_columns(state: "rejected") }.failure.to_s }
+    allow_any_instance_of(Runs::ProposeJob).to receive(:refuse_unexpected_plan!)
+    expect(other.call).to include(refused)
+    web.update!(deploy_key: { "public_key" => public_key(:third), "fingerprint" => console_key(:third), "stranger" => true })
+    expect(other.call).to include(refused)
+    web.update!(deploy_key: web.deploy_key.except("stranger"))
+    expect(other.call).not_to include("deploy key")
+    web.update!(deploy_key: nil)
+    merged = request!(InstanceKey.file(tenant: "fleet", name: "web-1", key: key.merge("public_key" => public_key(:third))))
+    merged.update_columns(state: "failed", merge_sha: "d" * 40, merged_at: Time.current) # and its apply failed
+    expect(InstanceKey.approved?(public_key(:third), tenant: "fleet", name: "web-1")).to be(true)
+    file.write("#{public_key} x\n")
+    expect(InstanceKey.approved?(public_key, tenant: "fleet", name: "web-1")).to be(false)
+    gone = ChangeRequest.create!(root: "fleet", kind: "retire", title: "x", state: "applied", files: [ { "delete" => "tf-config/tenants/fleet/instance_web-1.tf" } ], merge_sha: "e" * 40, merged_at: 1.minute.from_now, **ChangeRequest.requested_by(operator))
+    expect([ gone, InstanceKey.approved?(public_key(:third), tenant: "fleet", name: "web-1") ]).to eq([ gone, false ])
+  end
+
+  it "is on the instance's record once it is made, whether the row is there by then or comes with the next plan" do
+    change = proposed(request!(own))
+    applied(change)
+    record = { "public_key" => public_key(:second), "fingerprint" => console_key(:second), "by" => operator.email, "at" => "2026-12-28T15:28:00Z", "main_at" => be_present }
+    found = Runs::TerraformPlan.new(fleet_plan_with("web-1", "create"))
+    Runs::InstanceSync.new(run: change.apply_run, tenant: "fleet", plan: found, now: Time.current).call
+    web = Instance.find_by!(name: "web-1")
+    expect(web.deploy_key).to match(record)
+    web.update!(deploy_key: nil)
+    InstanceKey.saved!(change)
+    expect(web.reload.deploy_key).to match(record)
+    expect(Run.where(job_type: "ssh_keys")).to be_empty # its first boot gave it the key
+    Runs::InstanceSync.new(run: change.apply_run, tenant: "fleet", plan: Runs::TerraformPlan.new(fleet_plan_with("other", "create")), now: Time.current).call
+    expect(web.reload).to have_attributes(removed_at: be_present, deploy_key: nil)
+  end
+
+  it "goes on an instance that is there in a change of its own, once that is applied", :records_steps do
+    web!.update!(power_state: "off")
+    SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+    nothing_planned
+    change = proposed(InstanceKey.propose!(instance: Instance.find_by!(name: "web-1"), key:, actor: operator))
+    expect(change.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+    expect(tool_calls("git", "add").sole["args"]).to eq(%w[add -- tf-config/tenants/fleet/instance_web-1.deploy.pub])
+    expect(change.plan_summary["rows"]).to eq([ { "label" => "New deploy key", "value" => "Opens web-1", "note" => "Made by #{operator.email}, 28 Dec 15:28 UTC", "lines" => [ console_key(:second) ] } ])
+    expect(change.plan_summary["effects"].pluck("text")).to eq([ "web-1 is off: the key goes on once it's back", "laptop goes on too, where it's missing", "Whoever has it can do anything on web-1" ])
+    expect(change.plan_summary).to include("complete" => true, "nothing" => false, "puts_key_on" => %w[web-1])
+    applied(change)
+    expect(Instance.find_by!(name: "web-1").deploy_key).to include("fingerprint" => console_key(:second), "main_at" => be_present)
+    expect(Run.find_by!(job_type: "ssh_keys").parameters).to eq("tenant" => "fleet", "change_request" => change.id)
+    expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Save the key", :done ], [ "Add the deploy key", :queued ] ])
+  end
+
+  it "stands though its run can't be started, and never takes the place of a key on main" do
+    web!
+    nothing_planned
+    change = proposed(InstanceKey.propose!(instance: Instance.find_by!(name: "web-1"), key:, actor: operator))
+    allow(Runs).to receive(:put_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    applied(change)
+    expect(lines(change.apply_run)).to include("Couldn't start adding the deploy key to web-1 (ConnectionTimeoutError): Try again in the instance's Settings starts it.")
+    Instance.update_all(deploy_key: nil)
+    main.join("instance_web-1.deploy.pub").write("#{public_key} by-hand\n")
+    expect(proposed(InstanceKey.propose!(instance: Instance.find_by!(name: "web-1"), key:, actor: operator)).failure).to include("has another key than the one that was approved")
+    ChangeRequest.last.update_columns(state: "rejected")
+    main.join("instance_web-1.deploy.pub").write("#{public_key(:second)} web-1-deploy-key\n")
+    expect(proposed(InstanceKey.propose!(instance: Instance.find_by!(name: "web-1"), key:, actor: operator)).failure).to include("instance_web-1.deploy.pub is on main already: nothing to add")
+  end
+
+  describe "a rebuild" do
+    let(:web) { web!.tap { _1.update!(deploy_key: { **key, "fingerprint" => console_key(:second) }) } }
+
+    def rebuild!(*files)
+      main.join("instance_web-1.tf").write(Generated::InstanceFile.new(tenant: "fleet", **write["write"].symbolize_keys).content)
+      id = ChangeRequest.maximum(:id).to_i + 1_000
+      ChangeRequest.propose!(id:, root: "fleet", kind: "rebuild", title: "Rebuild web-1", files: [ { "write" => write["write"].merge("rebuild" => id.to_s) }, *files ], actor: operator)
+    end
+
+    it "writes a key that was the tenant's to the instance's own file, and one that main has already as it is" do
+      plans([ *lists, "#{public_key(:second)} web-1-deploy-key" ], "replace")
+      change = rebuild!(*InstanceKey.files_for(web))
+      proposed(change)
+      expect(tool_calls("git", "add").sole["args"].last).to eq("tf-config/tenants/fleet/instance_web-1.deploy.pub"), change.failure
+      main.join("instance_web-1.deploy.pub").write("#{public_key(:second)} web-1-deploy-key\n")
+      change.update_columns(state: "rejected")
+      expect(proposed(rebuild!(*InstanceKey.files_for(web))).failure.to_s).not_to include("deploy.pub")
+    end
+
+    it "is refused while main has a key that nobody made here" do
+      web
+      main.join("instance_web-1.deploy.pub").write("#{public_key} x\n")
+      expect(proposed(rebuild!).failure).to include("main has a deploy key for web-1 that nobody made in this console: look at it in the instance's Settings. Nothing was pushed")
+      ChangeRequest.last.update_columns(state: "rejected")
+      main.join("instance_web-1.deploy.pub").write("x\n")
+      expect(proposed(rebuild!).failure).to include("isn't one public key").and include("Nothing was pushed")
+    end
+  end
+
+  # A request that waited for approval with its tenant's key when a key became one instance's.
+  describe "one from before" do
+    let(:old) { { "deploy_key" => { "tenant" => "fleet", "public_key" => public_key(:second) } } }
+    let(:tenants_file) { fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath).join("fleet.tfvars") }
+    let(:given) { [ *lists, "#{public_key(:second)} fleet-deploy-key" ] }
+
+    before { SshKey.create!(kind: "deploy", tenant: "fleet", name: "fleet", public_key: public_key(:second), fingerprint: console_key(:second), made_by_label: operator.email, made_at: Time.utc(2026, 12, 28, 9)) }
+
+    it "applies as it was approved: the instance gets that key, and keeps it as its own" do
+      there = Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true, power_state: "on")
+      plans(given)
+      change = proposed(request!(old))
+      expect(change.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+      expect(tool_calls("terraform", "plan").sole["args"]).to include("-var=admin_ssh_public_keys=#{given.to_json}")
+      expect(rows(change)).to eq([ { "label" => "SSH keys", "value" => "laptop, Console, and fleet" }, { "label" => "New deploy key", "value" => "Opens web-1", "note" => "Made by #{operator.email}, 28 Dec 09:00 UTC", "lines" => [ console_key(:second) ] } ])
+      # As the release before left it: approved for old-1 too.
+      change.update_columns(plan_summary: change.plan_summary.merge("puts_key_on" => %w[old-1], "puts_key" => console_key(:second)))
+      tenants_file.write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+      applied(change)
+      web!.update!(ssh_keys: change.ssh_keys)
+      expect(tool_calls("terraform", "plan").last["args"]).to include("-var=admin_ssh_public_keys=#{given.to_json}")
+      expect(there.reload.deploy_key).to include("fingerprint" => console_key(:second))
+      expect(Run.where(job_type: "ssh_keys").sole.root).to eq("fleet")
+      InstanceKey.carry_over!("fleet")
+      expect(Instance.find_by!(name: "web-1").deploy_key).to include("fingerprint" => console_key(:second), "by" => operator.email)
+    end
+
+    it "still gives it where main had that key already, says so when its key is another by now, and reads the tenant's file for no other change" do
+      tenants_file.write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+      plans(given)
+      change = request!
+      change.update_columns(ssh_keys: [ { "name" => "fleet", "fingerprint" => console_key(:second), "kind" => "deploy" } ])
+      expect(rows(proposed(change)).first["value"]).to eq("laptop, Console, and fleet")
+      expect(Object.new.extend(Runs::MainMoved).send(:key_files, change)).to eq([ "tf-config/generated/ssh_keys/fleet.tfvars" ])
+      SshKey.update_all(fingerprint: console_key(:third))
+      log = instance_double(RunLog, console: nil)
+      change.update_columns(state: "applied", plan_summary: change.plan_summary.merge("puts_key_on" => %w[old-1], "puts_key" => console_key(:second)))
+      Runs::ApplyJob.new.tap { _1.instance_variable_set(:@run, change.latest_run) }.send(:put_deploy_key, change, log)
+      expect(log).to have_received(:console).with("fleet's deploy key is another by now, so it goes on no other instance.")
+      change.update_columns(state: "rejected")
+      fresh = proposed(request!(own))
+      expect(tool_calls("terraform", "plan").last["args"]).to include("-var=admin_ssh_public_keys=#{lists.to_json}")
+      expect(Object.new.extend(Runs::MainMoved).send(:key_files, fresh)).to eq([])
+      tenants_file.write("x\n")
+      fresh.update_columns(state: "rejected")
+      expect(proposed(request!(old)).failure).to include("fleet.tfvars")
+      ChangeRequest.last.update_columns(state: "rejected")
+      approved = request!.tap { _1.update_columns(ssh_keys: [ { "name" => "fleet", "fingerprint" => console_key(:second), "kind" => "deploy" } ]) }
+      expect(proposed(approved).failure).to include("fleet.tfvars").and include("Nothing was planned")
+    end
+
+    it "for the instances that were there says what was approved, and each keeps the key as its own" do
+      web!
+      nothing_planned
+      change = proposed(ChangeRequest.propose!(root: "fleet", kind: "deploy_key", title: "Add fleet's deploy key", files: [ old ], actor: operator))
+      expect([ change.instance_name, ChangeTitle.new(change).now ]).to eq([ "", "Add fleet's deploy key" ])
+      expect(change.plan_summary["rows"].map { _1["label"] }).to eq([ "New deploy key", "Goes on" ])
+      applied(change)
+      expect(Instance.find_by!(name: "web-1").deploy_key).to include("fingerprint" => console_key(:second))
+    end
+  end
+
+  it "is deleted with its instance, as main has it, beside its services" do
+    web!
+    main.join("instance_web-1.tf").write(Generated::InstanceFile.new(tenant: "fleet", **write["write"].symbolize_keys).content)
+    main.join("instance_web-1.deploy.pub").write("#{public_key(:second)} web-1-deploy-key\n")
+    main.join("instance_web-1.services.yml").write(Generated::Header.wrap("docker: {}\n"))
+    plan_json(fleet_plan_with("web-1", "delete"))
+    change = proposed(ChangeRequest.propose!(root: "fleet", kind: "retire", title: "Retire web-1", files: [ { "delete" => "tf-config/tenants/fleet/instance_web-1.tf" } ], actor: operator))
+    expect(change.paths).to eq(%w[instance_web-1.tf instance_web-1.deploy.pub instance_web-1.services.yml].map { "tf-config/tenants/fleet/#{_1}" }), change.failure
+  end
+end

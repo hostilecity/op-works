@@ -49,6 +49,9 @@ module Runs
           prepare_rename!(change, workspace, log)
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
+          drop_deploy_key!(change, repo)
+          carry_key_file!(change, repo)
+          refuse_another_key!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
@@ -450,6 +453,10 @@ module Runs
     def refuse_root_folder!(change, repo)
       return unless change.writes_root?
 
+      # A new tenant never takes over the deploy key of one that had its name.
+      key = Generated::DeployKeyFile.path_for(change.tenant_key)
+      raise Runs::Failure.new("refused", "#{key} is already on main: remove it in a reviewed pull request first") if change.tenant_step == "create" && (repo.join(key).exist? || repo.join(key).symlink?)
+
       folder = Tenants::Roots.path(change.tenant_key)
       return unless repo.join(folder).exist? || repo.join(folder).symlink?
 
@@ -570,11 +577,49 @@ module Runs
     def retire_services_file!(change, repo)
       return unless change.kind == "retire"
 
-      delete = { "delete" => Generated::ServicesFile.path_for(change.root, change.instance_name) }
-      file = repo.join(delete["delete"])
-      others = change.files.drop(1) - [ delete ]
-      files = [ change.files.first, *([ delete ] if file.exist? || file.symlink?), *others ]
+      deletes = [ Generated::InstanceKeyFile, Generated::ServicesFile ].map { { "delete" => _1.path_for(change.root, change.instance_name) } }
+      there = deletes.select { |delete| repo.join(delete["delete"]).then { _1.exist? || _1.symlink? } }
+      files = [ change.files.first, *there, *(change.files.drop(1) - deletes) ]
       change.update!(files:) unless files == change.files
+    end
+
+    # An instance's deploy key goes where the instance does (InstanceKey), as main has it: under its new name, into its new tenant, or
+    # back to the one it came from.
+    def carry_key_file!(change, repo)
+      from, to = case change.kind
+      when "rename" then [ [ change.root, change.renamed_from ], [ change.root, change.instance_name ] ] if change.name_changes?
+      when "move" then [ [ change.source_root, change.instance_name ], [ change.root, change.instance_name ] ]
+      when "revert" then [ [ change.root, change.instance_name ], [ change.source_root, change.instance_name ] ]
+      end
+      return unless from
+
+      key = Generated::InstanceKeyFile.read(repo, *from)
+      gone = { "delete" => Generated::InstanceKeyFile.path_for(*from) }
+      files = change.files.reject { _1.key?("deploy_key") || _1 == gone }
+      files += [ { "deploy_key" => { "tenant" => to.first, "name" => to.last, "public_key" => key } }, gone ] if key
+      change.update!(files:) unless files == change.files
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
+    # Main has another deploy key for the instance than the console has: someone put it there. No first boot gets it before it was looked at.
+    def refuse_another_key!(change, repo)
+      return unless change.kind == "rebuild"
+
+      key = Generated::InstanceKeyFile.read(repo, change.root, change.instance_name) or return
+      return if InstanceKey.approved?(key, tenant: change.root, name: change.instance_name)
+
+      raise Runs::Failure.new("refused", "main has a deploy key for #{change.instance_name} that nobody made in this console: look at it in the instance's Settings. Nothing was pushed")
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
+    # A deleted tenant's deploy key goes with its last change, when main has it (SSH-KEYS).
+    def drop_deploy_key!(change, repo)
+      return unless change.kind == "tenant" && change.tenant_step == "remove"
+
+      delete = { "delete" => Generated::DeployKeyFile.path_for(change.tenant_key) }
+      change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
     end
 
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without
@@ -634,7 +679,7 @@ module Runs
       operations.each_with_index.map do |(operation, target), i|
         later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
         result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result) unless joined || root_file_expected?(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || key_file_expected?(change, operation, target, result) || root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
         result
       end
@@ -657,11 +702,20 @@ module Runs
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
+    # An instance's deploy key (InstanceKey): written new, or as main has it already, and deleted where it is.
+    def key_file_expected?(change, operation, target, result)
+      return false unless target.is_a?(Generated::InstanceKeyFile) || Generated::InstanceKeyFile::PATH.match?(target.to_s)
+      return true if result == :deleted || (result == :created && operation == :write) || (result == :unchanged && change.kind != "deploy_key")
+
+      path = operation == :write ? target.path : target
+      raise Runs::Failure.new("refused", "#{path} #{result == :unchanged ? 'is on main already: nothing to add' : "isn't on main"}")
+    end
+
     # A tenant's root files (TENANT-CREATE): written new by change 1 or Write its root, deleted by its deletion's last
     # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
     # tenants file, which EXPECTED checks.
     def root_file_expected?(change, operation, target, result)
-      root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : Generated::TenantRoot::PATH.match?(target.to_s)
+      root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : [ Generated::TenantRoot::PATH, Generated::DeployKeyFile::PATH ].any? { _1.match?(target.to_s) }
       return false unless change.kind == "tenant" && root_file
       return true if result == (operation == :write ? :created : :deleted)
 
