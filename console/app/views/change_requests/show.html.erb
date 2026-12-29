@@ -5,7 +5,8 @@
 <% content_for :own_header, "1" %>
 <%# Never while a code may be being typed: a refresh could put a newer plan under it (review R88-4), so a stale page's
     approval is refused instead and says so. %>
-<% if page.live? %>
+<%# Nor over a password that is shown once: it would be gone with the refresh. %>
+<% if @made_password %><% turbo_exempts_page_from_cache %><% elsif page.live? %>
   <div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from "change", @change.id, :steps %></div>
   <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <% end %>
@@ -27,3 +28,4 @@
   <% end %>
   <%= render "technical", change: @change, page: %>
 </div>
+<% if @made_password %><%= render "made_password", made: @made_password, change: @change %><% end %>

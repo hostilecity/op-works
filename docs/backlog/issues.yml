@@ -2023,3 +2023,20 @@
   - "The plan may change only its network card, then its DNS record; a failure after each step is tried again from there."
   - "On the homelab an instance with a volume and PostgreSQL moves each way and keeps its data."
   blocked_by: [RAILS-ADD-DROP, DNS-TTL]
+
+- key: SSH-KEYS
+  title: "FR-0.2, FR-2.2: SSH keys for the laptop, the console and each app's deploys"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  - "risk:high"
+  covers: [FR-0.2, FR-2.2, FR-7.2, FR-S.5]
+  spec: specs/ssh-keys.md
+  goal: "Every instance has the owner's key, the console's and its app's deploy key, from its first boot and after a rebuild, and each can be rotated from the console."
+  done:
+  - "A new or rebuilt instance has all three keys; a tenant's first deploy key is made in the browser and downloaded there, and its private half is never sent."
+  - "Adding, removing or rotating a key reaches the instances that exist, leaves keys added by hand alone, and names an instance that is left. A private key pasted by mistake is refused and kept nowhere."
+  - "The console's key is rotated with one approval, resumes when stopped, and never leaves an instance without a key the console has."
