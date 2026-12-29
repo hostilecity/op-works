@@ -149,7 +149,7 @@ RSpec.describe Runs::SshKeysJob do
       answer("web-1", "put", { changed: false, token: nil, keys: listed("#{added} x") })
       expect(run!.summary).to eq("laptop-2 is on web-1 now.")
       expect(JSON.parse(plays.sole[4])["ssh_keys_wanted"]).to eq([ laptop, "#{added} laptop-2", "#{public_key} homelab-console-worker" ])
-      web.update!(ssh_keys: nil, deploy_key: key)
+      web.reload.update!(ssh_keys: nil, deploy_key: key)
       expect(run!.state).to eq("failed")
       expect(web.reload.ssh_keys_note).to eq("web-1 doesn't report the deploy key it was given")
       answer("web-1", "put", { changed: false, token: nil, keys: listed("#{added} x", "#{public_key(:second)} y") })

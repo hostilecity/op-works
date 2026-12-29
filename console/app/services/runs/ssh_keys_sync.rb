@@ -13,13 +13,18 @@ module Runs
     end
 
     def call
-      personal
-      deploy
-    rescue Runs::Failure, Generated::Refused, SshKey::Refused, ActiveRecord::RecordInvalid => e
-      @log.console("The SSH keys on main weren't recorded: #{e.message}")
+      record { personal }
+      record { deploy }
     end
 
     private
+
+    # What is wrong with the one says nothing of the other.
+    def record
+      yield
+    rescue Runs::Failure, Generated::Refused, SshKey::Refused, ActiveRecord::RecordInvalid => e
+      @log.console("The SSH keys on main weren't recorded: #{e.message}")
+    end
 
     def personal
       Generated::PersonalKeysFile.check!(@repo)

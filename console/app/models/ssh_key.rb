@@ -139,10 +139,9 @@ class SshKey < ApplicationRecord
     private
 
     def refuse_twice!(found)
-      raise Refused, "That is the console's own key" if found == Integrations::InstanceAccess.current
-
       other = personal.find_by(fingerprint: found)&.name || Instance.current.where("deploy_key ->> 'fingerprint' = ?", found).pick(:name)&.then { "#{_1}'s deploy key" }
       raise Refused, "That key is #{other} already" if other
+      raise Refused, "That is the console's own key" if found == Integrations::InstanceAccess.current
     end
   end
 
