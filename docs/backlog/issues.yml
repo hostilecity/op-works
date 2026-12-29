@@ -55,17 +55,17 @@
   blocked_by: [P0-CLOUD-INIT]
 
 - key: OPS-ACTIONS-LOCKDOWN
-  title: "Lock down Actions for the public repository: workflow ruleset and runner group"
+  title: "Lock down Actions for the public repository: main's ruleset, fork approval and who can push"
   milestone: 6
   labels:
   - "area:ops"
   - security
   covers: [NFR-1]
-  goal: "A pull request's edited workflow can never run on the homelab's self-hosted runner, and workflow files change only through reviewed pull requests."
+  goal: "Nobody outside the project can run a workflow on the homelab's self-hosted runner without the owner's approval, and main's workflow files change only through pull requests with green checks."
   done:
-  - "A ruleset on main protects `.github/workflows/**`: changes only through a pull request with the required checks, no force pushes or deletions."
-  - "lb's runner (later the `runner` VM) is in a runner group that allows public repositories, only op-works, and only `deploy.yml@refs/heads/main`; a test workflow on a branch that asks for `op-works-deploy` stays queued."
-  - "Fork pull requests need approval before workflows run."
+  - "Main changes, workflow files included, only through a pull request with the required checks, with no force push or deletion, and outside contributors' pull requests need approval before workflows run (both set by the owner, 2026-12-23)."
+  - "The self-hosted runner is registered to op-works alone, and only the owner and the console's GitHub App can push a branch here."
+  - "The `console` environment, which holds the deploy secrets, takes deployments from main only."
   blocked_by: []
 
 - key: OPS-CONSOLE-RECOVERY
