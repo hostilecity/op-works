@@ -261,6 +261,56 @@ RSpec.describe "Detach runs" do
       expect(try_again!.state).to eq("waiting_for_approval")
     end
 
+    # A services change of db-1, approved after the Detach.
+    def services_change!(*more, move: nil, **columns)
+      services = { "name" => "db-1", "content" => "postgres: {}\n", "move" => move }.compact
+      made = ChangeRequest.new(root: "legacy/fleet", kind: "services", title: "Change db-1's services", state: "applying", target_path: "tf-config/projects/fleet/instance_db-1.services.yml", approved_plan_hash: "e" * 64,
+                               approved_head_sha: approved_sha, branch: "console/change-1", files: [ { "services" => services }, *more ], **columns, **ChangeRequest.requested_by(operator))
+      made.save!(validate: false)
+      run = Run.create!(job_type: "service_apply", root: "legacy/fleet", state: "queued", queued_job_id: SecureRandom.uuid, parameters: { "tenant" => "legacy/fleet", "change_request" => made.id }, **Run.starter_columns(operator))
+      made.update_columns(apply_run_id: run.id)
+      run
+    end
+
+    # Looks once, and parks.
+    def looks!(run)
+      Runs::ServiceApplyJob.perform_now(run.id)
+      expect(run.reload).to be_parked
+      run.ci_wait["said"]
+    end
+
+    it "doesn't wait for a change of the instance's tunnel that waits for it" do
+      detach = change.apply_run
+      tunnel = services_change!({ "tunnel" => { "name" => "db-1", "routes" => [] } })
+      apply!
+      expect(change).to have_attributes(state: "applying", apply_wait: "runs") # that one hasn't looked yet
+      expect(looks!(tunnel)).to eq("Waiting for #{detach.reload.title}, started earlier, to end first.")
+      travel_to(detach.parked_until) { expect(apply!).to have_attributes(state: "applied", detach_step: "detached") }
+      expect(tunnel.reload).to be_parked
+    end
+
+    it "doesn't wait for one that opens rules behind another apply that waits for it, unless that one goes on" do
+      detach = change.apply_run
+      move = ChangeRequest.new(root: "shop", source_root: "legacy/fleet", kind: "move", title: "Move web-1", state: "applying", target_path: "tf-config/tenants/shop/instance_web-1.tf", approved_plan_hash: "e" * 64, files: [], **ChangeRequest.requested_by(operator))
+      move.save!(validate: false)
+      between = Run.create!(job_type: "apply", root: "shop", state: "running", parameters: { "root" => "shop", "change_request" => move.id }, heartbeat_at: Time.current, **Run.starter_columns(operator))
+      opens = services_change!(reach: { "rules" => [ { "tenant" => "fleet", "alias" => "Docker_Hub", "ports" => "443", "protocol" => "TCP" } ] })
+      opens.update_columns(state: "running", parked_until: 1.minute.from_now, heartbeat_at: Time.current)
+      apply!
+      expect(change).to have_attributes(state: "applying", apply_wait: "runs")
+      between.update_columns(parked_until: 1.minute.from_now)
+      travel_to(detach.reload.parked_until) { expect(apply!.state).to eq("applied") }
+    end
+
+    it "doesn't wait for a move of the instance's data that waits for its turn to end" do
+      moving = services_change!(move: { "service" => "postgres", "input" => "data_volume", "from" => "data", "to" => "logs" })
+      apply!
+      expect(change).to have_attributes(state: "applying", apply_wait: "runs")
+      expect(looks!(moving)).to eq("Waiting for change ##{change.id} on db-1 to end first.")
+      travel_to(change.apply_run.parked_until) { expect(apply!.apply_wait).to be_nil }
+      expect(guest.calls.first).to eq([ :unmount, "--prove" ])
+    end
+
     it "says who still uses the volume, mounts it again and merges nothing", :records_steps do
       guest.says = "/srv/logs was unmounted, but it is still mounted for the container app-web"
       apply!

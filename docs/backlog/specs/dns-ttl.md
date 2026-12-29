@@ -18,17 +18,23 @@ New instances have it from the merge on.
 ssh <user>@<the console> 'docker exec -e ACTOR=<your sign-in email> $(docker ps -qf label=service=console -f label=role=web | head -1) bin/rails tenants:apply_main'
 ```
 
-It opens one change for each tenant with instances, a **Put it back** as its button would. It prints each one's number, and how many other differences the tenant has, which the same change puts back. On 2026-12-28 that is **eight**: seven tenants and the old `platform` root, with eleven instances between them. Each is approved on its page, which says for every instance:
+It opens **one change for all of them**, a Put it back that holds a list of tenants, with one approval. It prints each tenant with how many other differences the last plan found, then the change's number. On 2026-12-28 that is **eight**: seven tenants and the old `platform` root, with eleven instances between them. The page lists them by tenant:
 
-> web-1.example.net's DNS record is remembered for: 1 hour → 5 minutes
+> **DNS records remembered for 1 hour → 5 minutes**
+>
+> shop: web-1.example.net, db-1.example.net
 
-and that the instance "has changes on main that were never applied, and gets them too", which is this. Anything else on the page is one of those other differences.
-
-- **It needs `ACTOR`,** since they are that operator's changes.
-- **A tenant that can't have one now** is named with the reason, such as a change that is merged and not applied. Finish that, then run the command again. With `-e SINCE=<when you first ran it>` it leaves out the tenants that are done. The time is UTC unless it names a zone: `2026-12-28T18:00`, or `2026-12-28T13:00-05:00`.
-- **Do it soon after the merge.** Until a tenant's is applied:
+- **Anything other than the DNS time** is in a box of its own at the top, "2 other differences", by tenant. With none, the page says "Nothing else changes".
+- **A tenant that can't be planned is left out,** named on the page with why, and never holds up the rest. Run the command again for it later.
+- **Each tenant is planned and checked by itself,** by the rules of its own Put it back. If one tenant's plan is another at the apply, or a tenant drops out, the change asks again with nothing applied.
+- **Its apply waits its turn** in every one of its tenants: for an earlier apply there to end first, and a later one waits for it.
+- **Try again** after an apply that stopped partway plans only the tenants that are left, and those left out before.
+- **One at a time:** while such a change is open, another isn't opened, and it is in each of its tenants' Activity.
+- **It needs `ACTOR`,** since it is that operator's change.
+- **A tenant that can't have one now** is named by the command with the reason, such as a change that is merged and not applied. Finish that, then run the command again. With `-e SINCE=<when you first ran it>` it leaves out the tenants that are done. The time is UTC unless it names a zone: `2026-12-28T18:00`, or `2026-12-28T13:00-05:00`.
+- **Do it soon after the merge.** Until it is applied, in each tenant:
   - its next change of one instance, such as a resize, takes the other instances' records along and lists them by address, `ttl 3600 → 300`;
-  - growing, deleting or detaching a volume, a rebuild, a rename, a move and Cloudflare Access are refused, since each may only change its own thing. Where the console can put that right, the page says so and offers Put it back, which is this change.
+  - growing, deleting or detaching a volume, a rebuild, a rename, a move and Cloudflare Access are refused, since each may only change its own thing. Where the console can put that right, the page says so and offers Put it back, which does this for that tenant alone.
 - **No move or rename should be under way** at the merge.
 
 **Changes that wait for approval** ask once more after the merge, as after any that touches `tf-config/modules/`: what their plan was made from has changed. Merged together with RAILS-WALL and TENANT-RAILS, they ask once for all three.

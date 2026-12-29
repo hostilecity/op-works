@@ -53,7 +53,7 @@ class PutBackRequest
   def differences = (@differences ||= TenantDifferences.new(@tenant))
 
   def stopped
-    if (open = ChangeRequest.where(state: ChangeRequest::OPEN).find_by(target_path: "put_back/#{@tenant.key}"))
+    if (open = ChangeRequest.where(state: ChangeRequest::OPEN).putting_back(@tenant.key).first)
       return Stop.new(message: "#{open.waiting_for_approval? ? 'Putting it back waits for your approval' : 'It is being put back'}.", change: open)
     end
     return Stop.new(message: self.class.unapplied_words(@tenant.key), change: self.class.unapplied(@tenant.key).first) if self.class.unapplied(@tenant.key).any?

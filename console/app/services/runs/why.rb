@@ -73,9 +73,11 @@ module Runs
 
     attr_reader :run
 
-    def initialize(run)
+    # cause, root: for one of several things that a run did, none of which is why it failed (Runs::SeveralPlans).
+    def initialize(run, cause: run.cause, root: run.root)
       @run = run
-      @cause = run.cause
+      @cause = cause
+      @root = root
     end
 
     def kind = @cause["kind"]
@@ -132,10 +134,10 @@ module Runs
 
     def words
       who = instance || "the console"
-      { who:, who_s: "#{who}'s", what: @cause["what"], tenant: Tenants::Roots.name_of(run.root), place: place, service: @cause["service"] || "it", step: @cause["step"],
+      { who:, who_s: "#{who}'s", what: @cause["what"], tenant: Tenants::Roots.name_of(@root), place: place, service: @cause["service"] || "it", step: @cause["step"],
         said: @cause["said"] || "It stopped on an error.", reach: (Runs::Reach.words(@cause["problem"].to_sym, instance) if kind == "reach") }
     end
 
-    def place = { Tenants::Roots::NETWORK => "the network", Tenants::Roots::HOST => "the host" }.fetch(run.root) { Tenants::Roots.name_of(run.root) }
+    def place = { Tenants::Roots::NETWORK => "the network", Tenants::Roots::HOST => "the host" }.fetch(@root) { Tenants::Roots.name_of(@root) }
   end
 end

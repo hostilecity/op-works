@@ -25,20 +25,22 @@ RSpec.describe "tenants:apply_main" do
     saved.each { ENV[_1.to_s] = _2 }
   end
 
-  it "opens one for each tenant with instances, with what else it puts back, and says why it doesn't" do
+  it "opens one change for every tenant with instances, with what else it puts back, and says why it doesn't" do
     memory, cpus = %w[Memory vCPU].map { { "kind" => "outside", "resource" => "module.shop-1.vsphere_virtual_machine.this", "setting" => _1, "from" => "1", "to" => "2" } }
     Instance.find_by!(name: "shop-1").update!(drift: [ memory, cpus ])
+    Instance.find_by!(name: "lab-1").update!(drift: [ memory.merge("resource" => "module.lab-1.vsphere_virtual_machine.this") ])
     said = run(ACTOR: operator.email)
-    lab, shop = ChangeRequest.order(:id).to_a
-    expect(said).to eq([ "lab: change ##{lab.id}, no other differences", "shop: change ##{shop.id}, 2 other differences" ])
-    expect([ lab, shop ]).to all(have_attributes(kind: "put_back", state: "proposing", requested_by_id: operator.id))
-    expect(run(ACTOR: operator.email)).to eq([ "lab: It is being put back.", "shop: It is being put back." ])
+    change = ChangeRequest.sole
+    expect(said).to eq([ "lab: 1 other difference", "shop: 2 other differences", "Change ##{change.id}: Put 2 tenants back as they should be" ])
+    expect(change).to have_attributes(kind: "put_back", state: "proposing", roots: %w[lab shop], requested_by_id: operator.id)
+    expect(run(ACTOR: operator.email)).to eq([ "lab: left out. It is being put back.", "shop: left out. It is being put back.", "Nothing was opened. There is no tenant to put back." ])
 
-    [ lab, shop ].each { _1.update!(state: "failed") }
-    shop.update!(state: "applied")
-    Instance.find_by!(name: "lab-1").update!(drift: [ { "kind" => "outside", "resource" => "module.lab-1.vsphere_virtual_machine.this", "setting" => "Memory", "from" => "1", "to" => "2" } ])
+    change.put_back_found!(left_out: { "lab" => "It couldn't be planned." }, as_is: [])
+    change.update!(state: "applied")
     since = 1.minute.ago.utc
-    expect(run(ACTOR: operator.email, SINCE: since.strftime("%Y-%m-%dT%H:%M"))).to eq([ "Leaving out what was applied since #{since.strftime('%Y-%m-%d %H:%M')} UTC.", "lab: change ##{ChangeRequest.maximum(:id)}, 1 other difference", "shop: done already." ])
+    Instance.find_by!(name: "lab-1").update!(drift: [])
+    expect(run(ACTOR: operator.email, SINCE: since.strftime("%Y-%m-%dT%H:%M"))).to eq([ "Leaving out what was applied since #{since.strftime('%Y-%m-%d %H:%M')} UTC.", "shop: done already", "lab: no other differences",
+                                                                                        "Change ##{ChangeRequest.maximum(:id)}: Put lab back as it should be" ])
   end
 
   it "takes SINCE as UTC, or in the zone it names" do
