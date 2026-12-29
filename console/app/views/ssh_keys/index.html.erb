@@ -3,7 +3,7 @@
 <% content_for :own_header, "1" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <div hidden><%= turbo_stream_from :runs %></div>
-<% deploy, extras = @page.deploy, @page.by_hand %>
+<% deploy, extras = @page.deploy, @page.extras %>
 <div class="tl">
   <%= render "integrations/top" %>
   <h2 class="keys-h">On every instance</h2>

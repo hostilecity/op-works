@@ -174,6 +174,7 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
     def services(inputs) = { shown: "1", selected: { postgres: "1" }, inputs: { postgres: inputs }, backups: { choice: "none" } }
 
     def review
+      draft.update_columns(form: { "deploy_key" => "none", **draft.form })
       get vm_request_step_path(id, "review")
       page.at_css("input[name=seen]")["value"]
     end
@@ -230,18 +231,17 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
     end
 
     it "carries the deploy key Review showed through the code's own page, and spends no password on another" do
-      Tenant.find_by!(key: "shop").update!(deploy_key_not_needed: false)
-      key = SshKey.create!(kind: "deploy", tenant: "shop", name: "shop-deploy", public_key:, fingerprint: console_key)
       press("services", services(typed))
+      draft.update_columns(form: draft.form.merge("deploy_key" => { "public_key" => public_key, "by" => "jane@example.com", "at" => "2026-12-28T15:30:00Z" }))
       seen = review
-      press("review", seen:, deploy_key: key.fingerprint)
-      expect(page.css("main form input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("deploy_key" => key.fingerprint)
+      press("review", seen:, deploy_key: console_key)
+      expect(page.css("main form input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("deploy_key" => console_key)
       press("review", seen:, deploy_key: "", **with_code)
       expect([ response.status, ServiceSecret.count, ChangeRequest.count ]).to eq([ 302, 0, 0 ])
       travel 31.seconds
-      press("review", seen:, deploy_key: key.fingerprint, **with_code)
+      press("review", seen:, deploy_key: console_key, **with_code)
       expect(shown).to match(/\A[A-Za-z0-9]{32}\z/)
-      expect(ChangeRequest.sole.files).to include("deploy_key" => { "tenant" => "shop", "public_key" => key.public_key })
+      expect(ChangeRequest.sole.files).to include("deploy_key" => { "tenant" => "shop", "name" => ChangeRequest.sole.instance_name, "public_key" => public_key, "by" => "jane@example.com", "at" => "2026-12-28T15:30:00Z" })
     end
 
     it "takes a saved secret as before, with no code" do

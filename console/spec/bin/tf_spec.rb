@@ -39,28 +39,41 @@ RSpec.describe "tf-config/bin/tf" do
     expect(tf("nowhere", "plan")[1]).to eq("no such root: nowhere (./projects/nowhere)\n")
   end
 
-  # SSH-KEYS: the console's worker adds the key the same way.
-  it "adds a tenant's deploy key to the keys git lists, the last file's, and leaves every other root's plan as it was" do
-    given = ->(root = "tenants/web", *args) { tf(root, "plan", *args).first[/-var=admin_ssh_public_keys=.*?\]/] }
-    list = %(admin_ssh_public_keys = [\n  # not "this" ]\n  "ssh-ed25519 AAAA+/a= jane, home", // nor "this"\n  "ssh-ed25519 BBBB console" ]\nb = ["x"]\n)
-    @dir.join("shared.tfvars").write(list)
-    expect(given.call).to be_nil
-    @dir.join("generated/ssh_keys").mkpath
-    key = "#{public_key} web-deploy-key"
-    @dir.join("generated/ssh_keys/web.tfvars").write(Generated::DeployKeyFile.new(tenant: "web", public_key:).content)
-    expect(given.call).to eq(%(-var=admin_ssh_public_keys=["ssh-ed25519 AAAA+/a= jane, home","ssh-ed25519 BBBB console","#{key}"]))
-    expect(tf("tenants/web", "plan", "-var=x=1").first).to end_with("] -var=x=1\n").and include("-var-file=./shared.tfvars")
-    expect([ given.("fleet"), tf("tenants/web", "init").first ]).to eq([ nil, "-chdir=./tenants/web init\n" ])
-    whole = @dir.join("generated/ssh_keys/web.tfvars").read
-    [ whole.sub("web-deploy", "wed-deploy"), whole.lines.drop(1).join, "deploy_ssh_public_keys = [\"#{key}\"]\n" ].each do |edited|
-      @dir.join("generated/ssh_keys/web.tfvars").write(edited)
-      expect(tf("tenants/web", "plan")).to eq([ "", "./generated/ssh_keys/web.tfvars isn't as the console wrote it: put it back as it was first\n", 2 ])
+  # A public key ssh-keygen makes, or nil where it doesn't make that kind any more.
+  def made(kind)
+    Dir.mktmpdir do |dir|
+      _, status = Open3.capture2e("ssh-keygen", "-q", *kind.split, "-N", "", "-C", "x", "-f", "#{dir}/key")
+      File.read("#{dir}/key.pub") if status.success?
     end
-    @dir.join("generated/ssh_keys/web.tfvars").write(whole)
-    @dir.join("terraform.tfvars").write("admin_ssh_public_keys = []\n")
-    expect(given.call).to eq(%(-var=admin_ssh_public_keys=["#{key}"]))
-    [ "shared.tfvars", "terraform.tfvars" ].each { @dir.join(_1).delete }
-    expect(given.call).to eq(%(-var=admin_ssh_public_keys=["#{key}"]))
+  end
+
+  # DEPLOY-KEY-INSTANCE: the file goes into first boot's data as it is.
+  it "plans nothing in a root with a deploy key's file that isn't one plain public key" do
+    file = @dir.join("tenants/web/instance_web-1.deploy.pub")
+    good = [ "#{public_key} web-1-deploy-key\n", "#{public_key}\n", "#{public_key} web-1-deploy-key" ]
+    [ "-t ecdsa -b 256", "-t ecdsa -b 384", "-t ecdsa -b 521", "-t rsa -b 3072", "-t rsa -b 4096" ].map { made(_1) }.each do |text|
+      file.write(text)
+      expect(tf("tenants/web", "plan").last).to eq(0), text
+      expect(Generated::InstanceKeyFile.key(text)).to be_present, text
+    end
+    good.each do |text|
+      file.write(text)
+      expect(tf("tenants/web", "plan").last).to eq(0), text
+    end
+    bad = [ "", "#{public_key} a\n#{public_key(:second)} b\n", "#{public_key} a\nbootcmd: [ reboot ]\n", %(command="x" #{public_key} a\n), "#{public_key} a: b\n", "#{public_key} a # b\n", "#{public_key} a\r\n", VmAccessSupport.pair(:first).first, "\n#{public_key} a\n",
+            "ssh-rsa AAAA\n", "ssh-ed25519 #{public_key.split.last.first(40)}\n", "sk-#{public_key}\n", *[ "-t rsa -b 2048", "-t dsa" ].filter_map { made(_1) } ]
+    bad.each do |text|
+      file.write(text)
+      expect(tf("tenants/web", "plan")).to eq([ "", "./tenants/web/instance_web-1.deploy.pub isn't one plain public key: put it back as it was first\n", 2 ]), text
+      expect(Generated::InstanceKeyFile.key(text)).to be_nil, text
+    end
+    expect(tf("fleet", "plan").last).to eq(0)
+    file.write(good.first)
+    linked = @dir.join("tenants/web/instance_web-2.deploy.pub").tap { _1.make_symlink(file) }
+    expect(tf("tenants/web", "apply").last).to eq(2)
+    linked.delete
+    expect(tf("tenants/web", "apply").last).to eq(0)
+    expect(good.map { Generated::InstanceKeyFile.key(_1) }).to all(eq(public_key))
   end
 
   # Infra CI's validate and test of every folder, four at a time.

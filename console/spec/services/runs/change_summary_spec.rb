@@ -702,14 +702,6 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts).to include("complete" => true, "destroys" => true)
     end
 
-    it "says that the tenant's deploy key goes on it, once that key goes on the tenant's instances (SSH-KEYS)" do
-      target = Runs::CombinedPlan.new("ci" => of(move_target_plan), "legacy/fleet" => of(move_source_plan), "network" => of(move_network_plan))
-      key = SshKey.create!(kind: "deploy", tenant: "ci", name: "ci", public_key:, fingerprint: console_key, main_at: Time.current)
-      expect(rows(summary(move, target)).map(&:first)).not_to include("Deploy key")
-      key.update!(everywhere_at: Time.current)
-      expect(rows(summary(move, target)).second).to eq([ "Deploy key", "ci", "Goes on sandbox once it has moved" ])
-    end
-
     # The shape of a real move's plan (change #53, 2026-12-22): the import reads back none of content, value and
     # allow_overwrite, so nothing in the plan says what the record had.
     describe "its record" do

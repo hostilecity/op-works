@@ -59,8 +59,8 @@ module Runs
       changed
     end
 
-    # Its tenants' deploy keys (SSH-KEYS), which the first boot of an instance that isn't made yet is given.
-    def key_files(change) = change.planned_roots.grep(Tenants::Roots::NAME).map { Generated::DeployKeyFile.path_for(_1) }
+    # Its tenants' deploy keys, for a change that still gives its instance one. An instance's own is in its root.
+    def key_files(change) = !change.gives_tenant_key? ? [] : change.planned_roots.grep(Tenants::Roots::NAME).map { Generated::DeployKeyFile.path_for(_1) }
 
     # Whether Ansible may write a tunnel's routes after the change. A services file that can't be read counts.
     def routes_play?(change, workspace)

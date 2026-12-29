@@ -29,14 +29,14 @@ module Runs
     # Those it couldn't read.
     def read_all(run, instances, log, workspace)
       run.update_columns(commit_sha: clone(log, workspace))
-      deploy = SshKey.deploy_of(run.root)
       console = Integrations::InstanceAccess.current
       instances.reject do |instance|
         host = ansible_host(log, workspace, instance.tenant, instance.name)
         found = play!(instance.name, host, log, workspace, failed: "Its keys can't be read: the run's log says why", "ssh_keys_user" => @ssh_user, "ssh_keys_only_read" => true)
-        keys = named(found["keys"], console:, deploy:)
+        keys = named(found["keys"], console:, deploy: instance.deploy_key)
         instance.update_columns(ssh_keys: keys, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
-        SshKey.found!(keys)
+        InstanceKey.carry_over!(instance.tenant)
+        true
       rescue Runs::Failure => e
         log.console("#{instance.name}: #{e.message}")
         instance.update_columns(ssh_keys_unread: e.message.delete_suffix(".").first(300))

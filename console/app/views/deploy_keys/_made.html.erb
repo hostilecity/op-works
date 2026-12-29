@@ -1,0 +1,9 @@
+<%# A deploy key that was just made (DEPLOY-KEY-INSTANCE): its private half is in the page's memory alone, until it is left. %>
+<%# locals: (file:) %>
+<p class="dk-done"><%= icon(:check, size: 16) %><span>Downloaded as <b class="font-semibold"><%= file %></b><br><span class="hint" data-deploy-key-target="fingerprint"></span></span></p>
+<div class="dk-acts">
+  <button type="button" class="btn-outline" data-action="deploy-key#download">Download again</button>
+  <button type="button" class="btn-outline" data-action="deploy-key#copy" data-deploy-key-target="copy">Copy</button>
+</div>
+<p class="hint text-[12.5px]">In GitHub, save it as <span class="font-mono">SSH_PRIVATE_KEY</span> in the app's production environment.</p>
+<p class="hint text-[12.5px]">You can't get it again once you leave this page.</p>

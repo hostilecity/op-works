@@ -111,7 +111,7 @@ module Runs
           end
           steps.done
           made_with_on_instance(change)
-          SshKey.on_main!(change)
+          InstanceKey.saved!(change)
           log.console("Applied #{main[0, 7]}.")
         end
       end
@@ -471,19 +471,23 @@ module Runs
       log.console("Couldn't start the measuring of #{change.instance_name}'s disks (#{e.class.name.demodulize}): the daily check does it.")
     end
 
-    # The tenant's instances that were there already get its deploy key too, where the approval named them (SSH-KEYS).
+    # The deploy key of an instance that was there goes on it (InstanceKey). A change from before a key was one instance's promised its
+    # tenant's to those it named: each gets it as its own.
     def put_deploy_key(change, log)
-      return unless change.applied? && change.puts_key_on.any?
+      names = change.applied? ? change.puts_key_on : []
+      return if names.empty?
 
       steps.follows(:put_key)
-      key = SshKey.deploy_of(change.root)
-      return log.console("#{change.root}'s deploy key is another by now, so it goes on no other instance.") unless key && key.fingerprint == change.plan_facts["puts_key"]
+      if change.instance_key.nil?
+        key = SshKey.find_by(kind: "deploy", tenant: change.root, fingerprint: change.plan_facts["puts_key"])
+        return log.console("#{change.root}'s deploy key is another by now, so it goes on no other instance.") unless key
 
-      key.update!(everywhere_at: Time.current) unless key.everywhere_at
+        Instance.current.where(tenant: change.root, name: names, deploy_key: nil).find_each { InstanceKey.keep_tenants!(_1, key) }
+      end
       steps.following(:put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:), root: change.root)
-      log.console("Adding #{change.root}'s deploy key to #{change.puts_key_on.to_sentence}, in a run of its own.")
+      log.console("Adding the deploy key to #{names.to_sentence}, in a run of its own.")
     rescue StandardError => e
-      log.console("Couldn't start adding #{change.root}'s deploy key to its instances (#{e.class.name.demodulize}): Try again in the tenant's Settings starts it.")
+      log.console("Couldn't start adding the deploy key to #{names.to_sentence} (#{e.class.name.demodulize}): Try again in the instance's Settings starts it.")
     end
 
     # What the volumes run is for, as a step of each kind's change.
@@ -534,7 +538,6 @@ module Runs
       return unless %w[request rebuild].include?(change.kind)
 
       Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk, console_key: change.console_key, ssh_keys: change.ssh_keys, system_disk: nil)
-      SshKey.used!(change.ssh_keys)
     end
 
     def grows_disk?(change, workspace)

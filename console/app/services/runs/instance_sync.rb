@@ -35,7 +35,8 @@ module Runs
       seen.size
     end
 
-    FLEET_HOST_CLEARED = { fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil }.freeze
+    # Its deploy key goes with it too (InstanceKey).
+    FLEET_HOST_CLEARED = { fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil, deploy_key: nil }.freeze
 
     private
 
@@ -55,7 +56,7 @@ module Runs
       # row that exists by then).
       if appears
         request = ChangeRequest.creating_request(instance)
-        instance.assign_attributes(guest_grows_disk: request&.guest_grows_disk || false, console_key: request&.console_key, ssh_keys: request&.ssh_keys, system_disk: nil)
+        instance.assign_attributes(guest_grows_disk: request&.guest_grows_disk || false, console_key: request&.console_key, ssh_keys: request&.ssh_keys, deploy_key: request&.instance_key&.then { InstanceKey.record(_1) }, system_disk: nil)
       end
       instance.protected = true if instance.new_record? && console_vm?(found.name) # its own VM (FR-1.2), as console.yml's console_vm names it
       instance.save!
