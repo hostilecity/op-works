@@ -10,13 +10,8 @@
       <%= link_to ssh_keys_path, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>
     <div class="svc-db">
-      <div>
-        <label class="field-label" for="new_public_key">New public key</label>
-        <p class="field-error" role="alert" id="new_public_key_error" data-deploy-key-target="error"<%= " hidden" unless refused %>><%= refused %></p>
-        <textarea id="new_public_key" name="public_key" rows="4" required maxlength="2048" spellcheck="false" autocomplete="off" class="field-input font-mono" placeholder="ssh-ed25519 AAAA… <%= key.name %>"
-                  aria-describedby="new_public_key_error"<%= ' aria-invalid="true"'.html_safe if refused %> data-deploy-key-target="typed"></textarea>
-      </div>
-      <p>The old key keeps working until you remove it.</p>
+      <%= render "ssh_keys/public_key", id: "new_public_key", placeholder: "ssh-ed25519 AAAA… #{key.name}", refused: %>
+      <p>The old key stops working once you approve. Make sure you can sign in with the new one.</p>
     </div>
     <div class="svc-df">
       <%= needs_approval %>

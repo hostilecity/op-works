@@ -1,8 +1,8 @@
 # A public key that may sign in to instances (SSH-KEYS; docs/backlog/specs/ssh-keys.md). Never a private one.
 #
 # personal: one main lists in admin_ssh_public_keys but the console's own, as the worker last read it (Runs::SshKeysSync),
-# by its comment. On every new and rebuilt instance. replaces: the fingerprint of the one whose place it takes (Rotate), which works beside
-# it until it is removed.
+# by its comment. On every new and rebuilt instance. Rotate puts another in its place, by its name: one change
+# takes the old one off main and off every instance as the new one goes on (the owner, 2026-12-29: "Swap at once").
 #
 # deploy: what was a tenant's one deploy key, before a key was one instance's (InstanceKey). None is made any more. The rows stay for a
 # rollback, and for the instances that have such a key (InstanceKey.carry_over!) or were promised it by a change that waited.
@@ -24,10 +24,15 @@ class SshKey < ApplicationRecord
   scope :personal, -> { where(kind: "personal").order(:name, :id) }
   # Without those that are being removed (removing: { "change", "by", "at" }): no instance is made with one from then on.
   scope :staying, -> { personal.where(removing: nil) }
+  # Those that instances get. off_since: since when a removal that didn't go through left a key off some of them, or all. It goes on none
+  # until it is put back with a code.
+  scope :given, -> { staying.where(off_since: nil) }
+  # Those that come off the instances: once the worker found the key on main's list (leave!).
+  scope :leaving, -> { personal.where("removing ->> 'started' = 'true'") }
 
   class << self
     # The keys on every instance that are approved for those that are there too.
-    def everywhere = staying.where.not(everywhere_at: nil).to_a
+    def everywhere = given.where.not(everywhere_at: nil).to_a
 
     # The tenant's instances that aren't known to have a key approved for them, their own deploy key or one that is on every instance, or
     # that may still have one that was taken off all.
@@ -38,11 +43,11 @@ class SshKey < ApplicationRecord
       going = RemovedSshKey.going
       return [] if going.empty?
 
-      ConsoleKeyRotation.in_turn(Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).select { |instance| instance.ssh_keys.nil? || going.any? { instance.opened_by?(_1) } })
+      ConsoleKeyRotation.in_turn(Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).select { |instance| instance.ssh_keys.nil? || going.any? { instance.opened_by?(_1) && instance.approved_key != _1 } })
     end
 
     # Asks to add a key to every instance: its change, which waits for an approval, or Refused. rotates: the key whose place it takes, and
-    # whose name it has. That one stays where it is.
+    # whose name it has.
     def add!(public_key:, actor:, name: nil, rotates: nil)
       raise Refused, "No key can be added yet" unless addable?
 
@@ -106,7 +111,7 @@ class SshKey < ApplicationRecord
 
     # Main's lines without those, and without a key that is being removed.
     def without_earlier(lines, own: Integrations::InstanceAccess.current)
-      removing = personal.where.not(removing: nil).pluck(:fingerprint) | ConsoleKeyRotation.going.keys
+      removing = personal.where.not(removing: nil).or(personal.where.not(off_since: nil)).pluck(:fingerprint) | ConsoleKeyRotation.going.keys
       lines.reject do |line|
         next false unless line.split(" ")[1]
 
@@ -135,8 +140,12 @@ class SshKey < ApplicationRecord
     def added_by(change)
       key = change.files.first["personal_keys"]["add"]
       personal.find_or_initialize_by(fingerprint: Integrations::InstanceAccess.fingerprint(key["public_key"])).tap do |row|
-        row.update!(kind: "personal", name: key["name"], public_key: key["public_key"], made_by_label: change.requested_by_label, made_at: change.created_at, main_at: Time.current, everywhere_at: Time.current, stranger: false, replaces: key["rotates"])
+        row.update!(kind: "personal", name: key["name"], public_key: key["public_key"], made_by_label: change.requested_by_label, made_at: change.created_at, main_at: Time.current, everywhere_at: Time.current, off_since: nil, stranger: false)
         RemovedSshKey.where(fingerprint: row.fingerprint).delete_all
+        next unless (old = change.rotates_key)
+
+        RemovedSshKey.find_or_initialize_by(fingerprint: old).update!(name: key["name"], removed_on: Date.current)
+        personal.where(fingerprint: old).delete_all
       end
     end
 
@@ -153,9 +162,17 @@ class SshKey < ApplicationRecord
     # A run in each tenant with an instance that is on and may still have one that goes.
     def take_off! = Tenants::Roots.vm.select { |tenant| losing(tenant).any? { _1.power_state != "off" } }.each { Runs.put_owed_keys!(_1, behind: true) }
 
-    # A removal that was rejected or failed before its merge: the key stays on main, and its code counts for nothing any more. The instances
-    # that lost it by then get it back only with a code (Put it back), as nobody gave one for that.
-    def kept!(change) = personal.where("removing ->> 'change' = ?", change.id.to_s).update_all(removing: nil, everywhere_at: nil)
+    # The worker found the key on main's list, and that it can go: it comes off the instances from now on.
+    def leave!(change)
+      personal.where("removing ->> 'change' = ?", change.id.to_s).find_each { _1.update!(removing: _1.removing.merge("started" => true)) }
+      take_off!
+    end
+
+    # A removal that was rejected or failed before its merge: the key stays on main, and its code counts for nothing any more. If it was
+    # being taken off by then, it goes on no instance again without a code (Put it back), as nobody gave one for that.
+    def kept!(change)
+      personal.where("removing ->> 'change' = ?", change.id.to_s).find_each { _1.update!(removing: nil, **(_1.removing["started"] ? { everywhere_at: nil, off_since: Time.current } : {})) }
+    end
 
     # Whoever gave the code whose removal this change is, or nil: only for the very key it takes off, asked for by that person, and within
     # a day (ADR 0001's exception). The caller holds the change's lock.
@@ -194,7 +211,7 @@ class SshKey < ApplicationRecord
   end
 
   # The owner's other keys on every instance, of which one always stays: without it nobody gets in while the console is down.
-  def others = self.class.staying.where(stranger: false).where.not(id:).reject(&:earlier_console?)
+  def others = self.class.given.where(stranger: false).where.not(id:).reject(&:earlier_console?)
 
   def removable? = removing.nil? && !earlier_console? && others.any?
 
@@ -208,7 +225,8 @@ class SshKey < ApplicationRecord
   def removal_as = Digest::SHA256.hexdigest([ fingerprint, *self.class.instances.map { [ _1.tenant, _1.name ] } ].to_json)
 
   # Takes it off every instance, and off main in a change of its own that the code approves (removal_allows), or Refused. The caller has
-  # checked a new code. seen: removal_as of the page that code was given on. The instances don't wait for the change, nor it for them.
+  # checked a new code. seen: removal_as of the page that code was given on. It comes off the instances once the worker has looked at main's
+  # list (leave!): they don't wait for the change, nor it for them.
   def remove!(actor:, seen:)
     change = transaction do
       RequestLock.take
@@ -226,19 +244,13 @@ class SshKey < ApplicationRecord
         Audit.record(actor:, action: Audit::Actions::SSH_KEY_REMOVED, target_label: "SSH key #{name}", changes: { "fingerprint" => fingerprint })
       end
     end
-    self.class.take_off!
     change
   rescue ChangeRequest::Held => e
     raise Refused, e.message
   end
 
-  # The key whose place this one takes and that still works, or nil; and the one that takes this one's.
-  def old = replaces && self.class.personal.find_by(fingerprint: replaces)
-
-  def newer = self.class.personal.find_by(replaces: fingerprint)
-
-  # One at a time: not while its old one still works, nor for that one.
-  def rotatable? = !stranger && removing.nil? && !earlier_console? && old.nil? && newer.nil?
+  # Also while the one it took the place of is still on an instance: the new one may be wrong, and this is the way back in.
+  def rotatable? = !stranger && removing.nil? && !earlier_console?
 
   # The change that takes it off main, or nil.
   def removal_change = removing && ChangeRequest.find_by(id: removing["change"])
@@ -254,7 +266,7 @@ class SshKey < ApplicationRecord
   # are there too, as one added here does.
   def known!(actor:)
     transaction do
-      update!(stranger: false, made_by_label: actor.email, made_at: Time.current, everywhere_at: Time.current)
+      update!(stranger: false, made_by_label: actor.email, made_at: Time.current, everywhere_at: Time.current, off_since: nil)
       Audit.record(actor:, action: Audit::Actions::SSH_KEY_KNOWN, target_label: "SSH key #{name}", changes: { "fingerprint" => fingerprint })
     end
   end

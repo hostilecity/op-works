@@ -35,6 +35,8 @@ RSpec.describe Runs::SshKeysJob do
 
   def on_main(text, name = "web-1") = fake.join("instance_#{name}.deploy.pub").write(text)
 
+  def helper_status(instance) = ApplicationController.helpers.instance_key_status(instance)
+
   def run!(**)
     run = Runs.put_keys!(tenant: "shop", actor: operator, **)
     described_class.perform_now(run.id)
@@ -207,9 +209,43 @@ RSpec.describe Runs::SshKeysJob do
       expect(SshKey.owed("shop")).to eq([])
     end
 
+    it "leaves the instance's own deploy key, whatever else was taken off" do
+      web.update!(old_deploy_keys: [ console_key(:first) ], ssh_keys: [ { "fingerprint" => console_key(:second) }, { "fingerprint" => old } ])
+      removed_on_main(old, console_key(:second))
+      [ old, console_key(:second) ].each { RemovedSshKey.create!(fingerprint: _1, name: "old", removed_on: "2026-12-28") }
+      good("web-1")
+      2.times { run! }
+      expect([ plays.size, JSON.parse(plays.first[4])["ssh_keys_removed"], web.reload.opened_by?(console_key(:second)) ]).to eq([ 2, [ old ], true ])
+    end
+
+    it "gives no instance one whose removal didn't go through, though main lists it, until it is put back" do
+      line = "#{public_key(:third)} laptop-2"
+      row = SshKey.create!(kind: "personal", name: "laptop-2", public_key: public_key(:third), fingerprint: old, removing: { "change" => 1, "started" => true })
+      SshKey.kept!(instance_double(ChangeRequest, id: 1))
+      fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{line}\",\n]\n")
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+      web.update!(ssh_keys: [])
+      good("web-1")
+      expect(run!.state).to eq("succeeded")
+      expect(JSON.parse(plays.first[4])["ssh_keys_wanted"]).not_to include(line)
+      expect(SshKey.without_earlier([ line ])).to eq([]) # nor a new one
+      row.reload.known!(actor: operator)
+      expect(SshKey.without_earlier([ line ])).to eq([ line ])
+    end
+
+    it "puts a new one in an old one's place in one write, with one undo" do
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop), everywhere_at: Time.current)
+      RemovedSshKey.create!(fingerprint: old, name: "laptop", removed_on: "2026-12-28")
+      removed_on_main(old)
+      good("web-1")
+      expect(run!).to have_attributes(state: "succeeded", summary: "laptop is on web-1 now. What was removed is off web-1 now.")
+      asked = JSON.parse(plays.first[4])
+      expect([ plays.size, asked["ssh_keys_wanted"].include?(laptop), asked["ssh_keys_removed"] ]).to eq([ 2, true, [ old ] ])
+    end
+
     it "takes one off whose removal is under way, before main has it, and says so when it is still there" do
       SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
-      row = SshKey.create!(kind: "personal", name: "laptop-2", public_key: public_key(:third), fingerprint: old, removing: { "change" => 1 }, everywhere_at: Time.current)
+      row = SshKey.create!(kind: "personal", name: "laptop-2", public_key: public_key(:third), fingerprint: old, removing: { "change" => 1, "started" => true }, everywhere_at: Time.current)
       fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{public_key(:third)} laptop-2\",\n]\n")
       answer("web-1", "put", { changed: false, token: nil, keys: listed("#{public_key(:second)} x", "#{public_key(:third)} y") })
       expect(run!.state).to eq("failed")
@@ -224,6 +260,30 @@ RSpec.describe Runs::SshKeysJob do
       expect(run!).to have_attributes(state: "failed")
       expect(fake.join("calls").read).not_to include("ansible-playbook")
     end
+  end
+
+  it "says on each instance that waits what holds the whole run up, until that is put right" do
+    old = console_key(:third)
+    web = instance!("web-1", deploy_key: nil, old_deploy_keys: [ old ], ssh_keys: [ { "fingerprint" => old, "kind" => "deploy" } ])
+    db = instance!("db-1")
+    had = instance!("had-1", ssh_keys: [ { "fingerprint" => console_key(:second), "kind" => "deploy" } ])
+    SshKey.transaction { SshKey.taken!([ Integrations::InstanceAccess.fingerprint(laptop) ]) }
+    SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+    list = ->(*lines) { fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n#{lines.map { "  \"#{_1}\",\n" }.join}]\n") }
+    notes = -> { [ web, db, had ].map { _1.reload.ssh_keys_note } }
+    list.(laptop, "#{public_key(:third)} who")
+    expect(run!.state).to eq("failed")
+    why = "Main lists a key that nobody added in this console (who): look at it in Settings, SSH keys"
+    expect(notes.call).to eq([ why, why, nil ])
+    expect(helper_status(web)).to eq([ :warn, "Not off web-1 yet", "#{why}. It still works" ])
+    list.()
+    expect(run!.state).to eq("failed")
+    expect(notes.call).to eq([ *[ "tf-config/generated/ssh_keys.tfvars is missing, so nobody knows which keys belong on the instances. Put it back as it was in a pull request" ] * 2, nil ])
+    list.(laptop)
+    on_main("#{public_key(:second)} x\n", "db-1")
+    good("db-1")
+    run!
+    expect(db.reload.ssh_keys_note).to be_nil
   end
 
   it "signs in once where the keys were there already" do

@@ -28,17 +28,19 @@ class SshKeysController < ApplicationController
     render :index, status: :unprocessable_content
   end
 
-  # Another in its place, which works beside it until the old one is removed: a change to approve. What was typed is never drawn again.
+  # Another in its place, swapped on each instance at once: a change to approve. What was typed is never drawn again.
   def rotate
     change = SshKey.add!(rotates: @key, public_key: params[:public_key], actor: Current.operator)
     redirect_to change_request_path(change), notice: "Rotating #{@key.name}. It needs your approval once it is ready."
   rescue SshKey::Refused => e
     @page, @rotating, @rotate_refused = SshKeysPage.new, @key, e.message
+    return redirect_to(ssh_keys_path, alert: e.message) if @page.changing # its dialog isn't drawn then
+
     render :index, status: :unprocessable_content
   end
 
   # A key that main lists and nobody added here is the owner's: with a code. So is one that goes back on the instances it is missing on, as
-  # after a removal that was rejected.
+  # after a removal that didn't go through.
   def keep
     return redirect_to(ssh_keys_path) if (!@key.stranger && @key.everywhere_at) || @key.removing || @key.earlier_console? # a page from before
 
@@ -50,6 +52,7 @@ class SshKeysController < ApplicationController
   # Once more on the instances that it was approved for and that haven't got it.
   def try_again
     @key.put!
+    SshKey.take_off!
     redirect_to ssh_keys_path
   end
 

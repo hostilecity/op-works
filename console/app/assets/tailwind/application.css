@@ -455,8 +455,9 @@
   .tl .c-key { grid-template-columns: minmax(200px,1fr) minmax(220px,1.2fr) 200px; }
   .tl .c-key .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; white-space: nowrap; }
   .tl .c-key .act, .tl .c-key .chev { justify-self: end; }
-  .tl .keys-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .tl .keys-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0 10px; }
   .tl .keys-h { margin: 26px 0 10px; font-size: 16px; font-weight: 500; }
+  .tl .keys-top .keys-h { margin: 0; }
   .tl .keys-h ~ .det { margin-top: 22px; }
   .tl .keys-h ~ .det .hint { margin-top: 10px; }
   .tl .keys-left { margin: 14px 0; }
@@ -495,7 +496,7 @@
     .tl .c-st .at { display: none; }
     .tl .c-st .to:has(.none) { display: none; }
     .tl .tn:is(.c-sz, .c-sc) .lab { display: inline; }
-    .tl .tn:is(.c-sz, .c-sc) .act { justify-content: flex-start; }
+    .tl .tn:is(.c-sz, .c-sc, .c-key) .act { justify-content: flex-start; justify-self: start; }
     .tl .tn.c-sz.ed .act { margin: 0; flex: 1 1 100%; }
     .tl .tn.c-sz:not(.ed) { flex-flow: row wrap; gap: 8px 14px; }
     .tl .tn.c-sz:not(.ed) :is(.who, .act) { flex: 1 1 100%; }

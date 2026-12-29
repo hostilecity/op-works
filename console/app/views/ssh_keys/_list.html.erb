@@ -8,7 +8,7 @@
     <% path = setting_card_path(row.instance, :deploy_key) if row.instance %>
     <% kind, words, detail, to = ssh_key_status(row, changing:) %>
     <%= render layout: "shared/list_row", locals: { css: "c-key", path:, label: "Open #{row.name}'s deploy key" } do %>
-      <div class="who"><%= list_tile :key, color %><span><strong><%= row.name %></strong><small><%= "Tenant #{row.instance.tenant_label} · " if row.instance %><% if row.old %>New: <%= short_fingerprint(row.fingerprint) %><br>Old: <%= short_fingerprint(row.old.fingerprint) %><% else %><%= short_fingerprint(row.fingerprint) %><% end %></small></span></div>
+      <div class="who"><%= list_tile :key, color %><span><strong><%= row.name %></strong><small><%= "Tenant #{row.instance.tenant_label} · " if row.instance %><% if row.both? %>New: <%= short_fingerprint(row.fingerprint) %><% row.olds.each do |old| %><br>Old: <%= short_fingerprint(old.fingerprint) %><% end %><% else %><%= short_fingerprint(row.fingerprint) %><% end %></small></span></div>
       <div class="sta"><%= list_status kind, words, detail:, path: to %></div>
       <% if path %><%= row_arrow %>
       <% elsif row.key %><%= render "ssh_keys/acts", row:, kind:, fixed: fixed || changing.present? %>

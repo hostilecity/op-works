@@ -700,7 +700,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_009000) do
     t.datetime "everywhere_at"
     t.boolean "stranger", default: false, null: false
     t.jsonb "removing"
-    t.string "replaces", limit: 64
+    t.datetime "off_since"
     t.index ["fingerprint"], name: "index_ssh_keys_personal", unique: true, where: "((kind)::text = 'personal'::text)"
     t.index ["tenant"], name: "index_ssh_keys_one_deploy_key", unique: true, where: "((kind)::text = 'deploy'::text)"
     t.check_constraint "(kind::text = ANY (ARRAY['personal'::character varying, 'deploy'::character varying]::text[])) AND (kind::text = 'deploy'::text) = (tenant IS NOT NULL)", name: "ssh_keys_kind"

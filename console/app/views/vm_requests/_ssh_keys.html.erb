@@ -3,7 +3,7 @@
 <section class="rs-sec" id="review_ssh_keys" aria-label="SSH keys">
   <h2>SSH keys</h2>
   <dl class="rs-kv">
-    <% SshKey.staying.each do |key| %><dt class="break-all"><%= key.name %></dt><dd><%= short_fingerprint(key.fingerprint) %></dd><% end %>
+    <% SshKey.given.each do |key| %><dt class="break-all"><%= key.name %></dt><dd><%= short_fingerprint(key.fingerprint) %></dd><% end %>
     <% if (own = Integrations::InstanceAccess.current) %><dt>Console</dt><dd><%= short_fingerprint(own) %></dd><% end %>
     <% if @request.deploy_key_line? %>
       <dt>Deploy key</dt>

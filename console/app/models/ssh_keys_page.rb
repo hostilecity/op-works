@@ -3,16 +3,22 @@
 # hand.
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
-  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own. old: the
-  # one it takes the place of (Rotate), while that one still works. rotation: of the console's own key (ConsoleKeyRotation), or nil.
-  Row = Data.define(:name, :fingerprint, :instances, :instance, :key, :old, :rotation) do
-    def initialize(instance: nil, key: nil, old: nil, rotation: nil, **) = super
+  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own. olds:
+  # those it took the place of (Rotate), while an instance is known to have one still (RemovedSshKey). rotation: of the console's own key
+  # (ConsoleKeyRotation), or nil.
+  Row = Data.define(:name, :fingerprint, :instances, :instance, :key, :olds, :rotation) do
+    def initialize(instance: nil, key: nil, olds: [], rotation: nil, **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
     def missing = instances - unread - on
 
     def unread = instances.select(&:ssh_keys_unknown)
+
+    # The instances where an old one is still in its place.
+    def swapping = olds.flat_map(&:on).uniq.sort_by(&:name)
+
+    def both? = rotation ? olds.any? : swapping.any?
 
     # Those where every line with it has options.
     def limited = on.select { |instance| instance.ssh_keys.any? { _1["fingerprint"] == fingerprint && _1["limited"] } }
@@ -27,9 +33,7 @@ class SshKeysPage
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
   def everywhere
-    keys = SshKey.personal.to_a
-    olds = keys.index_by(&:fingerprint).slice(*keys.filter_map(&:replaces))
-    [ *(keys - olds.values).map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:, key: _1, old: olds[_1.replaces]) },
+    [ *SshKey.personal.map { |key| Row.new(name: key.name, fingerprint: key.fingerprint, instances:, key:, olds: taken_off.select { _1.name == key.name }) },
       *console_row ]
   end
 
@@ -46,8 +50,10 @@ class SshKeysPage
   # Those a rotation was finished without, where the console's key is to be added by hand.
   def left_out = @left_out ||= ConsoleKeyRotation.left_out
 
-  # Those that were taken off every instance, while one is known to have it still.
-  def removed = @removed ||= RemovedSshKey.order(:name).select { _1.on.any? }
+  # Those that were taken off every instance, while one is known to have it still. One that another took the place of is in that one's row.
+  def removed = @removed ||= SshKey.personal.pluck(:name).then { |names| taken_off.reject { names.include?(_1.name) } }
+
+  def taken_off = @taken_off ||= RemovedSshKey.order(:name).select { _1.on.any? }
 
   # One that was taken off is there until it is known to be off.
   def deploy
@@ -78,16 +84,14 @@ class SshKeysPage
 
   # While both of its keys are on instances, both.
   def console_row
-    return [ Row.new(name: "Console", fingerprint: rotation.new_fingerprint, instances:, old: Old.new(rotation.old_fingerprint), rotation:) ] if rotation&.new_fingerprint && %w[putting switched clearing].include?(rotation.state)
+    return [ Row.new(name: "Console", fingerprint: rotation.new_fingerprint, instances:, olds: [ Old.new(rotation.old_fingerprint) ], rotation:) ] if rotation&.new_fingerprint && %w[putting switched clearing].include?(rotation.state)
 
     console ? [ Row.new(name: "Console", fingerprint: console, instances:, rotation:) ] : []
   end
 
   def console = (@console ||= Integrations::InstanceAccess.current)
 
-  def taken_off = @taken_off ||= RemovedSshKey.pluck(:fingerprint)
+  def common = @common ||= [ console, *ConsoleKeyRotation.fingerprints, *SshKey.personal.pluck(:fingerprint), *RemovedSshKey.pluck(:fingerprint) ].compact
 
-  def common = @common ||= [ console, *ConsoleKeyRotation.fingerprints, *SshKey.personal.pluck(:fingerprint) ].compact
-
-  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint) || taken_off.include?(fingerprint)
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint)
 end

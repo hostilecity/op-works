@@ -85,16 +85,10 @@ module NeedsYouHelper
     end + needs_you_unprepared
   end
 
-  # A key of his that was rotated: the old one works until he says that the new one does (SSH-KEYS).
+  # A rotation of the console's key that doesn't go on by itself (SSH-KEYS).
   def needs_you_keys
-    stuck = ConsoleKeyRotation.current&.note
-    [ (Item.new(level: :warn, title: "Rotating the console's SSH key is stuck", detail: stuck, href: ssh_keys_path, action: "Open") if stuck), *needs_you_old_keys ].compact
-  end
-
-  def needs_you_old_keys
-    SshKeysPage.new.everywhere.select { _1.key && _1.old && _1.old.removing.nil? && _1.missing.empty? && _1.unread.empty? }.map do |row|
-      Item.new(level: :warn, title: "Remove #{row.name}'s old SSH key", detail: "Old and new both work", href: ssh_keys_path, action: "Open")
-    end
+    stuck = ConsoleKeyRotation.current&.note or return []
+    [ Item.new(level: :warn, title: "Rotating the console's SSH key is stuck", detail: stuck, href: ssh_keys_path, action: "Open") ]
   end
 
   # A system that instances run and whose support ends soon or has ended, once for all of them (UBI-REQUEST; owner,
