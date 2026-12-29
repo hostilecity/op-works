@@ -283,6 +283,11 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     cloudflare_checked!("hostilecity.net", account:)
     get instance_path(vm, tab:, route: "remove", hostname: "app.example.org")
     expect(page.at_css("#route_lost_zone").text).to eq("The hostname stops working. Its DNS record stays, as the Cloudflare token can't edit example.org.")
+    get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
+    expect(page.at_css("#service_dialog .svc-callout").text).to eq("The Cloudflare token can't edit example.org any more, so nothing else can be removed while app.example.org is a route. Give the token that zone, or remove that route first.")
+    expect(page.at_css("#service_dialog").text).not_to include("Its DNS record is deleted")
+    expect(page.at_css("#service_dialog button[type=submit]")).to be_key("disabled")
+    dump("zones-held-remove")
     get instance_path(vm, tab:, route: "edit", hostname: "app.example.org")
     expect(page.at_css("#service_dialog button[type=submit]")).not_to be_key("disabled")
   end

@@ -222,6 +222,21 @@ RSpec.describe "Cloudflare Tunnel" do
         expect(route_form("remove", route: "app.example.org").submit!(actor: operator).files.last["tunnel"]).to include("leaving" => { "app.example.org" => {} })
       end
 
+      it "removes no other route meanwhile, and takes no zone for lost when Cloudflare's test failed" do
+        com = { "name" => "example.com", "id" => "d" * 32 }
+        installed!(routes: [ route, app, route.merge("hostname" => "app.example.com") ], zones: { "app.example.org" => org, "app.example.com" => com })
+        cloudflare_checked!("example.com", "hostilecity.net", account:)
+        words = "The Cloudflare token can't edit example.org any more, so nothing else can be removed while app.example.org is a route."
+        removing = ->(host) { route_form("remove", route: host).tap(&:validate).errors.full_messages }
+        expect(removing.("shadetree.hostilecity.net")).to eq([ "#{words} Give the token that zone, or remove that route first." ])
+        expect(removing.("app.example.org")).to eq([])
+        cloudflare_checked!("hostilecity.net", account:)
+        expect(removing.("app.example.com")).to eq([ "#{words} Give the token that zone first." ])
+        Integration.for("cloudflare").update_columns(last_check_state: "failed")
+        form = route_form("remove", route: "app.example.org")
+        expect([ form.lost_zone, form.held ]).to eq([ nil, nil ])
+      end
+
       it "says of each zone's hostnames which are on another tunnel" do
         installed!(routes: [ route ])
         integration = Integration.for("cloudflare")

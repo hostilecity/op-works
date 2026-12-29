@@ -67,10 +67,19 @@ class TunnelRoute
   # (TUNNEL-ROUTE-TAKEOVER); the change says what its record is when it is planned.
   def elsewhere = Integrations::Cloudflare.zones.to_a.select { zones.include?(_1.name) }.map(&:tunneled).reduce({}, :merge).except(*routes.map { _1["hostname"] })
 
-  # The zone of a route's record that the Cloudflare token can't edit now, or nil. The tunnel's own is none of these.
+  # The zone of a route's record that the Cloudflare token can't edit now, or nil. The tunnel's own is none of these, and a check
+  # that hasn't passed says nothing of any (as Runs::TunnelTakeover#unreached?).
   def lost_zone(host = hostname)
     zone = request.tunnel_on_main.to_h.dig("zones", host, "name")
-    zone if zone && Integrations::Cloudflare.zones.to_a.map(&:name).exclude?(zone)
+    zone if zone && Integrations::Cloudflare.zones&.none? { _1.name == zone }
+  end
+
+  # Why no route can be added, or this one removed, while another is in a zone the token can't edit, or nil: Terraform reads
+  # that one's record in every plan.
+  def held
+    other = routes.map { _1["hostname"] }.find { _1 != hostname && lost_zone(_1) } or return
+    way = lost_zone ? "Give the token that zone first." : "Give the token that zone, or remove #{operation == 'add' ? 'the' : 'that'} route#{' first' unless operation == 'add'}."
+    "The Cloudflare token can't edit #{lost_zone(other)} any more, so nothing#{' else' unless operation == 'add'} can be #{operation == 'add' ? 'added' : 'removed'} while #{other} is a route. #{way}"
   end
 
   # Where the route's record pointed before it was taken over, or nil for one the console made.
@@ -112,7 +121,7 @@ class TunnelRoute
 
   def route_fits
     return errors.add(:base, "#{hostname.presence || 'That route'} isn't one of #{instance.name}'s routes.") if operation != "add" && existing.nil?
-    return if operation == "remove"
+    return (errors.add(:base, held) if held) if operation == "remove"
 
     if operation == "add"
       return errors.add(:base, :duplicate, message: "#{hostname} is already a route: edit it instead.") if existing
@@ -127,8 +136,7 @@ class TunnelRoute
       right = Integrations::Cloudflare.zone_of(hostname).name
       return errors.add(:zone, "#{hostname} belongs in #{right}: choose that zone") unless right == zone
 
-      lost = routes.map { _1["hostname"] }.find { lost_zone(_1) }
-      return errors.add(:base, "The Cloudflare token can't edit #{lost_zone(lost)} any more, so nothing can be added while #{lost} is a route. Give the token that zone, or remove the route.") if lost
+      return errors.add(:base, held) if held
     end
     errors.add(:vm, "must be a current instance") unless targets.include?(vm)
     errors.add(:port, "must be a port from 1 to 65535") unless port.to_s.match?(/\A\d{1,5}\z/) && (1..65_535).cover?(port.to_i)

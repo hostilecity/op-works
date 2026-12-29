@@ -10,7 +10,8 @@
 <% elsewhere = refused ? refused.errors.reject { operation != "remove" && (_1.attribute.in?(%i[vm port]) || (operation == "add" && _1.attribute.in?(%i[hostname zone]))) }.map(&:full_message) : [] %>
 <% form = refused || TunnelRoute.new(instance:, operation:, params: { "route" => params[:hostname].to_s }) %>
 <% back = instance_path(instance, tab: entry.name) %>
-<% refusal = form.refusal %>
+<% held = form.held if operation == "remove" %>
+<% refusal = form.refusal || held %>
 <% missing = operation != "add" && form.existing.nil? %>
 <% title = { "add" => "Add a route to #{form.request.tunnel_on_main&.fetch('tunnel_name', nil) || instance.name}", "edit" => "Edit #{form.hostname}", "remove" => "Remove #{form.hostname}?" }.fetch(operation) %>
 <div class="svc-scrim" aria-hidden="true"></div>
@@ -32,7 +33,8 @@
         <p class="svc-callout"><%= form.hostname.presence || "That route" %> isn't one of <%= instance.name %>'s routes any more.</p>
       <% end %>
       <% if operation == "remove" %>
-        <% if form.stopped %>
+        <% if held %><%# nothing happens to it yet: said above %>
+        <% elsif form.stopped %>
           <p id="route_stopped">Takes the place of <%= link_to "change ##{form.stopped.id}", change_request_path(form.stopped), class: "underline" %>, which stopped. If its DNS record still points to another tunnel, it is left as it is.</p>
         <% elsif (lost = form.lost_zone) %>
           <p id="route_lost_zone">The hostname stops working. Its DNS record stays, as the Cloudflare token can't edit <%= lost %>.</p>

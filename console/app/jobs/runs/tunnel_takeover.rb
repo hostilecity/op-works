@@ -53,12 +53,16 @@ module Runs
       path = declared_in(workspace.join("repo"), host) and return "#{host}'s DNS record is managed in #{path}. Take it out there first."
     end
 
-    # The Terraform file on main that names the hostname, in full or as a record's short name in any zone it could be in, or nil.
+    # The Terraform file on main that names the hostname, or nil: in full, or as a record's short name in any zone it could be in. A
+    # tunnel file as the console wrote it says which hostname each of its records is, so another zone's same short name isn't taken for it.
     def declared_in(repo, host)
       full = host.to_json
+      own = %(resource "cloudflare_record" "#{Generated::TunnelFile.record_name(host)}")
       short = Integrations::Cloudflare.zones.map(&:name).select { host.end_with?(".#{_1}") }.map { host.delete_suffix(".#{_1}").to_json }
       repo.join("tf-config").glob("{projects,tenants}/**/*.tf").sort.reject(&:symlink?).find do |file|
         text = file.read
+        next text.include?(full) || text.include?(own) if Generated::TunnelFile::PATH.match?(file.relative_path_from(repo).to_s) && Generated::Header.state(text) == :intact
+
         text.include?(full) || (short.any? { text.include?(_1) } && text.match?(/^\s*resource\s+"cloudflare_record"/))
       end&.relative_path_from(repo)
     end

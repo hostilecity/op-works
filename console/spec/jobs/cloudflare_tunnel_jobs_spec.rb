@@ -923,6 +923,19 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       expect(adding.last.failure).to eq("#{host}'s DNS record is managed in tf-config/projects/fleet/hand.tf. Take it out there first.")
     end
 
+    it "takes over a hostname whose short name a tunnel here has in another zone, but not one that such a file declares" do
+      looked_up([ { id: "ab" * 16, type: "CNAME", name: host, content: other, proxied: true } ])
+      record_plan(%w[update])
+      path = "tf-config/tenants/apps/instance_edge.tunnel.tf"
+      nearby = { "app.example.com" => { "name" => "example.com", "id" => "d" * 32 } }
+      file = ->(routes, zones) { Generated::TunnelFile.new(tenant: "apps", **tunnel.symbolize_keys, name: "edge", tunnel_name: "edge", routes:, zones:).content }
+      { file.(nearby.keys, nearby) => false, file.([ host ], zones) => true, "#{file.(nearby.keys, nearby)}# by hand\n" => true }.each do |text, refused|
+        main_has(path, text)
+        expect(adding.last.failure).to eq(("#{host}'s DNS record is managed in #{path}. Take it out there first." if refused)), text
+        ChangeRequest.update_all(state: "rejected")
+      end
+    end
+
     it "deletes its record with it while that points here, and leaves one that points elsewhere" do
       on_main!
       looked_up([ { id: "ab" * 16, type: "CNAME", name: host, content: ours, proxied: true } ])
