@@ -1,412 +1,101 @@
-# Console CI (P1-APP, NFR-4).
-# Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line coverage) against PostgreSQL,
-# the specs in four jobs at once (CI-PARALLEL), builds the production image and runs it as Kamal would
-# (ADR 0011). On GitHub's hosted runners, free for a public repository (owner, 2026-12-06); only Deploy runs on the
-# homelab's runner, since it reaches the console VM on the LAN. Toolchains run in containers, pinned the same way on any
-# runner, pulled through Google's Docker Hub mirror (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's
-# runners on 2026-12-16. No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
+# Console CI for a pull request that changes only what the console generates for instances and tenants (CI-ONE-JOB; owner,
+# 2026-12-29: his changes waited for CI): all of its checks in one job, which is itself the required check "Console CI".
+# Jobs wait for one of GitHub's 20 runners each, up to 11 minutes that day, and a job that decides, one that checks and one
+# that reports did so one after another. Everything else, and every push to main, is console-ci-full.yml's.
 #
-# Actions are pinned to commit SHAs; Dependabot proposes updates (.github/dependabot.yml).
+# The console reads this file's runs for its own changes (Integrations::Github::REQUIRED), so it keeps its name.
 #
-# Require the "Console CI" job in branch protection. It always runs, and passes when nothing it watches changed, so
-# path filtering never leaves a required check pending.
-#
-# What a run needs is decided by console/bin/ci-scope, which lists the watched files. Terraform and Ansible changes don't
-# wait for the console's suite, on a pull request or on main (owner, 2026-12-22; before, every push to main ran it all):
-# - The full suite (bin/ci and the image) runs when something it watches changed: in the pull request, or, on main, since
-#   the last commit on main whose full suite passed. Not since the push before: that push's run may have failed or been
-#   superseded, and Deploy deploys main's newest commit once this workflow is green on it. When unclear, it runs.
-# - Otherwise, when files outside console/ that a few specs read changed (instance files, which the console opens pull
-#   requests for, Terraform fixtures, SQL), only those specs run, in about a minute (owner, 2026-12-15).
-name: Console CI
+# GitHub starts this when any file of the list changed, and the full workflow when any other did. A pull request with both kinds
+# starts both, and then this job waits for the full one and says what it said, since two checks have the name. Which it
+# is, console/bin/ci-scope decides from the changed files themselves. Its list and the two here are the same
+# (spec/config/workflows_spec.rb).
+name: Console CI, generated files
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths:
+      - "tf-config/projects/*/instance_*"
+      - "tf-config/tenants/*/instance_*"
+      - "tf-config/projects/*/volumes_*.tf"
+      - "tf-config/tenants/*/volumes_*.tf"
+      - "tf-config/projects/*/import_*.tf"
+      - "tf-config/tenants/*/import_*.tf"
+      - "tf-config/projects/*/removed_*.tf"
+      - "tf-config/tenants/*/removed_*.tf"
+      - "tf-config/tenants/*/access_control_*.tf"
+      - "tf-config/tenants/*/backend.tf"
+      - "tf-config/tenants/*/providers.tf"
+      - "tf-config/tenants/*/variables.tf"
+      - "tf-config/tenants/*/.terraform.lock.hcl"
+      - "tf-config/projects/network/access_*.tf"
+      - "tf-config/generated/*.tfvars"
+      - "tf-config/generated/ssh_keys/*.tfvars"
+      - "tf-config/generated/ssh_keys_removed.yml"
 
 permissions:
   contents: read
 
 concurrency:
   group: console-ci-${{ github.ref }}
-  # Superseded PR runs are cancelled; every commit on main is checked to the end.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true # a superseded run
 
 jobs:
-  changes:
-    name: Detect console changes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read # which of main's runs passed the full suite
-    outputs:
-      console: ${{ steps.scope.outputs.console }}
-      # The specs to run when bin/ci isn't needed, or nothing.
-      specs: ${{ steps.scope.outputs.specs }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # A pull request's merge and its parents; on main, enough history to reach the last commit that passed, without
-          # the files' contents (a commit further back runs everything).
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1000 }}
-          filter: blob:none
-      - name: Decide what this run needs
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ruby console/bin/ci-scope console-ci.yml
-
-  # bin/ci in parts, at once (console/config/ci.rb): its checks, and the specs in four parts. The whole suite in one job had
-  # grown to its time limit (2026-12-23), and a run that is cut off on main stops the deploy.
-  checks:
-    name: Style and security
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
-    container:
-      image: mirror.gcr.io/library/ruby:3.4.13
-    defaults:
-      run:
-        working-directory: console
-    services:
-      postgres:
-        image: mirror.gcr.io/library/postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      RAILS_ENV: test
-      # database.yml sets no host or user, so libpq reads these for every connection. The service's name is its host.
-      PGHOST: postgres
-      PGUSER: postgres
-      PGPASSWORD: postgres
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check the image's Ruby is .ruby-version's
-        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
-
-      - name: Install the gems
-        run: bundle install --jobs 4
-
-      - name: Run bin/ci's checks
-        env:
-          CI_PART: checks
-        run: bin/ci
-
-      # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
-      # Each gem gets a minute (the script names it), and two probes say whether DNS or HTTPS to rubygems.org is the
-      # trouble. Diagnostics never fail the step.
-      - name: Fetch Kamal's gems as the deploy does
-        timeout-minutes: 8
-        run: |
-          getent ahosts rubygems.org | head -4 || true
-          timeout 20 ruby -rnet/http -e 'puts "rubygems.org answered HTTP #{Net::HTTP.get_response(URI("https://rubygems.org/")).code}"' || echo "rubygems.org: no HTTPS answer in 20 seconds"
-          # In the workspace, not RUNNER_TEMP: this job runs as root in a container (R134-1).
-          bin/fetch-kamal-gems Gemfile.lock tmp/kamal-gems
-          rm -rf tmp/kamal-gems
-
-  specs:
-    name: Specs ${{ matrix.part }}
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
-    runs-on: ubuntu-24.04
-    # Room for the suite to grow, until the parts are more.
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false # so a run shows every failure
-      matrix:
-        part: [1/4, 2/4, 3/4, 4/4]
-    # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
-    container:
-      image: mirror.gcr.io/library/ruby:3.4.13
-    defaults:
-      run:
-        working-directory: console
-    services:
-      postgres:
-        image: mirror.gcr.io/library/postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      RAILS_ENV: test
-      # database.yml sets no host or user, so libpq reads these for every connection. The service's name is its host.
-      PGHOST: postgres
-      PGUSER: postgres
-      PGPASSWORD: postgres
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check the image's Ruby is .ruby-version's
-        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
-
-      # age-keygen, which the Backup bucket's code runs as the worker image does (ADR 0018), and Chromium for the system
-      # specs (TOPBAR-BELL), which Cuprite drives headless. gpgv checks the lists in the image build's spec (UBI-TEMPLATE).
-      - name: Install age, Chromium and gpgv
-        run: apt-get update -qq && apt-get install --no-install-recommends -y age chromium gpgv
-
-      - name: Install the gems
-        run: bundle install --jobs 4
-
-      - name: Run this part of the specs
-        env:
-          CI_PART: ${{ matrix.part }}
-        run: bin/ci
-
-      # What it ran and covered, for the job that puts the parts together. A job run again replaces its own.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: specs-${{ strategy.job-index }}
-          path: console/tmp/ci-part
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
-
-  # Passes only when every part did, together they ran every spec file, and every line of app/ and lib/ ran (NFR-4). Its
-  # name is the one bin/ci-scope looks for among main's runs.
-  test:
-    name: bin/ci
-    needs: [changes, checks, specs]
-    if: needs.changes.outputs.console == 'true' # and each of them passed: else this is skipped, and Console CI fails
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    container:
-      image: mirror.gcr.io/library/ruby:3.4.13
-    defaults:
-      run:
-        working-directory: console
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check the image's Ruby is .ruby-version's
-        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
-
-      - name: Install the gems
-        run: bundle install --jobs 4
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: specs-*
-          path: console/tmp/ci-parts
-
-      - name: Put the parts together
-        run: bin/ci-specs merge 4 tmp/ci-parts
-
-  # The specs that read the changed files outside console/, when bin/ci isn't needed. The suite's own setup, without
-  # bin/ci's other steps: the specs boot the app, which needs the database, and read tenants' rows.
-  services:
-    name: Services files
-    needs: changes
-    if: needs.changes.outputs.console == 'false' && needs.changes.outputs.specs != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    container:
-      image: mirror.gcr.io/library/ruby:3.4.13
-    defaults:
-      run:
-        working-directory: console
-    services:
-      postgres:
-        image: mirror.gcr.io/library/postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      RAILS_ENV: test
-      PGHOST: postgres
-      PGUSER: postgres
-      PGPASSWORD: postgres
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check the image's Ruby is .ruby-version's
-        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
-
-      # age-keygen, as in bin/ci: spec/requests/vm_requests_spec.rb needs it (main's first short run failed without it,
-      # 2026-12-22). No system spec runs here, so no Chromium.
-      - name: Install age and gpgv
-        run: apt-get update -qq && apt-get install --no-install-recommends -y age gpgv
-
-      # Gems are compiled against the image's Debian, which can move under the same tag.
-      - name: Read the image's Debian version
-        id: image
-        run: echo "debian=$(cat /etc/debian_version)" >> "$GITHUB_OUTPUT"
-
-      # The gems as this job last installed them on main, for the same lockfile, Ruby and Debian. Only main's runs save them: GitHub
-      # gives a pull request main's caches to read, and keeps whatever a pull request saved from main and every other one.
-      - name: Take main's gems
-        id: gems
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /usr/local/bundle
-          key: services-gems-${{ runner.arch }}-debian-${{ steps.image.outputs.debian }}-${{ hashFiles('console/.ruby-version', 'console/Gemfile.lock') }}
-
-      - name: Install the gems
-        run: bundle install --jobs 4
-
-      - name: Keep them for the next run
-        if: github.event_name == 'push' && steps.gems.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /usr/local/bundle
-          key: ${{ steps.gems.outputs.cache-primary-key }}
-
-      # Creates the database, loads schema.rb and seeds the legacy tenants' rows.
-      - name: Prepare the database
-        run: bin/rails db:prepare
-
-      - name: Check the committed files
-        env:
-          SPECS: ${{ needs.changes.outputs.specs }} # names from console/bin/ci-scope's own list
-        run: bundle exec rspec $SPECS
-
-  image:
-    name: Image and Kamal config
-    needs: changes
-    if: needs.changes.outputs.console == 'true'
-    # On the runner itself: it builds and runs images. Ruby runs in its official image (ruby() below).
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: console
-    env:
-      # This run's own names for its containers, network and image (R117-8).
-      CI_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install the gems, in Ruby's image
-        run: |
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle -v "$PWD:/console" -w /console \
-            "mirror.gcr.io/library/ruby:$(sed 's/^ruby-//' .ruby-version)" bundle install --jobs 4
-
-      # Dummy settings for config/deploy.yml, used by every step below.
-      - name: Set the deploy settings Kamal renders
-        run: |
-          {
-            echo "DEPLOY_SHA=$GITHUB_SHA"; echo "REGISTRY_USERNAME=ci"; echo "KAMAL_REGISTRY_PASSWORD=not-used-here"
-            echo "DEPLOY_USER=deploy"; echo "SSH_CONFIG=/dev/null"; echo "DEPLOY_HOST=console.lan"
-            echo "APP_HOST=console.example.com"; echo "TRUSTED_PROXIES=172.30.9.0/24"
-            echo "SECRET_KEY_BASE=not-used-here"; echo "DATABASE_PASSWORD=not-used-here"
-            echo "GOOGLE_CLIENT_ID=not-used-here"; echo "GOOGLE_CLIENT_SECRET=not-used-here"; echo "SECOND_FACTOR_KEY=not-used-here"
-            echo "TLS_CERT_FILE=/dev/null"; echo "TLS_KEY_FILE=/dev/null"
-            echo "CREDENTIALS_PUBLIC_KEY=not-used-here"; echo "CREDENTIALS_PRIVATE_KEY=not-used-here"
-          } > "$RUNNER_TEMP/deploy.env"
-          cat "$RUNNER_TEMP/deploy.env" >> "$GITHUB_ENV"
-          # Ruby, in its official image, with these settings.
-          cat > "$RUNNER_TEMP/ruby" <<SH
-          #!/bin/sh
-          exec docker run --rm -i --user "\$(id -u):\$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle \\
-            --env-file "$RUNNER_TEMP/deploy.env" -v "$PWD:/console" -w /console "mirror.gcr.io/library/ruby:$(sed 's/^ruby-//' .ruby-version)" "\$@"
-          SH
-          chmod +x "$RUNNER_TEMP/ruby"
-
-      - name: Render config/deploy.yml
-        run: '"$RUNNER_TEMP/ruby" bundle exec kamal config --version "$GITHUB_SHA" > /dev/null'
-
-      - name: Build the image
-        run: docker build --build-arg BASE_REGISTRY=mirror.gcr.io --label service=console --label op-works-ci="$CI_NAME" -t "console:$CI_NAME" .
-
-      # PostgreSQL on a network of this run's own, never published on the host (R117-8).
-      - name: Start PostgreSQL
-        run: |
-          docker network create --label op-works-ci="$CI_NAME" "$CI_NAME" > /dev/null
-          docker run -d --name "$CI_NAME-postgres" --label op-works-ci="$CI_NAME" --network "$CI_NAME" --network-alias postgres \
-            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres --health-cmd "pg_isready -U postgres" --health-interval 2s mirror.gcr.io/library/postgres:17 > /dev/null
-          for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$CI_NAME-postgres")" = healthy ] && exit 0; sleep 1; done
-          echo "::error::PostgreSQL never became healthy"; exit 1
-
-      # Each role starts with the options Kamal renders for it (bin/kamal-docker-flags: hardening, tmpfs sizes, memory),
-      # so a change to deploy.yml is what is tested. Only the network differs: this run's own, with PostgreSQL on it.
-      - name: Run web and worker as Kamal would, and check /up, hosts, HTTPS and the worker
-        run: |
-          mapfile -t web_flags < <("$RUNNER_TEMP/ruby" bundle exec bin/kamal-docker-flags web)
-          mapfile -t worker_flags < <("$RUNNER_TEMP/ruby" bundle exec bin/kamal-docker-flags worker)
-          printf 'web: %s\n' "${web_flags[*]}"; printf 'worker: %s\n' "${worker_flags[*]}"
-          for flag in --read-only "--cap-drop ALL" "--security-opt no-new-privileges"; do
-            [[ " ${web_flags[*]} " == *" $flag "* && " ${worker_flags[*]} " == *" $flag "* ]] || { echo "::error::both roles must run with $flag"; exit 1; }
-          done
-          # A fresh credentials key pair (P1-INTEGRATIONS): the public half for both roles, the private half for the worker.
-          read -r public_key private_key < <("$RUNNER_TEMP/ruby" ruby -ropenssl -rbase64 -e 'k = OpenSSL::PKey.generate_key("X25519"); puts [k.raw_public_key, k.raw_private_key].map { Base64.strict_encode64(_1) }.join(" ")')
-          web="$CI_NAME-web"; worker="$CI_NAME-worker"
-          env_flags=(--network "$CI_NAME" --label op-works-ci="$CI_NAME" -e PGHOST=postgres -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
-            -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com -e CREDENTIALS_PUBLIC_KEY="$public_key")
-          # Published on loopback only, at a port Docker picks.
-          docker run -d --name "$web" -p 127.0.0.1::3000 "${web_flags[@]}" "${env_flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
-            -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" "console:$CI_NAME"
-          port="$(docker port "$web" 3000/tcp | head -1 | sed 's/.*://')"
-          up=no
-          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:$port/up && { up=yes; break; }; sleep 1; done
-          docker logs "$web" | tail -20
-          [ "$up" = yes ] || { echo "::error::the web container never answered /up"; exit 1; }
-          test "$(docker exec "$web" id -u)" = 1000
-          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "${@:3}" "http://127.0.0.1:$port$2"; }
-          # /up answers on any host and over plain HTTP, as kamal-proxy checks it; pages only on APP_HOST, and only
-          # after sign-in (P1-ACCESS).
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$port/up)" = 200
-          test "$(code other.example /up)" = 200
-          test "$(code other.example /)" = 403
-          test "$(code console.example.com /)" = 302
-          test "$(code console.example.com /sign_in)" = 200
-          # HSTS on pages, and an outdated browser is turned away (allow_browser).
-          curl -s -D - -o /dev/null -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:$port/ | grep -qi '^strict-transport-security: max-age='
-          test "$(code console.example.com / -A 'Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko')" = 406
-          # The worker boots without web's sign-in settings.
-          docker run -d --name "$worker" "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker -e CREDENTIALS_PRIVATE_KEY="$private_key" "console:$CI_NAME" bin/jobs
-          sleep 15
-          docker logs "$worker" | tail -20
-          test "$(docker inspect -f '{{.State.Running}}' "$worker")" = true
-          # The worker's tools run as the container's user in its read-only file system, at the versions the Dockerfile
-          # pins (P1-RUNS). HOME is a writable place, as Runs::Command sets it to the run's workspace.
-          for tool in "terraform version" "packer version" "ansible-playbook --version" "age --version" "age-keygen --version" "gpgv --version"; do
-            docker exec -e HOME=/tmp "$worker" $tool
-          done
-
   result:
     name: Console CI
-    needs: [changes, checks, specs, test, image, services]
-    if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 90 # the wait for the full workflow. Alone it takes about a minute
+    permissions:
+      contents: read
+      actions: read # the full workflow's run on the same commit
+    # As console-ci-full.yml's "Services files".
+    container:
+      image: mirror.gcr.io/library/ruby:3.4.13
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RAILS_ENV: test
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: postgres
     steps:
-      # The full suite unless it was found not needed, and the short job when it was: skipped isn't passed.
-      - name: Fail if a check this run needed didn't pass
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the pull request's merge and its parents
+
+      - name: Decide what this run needs
+        id: scope
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE" # the container's user isn't the checkout's
+          ruby console/bin/ci-scope console-ci.yml
+
+      - name: The specs of the changed files
+        id: specs
+        if: steps.scope.outputs.generated == 'true' && steps.scope.outputs.specs != ''
+        uses: ./.github/actions/instance-specs
+        with:
+          specs: ${{ steps.scope.outputs.specs }} # names from console/bin/ci-scope's own list
+
+      - name: Wait for the full workflow
+        id: full
+        if: steps.scope.outputs.generated == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ruby console/bin/ci-full-result console-ci-full.yml "Console CI"
+
+      # A step that was skipped isn't one that passed.
+      - name: Fail unless what this run needed passed
         if: >-
-          needs.changes.result != 'success' ||
-          (needs.changes.outputs.console != 'false' && (needs.checks.result != 'success' || needs.specs.result != 'success' ||
-          needs.test.result != 'success' || needs.image.result != 'success')) ||
-          (needs.changes.outputs.specs != '' && needs.services.result != 'success') ||
-          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+          !((steps.scope.outputs.generated == 'true' && (steps.scope.outputs.specs == '' || steps.specs.outcome == 'success')) ||
+          (steps.scope.outputs.generated == 'false' && steps.full.outcome == 'success'))
         run: exit 1
-      - run: echo "Console CI passed (or nothing it watches was changed)."

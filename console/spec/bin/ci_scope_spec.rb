@@ -58,7 +58,7 @@ RSpec.describe "bin/ci-scope" do
     dir.join("jobs-#{id}.json").write({ jobs: }.to_json)
   end
 
-  def scope(workflow = "console-ci.yml", event: "push", path: "#{dir.join('bin')}:#{ENV.fetch('PATH')}")
+  def scope(workflow = "console-ci-full.yml", event: "push", path: "#{dir.join('bin')}:#{ENV.fetch('PATH')}")
     dir.join("runs.json").write({ workflow_runs: runs.reverse }.to_json) unless dir.join("runs.json").exist?
     dir.join("output").write("")
     env = { "PATH" => path, "GITHUB_EVENT_NAME" => event, "GITHUB_REPOSITORY" => "o/r", "GITHUB_OUTPUT" => dir.join("output").to_s }
@@ -77,7 +77,7 @@ RSpec.describe "bin/ci-scope" do
       commit("tf-config/projects/network/access_tenant_web.tf", "tf-config/generated/tenants.tfvars")
       commit("ansible/roles/docker/handlers/main.yml", "ansible/playbook.yml", "docs/a.md")
       expect(scope).to eq(nothing)
-      expect(dir.join("calls").read).to start_with("repos/o/r/actions/workflows/console-ci.yml/runs?branch=main&event=push&status=success&per_page=50\n")
+      expect(dir.join("calls").read).to start_with("repos/o/r/actions/workflows/console-ci-full.yml/runs?branch=main&event=push&status=success&per_page=50\n")
     end
 
     it "runs it for anything bin/ci watches, hidden files and files moved away included" do
@@ -174,6 +174,55 @@ RSpec.describe "bin/ci-scope" do
       expect(dir.join("calls")).not_to exist
     end
 
+    describe "of what the console generates alone" do
+      let(:none) { %w[packer ansible real].index_with("false") }
+
+      # Changes #139 to #142 of 2026-12-29.
+      it "has all its checks in the one job of each workflow, decided by its files" do
+        [ [ %w[tf-config/tenants/platform/instance_tunnel.services.yml tf-config/tenants/platform/instance_tunnel.tunnel.tf], "true" ], [ %w[tf-config/projects/network/access_tenant_web.tf], "false" ],
+          [ %w[tf-config/tenants/web/backend.tf tf-config/tenants/web/.terraform.lock.hcl tf-config/generated/tenants.tfvars], "false" ] ].each do |files, inventory|
+          pull(*files)
+          expect(scope("infra-ci.yml", event: "pull_request")).to eq("generated" => "true", "terraform" => "true", "inventory" => inventory, **none), files.join(" ")
+          console = scope("console-ci.yml", event: "pull_request")
+          expect(console).to include("generated" => "true", "console" => "false")
+          expect(console["specs"]).to eq(scope(event: "pull_request")["specs"])
+          git("branch", "-qD", "pr")
+        end
+        expect(dir.join("calls")).not_to exist
+      end
+
+      it "isn't one when it changes any other file, also by moving one, or when that can't be told" do
+        %w[tf-config/modules/vm/main.tf tf-config/tenants/web/main.tf tf-config/projects/network/variables.tf docs/a.md console/bin/ci-scope .github/workflows/infra-ci.yml .github/actions/terraform/action.yml].each do |file|
+          pull("tf-config/tenants/web/instance_web.tf", file)
+          %w[console-ci.yml infra-ci.yml].each { expect(scope(_1, event: "pull_request")["generated"]).to eq("false"), file }
+          expect(@log).to include("not only what the console generates: #{file}")
+          git("branch", "-qD", "pr")
+        end
+        commit("tf-config/modules/a.tf")
+        git("checkout", "-q", "-b", "pr")
+        repo.join("tf-config/tenants/web").mkpath
+        git("mv", "tf-config/modules/a.tf", "tf-config/tenants/web/instance_a.tf")
+        git("commit", "-q", "-m", "moved")
+        expect(scope("infra-ci.yml", event: "pull_request")["generated"]).to eq("false") # not a merge
+        git("checkout", "-q", "main")
+        commit("console/b.rb")
+        git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+        expect(scope("infra-ci.yml", event: "pull_request")["generated"]).to eq("false")
+        ran(commit("tf-config/tenants/web/instance_a.tf"), *full)
+        commit("tf-config/tenants/web/instance_b.tf")
+        expect(scope("console-ci.yml")["generated"]).to eq("false") # a push has the full workflow
+      end
+    end
+
+    it "runs the suite for a change to how CI decides or runs, in each workflow" do
+      %w[console/bin/ci-scope console/bin/ci-full-result .github/actions/terraform/action.yml .github/workflows/console-ci.yml .github/workflows/infra-ci.yml].each do |file|
+        pull(file)
+        expect(scope(event: "pull_request")).to eq(everything), file
+        expect(scope("infra-ci-full.yml", event: "pull_request").values.uniq).to eq(%w[true]), file unless file.end_with?("workflows/console-ci.yml")
+        git("branch", "-qD", "pr")
+      end
+    end
+
     it "runs the suite for a console change, and when the checkout isn't a merge" do
       pull("console/app/a.rb", "tf-config/a.tf")
       expect(scope(event: "pull_request")).to eq(everything)
@@ -193,7 +242,7 @@ RSpec.describe "bin/ci-scope" do
       [ %w[tf-config/tenants/platform/.terraform.lock.hcl tf-config/tenants/platform/instance_tunnel.services.yml tf-config/tenants/platform/instance_tunnel.tunnel.tf], # pull request 628
         %w[tf-config/tenants/platform/instance_tunnel.services.yml tf-config/tenants/platform/instance_tunnel.tunnel.tf] ].each do |files| # and 633
         commit(*files)
-        expect(scope("infra-ci.yml")).to eq(needs("terraform", "inventory"))
+        expect(scope("infra-ci-full.yml")).to eq(needs("terraform", "inventory"))
         git("reset", "-q", "--hard", "HEAD^")
       end
     end
@@ -202,20 +251,20 @@ RSpec.describe "bin/ci-scope" do
       real = every_job.last(7)
       ran(commit("README.md"), *every_job)
       ran(commit("ansible/roles/postgres/tasks/main.yml"), *(every_job - [ real.last ])) # the restart's was skipped
-      expect(scope("infra-ci.yml")).to eq(needs("real"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("real"))
       ran(commit("tf-config/tenants/web/instance_web.services.yml"), "Terraform fmt and validate", "Providers without a network", "Instance files in the inventory", *real)
       commit("docs/a.md")
-      expect(scope("infra-ci.yml")).to eq(needs)
+      expect(scope("infra-ci-full.yml")).to eq(needs)
       commit("ansible/inventory.py")
       ran(git("rev-parse", "HEAD"), "Instance files in the inventory", *real)
-      expect(scope("infra-ci.yml")).to eq(needs("ansible"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("ansible"))
     end
 
     it "runs the real machines for all of ansible/ and the collection's pin" do
       ran(commit("README.md"), *every_job)
       %w[ansible/roles/system_disk/files/opw-system-disk.py ansible/restore.yml ansible/tests/real_postgres_move.py ansible/ansible.cfg console/Dockerfile].each do |file|
         commit(file)
-        expect(scope("infra-ci.yml")).to eq(needs("ansible", "real")), file
+        expect(scope("infra-ci-full.yml")).to eq(needs("ansible", "real")), file
         git("reset", "-q", "--hard", "HEAD^")
       end
     end
@@ -224,7 +273,7 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("README.md"), *every_job)
       { "images/check-baseline.py" => %w[terraform packer ansible], "images/baselines/ubuntu2604.yml" => %w[terraform packer ansible], "console/config/image_families.yml" => %w[ansible] }.each do |file, areas|
         commit(file)
-        expect(scope("infra-ci.yml")).to eq(needs(*areas)), file
+        expect(scope("infra-ci-full.yml")).to eq(needs(*areas)), file
         git("reset", "-q", "--hard", "HEAD^")
       end
     end
@@ -232,30 +281,30 @@ RSpec.describe "bin/ci-scope" do
     it "runs only the jobs whose files changed, each since it last passed" do
       ran(commit("images/debian13.pkr.hcl"), *every_job)
       commit("tf-config/a.tf")
-      expect(scope("infra-ci.yml")).to eq(needs("terraform"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("terraform"))
       ran(git("rev-parse", "HEAD"), *every_job.first(2))
       commit("ansible/roles/docker/tasks/main.yml")
-      expect(scope("infra-ci.yml")).to eq(needs("ansible", "real"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("ansible", "real"))
       commit("tf-config/tenants/web/instance_web.services.yml")
-      expect(scope("infra-ci.yml")).to eq(needs("terraform", "inventory", "ansible", "real"))
-      commit(".github/workflows/infra-ci.yml")
-      expect(scope("infra-ci.yml").values).to all(eq("true"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("terraform", "inventory", "ansible", "real"))
+      commit(".github/workflows/infra-ci-full.yml")
+      expect(scope("infra-ci-full.yml").values).to all(eq("true"))
     end
 
     it "runs Terraform's for the script cloud-init embeds, Ansible's for the scripts outside ansible/ its tests read, none for the console or other docs" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
-      expect(scope("infra-ci.yml").values).to all(eq("false"))
+      expect(scope("infra-ci-full.yml").values).to all(eq("false"))
       ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(8))
-      expect(scope("infra-ci.yml")).to eq(needs("terraform"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("terraform"))
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")
-      expect(scope("infra-ci.yml")).to eq(needs("packer", "ansible"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("packer", "ansible"))
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("docs/runbooks/firewall-cleanup.md")
-      expect(scope("infra-ci.yml").values).to all(eq("false"))
+      expect(scope("infra-ci-full.yml").values).to all(eq("false"))
       commit("docs/runbooks/firewall-cleanup/inventory.py")
-      expect(scope("infra-ci.yml")).to eq(needs("ansible"))
+      expect(scope("infra-ci-full.yml")).to eq(needs("ansible"))
     end
   end
 
@@ -269,11 +318,29 @@ RSpec.describe "bin/ci-scope" do
     lists.fetch("areas").each do |workflow, areas|
       jobs = YAML.safe_load_file(Rails.root.join("../.github/workflows", workflow))["jobs"].values
       areas.each_value { |area| expect(jobs.flat_map { names(_1) }).to include(*area.fetch("jobs")) }
-      next unless workflow == "infra-ci.yml"
+      next unless workflow == "infra-ci-full.yml"
 
       # And every one an area starts, so that none can be skipped and its area count as passed.
       areas.each { |name, area| expect(jobs.select { _1["if"] == "needs.changes.outputs.#{name} == 'true'" }.flat_map { names(_1) }).to match_array(area.fetch("jobs")) }
     end
+  end
+
+  # Each file the writer may write or delete, but a legacy tenant's whole root, is one that the one job checks.
+  it "lists what the console generates, as its writer knows it" do
+    script = 'load ARGV[0]; puts JSON.generate(CiScope::GENERATED)'
+    patterns = JSON.parse(Open3.capture2(RbConfig.ruby, "-rjson", "-e", script, Rails.root.join("bin/ci-scope").to_s).first)
+    generated = ->(file) { patterns.any? { File.fnmatch?(_1, file, File::FNM_PATHNAME | File::FNM_DOTMATCH) } }
+    roots = %w[tf-config/projects/web tf-config/tenants/web]
+    files = roots.flat_map { |root| %w[instance_web-1.tf instance_web-1.services.yml instance_web-1.tunnel.tf instance_web-1.deploy.pub instance_web-1.deploy.old volumes_web-1.tf import_web-1.tf removed_web-1.tf].map { "#{root}/#{_1}" } } +
+      %w[access_control_web-1.tf backend.tf providers.tf variables.tf .terraform.lock.hcl].map { "tf-config/tenants/web/#{_1}" } +
+      %w[tf-config/projects/network/access_web-1.tf tf-config/projects/network/access_tenant_web.tf tf-config/generated/tenants.tfvars tf-config/generated/ssh_keys.tfvars tf-config/generated/ssh_keys_removed.yml tf-config/generated/ssh_keys/web.tfvars]
+    files.each { expect(generated.(_1)).to be(true), _1 }
+    # And each of the writer's paths is among those: one it learns later fails here until the list has it.
+    known = Generated.constants.flat_map { |name| (part = Generated.const_get(name)).is_a?(Module) ? [ part, *part.constants.map { part.const_get(_1) }.grep(Module) ] : [] }.uniq.filter_map { _1.const_get(:PATH, false) if _1.const_defined?(:PATH, false) }
+    expect(known.size).to be >= 15
+    expect(known.reject { |path| files.any? { path === _1 } }).to be_empty
+    expect(files.reject { |file| known.any? { _1 === file } }).to be_empty
+    %w[tf-config/projects/web/main.tf tf-config/projects/web/variables.tf tf-config/projects/network/tenants.tf tf-config/shared.tfvars tf-config/modules/vm/main.tf ansible/inventory.py].each { expect(generated.(_1)).to be(false), _1 }
   end
 
   # A job's name on GitHub, or one for each of its matrix's values.
@@ -343,7 +410,7 @@ RSpec.describe "bin/ci-scope" do
   # A spec that reads a file outside console/ which nothing watches would pass its pull request and fail on main later.
   it "watches every file outside console/ that a spec's source reads, and refuses a read it can't follow" do
     areas, specs = lists.values_at("areas", "specs")
-    whole = areas.dig("console-ci.yml", "console", "paths")
+    whole = areas.dig("console-ci-full.yml", "console", "paths")
     matches = ->(patterns, name) { patterns.any? { File.fnmatch?(_1, name, File::FNM_PATHNAME | File::FNM_DOTMATCH | File::FNM_EXTGLOB) } }
     expect(specs.keys.reject { Rails.root.join(_1).file? }).to be_empty
 

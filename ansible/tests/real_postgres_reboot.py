@@ -154,7 +154,7 @@ def main(image):
         packed = subprocess.run(["tar", "--create", "--gzip", "--directory", HERE.parents[2], "ansible"], check=True, capture_output=True).stdout
         vm.ssh("tar --extract --gzip", input=packed)
         play = json.dumps([{"hosts": "all", "roles": ["docker"]}])
-        # The worker's collection, from its repository rather than Galaxy (infra-ci.yml).
+        # The worker's collection, from its repository rather than Galaxy (infra-ci-full.yml).
         commit = re.search(r"^ARG COMMUNITY_DOCKER_COMMIT=([0-9a-f]{40})$", (HERE.parents[2] / "console/Dockerfile").read_text(), re.M)[1]
         vm.ssh(f"""set -e; python3 -m venv venv; . venv/bin/activate; pip install --quiet ansible-core=={os.environ['ANSIBLE_CORE_VERSION']}
                    ansible-galaxy collection install --no-deps git+https://github.com/ansible-collections/community.docker.git,{commit} > /dev/null; echo '{play}' > docker.json

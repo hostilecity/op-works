@@ -1,0 +1,53 @@
+#!/usr/bin/env ruby
+# Waits for a CI workflow's full run on a pull request's commit, and passes only if its required job did (CI-ONE-JOB). For a pull
+# request that changes what the console generates and other files too: GitHub then starts both workflows, both have a job with
+# the required check's name, and so neither may say more than the other. With Ruby's standard library and curl alone.
+#
+#   GH_TOKEN=... HEAD_SHA=... console/bin/ci-full-result console-ci-full.yml "Console CI"
+#
+# Fails when that run failed, was cancelled, skipped the job, or hasn't started within STARTS seconds, as when GitHub found no other
+# file, though console/bin/ci-scope did.
+require "json"
+require "open3"
+
+STARTS = Integer(ENV.fetch("CI_FULL_STARTS", "600"))
+EVERY = Float(ENV.fetch("CI_FULL_EVERY", "20"))
+ENDS = Integer(ENV.fetch("CI_FULL_ENDS", "4800"))
+
+# What GitHub answers, or nil for now.
+def api(path)
+  config = %(header = "Authorization: Bearer #{ENV.fetch('GH_TOKEN')}"\nheader = "Accept: application/vnd.github+json"\n)
+  out, error, status = Open3.capture3("curl", "--config", "-", "--silent", "--show-error", "--fail", "--max-time", "30", "#{ENV.fetch('GITHUB_API_URL', 'https://api.github.com')}/repos/#{ENV.fetch('GITHUB_REPOSITORY')}/#{path}", stdin_data: config)
+  return JSON.parse(out) if status.success?
+
+  puts "GitHub didn't answer: #{error.strip[0, 200]}"
+rescue JSON::ParserError
+  puts "GitHub's answer can't be read"
+end
+
+workflow, job = ARGV
+sha = ENV["HEAD_SHA"].to_s
+abort "usage: GH_TOKEN=... HEAD_SHA=... console/bin/ci-full-result WORKFLOW JOB" unless job && sha.match?(/\A\h{40}\z/)
+
+$stdout.sync = true
+began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+waited = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - began }
+said = nil
+loop do
+  # The newest, as when the pull request was closed and opened again.
+  run = api("actions/workflows/#{workflow}/runs?head_sha=#{sha}&event=pull_request&per_page=100")&.fetch("workflow_runs", nil)&.max_by { |found| found["id"] }
+  if run && run["status"] == "completed"
+    jobs = run["conclusion"] == "success" ? api("actions/runs/#{run['id']}/jobs?per_page=100")&.fetch("jobs", nil) : []
+    if jobs
+      passed = jobs.any? { |one| one.values_at("name", "conclusion") == [ job, "success" ] }
+      puts "#{run['html_url']}: #{passed ? "#{job} passed" : "#{job} didn't pass (#{run['conclusion']})"}"
+      exit passed
+    end
+  elsif run && said != run["html_url"]
+    puts "Waiting for #{said = run['html_url']}"
+  end
+  abort "#{workflow} hasn't started on #{sha} in #{STARTS} seconds" if run.nil? && waited.call > STARTS
+  abort "#{workflow} hasn't ended in #{ENDS} seconds" if waited.call > ENDS
+
+  sleep EVERY
+end

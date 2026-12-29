@@ -98,7 +98,7 @@ RSpec.describe Generated::TenantAccessFile do
   it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-tenant-access/example)" do
     fixture = Rails.root.join("../tf-config/test-tenant-access/example/access_tenant_shadetree.tf")
     expect(fixture.read).to eq(file.content), "render it again: File.write(fixture, file.content) from this spec's state"
-    expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-tenant-access/*/")
+    expect(Rails.root.join("../.github/actions/terraform/action.yml").read).to include("tf-config/test-tenant-access/*/")
     variables = Rails.root.join("../tf-config/modules/tenant_access/variables.tf").read.scan(/^variable "(\w+)"/).flatten
     expect(file.body[/\Amodule.*?^}/m].scan(/^  (\w+) +=/).flatten - [ "source" ]).to all(be_in(variables))
   end

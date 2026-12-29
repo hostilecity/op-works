@@ -9,7 +9,7 @@ import yaml
 SPEC = importlib.util.spec_from_file_location("real_postgres_move", Path(__file__).with_name("real_postgres_move.py"))
 real = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(real)
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/infra-ci.yml"
+WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/infra-ci-full.yml"
 TESTS = unittest.TestLoader().getTestCaseNames(real.RealMoveTest)
 
 

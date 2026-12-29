@@ -29,7 +29,7 @@ RSpec.describe Generated::AccessControlFile do
     %w[backend.tf providers.tf variables.tf].each do |name|
       expect(fixture.join(name).read).to eq(Generated::TenantRoot::File.new(tenant: "example", file: name, bucket: "tf-state-example", access: name == "variables.tf").content), name
     end
-    expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-access-control/*/")
+    expect(Rails.root.join("../.github/actions/terraform/action.yml").read).to include("tf-config/test-access-control/*/")
   end
 
   it "renders variables.tf with Cloudflare Access's variables only when asked, the lists sensitive with no default" do
