@@ -659,7 +659,7 @@ class InstancesController < ApplicationController
 
   def exposure_change(operation, said)
     form = params[:expose_request].is_a?(ActionController::Parameters) ? params[:expose_request] : ActionController::Parameters.new
-    @expose_attempt = ExposeRequest.new(instance: @instance, operation:, params: form.permit(:name, :ports, :protocol).to_h)
+    @expose_attempt = ExposeRequest.new(instance: @instance, operation:, params: form.permit(:name, :ports, :protocol).to_h.merge(preset: params[:preset].to_s))
     exposure = @expose_attempt.submit!(actor: Current.operator)
     return redirect_to(instance_path(@instance, anchor: "network_heading"), notice: format(said, exposure.name)) if exposure
 

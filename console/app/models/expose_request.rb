@@ -4,9 +4,13 @@
 # rule targets, on main or in an open change, can't be removed: the refusal names the rules. A VM on a legacy /24 is
 # read-only (owner, 2026-12-16).
 #
-# operation: expose (name, ports such as 443 or 8000-8010, protocol) or remove (name).
+# operation: expose (a preset, or name, ports such as 443 or 8000-8010, and protocol) or remove (name).
 class ExposeRequest
   include ActiveModel::Model
+
+  # What the dialog offers (owner, 2026-12-16: HTTPS, SSH and Custom only): key, label, port, protocol. A preset is exposed under
+  # its key, whatever else was typed: only Custom takes that.
+  PRESETS = [ [ "https", "HTTPS", "443", "TCP" ], [ "ssh", "SSH", "22", "TCP" ], [ "custom", "Custom", nil, nil ] ].freeze
 
   attr_reader :instance, :operation, :params
 
@@ -17,7 +21,14 @@ class ExposeRequest
     @instance = instance
     @operation = operation.to_s
     @params = params.to_h.stringify_keys
+    return unless preset
+
+    name, _, ports, protocol = preset
+    @params.merge!("name" => name, "ports" => ports, "protocol" => protocol)
   end
+
+  # The preset it is for, or nil for Custom.
+  def preset = (PRESETS.find { |key, _, port| port && key == params["preset"].to_s } if operation == "expose")
 
   # Its tenant, a new one, when main has it there; nil on a legacy /24.
   def tenant = (defined?(@tenant) ? @tenant : (@tenant = Tenant.placed?(instance) ? Tenant.by_key(instance.tenant)&.network_tenant : nil))
@@ -71,6 +82,10 @@ class ExposeRequest
     case operation
     when "expose"
       candidate = PortExposure.new(instance:, name: params["name"].to_s.strip, ports: PortExposure.parse_ports(params["ports"]), protocol: params["protocol"].to_s)
+      if preset && instance.port_exposures.exists?(name: candidate.name)
+        return errors.add(:base, "#{instance.name} exposes something as #{candidate.name} already. Choose Custom and give it another name.")
+      end
+
       candidate.validate
       candidate.errors.full_messages.each { errors.add(:base, _1) }
     when "remove"
