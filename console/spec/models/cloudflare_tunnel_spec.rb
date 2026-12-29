@@ -189,6 +189,7 @@ RSpec.describe "Cloudflare Tunnel" do
         expect(errors("app.dev", "hostilecity.net")).to eq([ "Zone app.dev.hostilecity.net belongs in dev.hostilecity.net: choose that zone" ])
         expect(errors("dev", "hostilecity.net")).to eq([ "Hostname dev.hostilecity.net is a zone of its own: its records are there" ])
         expect(errors("app", "dev.hostilecity.net")).to eq([])
+        expect(Integrations::Cloudflare.zone_of("shopexample.org")).to be_nil # which only ends as example.org does
       end
 
       it "leaves a route from before where it is, though a zone of the token is nearer by now" do

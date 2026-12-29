@@ -356,7 +356,7 @@ class ServicesRequest
     had = values["zones"].to_h
     zones = had.merge((hostnames - self.class.route_hostnames(before)).index_with { self.class.other_zone(_1, values["dns_zone"]) }.compact)
     leaving = (had.keys - hostnames).index_with { {} }.merge(leaving)
-    [ { "tunnel" => values.except("takeovers", "zones").merge("routes" => hostnames, **{ "takeovers" => taken, "leaving" => leaving, "zones" => zones.slice(*hostnames, *leaving.keys) }.compact_blank) } ]
+    [ { "tunnel" => values.except("takeovers", "zones").merge("routes" => hostnames, **{ "takeovers" => taken, "leaving" => leaving, "zones" => zones }.compact_blank) } ]
   end
 
   # The zone a new route's record goes in, when that isn't the tunnel's own (dns_zone): { "name", "id" }, or nil.

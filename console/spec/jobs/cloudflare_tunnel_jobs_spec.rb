@@ -202,7 +202,8 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       plan_json(tunnel_plan(other: [ "module.cloudflared.vsphere_virtual_machine.this" ]))
       change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)
-      expect(change.failure).to eq("the plan also changes module.cloudflared.vsphere_virtual_machine.this, outside cloudflared's tunnel: apply apps's pending changes first, then make this change again; nothing was changed")
+      expect(change.failure).to eq("the plan also changes module.cloudflared.vsphere_virtual_machine.this, outside cloudflared's tunnel: put apps back as it should be first, then try again; nothing was changed")
+      expect(change).to have_attributes(put_back_root: "apps", plan_again?: true) # its page offers both
     end
 
     it "refuses a route change whose plan would create, replace or delete the tunnel or its secret, and puts a drifted record back" do
@@ -934,6 +935,19 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       looked_up([ { id: "ab" * 16, type: "CNAME", name: host, content: other, proxied: true } ])
       record_plan(%w[forget])
       expect(removing.last).to have_attributes(state: "waiting_for_approval", leaves_records: { host => { "kept" => true, "now" => other } })
+    end
+
+    it "is removed only when that finishes no other route's takeover unseen, as any change" do
+      on_main!
+      looked_up([ { id: "ab" * 16, type: "CNAME", name: host, content: ours, proxied: true } ])
+      record_plan(%w[delete])
+      change = removing.last
+      stub_ci(ci_passed, head: change.head_sha)
+      change.update_columns(branch: "console/change-1")
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      allow_any_instance_of(Runs::ServiceApplyJob).to receive(:refuse_unfinished_takeover_unmerged!).and_raise(Runs::Failure.new("refused", "another takeover first"))
+      Runs::ServiceApplyJob.perform_now(change.reload.apply_run.id)
+      expect(change.reload).to have_attributes(merge_sha: nil, failure: include("another takeover first"))
     end
 
     it "goes without its zone once the token can't edit that: its record stays, unread" do

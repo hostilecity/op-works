@@ -157,8 +157,8 @@ module Runs
           raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel, and nothing else can be applied before this has finished: " \
                                              "remove the route first, then add it again once the rest is applied. Nothing was changed")
         end
-        raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: apply #{Tenants::Roots.label(change.root)}'s " \
-                                           "pending changes first, then make this change again; nothing was changed")
+        raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: #{put_back_first(change)}; nothing was changed",
+                                plan_again: true, put_back: (change.root unless change.merged?))
       end
 
       wrong = plan.resource_actions.reject { |address, actions| tunnel_action?(change, address.delete_prefix(prefix), actions) }

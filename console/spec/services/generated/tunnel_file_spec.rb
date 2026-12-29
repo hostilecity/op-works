@@ -131,15 +131,14 @@ RSpec.describe Generated::TunnelFile do
     end
 
     it "renders main's own tunnel files as they are" do
-      files = Rails.root.join("..").glob("tf-config/{projects,tenants}/*/instance_*.tunnel.tf")
-      files.each do |path|
+      Rails.root.join("../tf-config").glob("{projects,tenants}/*/instance_*.tunnel.tf").each do |path|
         text = path.read
         value = ->(key) { text[/^  #{key} += "([^"]+)"$/, 1] }
         tenant = path.dirname.basename.to_s.then { path.to_s.include?("/projects/") ? "legacy/#{_1}" : _1 }
         new_tenant!(tenant, root_written: true) unless Tenants::Roots.vm.include?(tenant)
         next if text.include?("cloudflare_record")
 
-        name = described_class::PATH.match(path.relative_path_from(Rails.root.join("..").expand_path).to_s)[:name]
+        name = path.basename(".tunnel.tf").to_s.delete_prefix("instance_")
         again = described_class.new(tenant:, name:, tunnel_name: value.("name"), account_id: value.("account_id"), dns_zone: value.("dns_zone"), routes: text[/^  routes += \[(.*)\]$/, 1].scan(/"([^"]+)"/).flatten)
         expect(again.content).to eq(text), path.to_s
       end
