@@ -1,9 +1,11 @@
 #!/usr/bin/env ruby
 # Which of a CI workflow's jobs a run needs (owner, 2026-12-22: "TF changes keep getting delayed by console CI runs,
-# which it shouldn't be doing for a TF or ansible change"). Run by the "changes" job of Console CI and Infra CI, from the
+# which it shouldn't be doing for a TF or ansible change"). Run by the first job of each CI workflow, from the
 # repository's top directory, with Ruby's standard library, git and gh alone.
 #
-#   console/bin/ci-scope console-ci.yml|infra-ci.yml
+#   console/bin/ci-scope console-ci-full.yml|infra-ci-full.yml     which jobs a run of that workflow needs
+#   console/bin/ci-scope console-ci.yml|infra-ci.yml               the same for the one job of a pull request that changes only
+#                                                                  what the console generates, and whether it does (GENERATED)
 #
 # A pull request needs an area's jobs when it changes a file the area watches. A push to main needs them when such a file
 # changed since the last commit on main that passed them, not since the push before: that push's run may have failed or
@@ -21,7 +23,7 @@ module CiScope
   Area = Struct.new(:jobs, :paths)
 
   AREAS = {
-    "console-ci.yml" => {
+    "console-ci-full.yml" => {
       "console" => Area.new([ "bin/ci", "Image and Kamal config" ], [
         "console/**/*",
         # The catalog, which specs all over the suite read (P4-ROLES).
@@ -29,10 +31,11 @@ module CiScope
         # The collections the worker image must install at the same versions.
         "ansible/requirements.yml",
         # Every workflow: spec/config/workflows_spec.rb checks each one's runners, permissions and secrets.
-        ".github/workflows/**/*"
+        ".github/workflows/**/*",
+        ".github/actions/**/*"
       ])
     },
-    "infra-ci.yml" => {
+    "infra-ci-full.yml" => {
       # cloud-init's module puts the volumes role's script, and for a test boot the baseline check, in user data, so terraform
       # test reads them.
       "terraform" => Area.new([ "Terraform fmt and validate", "Providers without a network" ],
@@ -52,7 +55,37 @@ module CiScope
     }
   }.freeze
   # A change to how a workflow decides or runs needs all of it.
-  AREAS.each { |workflow, areas| areas.each_value { |area| area.paths.push(".github/workflows/#{workflow}", "console/bin/ci-scope").uniq! } }
+  AREAS.each { |workflow, areas| areas.each_value { |area| area.paths.push(".github/workflows/#{workflow}", ".github/workflows/#{workflow.sub('-full', '')}", ".github/actions/**/*", "console/bin/ci-scope", "console/bin/ci-full-result").uniq! } }
+
+  # What the console generates for instances and tenants (app/services/generated, ADR 0004). A pull request that changes nothing
+  # else has all its checks in one job of each of these workflows (CI-ONE-JOB), and the full ones don't start, whose own list is
+  # the same. Decided by the changed files alone, whoever made them.
+  ONE_JOB = { "console-ci.yml" => "console-ci-full.yml", "infra-ci.yml" => "infra-ci-full.yml" }.freeze
+  GENERATED = %w[
+    tf-config/projects/*/instance_*
+    tf-config/tenants/*/instance_*
+    tf-config/projects/*/volumes_*.tf
+    tf-config/tenants/*/volumes_*.tf
+    tf-config/projects/*/import_*.tf
+    tf-config/tenants/*/import_*.tf
+    tf-config/projects/*/removed_*.tf
+    tf-config/tenants/*/removed_*.tf
+    tf-config/tenants/*/access_control_*.tf
+    tf-config/tenants/*/backend.tf
+    tf-config/tenants/*/providers.tf
+    tf-config/tenants/*/variables.tf
+    tf-config/tenants/*/.terraform.lock.hcl
+    tf-config/projects/network/access_*.tf
+    tf-config/generated/*.tfvars
+    tf-config/generated/ssh_keys/*.tfvars
+    tf-config/generated/ssh_keys_removed.yml
+  ].freeze
+  # The folders that the console writes or deletes in, which start the one-job workflows. The console waits for their runs
+  # before it merges, so they start for every change of its own: a legacy tenant's deletion takes hand-written files, and has
+  # none of those above. With any other file the full workflows start too, and the one job says what they said.
+  STARTS = %w[tf-config/projects/** tf-config/tenants/** tf-config/generated/**].freeze
+  # The areas that the one job checks. If such a file ever needs another, the full workflow has it.
+  IN_ONE_JOB = %w[terraform inventory].freeze
 
   # The specs that read files outside console/ which bin/ci doesn't run for, and those files (paths in console/ and the
   # catalog are the area's). spec/bin/ci_scope_spec.rb fails when a spec reads a file neither list has. The specs that copy
@@ -77,6 +110,8 @@ module CiScope
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The room a move of PostgreSQL's data needs, which its dialog goes by.
     "spec/requests/mount_move_spec.rb" => [ "ansible/roles/postgres/files/opw-postgres-move.py" ],
+    # That Dependabot updates the actions in .github/actions too.
+    "spec/config/workflows_spec.rb" => [ ".github/dependabot.yml" ],
     # The names that the modules and the host root take for a tenant's networks.
     "spec/models/tenant_rail_spec.rb" => [ "tf-config/{modules/tenant,projects/host}/variables.tf" ],
     # Where PostgreSQL is reachable, which the dialog with its password says (MADE-PASSWORD).
@@ -121,6 +156,18 @@ module CiScope
     outputs = areas.to_h { |name, area| [ name, changed[name].nil? || changed[name].any? { |file| matches?(area.paths, file) } ] }
     outputs["specs"] = outputs["console"] ? "" : specs(changed["console"]).join(" ") if areas.key?("console")
     outputs
+  end
+
+  # The same for the one job, and generated: whether it has all that the pull request needs.
+  def decide_one_job(workflow, event:, repository:, log: ->(_) { })
+    full = ONE_JOB.fetch(workflow)
+    outputs = decide(full, event:, repository:, log:)
+    files = event == "pull_request" ? changes(full, AREAS.fetch(full), event, repository, log).values.first.to_a : []
+    others = files.reject { |file| matches?(GENERATED, file) }
+    log.("not only what the console generates: #{others.first(5).join(', ')}") if others.any?
+    needed = outputs.except(*IN_ONE_JOB, "specs").select { |_, needs| needs }.keys
+    log.("the one job doesn't check #{needed.join(', ')}") if needed.any?
+    { "generated" => files.any? && others.empty? && needed.empty? }.merge(outputs)
   end
 
   def specs(files) = SPECS.select { |_, patterns| files.any? { |file| matches?(patterns, file) } }.keys
@@ -186,9 +233,10 @@ end
 
 if $PROGRAM_NAME == __FILE__
   workflow = ARGV.first
-  abort "usage: console/bin/ci-scope #{CiScope::AREAS.keys.join('|')}" unless CiScope::AREAS.key?(workflow)
+  one_job = CiScope::ONE_JOB.key?(workflow)
+  abort "usage: console/bin/ci-scope #{[ *CiScope::AREAS.keys, *CiScope::ONE_JOB.keys ].join('|')}" unless one_job || CiScope::AREAS.key?(workflow)
 
-  outputs = CiScope.decide(workflow, event: ENV["GITHUB_EVENT_NAME"], repository: ENV["GITHUB_REPOSITORY"], log: ->(line) { puts line })
+  outputs = CiScope.public_send(one_job ? :decide_one_job : :decide, workflow, event: ENV["GITHUB_EVENT_NAME"], repository: ENV["GITHUB_REPOSITORY"], log: ->(line) { puts line })
   lines = outputs.map { |name, value| "#{name}=#{value}" }
   puts lines
   File.write(ENV.fetch("GITHUB_OUTPUT"), "#{lines.join("\n")}\n", mode: "a")

@@ -1,0 +1,396 @@
+# Infrastructure CI (P1-APP, NFR-4): checks that need no credentials and touch nothing.
+#   Terraform: fmt -check over tf-config/, validate in every legacy and new tenant root and the system roots, test in modules with tests (init -backend=false,
+#              so no state is read). tf-config/test-tenant-root/example/ is a new tenant's root as the console generates it
+#              (Generated::TenantRoot, TENANT-CREATE; a console spec keeps it equal), so fmt and validate check the
+#              generator's output before any tenant exists. tf-config/test-tenant-access/example/ is a tenant's access
+#              file as the console generates it (Generated::TenantAccessFile, ACCESS-PORTS), with a migration's moved
+#              blocks, checked the same way, as is tf-config/test-tunnel/example/'s tunnel file (Generated::TunnelFile,
+#              CLOUDFLARE-TUNNEL-SERVICE). tf-config/test-access-control/example/ is a new tenant's root with Cloudflare
+#              Access (Generated::AccessControlFile and the variables.tf it needs, CLOUDFLARE-ACCESS-SERVICE), the same way.
+#              tf-config/test-instance-file/example/ is a new tenant's root with an instance file that has volumes
+#              (Generated::InstanceFile, VOLUME-DISKS), the same way, and renamed/ one a rename wrote, with its moved block
+#              (INSTANCE-RENAME).
+#              The providers those roots lock, installed with no network as the console's worker does (console/bin/provider-mirror-check).
+#   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
+#   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
+#              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
+#              "production" profile, with a syntax check, and applied in a Debian and an Ubuntu container. A change to instances'
+#              files alone needs only the inventory and the syntax check.
+# On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a
+# container, pinned the same way on any runner, but Terraform's, one pinned program that needs none; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
+# are tags (python:3.12), so their patch releases arrive on their own. They come through Google's Docker Hub mirror
+# (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's runners on 2026-12-16 and blocked CI.
+# Dependabot proposes updates (.github/dependabot.yml).
+#
+# Each job runs when a file it reads changed (console/bin/ci-scope has the lists): in the pull request, or, on main, since
+# the last commit on main that passed it, so a Terraform change doesn't run Packer's or Ansible's checks (owner, 2026-12-22).
+#
+# Branch protection requires the "Infra CI" job. It always runs and passes when nothing it checks changed, so path
+# filtering never leaves a required check pending. A pull request that changes only what the console generates has it from
+# infra-ci.yml instead, in one job, and this workflow doesn't start (CI-ONE-JOB).
+name: Infra CI
+
+on:
+  pull_request:
+    # But for one of what the console generates alone, which infra-ci.yml checks in one job. The list is console/bin/ci-scope's.
+    paths-ignore:
+      - "tf-config/projects/*/instance_*"
+      - "tf-config/tenants/*/instance_*"
+      - "tf-config/projects/*/volumes_*.tf"
+      - "tf-config/tenants/*/volumes_*.tf"
+      - "tf-config/projects/*/import_*.tf"
+      - "tf-config/tenants/*/import_*.tf"
+      - "tf-config/projects/*/removed_*.tf"
+      - "tf-config/tenants/*/removed_*.tf"
+      - "tf-config/tenants/*/access_control_*.tf"
+      - "tf-config/tenants/*/backend.tf"
+      - "tf-config/tenants/*/providers.tf"
+      - "tf-config/tenants/*/variables.tf"
+      - "tf-config/tenants/*/.terraform.lock.hcl"
+      - "tf-config/projects/network/access_*.tf"
+      - "tf-config/generated/*.tfvars"
+      - "tf-config/generated/ssh_keys/*.tfvars"
+      - "tf-config/generated/ssh_keys_removed.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-ci-full-${{ github.ref }}
+  # Superseded PR runs are cancelled; every commit on main is checked to the end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TERRAFORM_VERSION: "1.17.3"
+  PACKER_VERSION: "1.16.3"
+  ANSIBLE_LINT_VERSION: "26.11.1"
+  ANSIBLE_CORE_VERSION: "2.20.7" # the worker's needs a newer Python than the runner has
+
+jobs:
+  changes:
+    name: Detect infra changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # which of main's runs passed each job
+    outputs:
+      terraform: ${{ steps.scope.outputs.terraform }}
+      packer: ${{ steps.scope.outputs.packer }}
+      inventory: ${{ steps.scope.outputs.inventory }}
+      ansible: ${{ steps.scope.outputs.ansible }}
+      real: ${{ steps.scope.outputs.real }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1000 }} # as in console-ci-full.yml
+          filter: blob:none
+      - name: Decide what this run needs
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby console/bin/ci-scope infra-ci-full.yml
+
+  terraform:
+    name: Terraform fmt and validate
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/terraform
+
+  # What the console's worker does when it can't reach a provider's registry (TERRAFORM-PROVIDER-MIRROR): fetch each locked
+  # provider once, then init the same roots in a network namespace that has no way out.
+  providers:
+    name: Providers without a network
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/providers
+
+  packer:
+    name: Packer validate
+    needs: changes
+    if: needs.changes.outputs.packer == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      # Debian with git, curl and unzip, which the setup actions need; 3.13, as ansible-core 2.22 requires (R122-1).
+      image: mirror.gcr.io/library/python:3.13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
+        with:
+          version: ${{ env.PACKER_VERSION }}
+      # Packer's ansible provisioner runs ansible-playbook --version while validating. The worker's own ansible-core,
+      # hash-checked from the console's requirements, so validate checks what builds run (R122-2).
+      - name: Install the worker's ansible-core
+        run: |
+          pip install --quiet --no-cache-dir --require-hashes --only-binary=:all: -r console/config/ansible-requirements.txt
+      # The vsphere plugin is below 2.2.0 (images/debian13.pkr.hcl), which isn't on releases.hashicorp.com, so packer init
+      # resolves it through the GitHub API, which rate limited CI even with the run's token (owner, 2026-12-11).
+      # Installing the release asset first, checked against its pinned SHA-256, means init has nothing to look up.
+      # 2.1.2 is the newest release below 2.2.0: change VSPHERE_PLUGIN_VERSION and VSPHERE_PLUGIN_SHA256 together. CI
+      # checks 2.1.2; a hand build or the console's worker installs the newest release in the template's range.
+      - name: Install the vsphere plugin
+        env:
+          VSPHERE_PLUGIN_VERSION: "2.1.2"
+          VSPHERE_PLUGIN_SHA256: 35b33c566b7585fd97f517c1d383d202b1ac647caaf1bc987df587c8fdc96ef3
+        run: |
+          zip="packer-plugin-vsphere_v${VSPHERE_PLUGIN_VERSION}_x5.0_linux_amd64.zip"
+          curl -fsSL --retry 3 -o "/tmp/$zip" "https://github.com/hashicorp/packer-plugin-vsphere/releases/download/v${VSPHERE_PLUGIN_VERSION}/$zip"
+          echo "$VSPHERE_PLUGIN_SHA256  /tmp/$zip" | sha256sum -c -
+          unzip -o -q "/tmp/$zip" -d /tmp/vsphere-plugin
+          packer plugins install --path "/tmp/vsphere-plugin/packer-plugin-vsphere_v${VSPHERE_PLUGIN_VERSION}_x5.0_linux_amd64" github.com/hashicorp/vsphere
+      - name: packer init and validate
+        working-directory: images
+        env:
+          # packer init looks up plugin releases on the GitHub API; unauthenticated calls from shared runners hit its
+          # rate limit. The run's own token, read-only here (permissions: contents: read).
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          packer init .
+          packer validate -syntax-only .
+          # And with every expression evaluated (locals, templatefile, conditionals), as a hand build and as the
+          # console's worker sets it (P3-BUILD, review R93-12). Dummy values, and a checksum given, so validate fetches
+          # nothing (without one it downloads Debian's SHA256SUMS, which an old point release no longer has).
+          common="-var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var debian_version=13.2.0 -var image_version=ci-check -var iso_checksum=$(printf 'a%.0s' $(seq 64))"
+          packer validate $common .
+          packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32)).cfg .
+      # Ubuntu's (UBI-TEMPLATE), in its own folder, as the worker runs it, and as a hand build. Then that images/ itself still
+      # builds Debian alone: Packer reads every template in a folder.
+      - name: packer validate, Ubuntu 26.04
+        working-directory: images/ubuntu2604
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          packer init . && packer fmt -check -diff .
+          common="-var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var os_version=26.04.1 -var image_version=ci-check -var iso_checksum=$(printf 'a%.0s' $(seq 64))"
+          packer validate $common .
+          packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32))/ .
+          packer inspect .. | tee /tmp/debian.txt
+          test "$(grep -c '^ *vsphere-iso\.' /tmp/debian.txt)" = 1 && grep -q '^ *vsphere-iso\.debian13' /tmp/debian.txt
+      # The Ubuntu spike's own template (UBI-SPIKE), as its spike.py runs it.
+      - name: packer validate, the Ubuntu spike
+        working-directory: images/spike-ubuntu2604
+        run: |
+          packer init . && packer fmt -check -diff .
+          ssh-keygen -q -t ed25519 -N "" -f /tmp/spike-key
+          packer validate -var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var vm_name=spike-ci -var ubuntu_version=26.04.1 \
+            -var iso_path=/tmp/spike-ci.iso -var iso_checksum=$(printf 'a%.0s' $(seq 64)) -var "ssh_public_key=$(cat /tmp/spike-key.pub)" -var ssh_private_key_file=/tmp/spike-key \
+            -var output_dir=/tmp/spike-image -var findings_dir=/tmp .
+
+  # All that an instance's files can break in Ansible, for a change to them alone: that the inventory reads them, and the
+  # playbooks with it. ansible-lint's job does the same for a change to ansible/.
+  inventory:
+    name: Instance files in the inventory
+    needs: changes
+    if: needs.changes.outputs.inventory == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: mirror.gcr.io/library/python:3.12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh -eu ansible/tests/ci_inventory.sh
+
+  ansible:
+    name: ansible-lint
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: mirror.gcr.io/library/python:3.12 # Debian with git, curl and unzip, which the setup actions need
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ansible-lint (production profile), inventory tests and syntax check, ansible/
+        working-directory: ansible
+        run: |
+          pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
+          # The scripts copied to a VM and run (ansible/roles/*/files): POSIX sh, checked as such.
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends shellcheck > /dev/null
+          shellcheck --shell=sh roles/*/files/*.sh ../images/spike-ubuntu2604/guest.sh ../images/scripts/wait-first-boot.sh
+          # From its own repository at the commit the worker's image has, so an outage of galaxy.ansible.com stops nothing.
+          # --no-deps: its one dependency is for inventory plugins, which nothing here uses, and would come from Galaxy.
+          commit=$(sed -n 's/^ARG COMMUNITY_DOCKER_COMMIT=//p' ../console/Dockerfile)
+          ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
+          ansible-lint --offline --profile production # offline: it would install requirements.yml's from Galaxy
+          python -m unittest discover -s tests -v
+          sh -eu tests/check_inventory.sh
+      # The image's CIS-aligned hardening role (P3-HARDEN), at the strictest profile: it is new and uses only
+      # ansible.builtin. A syntax check too, as Packer's provisioner runs it.
+      - name: ansible-lint (production profile) and syntax check, images/harden.yml
+        working-directory: images
+        run: |
+          ansible-lint --profile production harden.yml roles/harden spike-ubuntu2604/harden-spike.yml
+          ANSIBLE_CONFIG=ansible.cfg ansible-playbook --syntax-check -i localhost, harden.yml
+
+  # The image's hardening role on both distributions it knows (UBI-HARDEN), for real, each in a container thrown away after.
+  harden:
+    name: Hardening role in containers
+    needs: changes
+    if: needs.changes.outputs.packer == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # NET_ADMIN: nft checks the firewall's rules against the container's own network.
+      - name: Apply it twice
+        run: |
+          for image in debian:13 ubuntu:26.04; do
+            echo "== $image"
+            docker run --rm --cap-add NET_ADMIN -e HARDEN_TEST=1 -v "$PWD/images:/images:ro" "mirror.gcr.io/library/$image" sh /images/test-harden.sh
+          done
+
+  # The volume scripts as root on real mounts (VOLUME-DELETE-ATTACHED): on the runner itself, not in a container, whose own
+  # mount namespace is what the test is about.
+  volumes:
+    name: Volume scripts on real mounts
+    needs: changes
+    if: needs.changes.outputs.real == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo python3 ansible/tests/real_volume_unmount.py
+      # The backup timers in a time zone, read by the systemd of each distribution an instance can have (LOCAL-TIME).
+      - run: python3 ansible/tests/real_backup_timers.py debian:13 ubuntu:26.04
+      # Growing a system disk, on loop devices with every layout, killed after each of its steps (SYSTEM-DISK-GROW).
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends lvm2 xfsprogs
+      - run: sudo OPW_NEED_LVM=1 python3 ansible/tests/real_system_disk.py
+
+  # A service checked before its first install, as the worker does it (FR-4.2): Ansible's check must finish on an instance that has
+  # none of it. In a container with systemd, thrown away after.
+  first_check:
+    name: First check, ${{ matrix.image }}
+    needs: changes
+    if: needs.changes.outputs.real == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:26.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ansible-core and the collection
+        run: |
+          python3 -m venv /tmp/ansible
+          /tmp/ansible/bin/pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
+          commit=$(sed -n 's/^ARG COMMUNITY_DOCKER_COMMIT=//p' console/Dockerfile) # as ansible-lint's job does, not from Galaxy
+          /tmp/ansible/bin/ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
+      - name: Check each service
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: PATH="/tmp/ansible/bin:$PATH" /tmp/ansible/bin/python -u ansible/tests/real_first_check.py "$IMAGE"
+      # SSH keys put on an instance that exists, and undone unless the worker signs in anew (SSH-KEYS), by OpenSSH and systemd.
+      - name: SSH keys, for real
+        if: ${{ !cancelled() }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_ssh_keys.py "$IMAGE"
+
+  # PostgreSQL's data moved to a volume and back for real (MOUNT-MOVE): Docker, systemd and a loop device, on the runner itself.
+  postgres:
+    name: PostgreSQL moved for real, ${{ matrix.part }}
+    needs: changes
+    if: needs.changes.outputs.real == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Which tests each part has is in the script (PARTS). ansible/tests/test_real_postgres_parts.py holds that every test has one.
+    strategy:
+      fail-fast: false # so a run shows every failure
+      matrix:
+        part: [moves and restores, kills and cancels, size and waiting]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the worker's ansible-core and PostgreSQL's image
+        run: |
+          python3 -m venv /tmp/ansible
+          /tmp/ansible/bin/pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
+          commit=$(sed -n 's/^ARG COMMUNITY_DOCKER_COMMIT=//p' console/Dockerfile) # as ansible-lint's job does, not from Galaxy
+          /tmp/ansible/bin/ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
+          docker pull --quiet mirror.gcr.io/library/postgres:17
+          docker tag mirror.gcr.io/library/postgres:17 postgres:17
+      - name: Run the part's tests
+        env:
+          PART: ${{ matrix.part }}
+        run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_postgres_move.py "$PART"
+
+  # The same move cut off by a real restart: a Debian VM on the runner, which loses its power in the middle of the switch.
+  reboot:
+    name: PostgreSQL's move cut off by a restart
+    needs: changes
+    if: needs.changes.outputs.real == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install QEMU and get Debian's cloud image
+        run: |
+          sudo apt-get update && sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --remote-name-all https://cloud.debian.org/images/cloud/trixie/latest/{debian-13-genericcloud-amd64.qcow2,SHA512SUMS}
+          sha512sum --check --ignore-missing --strict SHA512SUMS
+      - run: python3 ansible/tests/real_postgres_reboot.py "$RUNNER_TEMP/debian-13-genericcloud-amd64.qcow2"
+
+  # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
+  # everything that describes the image (review R94-8).
+
+  wording:
+    name: CIS-aligned wording
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wording
+
+  result:
+    name: Infra CI
+    needs: [changes, terraform, providers, packer, harden, inventory, ansible, volumes, first_check, postgres, reboot, wording]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      # Each job unless it was found not needed: skipped isn't passed.
+      - name: Fail if a check this run needed didn't pass
+        if: >-
+          needs.changes.result != 'success' || needs.wording.result != 'success' ||
+          (needs.changes.outputs.terraform != 'false' && (needs.terraform.result != 'success' || needs.providers.result != 'success')) ||
+          (needs.changes.outputs.packer != 'false' && (needs.packer.result != 'success' || needs.harden.result != 'success')) ||
+          (needs.changes.outputs.inventory != 'false' && needs.inventory.result != 'success') ||
+          (needs.changes.outputs.ansible != 'false' && needs.ansible.result != 'success') ||
+          (needs.changes.outputs.real != 'false' && (needs.volumes.result != 'success' || needs.first_check.result != 'success' || needs.postgres.result != 'success' || needs.reboot.result != 'success')) ||
+          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "Infra CI passed (or nothing it checks changed)."
