@@ -122,6 +122,12 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
     get ssh_keys_path
     expect(rows).to eq([ [ "laptop", "On all 2 Limited on web-1" ], [ "Console", "On all 2" ] ])
     expect(page.at_css("#keys_by_hand dd").text.squish).to eq("old-desktop SHA256:HHHHHHHH…, limited")
+    instance!("app-1", ssh_keys_unread: "Can't reach app-1")
+    get ssh_keys_path
+    expect(rows.first).to eq([ "laptop", "On 2 of 3 Not known for app-1. Limited on web-1" ])
+    instance!("app-2", console_key)
+    get ssh_keys_path
+    expect(rows.first).to eq([ "laptop", "Not on app-2 On 2 of 4. Limited on web-1" ])
   end
 
   it "reads them when asked, says so meanwhile, and asks for Instance access first" do

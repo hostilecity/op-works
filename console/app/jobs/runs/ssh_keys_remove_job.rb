@@ -39,7 +39,8 @@ module Runs
 
     # [ whether nothing went wrong, what to say of it ].
     def take_off(instance, removals, console, log, workspace)
-      name, keys = instance.name, removals.map(&:key_name).to_sentence
+      name, keys, was = instance.name, removals.map(&:key_name).to_sentence, instance.tenant
+      return moved(instance) unless instance.reload.tenant == was # its key may belong there by now
       return [ true, wait!(removals, OFF, "#{name} is off: #{keys} goes once it's back.") ] if instance.power_state == "off"
 
       gone = removals.map(&:fingerprint)
@@ -56,6 +57,12 @@ module Runs
     rescue Runs::Failure => e
       log.console("#{name}: #{e.message}")
       [ false, wait!(removals, e.message.delete_suffix("."), "#{e.message.delete_suffix('.')}.") ]
+    end
+
+    # Asked again just before each: a run in its tenant looks at it anew.
+    def moved(instance)
+      Runs.take_keys_off!(tenant: instance.tenant, actor: Audit::SYSTEM)
+      [ true, "#{instance.name} has moved to #{instance.tenant_label}: a run there goes on." ]
     end
 
     def wait!(removals, note, said)

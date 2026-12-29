@@ -8,7 +8,7 @@ class DeployKeysController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :load_tenant
   before_action :load_key, only: %i[put propose try_again take_off take_off_again remove remove_again]
-  require_second_factor "add_ssh_key", only: :put, words: -> { "add #{@tenant.name}'s deploy key to #{@key.missing.map(&:name).to_sentence}" }, button: "Add", back: -> { back }, carry: %i[seen]
+  require_second_factor "add_ssh_key", only: :put, words: -> { "add #{@tenant.name}'s deploy key to #{[ *@key.missing.map(&:name), *@key.moving_in ].to_sentence}" }, button: "Add", back: -> { back }, carry: %i[seen]
   require_second_factor "remove_ssh_key", only: :take_off, words: -> { "remove #{@tenant.name}'s deploy key from #{@key.elsewhere.map(&:name).to_sentence}" }, button: "Remove", back: -> { back }, carry: %i[seen]
   require_second_factor "remove_ssh_key", only: :remove, words: -> { "remove #{@tenant.name}'s deploy key" }, button: "Remove", back: -> { back }, carry: %i[seen]
 

@@ -2,7 +2,7 @@
 # the fallback (Cancel), or a row left creating by a change 1 that failed after its merge, was rejected, or failed
 # unmerged in a way Tenant.release! didn't cover (Clear). Confirmed by typing the tenant's name (ConfirmsName).
 #
-# Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; its root being written
+# Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; its deploy key still on an instance that moved; its root being written
 # (Write its root, TENANT-CREATE); an access file that
 # names it (a VM in it, or a grant from it), on main or in an open change, since those files read its alias and
 # interface from modules/tenant; another tenant being created or deleted, an open change of the tenants file, or a run
@@ -82,6 +82,9 @@ class TenantDeletion
       return "The access #{files.one? ? 'file' : 'files'} of #{files.to_sentence} #{files.one? ? 'names' : 'name'} tenant #{tenant.name}: revoke grants from it, " \
              "and retire its instances, first."
     end
+    if (kept = keeping_its_key).any?
+      return "#{kept.to_sentence} still #{kept.one? ? 'has' : 'have'} #{tenant.name}'s deploy key: remove it under Deploy key first."
+    end
     return busy_refusal if busy
     if (open = ChangeRequest.where(state: ChangeRequest::OPEN).find_by(target_path: Generated::TenantsFile::PATH))
       return "Change ##{open.id} for the tenants file is still open: approve or reject it first."
@@ -114,6 +117,14 @@ class TenantDeletion
   def in_it
     placed = Tenant.placed_among(Instance.current.where(tenant: tenant.placement_keys).order(:name)).map(&:name)
     (placed | ChangeRequest.pending.where(root: tenant.placement_keys, kind: %w[request move]).map(&:instance_name)).sort
+  end
+
+  # Instances of other tenants that kept its deploy key when they moved (SSH-KEYS), unless its removal was asked for: without the
+  # tenant nobody would know whose key that is.
+  def keeping_its_key
+    key = SshKey.deploy_of(tenant.key) or return []
+    going = SshKeyRemoval.pending.where(fingerprint: key.fingerprint).pluck(:instance_id)
+    key.elsewhere.reject { going.include?(_1.id) }.map(&:name)
   end
 
   # Access files that name it, on main or in an open change: a VM's in it, or one granting from it.

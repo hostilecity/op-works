@@ -61,9 +61,11 @@ module Runs
 
         off = others.select { _1.power_state == "off" }.map(&:name)
         later = "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?
-        row(label, others.map(&:name).to_sentence, note: [ later, with_it(others) ].compact.join(". "))
+        row(label, others.map(&:name).to_sentence, note: [ later, moving_in(known), with_it(others) ].compact.join(". "))
         @puts_key = { "puts_key_on" => others.map(&:name), "puts_key" => fingerprint }
       end
+
+      def moving_in(key) = key.moving_in.presence&.then { |names| "#{names.to_sentence} #{names.one? ? 'gets' : 'get'} it too, once moved here" }
 
       # The run adds every key main lists, so one that is on every instance is said too, unless each is known to have it.
       def with_it(others)

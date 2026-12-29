@@ -217,7 +217,7 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       end
       post tenant_deploy_key_path("shop"), params: { public_key: public_key(:second), replaces: key.fingerprint }
       expect(said).to include("shop's deploy key is being removed. Try again once that is done")
-      ask(review: true)
+      ask(review: true, name: "new-1")
       expect(page.at_css(".rs-foot .say").text.squish).to start_with("The deploy key is being removed")
       send_request
       expect(ChangeRequest.where(kind: "request")).to be_empty
@@ -260,6 +260,10 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       expect(response).to have_http_status(:forbidden)
       expect(page.text.squish).to include("add shop's deploy key to db-1 and web-1")
       expect([ key.reload.everywhere_at, Run.where(job_type: "ssh_keys").count ]).to eq([ nil, 0 ])
+      allow_any_instance_of(SshKey).to receive(:moving_in).and_return(%w[app-1])
+      post put_tenant_deploy_key_path("shop"), params: { seen: shown }
+      expect(page.text.squish).to include("add shop's deploy key to db-1, web-1, and app-1")
+      allow_any_instance_of(SshKey).to receive(:moving_in).and_call_original
       later = Instance.create!(tenant: "shop", name: "web-3", address: "module.web-3", in_git: true, in_state: true)
       post put_tenant_deploy_key_path("shop"), params: { seen: shown, second_factor_code: totp_code(secret) }
       expect(said).to include("The key or the instances are others by now. Check them again")

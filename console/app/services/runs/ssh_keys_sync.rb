@@ -32,12 +32,19 @@ module Runs
       end
     end
 
+    # main has no deploy key: one made here waits for the next instance's change; one that is being removed, or that only main had, goes.
+    def gone(row)
+      return unless row
+
+      row.removing_at || row.made_at.nil? ? row.destroy! : row.update!(main_at: nil)
+    end
+
     def deploy
       key = Generated::DeployKeyFile.read(@repo, @tenant)
       SshKey.transaction do
         RequestLock.take
         row = SshKey.deploy_of(@tenant)
-        next row&.removing_at ? row.destroy! : row&.update!(main_at: nil) unless key
+        next gone(row) unless key
 
         found = Integrations::InstanceAccess.fingerprint(key)
         next row.update!(main_at: @now) if row&.fingerprint == found

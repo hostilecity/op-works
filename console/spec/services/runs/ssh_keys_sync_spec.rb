@@ -60,7 +60,15 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(SshKey.deploy_of("shop").fingerprint).to eq(console_key(:second))
       repo.join("tf-config/generated/ssh_keys/shop.tfvars").delete
       sync
-      expect(SshKey.deploy_of("shop").main_at).to be_nil
+      expect(SshKey.deploy_of("shop")).to be_nil # only main had it
+      sync
+      made = SshKey.make!(tenant:, public_key:, actor: create(:operator))
+      made.update!(main_at: Time.current)
+      sync
+      expect(made.reload.main_at).to be_nil
+      made.update!(main_at: Time.current, removing_at: Time.current)
+      sync
+      expect(SshKey.deploy_of("shop")).to be_nil
     end
   end
 
