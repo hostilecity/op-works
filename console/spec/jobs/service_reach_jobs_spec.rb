@@ -544,7 +544,7 @@ RSpec.describe "Changes that open what a service must reach" do
       change = PostgresUse.new(instance:, to: "").submit!(actor: operator)
       port_plan(change, action: "delete")
       expect(propose(change).failure_said).to be_nil
-      expect(facts(change)).to eq([ [ "PostgreSQL", "Only apps on db-1 can use it", nil, nil ], [ "Can reach it", "Deleted", "payments' protected rail", nil ], [ "Restarts", "PostgreSQL on db-1", nil, "Its apps lose their connection for some seconds" ] ])
+      expect(facts(change)).to eq([ [ "PostgreSQL", "Only apps on db-1 can use it", nil, nil ], [ "Can reach it", "Deleted", "payments' protected rail", nil ], [ "Exposed port", "Deleted", "postgres, 5432", nil ], [ "Restarts", "PostgreSQL on db-1", nil, "Its apps lose their connection for some seconds" ] ])
       answer("recap", "db-1.example.net : ok=9 changed=1 unreachable=0 failed=1 skipped=0")
       run = apply(change)
       expect(change.state).to eq("failed")
@@ -576,6 +576,17 @@ RSpec.describe "Changes that open what a service must reach" do
       apply(change)
       expect(change).to have_attributes(merge_sha: nil, failure: include("the rails of payments changed since this was planned: nothing was merged"))
       expect([ done, instance.port_exposures.count ]).to eq([ [], 0 ])
+    end
+
+    it "asks again after the merge, however long ago that is, and opens or closes nothing once it isn't so" do
+      installed!(had)
+      change = PostgresUse.new(instance:, to: "other_instances").submit!(actor: operator)
+      port_plan(change)
+      propose(change)
+      allow(PostgresUse).to receive(:stale).and_return(nil, "the rails of payments changed since this was planned")
+      apply(change)
+      expect(change).to have_attributes(merge_sha: "c" * 40, state: "failed", failure: "the rails of payments changed since this was planned: nothing was changed. On its PostgreSQL tab, change who uses it to apps on db-1")
+      expect([ done, instance.port_exposures.count, change.reach_opened? ]).to eq([ [], 0, false ])
     end
 
     it "exposes the port alone where no rail is in front, asking nothing of OPNsense" do

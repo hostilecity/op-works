@@ -31,7 +31,7 @@ RSpec.describe PostgresUse do
     expect(change.files.first.dig("services", "services", "postgres")).to eq(open!)
     opening = change.files.last.dig("tenant_access", "state", "openings").sole
     expect(opening).to include("from" => "payments/protected", "vm" => "db-1", "port" => "postgres")
-    expect(change.reach).to eq("rules" => [ { "id" => opening["id"], "opening" => true, "tenant" => "payments", "from" => "payments/protected", "to" => "db-1", "vm" => "db-1", "port" => "postgres", "ports" => [ "5432" ], "protocol" => "TCP" } ],
+    expect(change.reach).to eq("use" => "other_instances", "rules" => [ { "id" => opening["id"], "opening" => true, "tenant" => "payments", "from" => "payments/protected", "to" => "db-1", "vm" => "db-1", "port" => "postgres", "ports" => [ "5432" ], "protocol" => "TCP" } ],
                                "port" => { "operation" => "expose", "instance" => db.id, "vm" => "db-1", "name" => "postgres", "ports" => [ "5432" ], "protocol" => "TCP", "front" => "payments/protected" })
     expect(db.port_exposures).to be_empty # once it is applied
     expect(TenantAccessRequest.new(tenant: payments).refusal).to include("Change ##{change.id}")
@@ -47,7 +47,7 @@ RSpec.describe PostgresUse do
       installed!(instance)
       form = choose("other_instances", instance:)
       expect(form.opens).to eq(words)
-      expect(form.submit!(actor: operator)).to have_attributes(files: [ include("services") ], reach: { "rules" => [], "port" => include("operation" => "expose", "name" => "postgres").and(satisfy { !_1.key?("front") }) }, opens_reach?: false)
+      expect(form.submit!(actor: operator)).to have_attributes(files: [ include("services") ], reach: { "use" => "other_instances", "rules" => [], "port" => include("operation" => "expose", "name" => "postgres").and(satisfy { !_1.key?("front") }) }, opens_reach?: false)
     end
     front = on_rail!(Tenant.find_by!(key: "web"), "db-4", "protected")
     expect(choose("other_instances", instance: front).opens).to eq("Opens port 5432 to web's public instances, and to db-4's own rail.")
@@ -87,7 +87,7 @@ RSpec.describe PostgresUse do
   it "leaves a port of more than PostgreSQL's open when it closes" do
     installed!(services: had.merge("postgres" => open!))
     db.port_exposures.create!(name: "all", ports: [ "5000:6000" ], protocol: "TCP")
-    expect(choose("").submit!(actor: operator)).to have_attributes(reach: nil, files: [ include("services") ])
+    expect(choose("").submit!(actor: operator)).to have_attributes(reach: { "use" => "own", "rules" => [] }, files: [ include("services") ])
   end
 
   it "stays open while another tenant's rule uses its port, and says which" do
@@ -97,6 +97,10 @@ RSpec.describe PostgresUse do
     vms = { "db-1" => { "host" => "db-1.example.net", "rail" => "payments/private", "ports" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } } } }
     rules_on_main!(payments, vms:, rules: [ { "id" => "r00000a", "from" => "tenant", "source" => "lab", "targets" => [ { "id" => "t00000a", "vm" => "db-1", "port" => "postgres" } ] } ])
     expect(errors(choose(""))).to eq([ "Tenant lab's rule uses its port. Remove it there first." ])
+    db.port_exposures.first.update!(name: "all", ports: [ "5000:6000" ]) # and one through a range, which has other users than its name says
+    rules_on_main!(payments, vms: { "db-1" => vms["db-1"].merge("ports" => { "all" => { "ports" => [ "5000:6000" ], "protocol" => "TCP" } }) }, rules: [ { "id" => "r00000b", "from" => "tenant", "source" => "lab", "targets" => [ { "id" => "t00000b", "vm" => "db-1", "port" => "all" } ] } ])
+    expect(errors(choose(""))).to eq([ "Tenant lab's rule uses its port. Remove it there first." ])
+    expect(ExposeRequest.new(instance: db.reload, operation: "remove", params: { name: "all" }).tap(&:validate).errors.full_messages.first).to include("uses this port")
   end
 
   it "says when what it lists isn't so any more" do
@@ -104,12 +108,68 @@ RSpec.describe PostgresUse do
     change = choose("other_instances").submit!(actor: operator)
     change.reach["port"]["front"] = nil
     expect(described_class.stale(change)).to eq("the rails of payments changed since this was planned")
-    change.reach["port"]["instance"] = 0
-    expect(described_class.stale(change)).to eq("db-1 is gone")
     expect(described_class.stale(ChangeRequest.new)).to be_nil
-    shut = ChangeRequest.new(reach: { "rules" => [], "port" => { "operation" => "remove", "instance" => db.id, "vm" => "db-1", "front" => "payments/protected" } })
-    allow_any_instance_of(described_class).to receive(:rules).and_return([ {} ])
-    expect(described_class.stale(shut)).to eq("another tenant's rule uses its port")
+    allow_any_instance_of(described_class).to receive(:rules).and_return([ { "from" => "tenant", "source" => "lab" } ])
+    change.reach["use"] = "own" # which closes whatever is open, so the rails say nothing of it
+    expect(described_class.stale(change)).to eq("tenant lab's rule uses its port")
+    db.update!(removed_at: Time.current)
+    expect(described_class.stale(change)).to eq("db-1 is gone")
+  end
+
+  # The review of #745: main had the setting, and the next change of anything opened the port without a word.
+  describe "once it is merged" do
+    def merged!(change, **more) = change.update_columns(state: "failed", failure: "It stopped", merge_sha: "e" * 40, merged_at: Time.current, approved_at: Time.current, **more)
+
+    it "can't be rejected, whether it opened a rule or not, and holds the instance's other changes" do
+      installed!
+      change = choose("other_instances").submit!(actor: operator)
+      expect(change.merged_reject_refusal).to be_nil
+      merged!(change)
+      [ change.reach, change.reach.merge("opened_at" => "x"), change.reach.merge("rules" => []) ].each do |reach|
+        change.update_columns(reach:)
+        expect([ change.merged_reject_refusal, change.reject!(actor: operator), change.reload.state ]).to eq([ "It has started, so it can't be rejected.", false, "failed" ])
+      end
+      expect(ServicesRequest.edit(instance: db, service: "postgres", inputs: { "postgres" => { "app_user" => "pay", "app_databases" => "pay_production, more", "app_password" => "PAY_DB_PASSWORD" } }).refusal).to include("Change ##{change.id}")
+    end
+
+    it "is ended by taking it back, which takes its place and its rule out, though main's services weren't read since" do
+      installed!
+      change = choose("other_instances").submit!(actor: operator)
+      merged!(change)
+      expect(choose("other_instances").refusal).to include("Change ##{change.id}")
+      form = choose("")
+      expect([ form.ending, form.refusal, form.now? ]).to eq([ change, nil, true ])
+      back = form.submit!(actor: operator)
+      expect(form.errors.full_messages).to be_empty
+      expect(back).to have_attributes(use: "own", closes_reach?: true, tenant_access_entries: { "payments" => nil })
+      expect(back.reach["rules"].pluck("id")).to eq(change.reach["rules"].pluck("id"))
+      expect(change.reload).to have_attributes(state: "superseded", superseded_by: back)
+      back.update_columns(state: "rejected")
+      change.update_columns(state: "applying", approved_plan_hash: "a" * 64, approved_head_sha: "b" * 40, approved_at: Time.current, approved_by_label: "jane@example.com")
+      expect(choose("").refusal).to include("Change ##{change.id}") # not while it is at work
+    end
+
+    it "is said by any other change whose play would open or close the port" do
+      installed!(services: had.merge("postgres" => open!))
+      facts = lambda do |before, after|
+        change = ChangeRequest.new(root: "payments", kind: "services", title: "Databases", files: [ { "services" => { "name" => "db-1", "services" => after } } ]).tap(&:validate)
+        found = Runs::ChangeSummary::ServiceRules::Facts.new(before:, after:, catalog:, recaps: [])
+        Runs::ChangeSummary.for(change, nil, services: found)["rows"].map { [ _1["label"], _1["value"] ] }
+      end
+      more = ->(services) { services.merge("postgres" => services["postgres"].merge("app_databases" => %w[pay_production more])) }
+      opened = had.merge("postgres" => open!)
+      expect(facts.(opened, more.(opened))).to eq([ [ "PostgreSQL: Databases", "pay_production, more" ] ]) # nothing is known of what was applied
+      applied = ->(services) { ChangeRequest.create!(root: "payments", kind: "services", title: "Applied", state: "applied", merge_sha: "f" * 40, merged_at: Time.current, files: [ { "services" => { "name" => "db-1", "services" => services } } ], **ChangeRequest.requested_by(operator)) }
+      applied.(had)
+      rules_on_main!(payments, vms: { "db-1" => { "host" => "db-1.example.net", "rail" => "payments/private", "ports" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } } } }, openings: [ { "id" => "o00000a", "from" => "payments/protected", "vm" => "db-1", "port" => "postgres" } ])
+      opens = [ [ "PostgreSQL", "Apps on other instances can use it" ], [ "Can reach it", "payments' protected rail" ], [ "Also", "db-1's own rail" ], [ "Restarts", "PostgreSQL on db-1" ] ]
+      expect(facts.(opened, more.(opened))).to eq([ [ "PostgreSQL: Databases", "pay_production, more" ], *opens ])
+      expect(facts.(opened, opened)).to eq(opens) # Check and approve, of main as it is
+      applied.(opened)
+      expect(facts.(opened, more.(opened)).size).to eq(1)
+      expect(facts.(had, more.(had))).to eq([ [ "PostgreSQL: Databases", "pay_production, more" ], [ "PostgreSQL", "Only apps on db-1 can use it" ], [ "Restarts", "PostgreSQL on db-1" ] ])
+      expect(facts.(had, had.except("postgres")).map(&:first)).to eq([ "Service" ])
+    end
   end
 
   it "is never offered on the console's own instance or a legacy tenant's, nor opened where it can't be" do

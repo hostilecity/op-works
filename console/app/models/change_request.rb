@@ -896,12 +896,19 @@ class ChangeRequest < ApplicationRecord
   # may still be rejected (review of #253).
   def rejectable_while_waiting? = applying? && !merged? && apply_run&.parked?
 
+  # Why it can't be rejected any more, in words for its page, or nil: main has it, and what it began is only ended by finishing it, or by
+  # its own way back (a move's Revert, moving the data back, taking PostgreSQL back). Rejected, the rest of it would be done unsaid, by
+  # the next change that applies main: rules that aren't there yet, or PostgreSQL's port (PostgresUse).
+  def merged_reject_refusal
+    return unless merged?
+
+    "It has started, so it can't be rejected." if %w[move rename volume_detach].include?(kind) || moves_data? || opens_reach? || use
+  end
+
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
-      next false if merged? && opens_reach? # main has rules that aren't applied: another change would open them, listed nowhere
-      next false if moves_data? && merged? # main names the new disk: tried again, or moved back (MountMoveRequest)
+      next false if merged_reject_refusal
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false if rejecting?
       next reject_detach!(actor) if detach? && pr_number

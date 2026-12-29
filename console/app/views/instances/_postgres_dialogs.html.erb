@@ -196,10 +196,10 @@
   <% form_data = { second_factor: true } %>
 <% when "who" %>
   <% now = PostgresUse.new(instance:) %>
-  <% others = @postgres_use ? @postgres_use.others? : now.now? %>
+  <% others = @postgres_use ? @postgres_use.others? : now.now? && !now.ending %>
   <% use = PostgresUse.new(instance:, to: PostgresUse::OTHERS) %>
   <% using = now.now? ? now.rules : [] %>
-  <% refusal = now.refusal || (use.refusal unless now.now?) if use.offered? %>
+  <% refusal = now.refusal || (use.refusal unless now.now?) if use.offered? && !now.ending %>
   <% title = "Who uses PostgreSQL on #{instance.name}?" %>
   <% body = capture do %>
     <% if @postgres_use&.errors&.any? %><div class="notice-alert" role="alert"><div>Nothing was opened. <%= @postgres_use.errors.full_messages.to_sentence %></div></div>
@@ -207,7 +207,7 @@
     <% if use.offered? %>
       <fieldset class="flex flex-col gap-2"><legend class="sr-only">Who uses it?</legend>
         <label class="svc-opt"><%= radio_button_tag "postgres_use[to]", "", !others, id: "postgres_use_own", disabled: using.any? %><b>Apps on <%= instance.name %></b><span><% if using.any? %><%= html_sentence(using.map { link_to("#{TenantAccessRequest.source_label(_1).upcase_first}'s rule", tenant_access_url(use.tenant, drawer: "edit", rule: _1["id"]), class: "underline") }) %> <%= using.one? ? "uses" : "use" %> its port. Remove it there first.<% else %>No other instance can connect.<% end %></span></label>
-        <label class="svc-opt"><%= radio_button_tag "postgres_use[to]", PostgresUse::OTHERS, others, id: "postgres_use_others" %><b>Apps on other instances too</b><span><%= use.opens %></span></label>
+        <label class="svc-opt"><%= radio_button_tag "postgres_use[to]", PostgresUse::OTHERS, others, id: "postgres_use_others", disabled: now.ending.present? %><b>Apps on other instances too</b><span><% if now.ending %>Try <%= link_to "change ##{now.ending.id}", change_request_path(now.ending), class: "underline" %> again.<% else %><%= use.opens %><% end %></span></label>
       </fieldset>
       <p class="svc-callout">PostgreSQL restarts. Its apps lose their connection for some seconds.</p>
     <% else %><p>Only apps on <%= instance.name %> can use it.</p><% end %>

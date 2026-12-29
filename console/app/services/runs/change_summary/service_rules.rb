@@ -22,6 +22,7 @@ module Runs
           else edits(role, was, now)
           end
         end
+        used_by_unsaid
         @change.moves_data? ? moved : checked
       end
 
@@ -86,17 +87,29 @@ module Runs
         end
       end
 
+      # Any play of PostgreSQL's role opens or closes its port as main has it, which isn't always as it was last applied: by a change that
+      # was merged and never finished, or an edit by hand. Then that is this change's doing, and it says so.
+      def used_by_unsaid
+        role, key = ServiceCatalog::USED_BY
+        return if @services.after[role].nil? || @services.before.to_h[role].to_h[key] != @services.after[role].to_h[key]
+
+        applied = PostgresUse.applied?(@change.root, @name)
+        used_by(@services.after[role].to_h[key], unsaid: true) unless applied.nil? || applied == PostgresUse.others?(@services.after)
+      end
+
       # Who uses PostgreSQL (POSTGRES-LISTEN): what is opened with it, or closed, and its restart. What its check would change is this.
-      def used_by(value)
+      # unsaid: by a change that isn't of it, so who gets in is whoever main's rules let in.
+      def used_by(value, unsaid: false)
         opened = @change.reach_rules.select { _1["opening"] }.map { PostgresUse.rail_words(_1["from"]) }
         if value == PostgresUse::OTHERS
-          front = @change.reach.to_h.dig("port", "front")
+          fronts = unsaid ? PostgresUse.new(instance: Instance.current.find_by!(tenant: @change.root, name: @name)).reached_from : [ @change.reach.to_h.dig("port", "front") ].compact
           row("PostgreSQL", "Apps on other instances can use it", note: "With its user and password, on #{PostgresUse::PORT}")
-          row("Can reach it", PostgresUse.rail_words(front), note: "Every instance on it") if front
-          row(front ? "Also" : "Can reach it", "#{@name}'s own rail", note: "Instances beside it need no rule")
+          fronts.each { row("Can reach it", PostgresUse.rail_words(_1), note: "Every instance on it") }
+          row(fronts.any? ? "Also" : "Can reach it", "#{@name}'s own rail", note: "Instances beside it need no rule")
         else
           row("PostgreSQL", "Only apps on #{@name} can use it")
           opened.each { gone("Can reach it", _1) }
+          port = @change.reach.to_h["port"] and gone("Exposed port", "#{port['name']}, #{port['ports'].map { |range| range.tr(':', '-') }.join(', ')}")
         end
         row("Restarts", "PostgreSQL on #{@name}", note: "Its apps lose their connection for some seconds")
       end

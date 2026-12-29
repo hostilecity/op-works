@@ -11,7 +11,7 @@
 #
 # Who uses a PostgreSQL (POSTGRES-LISTEN, PostgresUse) is such a change too. Its rule is the opening of the port to the rail in front:
 #   { "id" => "o1a2b3", "opening" => true, "tenant", "from" => the rail in front, "to", "vm", "port", "ports", "protocol" }
-# With "closes" => true its rules go instead, and "port" is what is exposed, or isn't any more, once they are applied.
+# "use" says for whom it is. With "closes" => true its rules go instead, and "port" is what is exposed, or isn't any more, once they are applied.
 module ChangeReach
   extend ActiveSupport::Concern
 
@@ -34,6 +34,9 @@ module ChangeReach
 
   # Its rules are still to be applied.
   def opens_reach? = reach_rules.any? && reach["opened_at"].nil?
+
+  # Who is to use PostgreSQL (PostgresUse): OTHERS or OWN, or nil for a change that is of nothing like it.
+  def use = reach.to_h["use"]
 
   # Its rules go, and none is made.
   def closes_reach? = reach.to_h["closes"] == true

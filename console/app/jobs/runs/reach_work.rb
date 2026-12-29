@@ -60,7 +60,9 @@ module Runs
     end
 
     # Applies it. Recorded at once, so nothing after it can lose that the rules are there.
+    # Asked once more who uses PostgreSQL's port, as the merge can be long ago.
     def open_reach!(change, log)
+      stale = PostgresUse.stale(change) and raise Runs::Failure.new("refused", "#{stale}: nothing was changed. #{change.use == PostgresUse::OWN ? 'Remove it there, then try again' : "On its PostgreSQL tab, change who uses it to apps on #{change.instance_name}"}")
       return unless change.opens_reach?
 
       steps.start(:allow_reach)

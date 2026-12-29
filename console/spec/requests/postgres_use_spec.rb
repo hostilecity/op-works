@@ -43,6 +43,7 @@ RSpec.describe "Who uses PostgreSQL", :signed_in, type: :request do
     expect(flash[:notice]).to eq("Changing who uses PostgreSQL on db-1. It needs your approval once it is ready.")
     tab
     expect(line.at_css("button")).to be_key("disabled")
+    expect(line.at_css("small").text).to eq("Apps on other instances too, once change ##{change.id} is done")
     tab(dialog: "who")
     expect(page.at_css("#pg_dialog").text).to include("Review change ##{change.id}")
     expect(page.at_css("#pg_dialog button[type=submit]")).to be_key("disabled")
@@ -51,6 +52,41 @@ RSpec.describe "Who uses PostgreSQL", :signed_in, type: :request do
     change.update_columns(state: "waiting_for_approval", plan_hash: "a" * 64, head_sha: "b" * 40)
     get change_request_path(change)
     expect(page.at_css("#change_reach")).to be_nil # its own rows say it
+  end
+
+  # The review of #745.
+  it "says that one which stopped after its merge isn't done, with no Reject, and lets it be tried again or taken back" do
+    installed!
+    change = PostgresUse.new(instance: db, to: "other_instances").submit!(actor: operator)
+    change.update_columns(state: "waiting_for_approval", merge_sha: "e" * 40, merged_at: Time.current, plan_hash: "a" * 64, head_sha: "b" * 40, reach: change.reach.merge("opened_at" => "x"))
+    get change_request_path(change)
+    expect(page.at_css("#reach_started").text).to eq("It has started, so it can't be rejected.")
+    expect(page.css("button").map(&:text)).not_to include("Reject")
+    post reject_change_request_path(change)
+    expect(change.reload.state).to eq("waiting_for_approval")
+    change.update_columns(state: "failed", failure: "Ansible didn't finish")
+    get change_request_path(change)
+    expect(page.css("button").map(&:text)).not_to include("Reject")
+    tab
+    expect(line.at_css("small").text).to eq("Apps on other instances too, once change ##{change.id} is done")
+    expect(hosts).not_to include("db-1.example.net")
+    expect(line.at_css("a.bs")["href"]).to eq(instance_path(db, tab: "postgres", dialog: "who"))
+    tab(dialog: "who")
+    expect(page.css("#pg_dialog input[type=radio]").map { [ _1["id"], _1.key?("checked"), _1.key?("disabled") ] }).to eq([ [ "postgres_use_own", true, false ], [ "postgres_use_others", false, true ] ])
+    expect(page.at_css("#postgres_use_others").parent.text).to include("Try change ##{change.id} again.")
+    post who_uses_postgres_instance_path(db), params: { postgres_use: { to: "" } }
+    expect(change.reload.superseded_by).to eq(ChangeRequest.last)
+  end
+
+  it "isn't removed while apps on other instances use it" do
+    installed!(had.merge("used_by" => "other_instances"))
+    tab(remove: "postgres")
+    expect(page.at_css("#used_by_others").text).to eq("Apps on other instances use it. Change who uses it first. Who uses it")
+    expect(page.at_css("#used_by_others a")["href"]).to eq(instance_path(db, tab: "postgres", dialog: "who"))
+    expect(page.at_css("#service_dialog button[type=submit]")).to be_key("disabled")
+    post remove_service_instance_path(db), params: { services_request: { service: "postgres" }, confirm_name: "db-1" }
+    expect(page.at_css("[role=alert]").text).to include("Apps on other instances use it. Change who uses it first.")
+    expect(ChangeRequest.where(kind: "services")).to be_empty
   end
 
   it "says both hosts once others use it, and takes it back" do

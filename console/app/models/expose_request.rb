@@ -167,7 +167,7 @@ class ExposeRequest
         errors.add(:base, "#{words.to_sentence.upcase_first} #{using.one? ? 'uses' : 'use'} this port. Remove it from the #{using.one? ? 'rule' : 'rules'} first.")
       elsif own_file_using?(exposure.name)
         errors.add(:base, "#{instance.name}'s own access file still uses #{exposure.name}: move its tenant's rules into the tenant's file first.")
-      elsif exposure.ports.include?(PostgresUse::PORT) && PostgresUse.new(instance:).now?
+      elsif PostgresUse.covers?(exposure) && PostgresUse.new(instance:).now?
         errors.add(:base, "Apps on other instances use PostgreSQL through it. Change that on its PostgreSQL tab.")
       end
     else errors.add(:base, "Choose what to change.")
