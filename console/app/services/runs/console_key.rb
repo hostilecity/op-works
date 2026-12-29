@@ -36,8 +36,8 @@ module Runs
     end
 
     # Terraform's argument for var_files (paths, in the order Terraform reads them), or none when git lists every key
-    # already, whatever its comment: none is on an instance twice. One the console had before isn't given. deploy: the tenant's deploy key with its comment (SSH-KEYS),
-    # which is in a file of its own that Terraform isn't given.
+    # already, whatever its comment: none is on an instance twice. One the console had before isn't given. deploy: a tenant's deploy key with its comment, for a
+    # change from before a key was one instance's (TerraformWork#tenant_key).
     def arguments(var_files, deploy: nil)
       main = self.class.listed(var_files)
       listed = SshKey.without_earlier(main, own: @fingerprint)

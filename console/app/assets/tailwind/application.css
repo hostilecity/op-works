@@ -1576,11 +1576,11 @@
   .chg-line > a, .chg-line > .chg-small { @apply self-center; }
   .chg-abandon label { @apply text-[13.5px] font-medium; }
   .chg-line .btn, .chg-line .btn-danger, .chg-line .btn-outline { @apply h-10 rounded-md; }
-  /* A tenant's deploy key (SSH-KEYS), on Review and in the tenant's Settings. */
+  /* An instance's deploy key (DEPLOY-KEY-INSTANCE), on Review and in the instance's Settings. */
   .dk-acts { @apply mt-2 mb-1.5 flex flex-wrap gap-2; }
+  .dk-acts .chg-quiet { @apply max-md:w-full max-md:px-0 max-md:text-left; }
   .dk-done { @apply flex items-start gap-1.5; }
   .dk-done svg { @apply mt-0.5 flex-none text-ok; }
-  .dk-missing { @apply my-1.5 flex flex-col gap-1.5; }
   .dk-paste { @apply mt-2; }
   .dk-paste[open] > :is(textarea, button, p) { @apply mt-2; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }

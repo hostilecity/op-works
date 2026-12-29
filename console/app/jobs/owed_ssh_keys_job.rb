@@ -6,6 +6,6 @@ class OwedSshKeysJob < ApplicationJob
   def perform
     return unless Integration.for("vm_access").set_up?
 
-    SshKey.where.not(everywhere_at: nil).order(:tenant, :id).each { |key| Runs.put_owed_keys!(key) }
+    Instance.current.distinct.order(:tenant).pluck(:tenant).each { |tenant| Runs.put_owed_keys!(tenant) }
   end
 end

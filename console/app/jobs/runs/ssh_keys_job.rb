@@ -1,14 +1,13 @@
 module Runs
-  # Puts the keys main lists, the console's own and the tenant's deploy key on the tenant's instances that aren't known to have those
-  # that are approved for them (SSH-KEYS; ansible/ssh_keys.yml), one after another. It adds, and takes nothing off.
+  # Puts the keys main lists, the console's own and the instance's own deploy key (InstanceKey) on each of the tenant's instances that
+  # isn't known to have those approved for it (SSH-KEYS; ansible/ssh_keys.yml), one after another. It adds, and takes nothing off.
   #
   # On each it plays twice. The first sets an undo on the instance, then adds the keys. The second signs in by a connection of its
   # own, with the console's key alone, and calls the undo off: an open connection proves nothing about the file. When it can't,
   # the instance puts its old file back by itself, within 2 minutes or when it next starts.
   #
   # One that is off is left for later, and one that fails doesn't stop the others: each keeps why (Instance#ssh_keys_note), and
-  # Runs.put_owed_keys! tries them again. Only a key approved for the instances that exist (SshKey#everywhere_at), and only while
-  # main has that very key.
+  # Runs.put_owed_keys! tries them again. Only a key that was approved, and only while main has that very key for the instance.
   class SshKeysJob < RunJob
     include TerraformWork
     include SshKeysReport
@@ -24,20 +23,18 @@ module Runs
     TOKEN = /\A\h{32}\z/
     UNDONE = "The console couldn't sign in to %s again, so it puts its old keys back by itself within 2 minutes".freeze
     OFF = "It's off".freeze
+    DEPLOY = "the deploy key".freeze
 
     def execute(run, log)
       tenant = run.parameters.fetch("tenant")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        keys = approved_keys!(tenant, workspace)
-        wanted = wanted_keys(tenant, workspace, keys)
-        off, on = keys.flat_map(&:missing).select { _1.tenant == tenant }.uniq.sort_by(&:name).partition { _1.power_state == "off" }
+        @everywhere = everywhere!(tenant, workspace)
+        owed = owed(tenant)
+        off, on = owed.keys.partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
-        done, failed = on.partition do |instance|
-          keys.each { still!(_1) }
-          put(instance, wanted, keys, log, workspace)
-        end
-        said = summary(keys, done, off, failed)
+        done, failed = on.partition { put(_1, log, workspace) }
+        said = summary(tenant, owed, done, off, failed)
         run.update_columns(summary: said)
         raise Runs::Failure.new("check_failed", said) if failed.any?
 
@@ -47,46 +44,53 @@ module Runs
 
     private
 
-    # The tenant's deploy key and those on every instance, each approved for the instances that are there, as main has them.
-    def approved_keys!(tenant, workspace)
-      keys = SshKey.approved_for(tenant)
-      raise Runs::Failure.new("refused", "no key is approved for #{tenant}'s instances: nothing was changed") if keys.empty?
-
-      # A key that main lists and nobody added here goes on no instance.
-      stranger_among(main_keys(workspace, tenant))&.then { raise Runs::Failure.new("refused", "#{_1}. Nothing was changed") }
-      keys.select(&:tenant).each do |key|
-        main = deploy_key(workspace, tenant)
-        next if main == key.public_key
-
-        raise Runs::Failure.new("refused", "main has #{main ? "another deploy key for #{tenant} than the one approved here" : "no deploy key for #{tenant}"}: nothing was changed")
-      end
-      listed = main_keys(workspace, tenant).map { _1.split(" ").first(2).join(" ") }
-      keys.select { _1.tenant || listed.include?(_1.public_key) }
+    # The keys on every instance that are approved for those that are there, as main has them. A key that main lists and nobody added here
+    # goes on no instance, and nothing else does meanwhile.
+    def everywhere!(tenant, workspace)
+      @main = listed_keys(workspace, root_dir(workspace, tenant))
+      stranger_among(@main)&.then { raise Runs::Failure.new("refused", "#{_1}. Nothing was changed") }
+      listed = @main.map { _1.split(" ").first(2).join(" ") }
+      SshKey.everywhere.select { listed.include?(_1.public_key) }
     end
 
-    def main_keys(workspace, tenant) = listed_keys(workspace, root_dir(workspace, tenant))
-
-    # Asked again before each instance: the run may be long, and the key another by now.
-    def still!(key)
-      return if SshKey.exists?(id: key.id, fingerprint: key.fingerprint, everywhere_at: key.everywhere_at)
-
-      raise Runs::Failure.new("refused", "#{key.said} was changed while it was being added: it went on no more instances")
+    # { instance => the names of the keys it waits for }.
+    def owed(tenant)
+      waits = @everywhere.flat_map { |key| key.missing.select { _1.tenant == tenant }.map { |instance| [ instance, key.name ] } }
+      waits += InstanceKey.owed(tenant).map { [ _1, DEPLOY ] }
+      waits.group_by(&:first).transform_values { _1.map(&:last) }.sort_by { |instance, _| instance.name }.to_h
     end
 
-    # As a new instance's first boot has them: what main lists, then the console's own and the tenant's.
-    def wanted_keys(tenant, workspace, keys)
+    # The instance's deploy key, asked again right before it goes on: the run may be long. On main it is in its own file, or in that of the
+    # tenant it was made for, which the instance may have left since.
+    def approved_key!(instance, workspace)
+      key = Instance.current.find_by(id: instance.id)&.deploy_key
+      raise Runs::Failure.new("refused", "#{instance.name}'s deploy key was changed while it was being added") unless key && key["fingerprint"] == instance.deploy_key["fingerprint"] && !key["stranger"]
+
+      repo = workspace.join("repo")
+      main = Generated::InstanceKeyFile.read(repo, instance.tenant, instance.name) || SshKey.where(kind: "deploy", fingerprint: key["fingerprint"]).pick(:tenant)&.then { Generated::DeployKeyFile.read(repo, _1) }
+      raise Runs::Failure.new("refused", "main has #{main ? 'another' : 'no'} deploy key for #{instance.name}") unless main == key["public_key"]
+
+      key
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", e.message)
+    end
+
+    # As a new instance's first boot has them: what main lists, then the console's own and the instance's, if it waits for that.
+    def wanted_keys(instance, key)
       console = console_public_key
       @console_fingerprint = Integrations::InstanceAccess.fingerprint(console)
-      [ *main_keys(workspace, tenant), console_line(console), *keys.select(&:tenant).map { "#{_1.public_key} #{_1.file_name}" } ].uniq { _1.split(" ").first(2) }
+      [ *@main, console_line(console), *("#{key['public_key']} #{instance.name}-deploy-key" if key) ].uniq { _1.split(" ").first(2) }
     end
 
     # Whether the instance has them now.
-    def put(instance, wanted, keys, log, workspace)
+    def put(instance, log, workspace)
       name = instance.name
+      key = approved_key!(instance, workspace) if instance.deploy_key_owed?
+      wanted = wanted_keys(instance, key)
       host = ansible_host(log, workspace, instance.tenant, name)
       found = play!(name, host, log, workspace, failed: "The keys weren't added to #{name}: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted)
       found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]
-      record!(instance, found["keys"], keys)
+      record!(instance, found["keys"], key)
       true
     rescue Runs::Failure => e
       log.console("#{name}: #{e.message}")
@@ -106,25 +110,30 @@ module Runs
     end
 
     # Every key that opens the instance, as it was read there.
-    def record!(instance, found, asked)
-      keys = named(found, console: @console_fingerprint, deploy: SshKey.deploy_of(instance.tenant))
-      left = asked.reject { |key| keys.any? { _1["fingerprint"] == key.fingerprint } }
-      raise Runs::Failure.new("error", "#{instance.name} doesn't report #{left.map { _1.tenant ? 'the deploy key' : _1.name }.to_sentence} it was given") if left.any?
+    def record!(instance, found, key)
+      keys = named(found, console: @console_fingerprint, deploy: instance.deploy_key)
+      there = keys.map { _1["fingerprint"] }
+      left = [ *@everywhere.reject { there.include?(_1.fingerprint) }.map(&:name), *(DEPLOY if key && there.exclude?(key["fingerprint"])) ]
+      raise Runs::Failure.new("error", "#{instance.name} doesn't report #{left.to_sentence} it was given") if left.any?
 
       instance.update_columns(ssh_keys: keys, ssh_keys_note: nil, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
-      SshKey.used!(keys)
     end
 
-    def summary(keys, done, off, failed)
+    # What went on where, and what waits: those that waited for the same keys together.
+    def summary(tenant, owed, done, off, failed)
+      had = [ *@everywhere.map(&:name), *(DEPLOY if Instance.current.where(tenant:).where.not(deploy_key: nil).exists?) ].to_sentence.presence || "its keys"
+      owed.group_by(&:last).flat_map { |keys, given| told(keys, given.map(&:first), done, off, failed) }.join(" ").presence || "Every instance had #{had} already."
+    end
+
+    def told(keys, given, done, off, failed)
       names = ->(list) { list.map(&:name).to_sentence }
-      what = keys.map { _1.tenant ? "the deploy key" : _1.name }.to_sentence
-      first = what.sub(/\Athe /, "The ") # a key's own name stays as it was given
+      done, off, failed = [ done, off, failed ].map { _1 & given }
       many = keys.many?
       parts = []
-      parts << "#{first} #{many ? 'are' : 'is'} on #{names.(done)} now." if done.any?
+      parts << "#{keys.to_sentence.sub(/\Athe /, 'The ')} #{many ? 'are' : 'is'} on #{names.(done)} now." if done.any? # a key's own name stays as it was given
       parts << "#{names.(off)} #{off.one? ? 'is' : 'are'} off: #{many ? 'they go' : 'it goes'} on once #{off.one? ? "it's" : "they're"} back." if off.any?
       parts << "#{many ? "They aren't" : "It isn't"} on #{names.(failed)}: #{failed.map(&:ssh_keys_note).uniq.join('; ')}." if failed.any?
-      parts.join(" ").presence || "Every instance had #{what} already."
+      parts
     end
   end
 end

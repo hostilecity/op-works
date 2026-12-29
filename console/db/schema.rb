@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_003000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_004000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -354,9 +354,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_003000) do
     t.string "ssh_keys_note", limit: 300
     t.datetime "ssh_keys_read_at"
     t.string "ssh_keys_unread", limit: 300
+    t.jsonb "deploy_key"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
+    t.check_constraint "deploy_key IS NULL OR jsonb_typeof(deploy_key) = 'object'::text", name: "instances_deploy_key_is_object"
     t.check_constraint "family IS NULL OR family::text ~ '^[a-z][a-z0-9]{1,15}$'::text", name: "instances_family_key"
     t.check_constraint "file_values IS NULL OR jsonb_typeof(file_values) = 'object'::text", name: "instances_file_values_is_object"
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"

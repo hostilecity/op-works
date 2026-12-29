@@ -75,6 +75,7 @@ RSpec.describe "Request instance's steps", type: :system do
 
     at "Review"
     expect(page).to have_css("#review_plausible", text: "Data on volume shop-data")
+    click_on "Not needed" # the deploy key (deploy_key_spec.rb)
     expect(page).to have_text("Nothing is created until you approve it.")
     expect(ChangeRequest.count).to eq(0)
     click_on "Request instance"
@@ -187,6 +188,7 @@ RSpec.describe "Request instance's steps", type: :system do
     expect(page).to have_checked_field("vm_request_services_plausible")
     click_on "Review"
     at "Review"
+    click_on "Not needed"
     click_on "Request instance"
     expect(page).to have_text("It needs your approval once it is ready.")
     expect(ChangeRequest.sole.services_file["services"]).to eq("docker" => { "data_root_volume" => "shop-data" }, "plausible" => { "hostname" => "stats.example.net", "data_volume" => "shop-data" })

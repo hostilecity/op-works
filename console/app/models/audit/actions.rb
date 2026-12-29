@@ -58,6 +58,7 @@ module Audit
     SSH_KEYS_TAKEN = "ssh_keys.taken"
     SSH_KEYS_ADDABLE = "ssh_keys.addable"
     SSH_KEYS_CONSOLE = "ssh_keys.console"
+    INSTANCE_KEY_KEPT = "instance.deploy_key_kept"
     TENANT_DELETING = "tenant.deleting"
     TENANT_DELETED = "tenant.deleted"
     # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
@@ -132,6 +133,7 @@ module Audit
       SSH_KEYS_TAKEN => "SSH keys taken from main",
       SSH_KEYS_ADDABLE => "SSH keys can be added",
       SSH_KEYS_CONSOLE => "Console's SSH key seen on main",
+      INSTANCE_KEY_KEPT => "Deploy key kept",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",
       TENANTS_RENAMED => "Projects became tenants",

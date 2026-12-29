@@ -32,7 +32,7 @@ He approved the drawings with these answers:
 
 ## A deploy key belongs to one instance
 
-The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what is live today. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) takes its place once it is built. He approved its drawings that day (#710). His laptop's and the console's key are as below.
+The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what was live before that. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) has taken its place: its steps 1 and 2 are built. He approved its drawings that day (#710). His laptop's and the console's key are as below.
 
 ## Which key goes where
 
