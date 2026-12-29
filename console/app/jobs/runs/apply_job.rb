@@ -95,7 +95,7 @@ module Runs
 
           refuse_stuck_volumes!(change, plan.new_volume_files)
           open_reach!(change, log) # before anything of its own
-          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) }
+          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) } unless change.puts_back_several?
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
           Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
@@ -158,6 +158,7 @@ module Runs
       case change.kind
       when "access_control", "access_list" then steps.start(:update_access, subject: key)
       when "tenant" then steps.start(tenant_root_step(change, key))
+      when "put_back" then steps.start(:put_back, subject: key) if change.puts_back_several?
       end
     end
 
@@ -264,6 +265,8 @@ module Runs
     # Another change's apply on a root a move holds (TENANT-MOVE) is refused, naming the move; the move's own revert
     # isn't. Unmerged, the change waits again with its plan.
     def refuse_held!(change)
+      return if change.puts_back_several? # a held tenant is left out (Runs::SeveralPlans)
+
       hold = RootHold.on(change.planned_roots)
       return unless hold && [ change.id, change.move_change_request_id ].exclude?(hold.change_request_id)
 
@@ -609,15 +612,25 @@ module Runs
       ci_wait!(run, log, { "state" => (verdict || :error).to_s, "since" => since.iso8601, "said" => ci_words(change, states, error) })
     end
 
-    # The earliest apply that this one waits for: one on its own concurrency key, or while it has rules to apply (SERVICE-REACH), or is
-    # a change of the network project, one that has any there. Two applies never wait for each other: only for one started before.
-    def earlier_apply(change, run) = earlier_on_key(change, run) || earlier_on_network(change, run)
+    # The earliest apply that this one waits for: one on its own concurrency key, or one that applies any root that this one does
+    # with Terraform (the network project too, while either has rules to apply there: SERVICE-REACH). Its lock would only refuse this
+    # one, after the merge. Two applies never wait for each other: only for one started before.
+    def earlier_apply(change, run) = earlier_on_key(change, run) || earlier_on_roots(change, run)
 
-    def earlier_on_network(change, run)
-      return unless change.planned_roots.include?(Tenants::Roots::NETWORK)
+    def earlier_on_roots(change, run)
+      roots = terraform_roots(change)
+      return if roots.empty?
 
       others = Run.where(job_type: %w[apply service_apply], id: ...run.id).where("state = 'running' OR (state = 'queued' AND queued_job_id IS NOT NULL)").order(:id)
-      others.find { |other| ChangeRequest.find_by(id: other.parameters["change_request"])&.planned_roots.to_a.include?(Tenants::Roots::NETWORK) }
+      others.find { |other| ChangeRequest.find_by(id: other.parameters["change_request"])&.then { terraform_roots(_1).intersect?(roots) } }
+    end
+
+    # The roots that an apply plans or applies with Terraform, the network project while it has rules to open. A tenant left out of a
+    # Put it back for several is planned again too.
+    def terraform_roots(change)
+      return change.put_back_wanted if change.puts_back_several?
+
+      [ *turn_roots(change), *(Tenants::Roots::NETWORK if change.opens_reach?) ]
     end
 
     # The earliest apply started before this one on the same concurrency key, not ended: running (parked or not), or
@@ -679,7 +692,7 @@ module Runs
       end
       case first
       when nil then ci_waited(run)
-      when ChangeRequest then ci_wait!(run, log, { "state" => "runs", "said" => "Waiting for change ##{first.id} on #{change.instance_name} to end first." })
+      when ChangeRequest then ci_wait!(run, log, { "state" => "runs", "said" => "Waiting for change ##{first.id} on #{(change.puts_back? ? first : change).instance_name} to end first." })
       when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
       when ->(run) { DockerRequest::JOBS.include?(run.job_type) }
         ci_wait!(run, log, { "state" => "docker", "said" => "Waiting for the #{first.job_type == 'docker_prune' ? 'image clean-up' : 'container restart'} on #{first.parameters['instance']} to end first." })
@@ -734,7 +747,7 @@ module Runs
 
     # The instances as they are now. The apply already succeeded, so a failure here is only logged (review R88-8).
     def refresh(change, log)
-      Runs.refresh_plans!(roots: %w[access_control access_list].include?(change.kind) ? change.roots : [ change.root, *change.source_root ], actor: Audit::SYSTEM)
+      Runs.refresh_plans!(roots: %w[access_control access_list].include?(change.kind) || change.puts_back_several? ? change.roots : [ change.root, *change.source_root ], actor: Audit::SYSTEM)
     rescue StandardError => e
       log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
       Rails.error.report(e, handled: true, source: "runs")

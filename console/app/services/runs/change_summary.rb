@@ -175,7 +175,8 @@ module Runs
     def row(label, value, was: nil, note: nil, lines: nil, gone: false)
       return false if label.blank? || (value.blank? && lines.nil?) # the plan doesn't say what it is about
 
-      @rows << { "label" => label, "was" => was&.to_s, "value" => value.to_s, "note" => note.presence, "lines" => lines, "gone" => gone || nil }.compact
+      tenant = Tenants::Roots.label(@acting.root) if @acting && @change.puts_back_several?
+      @rows << { "label" => label, "was" => was&.to_s, "value" => value.to_s, "note" => note.presence, "lines" => lines, "gone" => gone || nil, "tenant" => tenant }.compact
       written(label, was, value, note, *lines)
     end
 

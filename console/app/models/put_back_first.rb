@@ -8,7 +8,7 @@ class PutBackFirst
   end
 
   # Whether the tenant was put back after the change stopped.
-  def self.done?(change) = ChangeRequest.exists?([ "kind = 'put_back' AND state = 'applied' AND root = ? AND updated_at > ?", change.put_back_root, change.updated_at ])
+  def self.done?(change) = ChangeRequest.putting_back(change.put_back_root).exists?(state: "applied", updated_at: change.updated_at..)
 
   attr_reader :tenant
 

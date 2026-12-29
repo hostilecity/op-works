@@ -41,7 +41,8 @@
 # passed in, and its apply plans main again and applies those plans (of_main?). A put_back change (APPLY-MAIN, PutBackRequest)
 # has no file and no pull request either ([{ "put_back" => { "name" => the instance it was asked for on, or nil } }]): it plans
 # its whole root from main as it is, so what was changed outside the console, and what main has that was never applied,
-# becomes as main says.
+# becomes as main says. For several tenants under one approval (PutBackSeveralRequest) it holds "tenants" (their keys),
+# "left_out" (key => why it couldn't be planned) and "done" (put back before the change stopped) as well.
 # target_path
 # is that file's path: an instance has at most one pending change, which the database enforces
 # (review R91-1).
@@ -310,6 +311,7 @@ class ChangeRequest < ApplicationRecord
     return [ root, source_root, Tenants::Roots::NETWORK ] if %w[move revert].include?(kind)
     return rename_roots if kind == "rename"
     return files.first.fetch("access_list").fetch("roots") if kind == "access_list"
+    return put_back_roots if puts_back_several?
     return files.first.fetch("personal_keys").fetch("roots") if kind == "ssh_key"
     return [ root, *AccessControl.entries(self).map { AccessControl.owner(_1.first).first } ].uniq if kind == "access_control"
     return [ root, source_root ] if kind == "tidy"
@@ -496,11 +498,40 @@ class ChangeRequest < ApplicationRecord
   # Put it back (APPLY-MAIN).
   def puts_back? = kind == "put_back"
 
+  # Put it back for several tenants under one approval (PutBackSeveralRequest): { "name" => nil, "tenants" => their keys,
+  # "left_out" => { key => why it has no part in the plan that waits }, "done" => those an earlier apply of it put back }.
+  def puts_back_several? = puts_back? && put_back_tenants.any?
+
+  def put_back_tenants = Array(files.first.to_h.dig("put_back", "tenants"))
+
+  def put_back_left_out = files.first.to_h.dig("put_back", "left_out").to_h
+
+  # Those it is about: all but the left out.
+  def put_back_kept = put_back_tenants - put_back_left_out.keys
+
+  # Those it still plans and applies.
+  def put_back_roots = (put_back_kept - Array(files.first.dig("put_back", "done"))).presence || put_back_kept.presence || put_back_tenants
+
+  # Each of its tenants not put back yet, a left out one too: what is looked at whenever it is planned.
+  def put_back_wanted = put_back_tenants - Array(files.first.dig("put_back", "done"))
+
+  # What its planning found, before the plan waits for its approval. as_is: those with nothing to put back, which are done once
+  # some of it was applied, and otherwise never had a part in it. Its root is always a tenant that it is about, so a left out one's
+  # Activity and open changes don't have it.
+  def put_back_found!(left_out:, as_is:)
+    values = files.first["put_back"]
+    tenants = touched_at ? values["tenants"] : values["tenants"] - as_is
+    return if tenants.empty?
+
+    update!(root: (tenants - left_out.keys).first || root, files: [ { "put_back" => values.merge("tenants" => tenants, "left_out" => left_out, "done" => touched_at ? Array(values["done"]) | as_is : []) } ])
+  end
+
   # One that failed once its apply had started: part of it may be done, so it is tried again, or rejected.
   def unfinished_put_back? = puts_back? && failed? && touched_at.present?
 
   # Why one can't go on now, or nil: a change that is merged and not applied, whose own page finishes it.
-  def put_back_refusal = (PutBackRequest.unapplied_words(root) if puts_back?)
+  # One for several tenants leaves such a tenant out instead (Runs::SeveralPlans).
+  def put_back_refusal = (PutBackRequest.unapplied_words(root) if puts_back? && !puts_back_several?)
 
   # The list an access_list change saves, or an access_control change empties: { "name", "addresses" }, or nil.
   def access_list = files.find { _1.is_a?(Hash) && _1.key?("access_list") }&.fetch("access_list")
@@ -1028,7 +1059,16 @@ class ChangeRequest < ApplicationRecord
   def self.for_tenant(key, names)
     where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
-                   .or(touching_tenant_access(key))
+                   .or(touching_tenant_access(key)).or(putting_back(key))
+  end
+
+  # The changes that put this tenant back, alone or with others, but those that left it out.
+  def self.putting_back(key)
+    said = "change_requests.files -> 0 -> 'put_back'"
+    where(kind: "put_back").where(<<~SQL.squish, key:)
+      CASE WHEN #{said} -> 'tenants' IS NULL THEN change_requests.root = :key
+           ELSE jsonb_exists(#{said} -> 'tenants', :key) AND NOT COALESCE(jsonb_exists(#{said} -> 'left_out', :key), FALSE) END
+    SQL
   end
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
@@ -1381,7 +1421,7 @@ class ChangeRequest < ApplicationRecord
 
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
-    return self.target_path = "put_back/#{root}" if puts_back?
+    return self.target_path = puts_back_several? ? "put_back_several" : "put_back/#{root}" if puts_back?
     return self.target_path = (files_shaped? ? "access_list/#{access_list.to_h['name']}" : nil) if kind == "access_list"
 
     self.target_path = files_shaped? ? paths.first : nil
@@ -1536,8 +1576,17 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Put it back: no file, only the instance it was asked for on, if any.
+  def several_match(values)
+    tenants, left_out, done = values["tenants"], values.fetch("left_out", {}), values.fetch("done", [])
+    whole = values["name"].nil? && (values.keys - %w[name tenants left_out done]).empty? && [ tenants, done ].all?(Array) && left_out.is_a?(Hash) && tenants.any? && tenants.uniq == tenants
+    return if whole && (done + left_out.keys - tenants).empty? && (!new_record? || (tenants - Tenants::Roots.vm).empty?) && (tenants + [ root ]).all? { Tenants::Roots::KEY.match?(_1.to_s) }
+
+    errors.add(:files, "must name the tenants that it puts back")
+  end
+
   def put_back_matches(shape)
     values = files.first["put_back"]
+    return several_match(values) if shape == [ [ "put_back" ] ] && values.is_a?(Hash) && values.key?("tenants")
     return if shape == [ [ "put_back" ] ] && values.is_a?(Hash) && values.keys == [ "name" ] && (values["name"].nil? || Generated::InstanceFile::NAME.match?(values["name"].to_s))
 
     errors.add(:files, "must only say which instance it was asked for on, for a put_back")
