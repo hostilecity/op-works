@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-S.5. Decisions: [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md). It changes [SSH-KEYS](ssh-keys.md), which has all that isn't said here.
 
-**The drawings and this page wait for the owner's approval. Nothing is built.**
+**The owner approved the drawings and this page on 2026-12-28 (#710). Nothing is built.**
 
 ## Decided by the owner, 2026-12-28
 
@@ -12,6 +12,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 - The switch locks GitHub out of nothing.
 - The laptop's and the console's key stay on every instance. His earlier picks stand where they fit: the private half is made in the browser and never stored, Replace and download, and removing needs only his code.
 - **Replace swaps the key in one change.** For deploy keys only, this takes the place of his earlier pick that the old key goes when he says so. His words, on #710: "any reason to keep the old key if we went through the process to replace it with a new key? that seems to make more work and not what a traditional cloud service would do".
+- **An app on two instances has a key for each.** GitHub then has two secrets, and a public key that is on another instance is refused.
+- **The older instances' keys are kept as everyone's are,** in a small file beside the instance's own. None has to be rebuilt for it: the console puts the key on over SSH, and the file's line in the instance's own file comes with its next rebuild.
 
 ## Drawn
 
@@ -40,14 +42,15 @@ One run does both, in one write of the instance's file: the new key's line in, e
 |---|---|---|---|
 | Before the approval, or the merge failed | Old | Old | Old |
 | Merged, and the run hasn't been, failed or was undone | New | Old | Old |
-| The instance is off or out of reach | New | Old | Old, once it is back, until the run has been |
+| The instance is off | New | Old | Nothing, as it is off. Once it is back: old, until the run has been |
+| It runs, but the console can't reach it | New | Old | Old, where GitHub can reach it |
 | The run is confirmed | New | New | New |
 | Rebuilt before the run | New | New | New |
 
 - **It resumes from git's key.** The run is started again after a start from the console, by the daily run, or with Try again on the key's line. It needs no second approval, and running it twice changes nothing.
 - **The old key is known by its fingerprint,** which the same change puts with the removed ones in git. So an instance that comes back late loses it, also after the console's database was restored.
 - **Replaced again before the run has been:** only the newest goes on, and every earlier one comes off.
-- **In that time** the key's line says that the new key waits and the old one works. If he has saved the new one in GitHub already, deploys fail until the run is confirmed.
+- **In that time** the key's line says that the new key waits. On an instance that is off it says no more, as no key works there. On one that runs, where the run failed or couldn't reach it, it says why, and that the old key still works. If he has saved the new one in GitHub already, deploys fail until the run is confirmed.
 
 **What happens to the instance:**
 
@@ -64,8 +67,3 @@ One run does both, in one write of the instance's file: the new key's line in, e
 **What goes:** Also goes on, a key kept after a move, the tenant's Settings' part, and the tenant's own Not needed.
 
 **A tenant's key made before the switch.** Git has none today. If one is made meanwhile, each instance that has it gets it as its own and keeps it until it is replaced there. Nothing on an instance changes. Only such a key may be on more than one.
-
-## Open
-
-1. **An app on two instances: a key for each, or one public key allowed on both?** Pick: a key for each. It opens only its instance, as he decided. GitHub then has two secrets.
-2. **Five older instances have no line for keys in their file until they are rebuilt. Where is theirs?** Pick: in the same file as everyone's, `instance_<name>.deploy.pub`. The console puts it on over SSH now, and the rebuild writes the line. The other way is to rebuild them first.

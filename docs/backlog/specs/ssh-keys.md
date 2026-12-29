@@ -32,7 +32,7 @@ He approved the drawings with these answers:
 
 ## A deploy key belongs to one instance
 
-The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what is live today. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) takes its place once he has approved its drawings and it is built. His laptop's and the console's key are as below.
+The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what is live today. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) takes its place once it is built. He approved its drawings that day (#710). His laptop's and the console's key are as below.
 
 ## Which key goes where
 
@@ -132,7 +132,7 @@ If any of it fails, the instance has its old keys back and is named. If someone 
 
 - **The console's key is always on the list.** The last personal key can't be removed, only rotated: without it nobody gets in when the console is down.
 - **One instance at a time.** One that fails doesn't stop the others. The change says which are left.
-- **An instance that is off or can't be reached** gets it when the console next signs in there: after a start from the console, or at the daily check. No second approval. Until then the page names it. **For a removed key that matters:** it still works there.
+- **An instance that is off or can't be reached** gets it when the console next signs in there: after a start from the console, or at the daily check. No second approval. Until then the page names it. **For a removed key that matters:** it still works on one that runs and can't be reached, and on one that is off once it is back, until the run has been.
 - **Drift:** the daily check reads the files. A key of ours that is missing, or a removed one that is back, is shown on the page with Put it back. It isn't changed by itself.
 
 **The instance's page** gets one line in its closed Details: "SSH keys: 3, and 1 added by hand", with a link.
