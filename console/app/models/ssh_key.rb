@@ -31,12 +31,14 @@ class SshKey < ApplicationRecord
 
     # The tenant's instances that aren't known to have a key approved for them, their own deploy key or one that is on every instance, or
     # that may still have one that was taken off all.
-    def owed(tenant) = (InstanceKey.owed(tenant) | everywhere.flat_map(&:missing).select { _1.tenant == tenant } | losing(tenant)).sort_by(&:name)
+    def owed(tenant) = (InstanceKey.owed(tenant) | everywhere.flat_map(&:missing).select { _1.tenant == tenant } | losing(tenant) | ConsoleKeyRotation.current&.owed(tenant).to_a).sort_by(&:name) - ConsoleKeyRotation.left_out
 
     # Those that are known to have a key that goes from every instance, or whose keys were never read.
     def losing(tenant)
       going = RemovedSshKey.going
-      going.any? ? Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).select { |instance| instance.ssh_keys.nil? || going.any? { instance.opened_by?(_1) } } : []
+      return [] if going.empty?
+
+      ConsoleKeyRotation.in_turn(Instance.current.where(tenant:, in_git: true, in_state: true).order(:name).select { |instance| instance.ssh_keys.nil? || going.any? { instance.opened_by?(_1) } })
     end
 
     # Asks to add a key to every instance: its change, which waits for an approval, or Refused. rotates: the key whose place it takes, and
@@ -53,6 +55,7 @@ class SshKey < ApplicationRecord
       transaction do
         RequestLock.take
         refuse_twice!(Integrations::InstanceAccess.fingerprint(key))
+        raise Refused, "That is the console's own key" if ConsoleKeyRotation.fingerprints.include?(Integrations::InstanceAccess.fingerprint(key))
         raise Refused, "That was the console's own key. Use another" if earlier_console?(Integrations::InstanceAccess.fingerprint(key))
         raise Refused, "#{named} is another key's name. Give it one of its own" if rotates.nil? && personal.exists?([ "lower(name) = ?", named.downcase ])
         raise Refused, "#{named} can't be rotated now. Reload the page" if rotates && !rotates.reload.rotatable?
@@ -98,12 +101,12 @@ class SshKey < ApplicationRecord
     # Whether it is a key the console had before own, the one it has now: replaced, so it goes on no instance again. Never one that was a
     # person's already when main's list was taken, nor any before that.
     def earlier_console?(fingerprint, own: Integrations::InstanceAccess.current)
-      fingerprint != own && console_was?(fingerprint) && taken&.exclude?(fingerprint) == true
+      fingerprint != own && !ConsoleKeyRotation.keeps?(fingerprint) && console_was?(fingerprint) && taken&.exclude?(fingerprint) == true
     end
 
     # Main's lines without those, and without a key that is being removed.
     def without_earlier(lines, own: Integrations::InstanceAccess.current)
-      removing = personal.where.not(removing: nil).pluck(:fingerprint)
+      removing = personal.where.not(removing: nil).pluck(:fingerprint) | ConsoleKeyRotation.going.keys
       lines.reject do |line|
         next false unless line.split(" ")[1]
 
@@ -121,10 +124,10 @@ class SshKey < ApplicationRecord
       known = personal.where(stranger: false).pluck(:public_key)
       return if known.empty? && !taken?
 
-      own = Integrations::InstanceAccess.current
-      without_earlier(lines, own:).find do |line|
+      own = [ Integrations::InstanceAccess.current, *ConsoleKeyRotation.fingerprints ]
+      without_earlier(lines, own: own.first).find do |line|
         key = line.split(" ").first(2).join(" ")
-        known.exclude?(key) && Integrations::InstanceAccess.fingerprint(key) != own && merged_with(key).nil?
+        known.exclude?(key) && own.exclude?(Integrations::InstanceAccess.fingerprint(key)) && merged_with(key).nil?
       end
     end
 
@@ -157,6 +160,8 @@ class SshKey < ApplicationRecord
     # Whoever gave the code whose removal this change is, or nil: only for the very key it takes off, asked for by that person, and within
     # a day (ADR 0001's exception). The caller holds the change's lock.
     def removal_allows(change)
+      return ConsoleKeyRotation.removal_allows(change) if change.removes_consoles_key?
+
       asked = personal.lock.find_by(fingerprint: change.removes_common.to_s)&.removing or return
       return unless asked["change"] == change.id && Time.zone.parse(asked["at"]) > InstanceKey::REMOVAL_CODE.ago
 

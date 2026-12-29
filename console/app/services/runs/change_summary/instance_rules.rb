@@ -102,15 +102,18 @@ module Runs
       def about_ssh_key
         return about_removed_common_key if @change.removes_common_key?
 
-        key = @change.files.first["personal_keys"]["add"]
-        row(key["rotates"] ? "New key" : "New SSH key", key["name"], lines: [ Integrations::InstanceAccess.fingerprint(key["public_key"]) ])
-        there = Instance.current.where(in_git: true, in_state: true).order(:name).to_a
+        key, console = @change.files.first["personal_keys"]["add"], @change.rotates_consoles_key?
+        out = console ? ConsoleKeyRotation.current&.never_let_in.to_a : []
+        row(key["rotates"] ? "New key" : "New SSH key", console ? "Console, Ed25519" : key["name"], lines: [ Integrations::InstanceAccess.fingerprint(key["public_key"]) ])
+        there = Instance.current.where(in_git: true, in_state: true).order(:name).to_a - out
         off = there.select { _1.power_state == "off" }.map(&:name)
         row("Goes on", there.any? ? there.map(&:name).to_sentence : "Every new instance", note: ("#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?))
         if key["rotates"] # mockup keys-rotate-approve.html
-          row("Old key", "Works until you remove it", lines: [ key["rotates"] ])
+          row("Old key", console ? "Taken off once the console has signed in with the new one on #{there.one? ? 'it' : "all #{there.size}"}, in a second pull request that this approves too" : "Works until you remove it", lines: [ key["rotates"] ])
+          row("Not on", out.map(&:name).to_sentence, note: "The console never signed in there") if out.any?
           row("Restarts", "Nothing")
         end
+        effect("note", "The console's database is backed up before the old key goes") if console
         effect("note", "Whoever has it can do anything on every instance") unless key["rotates"]
         @carries_on = true
       end

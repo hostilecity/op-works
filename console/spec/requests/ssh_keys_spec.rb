@@ -390,4 +390,154 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
     expect(Run.where(job_type: "ssh_keys_read").sole).to have_attributes(root: "shop", started_by_id: operator.id)
     expect(page.at_css("#keys_read").text.squish).to eq("Reading the instances")
   end
+
+  describe "the console's own key" do
+    let(:old) { console_key }
+    let(:new) { console_key(:second) }
+    let(:secret) { enrol_second_factor(operator).first }
+    let(:code) { { second_factor_code: totp_code(secret) } }
+
+    def console_rotation!(state = "putting", **)
+      change = ChangeRequest.create!(root: "network", kind: "ssh_key", title: "x", state: "applied", approved_plan_hash: "a" * 64, files: [ { "personal_keys" => { "add" => { "name" => "homelab-console-worker", "console" => true, "rotates" => old }, "roots" => [ "shop" ], "lines" => [ "#{public_key} x" ] } } ], **ChangeRequest.requested_by(operator))
+      ConsoleKeyRotation.create!(state:, old_public_key: public_key, old_fingerprint: old, new_public_key: public_key(:second), new_fingerprint: new, approved_by_id: operator.id, change_request_id: change.id, **)
+    end
+
+    def console_line = page.css(".tn.c-key").find { _1.at_css("strong").text == "Console" }
+
+    def status = console_line.at_css(".stt").text.squish
+
+    def acts = console_line.css(".act .bs").map { _1.text.squish }
+
+    before do
+      vm_access!
+      SshKey.addable!
+    end
+
+    it "is rotated by a change to approve, once its database is backed up, and says why not until then" do
+      new_tenant!("op-works")
+      own = instance!("console", old, tenant: "op-works")
+      get ssh_keys_path
+      expect(page.at_css("#console_key_refused a")["href"]).to eq(instance_path(own, tab: "settings"))
+      expect(page.at_css("#console_key_refused").text).to eq("Set up a backup of the console's database first")
+      post rotate_console_key_path
+      expect([ response, flash[:alert] ]).to match([ redirect_to(ssh_keys_path), "Set up a backup of the console's database first" ])
+      allow(ConsoleKeyRotation).to receive(:refusal).and_return("Its key is being rotated")
+      get ssh_keys_path
+      expect(page.at_css("#console_key_refused").text.squish).to eq("Its key is being rotated")
+      allow(ConsoleKeyRotation).to receive(:refusal)
+      get ssh_keys_path
+      expect(acts).to eq(%w[Rotate])
+      post rotate_console_key_path
+      expect(response).to redirect_to(change_request_path(ChangeRequest.last))
+      get ssh_keys_path
+      expect([ status, acts ]).to eq([ "Its new key is being made", [] ])
+      ChangeRequest.last.update_columns(state: "waiting_for_approval")
+      get ssh_keys_path
+      expect(status).to eq("Its new key waits for your approval")
+      get edit_integration_path("vm_access")
+      expect(page.at_css("#key_rotating a")["href"]).to eq(ssh_keys_path)
+    end
+
+    it "shows where the new key is, what is waited for and what went wrong, with both keys" do
+      web, db = instance!("web-1", old, new), instance!("db-1", old, power_state: "off")
+      rotation = console_rotation!(confirmed: [ web.id ])
+      get ssh_keys_path
+      expect(console_line.at_css("small").text).to eq("New: #{new.first(15)}…Old: #{old.first(15)}…")
+      expect([ status, acts, page.at_css("#keys_by_hand") ]).to eq([ "New key on 1 of 2 db-1 is off. It goes on when db-1 is back", [ "Finish without it", "Stop" ], nil ])
+      db.update!(power_state: "on")
+      get ssh_keys_path
+      expect(status).to eq("New key on 1 of 2")
+      db.update!(ssh_keys_note: "Can't reach db-1")
+      get ssh_keys_path
+      expect([ status, acts ]).to eq([ "New key on 1 of 2 db-1: Can't reach db-1", [ "Try again", "Finish without it", "Stop" ] ])
+      web.update!(ssh_keys_note: "No")
+      rotation.update!(confirmed: [])
+      get ssh_keys_path
+      expect(status).to eq("New key on 1 of 2 It didn't work on db-1 and web-1")
+      [ web, db ].each { _1.update!(ssh_keys_note: nil) }
+      rotation.update!(note: "It stopped")
+      get ssh_keys_path
+      expect(status).to eq("New key on 1 of 2 It stopped")
+      get root_path
+      expect(page.at_css("details.bell").text.squish).to include("Rotating the console's SSH key is stuck It stopped")
+      post try_console_key_again_path
+      expect([ rotation.reload.note, Run.where(job_type: "ssh_keys").count ]).to eq([ nil, 1 ])
+      get ssh_keys_path
+      expect(console_line.at_css(".sta a")["href"]).to eq(run_path(Run.find_by!(job_type: "ssh_keys")))
+    end
+
+    it "finishes without an instance with a new code, and shows the line to add there" do
+      web, db = instance!("web-1", old, new, laptop), instance!("db-1", old, power_state: "off")
+      rotation = console_rotation!(confirmed: [ web.id ])
+      get ssh_keys_path(dialog: "without")
+      dialog = page.at_css("#without_dialog")
+      expect(dialog.css("p").map { _1.text.squish }).to eq([ "The old key is taken off the other 1 and deleted.", "The console can't sign in to db-1 after that, until you add the new key there yourself or rebuild it.", "None of your own keys is known to be on db-1." ])
+      key!("laptop", laptop)
+      db.update!(ssh_keys: db.ssh_keys + [ { "fingerprint" => laptop } ])
+      get ssh_keys_path(dialog: "without")
+      expect(page.at_css("#without_dialog").text).to include("Your own key still works on db-1.")
+      seen = page.at_css("#without_dialog [name=seen]")["value"]
+      post finish_console_key_path, params: { seen: }
+      expect(rotation.reload.given_up).to eq([])
+      post finish_console_key_path, params: { seen: "x", **code }
+      expect(flash[:alert]).to include("others by now")
+      travel 1.minute
+      post finish_console_key_path, params: { seen:, second_factor_code: totp_code(secret) }
+      expect(rotation.reload).to have_attributes(given_up: [ db.id ], approved_by_id: operator.id)
+
+      Integration.for("vm_access").update!(check_results: [ { "ok" => true, "text" => "Its public key: #{public_key(:second)}" } ])
+      rotation.update!(state: "finished")
+      get ssh_keys_path
+      expect(page.at_css("#keys_left_out pre").text).to eq("#{public_key(:second)} homelab-console-worker")
+      expect(page.at_css("#keys_left_out p").text).to include("The console can't sign in to db-1.", "~engineer/.ssh/authorized_keys", "Or rebuild it.")
+      RemovedSshKey.create!(fingerprint: old, name: "Console's old key", removed_on: Date.current)
+      SshKey.console_seen!(old)
+      web.update!(ssh_keys: web.ssh_keys.reject { _1["fingerprint"] == old })
+      get ssh_keys_path
+      expect([ rows.map(&:first), page.at_css("#keys_by_hand") ]).to eq([ %w[laptop Console], nil ]) # it opens nothing any more
+      get edit_integration_path("vm_access")
+      expect(page.css("section").last.text.squish).to include("Its public key", "when the key was rotated")
+    end
+
+    it "is stopped with a new code, only before the switch" do
+      instance!("web-1", old, new)
+      rotation = console_rotation!
+      post stop_console_key_path
+      expect(rotation.reload.state).to eq("putting")
+      post stop_console_key_path, params: code
+      expect(rotation.reload.state).to eq("stopping")
+      get ssh_keys_path
+      expect([ status, acts, console_line.at_css("small").text ]).to eq([ "New key is being removed", [], "#{old.first(15)}…" ])
+      rotation.update!(state: "switched")
+      travel 1.minute
+      post stop_console_key_path, params: { second_factor_code: totp_code(secret) }
+      expect(flash[:alert]).to include("can only be finished")
+    end
+
+    it "says what the old key waits for after the switch" do
+      web = instance!("web-1", old, new)
+      rotation = console_rotation!("switched", confirmed: [ web.id ])
+      get ssh_keys_path
+      expect([ status, acts ]).to eq([ "Backing up the console's database The old key goes after that", [] ])
+      rotation.update!(note: "The backup failed")
+      get ssh_keys_path
+      expect([ status, acts ]).to eq([ "Both keys work The backup failed", [ "Try again" ] ])
+      rotation.update!(state: "clearing", note: nil)
+      get ssh_keys_path
+      expect(status).to eq("Old key is being removed")
+      web.update!(ssh_keys_note: "Can't reach web-1")
+      get ssh_keys_path
+      expect(status).to eq("Old key is being removed web-1: Can't reach web-1")
+      instance!("db-1", old, new, ssh_keys_note: "No")
+      get ssh_keys_path
+      expect(status).to eq("Old key is being removed It's still on db-1 and web-1")
+      rotation.update!(note: "It was rejected")
+      get ssh_keys_path
+      expect(status).to eq("Old key is being removed It was rejected")
+      rotation.update!(removal_change_id: rotation.change_request_id)
+      rotation.change.update_columns(state: "waiting_for_approval")
+      get ssh_keys_path
+      expect(status).to eq("Old key is being removed Taking it off main waits for your approval")
+    end
+  end
 end

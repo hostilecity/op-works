@@ -18,6 +18,9 @@
       <% if errors.none? && @integration.provider == "vm_access" && (earlier = Integrations::InstanceAccess.with_earlier_key.to_a).any? %>
         <div class="notice-alert" role="status" id="earlier_key"><span><%= safe_join(earlier.map { link_to(_1.name, instance_path(_1), class: "underline") }, ", ") %> <%= earlier.one? ? "has" : "have" %> an earlier key. The console can’t sign in to <%= earlier.one? ? "it" : "them" %> until this one is added there.</span></div>
       <% end %>
+      <% if @integration.provider == "vm_access" && ConsoleKeyRotation.current %>
+        <div class="svc-callout" role="status" id="key_rotating"><span>This key is being rotated, so it can't be changed here. See <%= link_to "SSH keys", ssh_keys_path, class: "underline" %>.</span></div>
+      <% end %>
       <% unless catalog.compact %>
         <p class="hint">The credential can be replaced here, but nobody can read it back.</p>
       <% end %>

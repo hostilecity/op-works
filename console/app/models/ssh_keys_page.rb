@@ -4,9 +4,9 @@
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
   # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own. old: the
-  # one it takes the place of (Rotate), while that one still works.
-  Row = Data.define(:name, :fingerprint, :instances, :instance, :key, :old) do
-    def initialize(instance: nil, key: nil, old: nil, **) = super
+  # one it takes the place of (Rotate), while that one still works. rotation: of the console's own key (ConsoleKeyRotation), or nil.
+  Row = Data.define(:name, :fingerprint, :instances, :instance, :key, :old, :rotation) do
+    def initialize(instance: nil, key: nil, old: nil, rotation: nil, **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
@@ -18,6 +18,9 @@ class SshKeysPage
     def limited = on.select { |instance| instance.ssh_keys.any? { _1["fingerprint"] == fingerprint && _1["limited"] } }
   end
 
+  # The console's key that is being replaced.
+  Old = Data.define(:fingerprint)
+
   # A key on an instance that was added by hand.
   Extra = Data.define(:instance, :name, :fingerprint, :limited)
 
@@ -27,7 +30,7 @@ class SshKeysPage
     keys = SshKey.personal.to_a
     olds = keys.index_by(&:fingerprint).slice(*keys.filter_map(&:replaces))
     [ *(keys - olds.values).map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:, key: _1, old: olds[_1.replaces]) },
-      *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
+      *console_row ]
   end
 
   def addable? = SshKey.addable?
@@ -37,6 +40,11 @@ class SshKeysPage
 
   # The one that adds a key, or nil.
   def adding = (changing unless changing&.removes_common_key? || changing&.rotates_key)
+
+  def rotation = (@rotation ||= ConsoleKeyRotation.current)
+
+  # Those a rotation was finished without, where the console's key is to be added by hand.
+  def left_out = @left_out ||= ConsoleKeyRotation.left_out
 
   # Those that were taken off every instance, while one is known to have it still.
   def removed = @removed ||= RemovedSshKey.order(:name).select { _1.on.any? }
@@ -68,9 +76,18 @@ class SshKeysPage
 
   private
 
+  # While both of its keys are on instances, both.
+  def console_row
+    return [ Row.new(name: "Console", fingerprint: rotation.new_fingerprint, instances:, old: Old.new(rotation.old_fingerprint), rotation:) ] if rotation&.new_fingerprint && %w[putting switched clearing].include?(rotation.state)
+
+    console ? [ Row.new(name: "Console", fingerprint: console, instances:, rotation:) ] : []
+  end
+
   def console = (@console ||= Integrations::InstanceAccess.current)
 
-  def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
+  def taken_off = @taken_off ||= RemovedSshKey.pluck(:fingerprint)
 
-  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint) || removed.any? { _1.fingerprint == fingerprint }
+  def common = @common ||= [ console, *ConsoleKeyRotation.fingerprints, *SshKey.personal.pluck(:fingerprint) ].compact
+
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint) || taken_off.include?(fingerprint)
 end

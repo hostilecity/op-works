@@ -26,6 +26,7 @@ module Runs
     UNDONE = "The console couldn't sign in to %s again, so it puts its old keys back by itself within 2 minutes".freeze
     OFF = "It's off".freeze
     DEPLOY = "the deploy key".freeze
+    CONSOLE = "the console's new key".freeze
     REMOVED = :removed # what one waits for that may still have a key that was taken off every instance
 
     def execute(run, log)
@@ -34,6 +35,7 @@ module Runs
         run.update_columns(commit_sha: clone(log, workspace))
         @everywhere = everywhere!(tenant, workspace)
         @removed = removed(workspace)
+        @new_console = ConsoleKeyRotation.current&.then { _1.new_fingerprint if _1.state == "putting" }
         owed = owed(tenant)
         off, on = owed.keys.partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
@@ -45,6 +47,9 @@ module Runs
         log.console(said)
       end
     end
+
+    # Whichever way it ended, a rotation of the console's key may go on with it.
+    def perform(_run_id) = super.tap { ConsoleKeyRotation.go_on_later! }
 
     private
 
@@ -61,8 +66,9 @@ module Runs
     def owed(tenant)
       waits = @everywhere.flat_map { |key| key.missing.select { _1.tenant == tenant }.map { |instance| [ instance, key.name ] } }
       waits += InstanceKey.owed(tenant).map { [ _1, DEPLOY ] }
+      waits += ConsoleKeyRotation.current&.owed(tenant).to_a.map { [ _1, CONSOLE ] }
       waits += SshKey.losing(tenant).map { [ _1, REMOVED ] }
-      waits.group_by(&:first).transform_values { _1.map(&:last) }.sort_by { |instance, _| instance.name }.to_h
+      waits.group_by(&:first).transform_values { _1.map(&:last) }.except(*ConsoleKeyRotation.left_out).sort_by { |instance, _| [ MoveRequest.console_vm?(instance) ? 1 : 0, instance.name ] }.to_h
     end
 
     # The instance's deploy key, asked again right before it goes on: the run may be long. On main it is in its own file, or in that of the
@@ -103,7 +109,7 @@ module Runs
     # The keys that go from every instance: { fingerprint => name }, main's and those whose removal is under way.
     def removed(workspace)
       going = SshKey.personal.where.not(removing: nil).pluck(:fingerprint, :name)
-      Generated::RemovedKeysFile.read(workspace.join("repo")).to_h { [ _1["fingerprint"], _1["name"] ] }.merge(going.to_h)
+      Generated::RemovedKeysFile.read(workspace.join("repo")).to_h { [ _1["fingerprint"], _1["name"] ] }.merge(going.to_h, ConsoleKeyRotation.going)
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was changed")
     end
@@ -142,7 +148,7 @@ module Runs
     def record!(instance, found, key, old)
       keys = named(found, console: @console_fingerprint, deploy: instance.deploy_key)
       there = keys.map { _1["fingerprint"] }
-      left = [ *@everywhere.reject { there.include?(_1.fingerprint) }.map(&:name), *(DEPLOY if key && there.exclude?(key["fingerprint"])) ]
+      left = [ *@everywhere.reject { there.include?(_1.fingerprint) }.map(&:name), *(DEPLOY if key && there.exclude?(key["fingerprint"])), *(CONSOLE if @new_console && there.exclude?(@new_console)) ]
       raise Runs::Failure.new("error", "#{instance.name} doesn't report #{left.to_sentence} it was given") if left.any?
       raise Runs::Failure.new("error", "#{instance.name} still reports #{keys.filter_map { @removed[_1['fingerprint']] if old.include?(_1['fingerprint']) }.to_sentence.presence || 'the deploy key'} that was taken off") if keys.any? { old.include?(_1["fingerprint"]) }
 

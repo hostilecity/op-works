@@ -7,6 +7,8 @@ module SshKeysHelper
     limited = "Limited on #{few_instances(row.limited)}" if row.limited.any?
     return instance_key_status(row.instance) if row.instance
 
+    return console_rotation_status(row, row.rotation) if row.rotation
+
     if changing && row.key && changing.rotates_key == row.fingerprint then changing.waiting_for_approval? ? [ :wait, "Its new key waits for your approval", nil, change_request_path(changing) ] : [ :run, "Its new key is being added", nil, change_request_path(changing) ]
     elsif row.old then rotation_status(row)
     elsif row.key&.removing then common_removal_status(row.key)
@@ -34,6 +36,45 @@ module SshKeysHelper
       [ :warn, count, [ "Not on #{few_instances(on)}", (on.first.ssh_keys_note if on.one?) ].compact.join(". ") ]
     elsif row.unread.any? then [ :idle, count, "Not known for #{few_instances(row.unread)}" ]
     else [ :wait, "Old and new both work", "Sign in with the new one, then remove the old" ]
+    end
+  end
+
+  # The console's own, step by step (ConsoleKeyRotation; mockup keys-rotating.html). What went wrong comes first.
+  def console_rotation_status(row, rotation)
+    count = "New key on #{rotation.instances.count { _1.opened_by?(rotation.new_fingerprint) }} of #{rotation.instances.size}"
+    case rotation.state
+    when "asked"
+      change = rotation.change
+      change.waiting_for_approval? ? [ :wait, "Its new key waits for your approval", nil, change_request_path(change) ] : [ :run, "Its new key is being made", nil, change_request_path(change) ]
+    when "putting" then console_putting_status(rotation, count)
+    when "switched"
+      run = rotation.backup_run
+      rotation.note ? [ :warn, "Both keys work", rotation.note ] : [ :run, "Backing up the console's database", "The old key goes after that", (run_path(run) if run) ]
+    else console_taking_off_status(rotation)
+    end
+  end
+
+  def console_putting_status(rotation, count)
+    off, on = rotation.unconfirmed.partition { _1.power_state == "off" }
+    run = Run.where(job_type: "ssh_keys", root: rotation.missing.map(&:tenant), state: %w[queued running]).last || rotation.signing_in
+    failed = on.select(&:ssh_keys_note)
+    if run then [ :run, count, nil, run_path(run) ]
+    elsif failed.any? then [ :warn, count, failed.one? ? "#{failed.first.name}: #{failed.first.ssh_keys_note}" : "It didn't work on #{few_instances(failed)}" ]
+    elsif rotation.note then [ :warn, count, rotation.note ]
+    elsif off.any? && on.empty? then [ :held, count, "#{few_instances(off)} #{off.one? ? 'is' : 'are'} off. It goes on when #{off.one? ? "#{off.first.name} is" : "they're"} back" ]
+    else [ :run, count, nil ]
+    end
+  end
+
+  # The old one after the switch, or the new one after a stop.
+  def console_taking_off_status(rotation)
+    words = rotation.state == "clearing" ? "Old key is being removed" : "New key is being removed"
+    failed = rotation.holding.select(&:ssh_keys_note)
+    change = rotation.removal_change
+    if change&.waiting_for_approval? then [ :wait, words, "Taking it off main waits for your approval", change_request_path(change) ]
+    elsif rotation.note then [ :warn, words, rotation.note ]
+    elsif failed.any? then [ :warn, words, failed.one? ? "#{failed.first.name}: #{failed.first.ssh_keys_note}" : "It's still on #{few_instances(failed)}" ]
+    else [ :run, words, nil, (change_request_path(change) if change) ]
     end
   end
 

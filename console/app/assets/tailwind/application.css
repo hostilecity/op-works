@@ -459,6 +459,8 @@
   .tl .keys-h { margin: 26px 0 10px; font-size: 16px; font-weight: 500; }
   .tl .keys-h ~ .det { margin-top: 22px; }
   .tl .keys-h ~ .det .hint { margin-top: 10px; }
+  .tl .keys-left { margin: 14px 0; }
+  .tl .keys-left pre { margin-top: 8px; font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .tl .keys-unread { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
   .tl .keys-read { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
   .tl :is(.tn.c-sz, .tn.c-sc, .tn.c-key:not(:has(.hit))):hover { background: none; }

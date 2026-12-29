@@ -84,7 +84,7 @@ module Runs
       "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob,
       "docker_read" => Runs::DockerReadJob, "docker_prune" => Runs::DockerPruneJob, "container_logs" => Runs::ContainerLogsJob,
       "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob, "ssh_keys" => Runs::SshKeysJob,
-      "ssh_keys_read" => Runs::SshKeysReadJob
+      "ssh_keys_read" => Runs::SshKeysReadJob, "console_key" => Runs::ConsoleKeyJob
     }
   end
 

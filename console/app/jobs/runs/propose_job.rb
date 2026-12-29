@@ -683,6 +683,7 @@ module Runs
       end
 
       values = change.files.first["personal_keys"]
+      values = values.merge("add" => values["add"].merge("public_key" => console_rotation!(change).made!)) if change.rotates_consoles_key?
       lines = Generated::PersonalKeysFile.read(repo)
       was = Generated::RemovedKeysFile.read(repo)
       lines, now = change.removes_common_key? ? without_key(change, lines, was) : with_key(values["add"], lines, was)
@@ -690,6 +691,8 @@ module Runs
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
+
+    def console_rotation!(change) = ConsoleKeyRotation.current&.then { _1 if _1.change_request_id == change.id } || raise(Runs::Failure.new("refused", "the rotation has ended: nothing was pushed"))
 
     def with_key(key, lines, was)
       raise Runs::Failure.new("refused", "main has that key already: nothing was pushed") if lines.any? { _1.start_with?("#{key['public_key']} ") }
@@ -700,7 +703,7 @@ module Runs
     # Never the console's own, nor the last one but the console's, whatever the console's database had.
     def without_key(change, lines, was)
       gone, left = lines.partition { Integrations::InstanceAccess.fingerprint(_1) == change.removes_common }
-      raise Runs::Failure.new("refused", "main hasn't got that key: nothing was pushed") if gone.empty?
+      raise Runs::Failure.new("refused", "main hasn't got that key: nothing was pushed") if gone.empty? && !change.removes_consoles_key?
       raise Runs::Failure.new("refused", "that is the console's own key: nothing was pushed") if change.removes_common == Integrations::InstanceAccess.current
       raise Runs::Failure.new("refused", "it is the last key on main but the console's own: nothing was pushed") if left.all? { SshKey.console_was?(Integrations::InstanceAccess.fingerprint(_1)) }
 

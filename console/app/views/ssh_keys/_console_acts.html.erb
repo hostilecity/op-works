@@ -1,0 +1,13 @@
+<%# What can be done about the console's own key (SSH-KEYS; mockups keys-settings.html, keys-rotating.html), or why it can't be rotated. %>
+<%# locals: (row:, kind:, fixed:, changing:) %>
+<% rotation = row.rotation %>
+<% acts = capture do %>
+  <% if rotation %>
+    <% if kind == :warn %><%= button_to "Try again", try_console_key_again_path, class: "bs", form: { data: { turbo: false } } %><% end %>
+    <% if rotation.without.any? %><%= link_to "Finish without #{rotation.without.one? ? 'it' : 'them'}", ssh_keys_path(dialog: "without"), id: "finish_without", class: "bs bad", data: { turbo_prefetch: false } %><% end %>
+    <% if rotation.state == "putting" %><%= button_to "Stop", stop_console_key_path, class: "bs", "aria-label": "Stop rotating the console's key", form: { data: { turbo: false, second_factor: true } } %><% end %>
+  <% elsif fixed || changing %>
+  <% elsif (why = ConsoleKeyRotation.refusal) %><span class="hint" id="console_key_refused"><% if why.include?("backup") && (own = ConsoleKeyRotation.console) %><%= link_to why, instance_path(own, tab: "settings"), class: "lk" %><% else %><%= why %><% end %></span>
+  <% else %><%= button_to "Rotate", rotate_console_key_path, class: "bs", id: "rotate_console_key", "aria-label": "Rotate Console", form: { data: { turbo: false } } %><% end %>
+<% end %>
+<% if acts.present? %><div class="act"><%= acts %></div><% end %>

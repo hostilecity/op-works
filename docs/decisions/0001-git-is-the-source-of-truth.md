@@ -79,6 +79,7 @@ It covers nothing else. How it is built:
 - **Rejecting the change ends it.** The key stays.
 - **A key that has no file of its own in git yet,** as it was its tenant's, waits for an approval: no key leaves the repository.
 - The apply checks the merged commit's plan against the approved one, as for any change.
+- **Rotating the console's own key** takes two pull requests (the spec, approved with #690). The second only takes the old key out, and is merged on the approval of the first, whose page names that key and says so. That may be weeks later, when an instance was off, so the day doesn't count here. **For the owner to confirm:** the words above speak of the code entered for that key, and this is how they are read for it. Stopping a rotation, or finishing it without an instance, asks for a new code, which then counts instead.
 
 ## Amendment: applying main as it is (APPLY-MAIN; owner, 2026-12-26)
 

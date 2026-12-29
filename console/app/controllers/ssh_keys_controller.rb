@@ -6,7 +6,10 @@ class SshKeysController < ApplicationController
   require_second_factor "add_ssh_key", only: :keep, words: -> { "keep the SSH key #{@key.name}" }, button: "Keep it", back: -> { ssh_keys_path }
   require_second_factor "remove_ssh_key", only: :remove, words: -> { "remove the SSH key #{@key.name}" }, button: "Remove", back: -> { ssh_keys_path }, carry: %i[seen]
 
-  # ?dialog=add: the page with that dialog. ?remove=<id>: with the one that asks before a key is removed.
+  require_second_factor "remove_ssh_key", only: :finish_console, words: -> { "finish rotating the console's SSH key" }, button: "Finish", back: -> { ssh_keys_path }, carry: %i[seen]
+  require_second_factor "remove_ssh_key", only: :stop_console, words: -> { "stop rotating the console's SSH key" }, button: "Stop", back: -> { ssh_keys_path }
+
+  # ?dialog=add or without: the page with that dialog. ?remove=<id>: with the one that asks before a key is removed.
   # ?rotate=<id>: with the one that takes its new public key.
   def index
     @page = SshKeysPage.new
@@ -56,6 +59,35 @@ class SshKeysController < ApplicationController
     redirect_to ssh_keys_path
   rescue SshKey::Refused => e
     redirect_to ssh_keys_path, alert: e.message
+  end
+
+  # The console's own key (ConsoleKeyRotation): the worker makes another, and a change waits for an approval.
+  def rotate_console
+    redirect_to change_request_path(ConsoleKeyRotation.start!(actor: Current.operator)), notice: "Rotating the console's key. It needs your approval once it is ready."
+  rescue SshKey::Refused => e
+    redirect_to ssh_keys_path, alert: e.message
+  end
+
+  # Without the instances that are left, with a new code, which also approves taking the old key off main.
+  def finish_console
+    ConsoleKeyRotation.current&.finish_without!(actor: Current.operator, seen: params[:seen].to_s)
+    redirect_to ssh_keys_path
+  rescue SshKey::Refused => e
+    redirect_to ssh_keys_path, alert: e.message
+  end
+
+  # Until the new key is the console's, with a new code, which also approves taking the new one off main.
+  def stop_console
+    ConsoleKeyRotation.current&.stop!(actor: Current.operator)
+    redirect_to ssh_keys_path
+  rescue SshKey::Refused => e
+    redirect_to ssh_keys_path, alert: e.message
+  end
+
+  # What didn't work, now rather than later.
+  def try_console_again
+    ConsoleKeyRotation.current&.try_again!
+    redirect_to ssh_keys_path
   end
 
   # Once more those that were taken off, from the instances that still have one.
