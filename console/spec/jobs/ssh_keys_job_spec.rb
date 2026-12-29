@@ -282,6 +282,18 @@ RSpec.describe Runs::SshKeysJob do
       expect(SshKeyRemoval.owed_tenants).to eq([])
     end
 
+    it "leaves one that moved since to a run in its tenant" do
+      db = moved!("db-1")
+      ask!
+      %w[db-1 web-1].each { answer(_1, "put", { changed: false, token: nil, keys: listed("#{public_key} x") }) }
+      allow_any_instance_of(described_class).to receive(:take_off).and_wrap_original do |take, instance, *given|
+        take.call(instance, *given).tap { web.update!(tenant: "payments") if instance == db }
+      end
+      expect(remove!).to have_attributes(state: "succeeded", summary: "Removed payments from db-1. web-1 has moved to payments: a run there goes on.")
+      expect([ plays.map { _1[2] }, SshKeyRemoval.pending.sole.instance ]).to eq([ [ "db-1.example.net" ], web ])
+      expect(Run.where(job_type: "ssh_keys_remove", state: "queued").sole.root).to eq("payments")
+    end
+
     it "never takes off a key that belongs there by now, nor the console's" do
       ask!
       SshKeyRemoval.create!(instance: web, fingerprint: console_key, key_name: "Console", asked_by_label: "x")

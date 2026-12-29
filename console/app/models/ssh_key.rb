@@ -137,7 +137,7 @@ class SshKey < ApplicationRecord
       raise Refused, "The key or the instances are others by now. Check them again" unless seen == seen_as
 
       update!(everywhere_at: Time.current)
-      Audit.record(actor:, action: Audit::Actions::DEPLOY_KEY_PUT, target: Tenant.find_by!(key: tenant), changes: { "fingerprint" => fingerprint, "instances" => missing.map(&:name) })
+      Audit.record(actor:, action: Audit::Actions::DEPLOY_KEY_PUT, target: Tenant.find_by!(key: tenant), changes: { "fingerprint" => fingerprint, "instances" => missing.map(&:name) + moving_in })
       Runs.put_keys!(tenant:, actor:)
     end
   end
@@ -149,7 +149,10 @@ class SshKey < ApplicationRecord
   def elsewhere_as = Digest::SHA256.hexdigest([ fingerprint, *elsewhere.map { [ _1.tenant, _1.name ] } ].to_json)
 
   # What a page showed of it: the key, and the instances without it.
-  def seen_as = Digest::SHA256.hexdigest([ fingerprint, *missing.map(&:name) ].to_json)
+  def seen_as = Digest::SHA256.hexdigest([ fingerprint, *missing.map(&:name), *moving_in ].to_json)
+
+  # The instances that an open change moves into the tenant: they get it too once they are there.
+  def moving_in = ChangeRequest.pending.where(kind: "move", root: tenant).order(:id).map(&:instance_name)
 
   # The change that puts it on main and then on the tenant's instances, for one that main hasn't got.
   def propose!(actor:)

@@ -50,6 +50,9 @@ RSpec.describe "A deploy key's change" do
     old.update!(ssh_keys: [ { "fingerprint" => Integrations::InstanceAccess.fingerprint(laptop) } ])
     summary = Runs::ChangeSummary.new(change, Runs::TerraformPlan.new(fleet_plan_with("web-1", "create"))).to_h
     expect(summary["rows"].find { _1["label"] == "Also goes on" }.to_h["note"]).to be_nil
+    ChangeRequest.new(kind: "move", root: "fleet", source_root: "shop", title: "Move app-1", files: [ { "write" => { "name" => "app-1" } } ], target_path: "tf-config/tenants/fleet/instance_app-1.tf", state: "waiting_for_approval", **ChangeRequest.requested_by(operator)).save!(validate: false)
+    summary = Runs::ChangeSummary.new(change, Runs::TerraformPlan.new(fleet_plan_with("web-1", "create"))).to_h
+    expect(summary["rows"].find { _1["label"] == "Also goes on" }.to_h["note"]).to eq("app-1 gets it too, once moved here")
   end
 
   it "is just one of the keys once it was on an instance" do

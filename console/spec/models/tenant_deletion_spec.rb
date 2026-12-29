@@ -17,6 +17,18 @@ RSpec.describe TenantDeletion do
 
   def deletion = described_class.new(tenant: tenant.reload)
 
+  it "refuses while an instance that moved still has its deploy key, until that was asked to go (SSH-KEYS)" do
+    merged_tenants("assign")
+    new_tenant!("shop", state: "ready", interface_identifier: "opt10")
+    key = SshKey.create!(kind: "deploy", tenant: "fleet", name: "fleet", public_key:, fingerprint: console_key, main_at: Time.current)
+    moved = %w[db-1 web-1].map { Instance.create!(tenant: "shop", name: _1, address: "module.#{_1}", in_git: true, in_state: true, ssh_keys: [ { "fingerprint" => console_key } ]) }
+    expect(deletion.refusal).to eq("db-1 and web-1 still have fleet's deploy key: remove it under Deploy key first.")
+    SshKeyRemoval.create!(instance: moved.first, fingerprint: key.fingerprint, key_name: "fleet", asked_by_label: operator.email)
+    expect(deletion.refusal).to eq("web-1 still has fleet's deploy key: remove it under Deploy key first.")
+    SshKeyRemoval.create!(instance: moved.last, fingerprint: key.fingerprint, key_name: "fleet", asked_by_label: operator.email)
+    expect(deletion.refusal).to be_nil
+  end
+
   it "refuses while VMs, requests or access files use the tenant, another tenant is busy, or the tenants file or a run is" do
     merged_tenants("assign")
     Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, network: "tenant")
