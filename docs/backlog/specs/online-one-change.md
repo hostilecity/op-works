@@ -1,6 +1,6 @@
 # ONLINE-ONE-CHANGE: an app goes online in one change
 
-Implementation details for the GitHub issue with this key. Requirements: FR-6.8, FR-6.9, FR-6.5. Decisions it rests on: [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md), [ADR 0025](../../decisions/0025-cloudflare-access-allow-lists.md). Screens: [online-new.html](../../mockups/console/online-new.html) and the others beside it, approved by the owner on 2026-12-28. The change is built (`OnlineRequest`, `ChangeOnline`, `Runs::SignInWork`); the form that makes one isn't yet. Since the drawings, a tenant can have several rails ([TENANT-RAILS](tenant-rails.md)), and a tunnel serves every zone that the Cloudflare token can edit.
+Implementation details for the GitHub issue with this key. Requirements: FR-6.8, FR-6.9, FR-6.5. Decisions it rests on: [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md), [ADR 0025](../../decisions/0025-cloudflare-access-allow-lists.md). Screens: [online-new.html](../../mockups/console/online-new.html) and the others beside it, approved by the owner on 2026-12-28. Built (`OnlineRequest`, `ChangeOnline`, `Runs::SignInWork`, and the form on the instance's Overview); what the homelab has to show, at the end of Tests, isn't shown yet. Since the drawings, a tenant can have several rails ([TENANT-RAILS](tenant-rails.md)), and a tunnel serves every zone that the Cloudflare token can edit.
 
 Today a tunnel installs with no hostname, and a sign-in with nothing to protect. Each needs a second change to do anything, and an app in another tenant than its tunnel needs a rule too: up to five changes (F11 of the UX audit, 2026-12-27).
 
@@ -29,7 +29,7 @@ Today a tunnel installs with no hostname, and a sign-in with nothing to protect.
 
 ## The form
 
-- **Hostname:** a name in the tunnel's domain, which changes with the tunnel. The checks are Add route's and Protect a hostname's, both at once.
+- **Hostname:** a name in one of the zones that the tunnel serves, as Add route lists them, its own first. The checks are Add route's and Protect a hostname's, both at once.
 - **Port and Origin:** as in Add route. 443 and HTTPS to begin with.
 - **Tunnel:** every tunnel that may reach the instance, one on the instance itself first, then one in its tenant. After them, a new one. With none, a new one is chosen.
 - **Sign-in:** By email, with an allow list and when it is asked again, or None. With no allow list yet, it asks for the first address, as installing Cloudflare Access does.

@@ -1322,6 +1322,16 @@
   .reach .rc-n .rc-off { @apply hidden text-warn-text; }
   .reach li.needed:has([type=checkbox]:not(:checked)) .rc-off { @apply block; }
   .rc-p { @apply m-0 text-[12.5px] text-muted; }
+  /* Put an app online. */
+  .on-host { @apply flex items-center gap-1.5; }
+  .on-host .fld { @apply min-w-0 flex-1; }
+  .on-host span { @apply text-[13px] text-muted; }
+  .on-in { @apply border-l-2 border-line-soft pt-0.5 pb-1.5 pl-3.5; }
+  .on-form:not(:has([value=email]:checked)) .on-in, .on-form:not(:has(#online_allow option[value="/new"]:checked)) .on-new { @apply hidden; }
+  .tl .po.on-net { grid-template-columns: 52px minmax(0, 1fr) auto; }
+  .on-net .bs { @apply whitespace-nowrap; }
+  .on-net .act-why { @apply max-w-[140px] text-right; }
+  .on-net .pt2 svg { @apply m-auto block; }
   .rc-why { @apply text-[13px] text-muted; }
   .rc-why a { @apply underline; }
   .svc-df > .l, .svc-df > :has(> .l) { @apply mr-auto; }

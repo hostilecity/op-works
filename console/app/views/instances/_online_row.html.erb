@@ -1,0 +1,12 @@
+<%# The internet's row on the Overview's network card (ONLINE-ONE-CHANGE; mockups online-start.html, -needs.html, -done.html): each hostname
+    that leads here, or Put online, or why not in the button's place. %>
+<%# locals: (instance:) %>
+<% online = online_hostnames(instance) %>
+<% online.each do |host| %>
+  <li class="po on-net"><span class="pt2"><%= icon(:internet, size: 18) %></span><div><strong><%= host.hostname %></strong><small><%= host.by_email ? "Sign-in by email" : "No sign-in" %>, through <%= host.through %></small></div></li>
+<% end %>
+<% if online.empty? && instance.in_git && instance.in_state %>
+  <% form = OnlineRequest.new(instance:) %>
+  <li class="po on-net" id="internet"><span class="pt2"><%= icon(:internet, size: 18) %></span><div><strong>Internet</strong><small><%= form.open_change ? "Not online yet" : "Not online" %></small></div>
+    <% if form.refusal %><span class="act-why" id="online_needs"><%= online_needs(form) %></span><% else %><%= link_to "Put online", instance_path(instance, dialog: "online"), class: "bs", id: "put_online" %><% end %></li>
+<% end %>

@@ -47,6 +47,9 @@ class OnlineRequest
 
   def zone = @zone || zones.first
 
+  # Its zones' hostnames that go through another tunnel now, as Add route says them.
+  def elsewhere = tunnel ? route.elsewhere : {}
+
   def lists = (@lists ||= AccessAllowList.includes(:members).order(:name).select { _1.members.any? })
 
   def hostname = tunnel ? route.hostname : ""
@@ -93,7 +96,7 @@ class OnlineRequest
   # For the services change it is in (ServicesRequest).
   def reach_for(request)
     services = tunnel.new ? request.services.except(*request.current.keys) : {}
-    OnlineReach.new(tunnel_on: tunnel.instance, app: instance, app_port: port, hostname:, catalog: request.catalog, services:, form: reach_form)
+    OnlineReach.new(tunnel_on: tunnel.instance, app: instance, app_port: port, hostname: (hostname if label.present?), catalog: request.catalog, services:, form: reach_form)
   end
 
   # The sign-in's files, looked at once more under the request's lock, and the list it makes.

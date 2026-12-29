@@ -38,6 +38,14 @@ class OnlineReach < ServiceReach
 
   def rows = (@all_rows ||= super + [ way ].compact)
 
+  def without(row) = row.key == APP ? "Without it the hostname leads nowhere." : super
+
+  def lets_in(row)
+    return super unless row.key == APP && row.target["tenant"] == tenant.key
+
+    "On the #{@app_rail.posture} rail, which then takes traffic from the #{rail.posture} one"
+  end
+
   # One tenant's file is written once, with all that is new in it.
   def change_parts
     @exposes = nil
