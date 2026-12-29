@@ -17,7 +17,7 @@ services:
         source: /opt/postgres/.pgpass
         target: /run/pgpass
         read_only: true
-{% if postgres_used_by is defined %}
+{% if postgres_used_by is defined and postgres_port_held is not defined %}
     ports:
       - "{{ postgres_port_published }}"
 {% endif %}

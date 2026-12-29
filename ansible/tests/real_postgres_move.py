@@ -71,6 +71,7 @@ BACKUPS = """- hosts: postgres
         - {src: op-works-backup-pgbackrest.timer.j2, dest: /etc/systemd/system/op-works-backup-diff.timer, mode: "0644", type: diff}
 """
 AGENT = {"backup_agent_method": "pgbackrest", "backup_agent_databases": ["app"]}
+OPENED = {"postgres_used_by": "other_instances"}
 PLAY = """- hosts: postgres
   gather_subset: [min]
   roles: [postgres]
@@ -172,7 +173,6 @@ class RealMoveTest(unittest.TestCase):
         cls.psql(cls, "SELECT pg_stat_reset_shared('archiver')")  # what it failed to send before there was a stanza
         cls.psql(cls, "CREATE TABLE rows (n int GENERATED ALWAYS AS IDENTITY PRIMARY KEY); ALTER TABLE rows OWNER TO app; CREATE TABLE filler AS SELECT g, repeat(md5(g::text), 20) AS t FROM generate_series(1, 200000) g; CREATE DATABASE \"Second one\"")
         sh("docker", "run", "--detach", "--name", "web", "--network", "postgres_postgres_net", "--restart", "always", "--env", f"PGPASSWORD={PASSWORD}", "postgres:17", "sh", "-c", WRITER)
-        sh("docker", "network", "create", "elsewhere", check=False)
         cls.play(cls, "backup_now.yml", AGENT)
         sh("docker", "run", "--detach", "--name", "apart", "--network", "elsewhere", "postgres:17", "sleep", "infinity")
 
@@ -181,6 +181,9 @@ class RealMoveTest(unittest.TestCase):
         anything else makes /opt/postgres, which hid that the role didn't."""
         if there("/opt/postgres"):
             raise AssertionError("/opt/postgres is there already, so this would try nothing")
+        # Opened to other instances from its very start, the one way that no other test here goes.
+        sh("docker", "network", "create", "elsewhere", check=False)
+        self.opened = OPENED
         self.role(self, VOLUME, "-vvv")  # which prints everything that each task returned
         RealMoveTest.password(self)
         if RealMoveTest.psql(self, "SELECT 1", "app").strip() != "1" or not there(f"{PLACED}/pgdata/PG_VERSION") or there(SYSTEM):
@@ -189,6 +192,8 @@ class RealMoveTest(unittest.TestCase):
             raise AssertionError(f"a second run changed something: {again}")
         if self.read(PASSWORD_FILE) != self.made:
             raise AssertionError("a second run made another password")
+        RealMoveTest.only_the_app(self)
+        self.opened = {}
         sh("docker", "compose", "--project-name", "postgres", "--file", COMPOSE / "postgres.yml", "down")
         root("rm", "-r", "/opt/postgres", f"/srv/{VOLUME}/postgresql", COMPOSE / "postgres.yml", DROPIN)
         root("systemctl", "daemon-reload")
@@ -485,6 +490,13 @@ class RealMoveTest(unittest.TestCase):
                   "psql", "-qtAX", "-h", address, "-U", user, "-d", database, "-c", "SELECT current_user", check=False)
         return done.stdout.strip() or done.stderr.strip()
 
+    def only_the_app(self):
+        """The app's user signs in from outside with its password, and neither another password nor the superuser does."""
+        ask, own = lambda *who: RealMoveTest.from_outside(self, *who), RealMoveTest.read(PASSWORD_FILE)
+        said = [ask(), ask("app", "another"), ask("postgres", own, "postgres"), ask("postgres", own)]
+        if said[0] != "app" or "password authentication failed" not in said[1] or any("pg_hba.conf rejects connection" not in one for one in said[2:]):
+            raise AssertionError(f"from outside: {said}")
+
     def files(self):
         return self.read(COMPOSE / "postgres.yml"), self.read(f"{self.where()}/pgdata/pg_hba.conf")
 
@@ -493,7 +505,7 @@ class RealMoveTest(unittest.TestCase):
         cls.closed = self.files()
         self.assertEqual(self.role(""), [])
         self.assertIn("refused", self.from_outside().lower())
-        cls.opened = {"postgres_used_by": "other_instances"}
+        cls.opened = OPENED
         sh("docker", "run", "--detach", "--name", "taken", "--publish", "127.0.0.1:5432:5432", "postgres:17", "sleep", "infinity")
         self.assertRaisesRegex(AssertionError, "listens on port 5432 already", self.role, "")
         sh("docker", "rm", "--force", "taken")
@@ -501,13 +513,19 @@ class RealMoveTest(unittest.TestCase):
         self.assertIn("postgres : Create compose file", names)
         self.assertIn("postgres : Let only the app's user in from other instances", names)
         self.assertEqual(self.files(), self.closed, "nothing was written so far")
+        # A line that PostgreSQL can't read: it would be down once its container was made again.
+        hba = f"{SYSTEM}/pgdata/pg_hba.conf"
+        root("sh", "-c", f"echo 'host all app 10.0.0.0/8 scram-sha-256 foo=1' >> {hba}")
+        broken = self.files()
+        self.assertRaisesRegex(AssertionError, r"can't read its pg_hba.conf \(line \d+: [^)]*foo", self.role, "")
+        self.assertEqual(self.files(), broken, "as it was")
+        self.assertEqual(root("ls", "-A", f"{SYSTEM}/pgdata").stdout.count("op-works"), 0)
+        self.assertEqual((sh("docker", "port", "postgres").stdout, self.psql("SELECT 1")), ("", "1"))
+        root("sed", "-i", "/foo=1/d", hba)
+        self.assertEqual(self.files(), self.closed)
         self.role("")
         self.settled(SYSTEM)
-        self.assertEqual(self.from_outside(), "app")
-        self.assertIn("password authentication failed", self.from_outside(password="another"))
-        own = self.read(PASSWORD_FILE)
-        self.assertIn("pg_hba.conf rejects connection", self.from_outside("postgres", own, "postgres"))
-        self.assertIn("pg_hba.conf rejects connection", self.from_outside("postgres", own))
+        self.only_the_app()
         self.assertEqual(self.role(""), [], "the role finds nothing left to change")
         self.archived()
         self.backed_up()

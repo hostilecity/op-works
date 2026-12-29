@@ -72,7 +72,7 @@ inputs:
     type: choice
     required: false
     choices: [other_instances]
-    description: With other_instances, port 5432 is published and the app's user can sign in from other instances.
+    description: With other_instances, port 5432 is published, and the app's user can sign in from other instances. PostgreSQL's own superuser can't.
 ports: []
 check: The container, its compose file, the user, its password and every database are present, checked with --check.
 uninstall: >-

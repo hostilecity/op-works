@@ -285,16 +285,8 @@
         state: directory
         mode: '0755'
 
-    # Before the port is published, so nothing is let in that shouldn't be. A new cluster has no such file yet: the image makes it,
-    # with a password for everyone from outside, and the superuser's is random and known to nobody until the same lines go in below.
-    - name: Let only the app's user in from other instances
-      ansible.builtin.command:
-        argv: "{{ postgres_hba }}"
-      register: postgres_hba_before
-      changed_when: postgres_hba_before.stdout == 'changed'
-      check_mode: false
-      vars:
-        postgres_hba_step: open
+    - name: Settle who may connect before its port is published
+      ansible.builtin.include_tasks: open.yml
       when: postgres_used_by is defined
 
     - name: Create compose file
@@ -366,16 +358,6 @@
       check_mode: false
       when: postgres_readable
 
-    - name: Let only the app's user in from other instances, on a new cluster
-      ansible.builtin.command:
-        argv: "{{ postgres_hba }}"
-      register: postgres_hba_new
-      changed_when: false # the cluster's own task says that it is made
-      failed_when: postgres_hba_new.rc != 0 or postgres_hba_new.stdout == 'later'
-      vars:
-        postgres_hba_step: open
-      when: not ansible_check_mode and postgres_used_by is defined and postgres_hba_before.stdout == 'later'
-
     # Its port is gone by now. The file is as the image made it again.
     - name: Take the lines for other instances out again
       ansible.builtin.command:
@@ -387,16 +369,15 @@
         postgres_hba_step: close
       when: postgres_used_by is not defined and postgres_readable
 
-    # Every time while its port is open: a run that was cut off may have written the lines and not said so.
-    - name: Have PostgreSQL read who may connect
+    - name: Have PostgreSQL read its file without them
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
         argv: [psql, -X, -v, ON_ERROR_STOP=1, -U, "{{ postgres_user }}", -d, "{{ postgres_db }}", -tAc, SELECT pg_reload_conf()]
-      register: postgres_reloaded
+      register: postgres_reloaded_closed
       changed_when: false
-      failed_when: postgres_reloaded.rc != 0
-      when: not ansible_check_mode and (postgres_used_by is defined or postgres_hba_closed is changed)
+      failed_when: postgres_reloaded_closed.rc != 0
+      when: not ansible_check_mode and postgres_hba_closed is changed
 
     - name: Look for the app user
       community.docker.docker_container_exec:

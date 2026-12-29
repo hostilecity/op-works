@@ -1,10 +1,11 @@
 """Who may sign in to PostgreSQL over the network (POSTGRES-LISTEN), in its pg_hba.conf.
 
-    python3 -I -c <this> open|close /opt/postgres/data/pgdata postgres [--check]
+    python3 -I -c <this> open|undo|done|close /opt/postgres/data/pgdata postgres [--check]
 
 open: the superuser is refused from anywhere but inside the container, by lines before the first one that lets others in from
 outside. Then every line for outside must ask for a password by scram-sha-256, or refuse: one that doesn't, or that this can't
-read, stops it with nothing written, so the port is never published over it. close: those lines go, and nothing else.
+read, stops it with nothing written, so the port is never published over it. The file as it was stays beside it until PostgreSQL has said that
+it can read the new one: undo puts it back, done lets it go. close: those lines go, and nothing else.
 
 Says "changed", "same", or "later" for a cluster that isn't there yet: the image makes the file when it first starts."""
 import os
@@ -13,6 +14,7 @@ import stat
 import sys
 
 NAME = "pg_hba.conf"
+BEFORE = f".{NAME}.op-works-before"
 BEGIN = "# op-works: other instances may connect, the superuser may not."
 END = "# op-works: end"
 INSIDE = ("127.0.0.1/32", "::1/128")
@@ -60,13 +62,17 @@ def opened(text, superuser):
     return "\n".join(lines[:first] + block(superuser) + lines[first:])
 
 
-def write(folder, text, was):
-    """In its place, whole, with the owner and mode it had. The folder is the container's to change, so no link in it is followed."""
-    new = f".{NAME}.op-works"
+def gone(folder, name):
     try:
-        os.unlink(new, dir_fd=folder)  # what a run that was cut off left
+        os.unlink(name, dir_fd=folder)
     except FileNotFoundError:
         pass
+
+
+def write(folder, text, was, name=NAME):
+    """In its place, whole, with the owner and mode it had. The folder is the container's to change, so no link in it is followed."""
+    new = f".{NAME}.op-works"
+    gone(folder, new)  # what a run that was cut off left
     handle = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
     with os.fdopen(handle, "w", encoding="utf-8", errors="surrogateescape", newline="") as file:
         file.write(text)
@@ -74,8 +80,20 @@ def write(folder, text, was):
         os.fchown(handle, was.st_uid, was.st_gid)
         os.fchmod(handle, stat.S_IMODE(was.st_mode))
         os.fsync(handle)
-    os.rename(new, NAME, src_dir_fd=folder, dst_dir_fd=folder)
+    os.rename(new, name, src_dir_fd=folder, dst_dir_fd=folder)
     os.fsync(folder)
+
+
+def settle(folder, step):
+    if step == "done":
+        gone(folder, BEFORE)
+        return "done"
+    try:
+        os.rename(BEFORE, NAME, src_dir_fd=folder, dst_dir_fd=folder)
+    except FileNotFoundError:
+        return "same"  # this changed nothing
+    os.fsync(folder)
+    return "undone"
 
 
 def main(step, place, superuser, *flags):
@@ -88,6 +106,9 @@ def main(step, place, superuser, *flags):
         if step == "close":
             return "same"  # never one that this opened
         raise
+    if step in ("undo", "done"):
+        os.close(handle)
+        return settle(folder, step)
     with os.fdopen(handle, encoding="utf-8", errors="surrogateescape", newline="") as file:
         was = os.fstat(handle)
         if not stat.S_ISREG(was.st_mode):
@@ -97,6 +118,8 @@ def main(step, place, superuser, *flags):
     if after == text:
         return "same"
     if "--check" not in flags:
+        if step == "open":
+            write(folder, text, was, BEFORE)
         write(folder, after, was)
     return "changed"
 

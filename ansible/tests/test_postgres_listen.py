@@ -56,7 +56,6 @@ class WhoMayConnectTest(unittest.TestCase):
         now = self.file.stat()
         self.assertEqual((stat.S_IMODE(now.st_mode), now.st_uid, now.st_gid), (0o600, was.st_uid, was.st_gid))
         self.assertEqual((self.run_("open"), self.run_("open", None, "--check")), ("same", "same"))
-        self.assertEqual(os.listdir(self.dir.name), ["pg_hba.conf"])
 
     def test_closed_again_it_is_the_images_file_and_one_never_opened_is_left_alone(self):
         self.assertEqual((self.run_("close", OPENED), self.file.read_text()), ("changed", IMAGES))
@@ -86,6 +85,19 @@ class WhoMayConnectTest(unittest.TestCase):
         self.assertEqual(self.file.read_text(), OURS + moved + IMAGES)
         self.assertIn("changed by hand", self.run_("open", OPENED.replace("host replication postgres all reject\n", "")))
 
+    def test_the_file_as_it_was_is_kept_until_postgresql_has_read_the_new_one(self):
+        self.file.write_text(IMAGES)
+        self.file.chmod(0o600)
+        self.assertEqual((self.run_("undo"), self.file.read_text()), ("same", IMAGES))
+        self.run_("open", None, "--check")
+        self.assertEqual(os.listdir(self.dir.name), ["pg_hba.conf"])
+        self.run_("open")
+        self.assertEqual(self.run_("open"), "same")  # after a run that was cut off there: the same one is still kept
+        self.assertEqual((self.run_("undo"), self.file.read_text(), stat.S_IMODE(self.file.stat().st_mode)), ("undone", IMAGES, 0o600))
+        self.run_("open")
+        self.assertEqual((self.run_("done"), self.run_("done"), self.run_("undo")), ("done", "done", "same"))
+        self.assertEqual((self.file.read_text(), os.listdir(self.dir.name)), (OPENED, ["pg_hba.conf"]))
+
     def test_a_new_clusters_is_for_later_and_no_link_is_followed(self):
         self.assertEqual(self.run_("open"), "later")
         elsewhere = Path(self.dir.name) / "elsewhere"
@@ -106,6 +118,7 @@ class RoleTest(unittest.TestCase):
             self.assertNotIn("5432", alone)
             self.assertEqual(opened.replace('    ports:\n      - "0.0.0.0:5432:5432"\n', ""), alone)
             self.assertEqual(yaml.safe_load(opened)["services"]["postgres"]["ports"], ["0.0.0.0:5432:5432"])
+        self.assertEqual(self.compose(postgres_used_by="other_instances", postgres_port_held=True), self.compose())
         self.assertNotIn("ports", (ROOT / "roles/backup_agent/templates/postgres.pgbackrest.yml.j2").read_text())
 
     def test_only_the_apps_own_user_and_never_the_superuser(self):
@@ -129,9 +142,24 @@ class RoleTest(unittest.TestCase):
         self.assertEqual(templar("postgres", postgres_hba_step="open", ansible_check_mode=False).template(trust_as_template(role_vars("postgres")["postgres_hba"]))[4:], ["open", "/opt/postgres/data/pgdata", "postgres"])
         self.assertEqual(templar("postgres", postgres_hba_step="open", ansible_check_mode=True).template(trust_as_template(role_vars("postgres")["postgres_hba"]))[-1], "--check")
         names = [one.get("name") for one in flat(yaml.safe_load((ROOT / "roles/postgres/tasks/main.yml").read_text()))]
-        order = ["Stop if something else has PostgreSQL's port", "Create host data directory", "Let only the app's user in from other instances", "Create compose file", "Stack deploy", "Wait for postgres to be ready",
-                 "Let only the app's user in from other instances, on a new cluster", "Take the lines for other instances out again", "Have PostgreSQL read who may connect", "Look for the app user"]
+        order = ["Stop if something else has PostgreSQL's port", "Create host data directory", "Settle who may connect before its port is published", "Create compose file", "Stack deploy", "Wait for postgres to be ready",
+                 "Take the lines for other instances out again", "Look for the app user"]
         self.assertEqual([name for name in names if name in order], order)
+
+    # The review of #740: a new cluster had its port before the lines, and one over a line PostgreSQL can't read was left down.
+    def test_postgresql_runs_without_its_port_and_has_read_the_lines_before_the_port_is_published(self):
+        steps = list(flat(yaml.safe_load((ROOT / "roles/postgres/tasks/open.yml").read_text())))
+        names = [one["name"] for one in steps]
+        order = ["Deploy it without the port", "Wait for PostgreSQL to take connections", "Let only the app's user in from other instances", "Ask PostgreSQL for lines it can't read", "Put the file back as it was",
+                 "Stop if PostgreSQL can't read who may connect", "Have PostgreSQL read who may connect", "Ask PostgreSQL again once it has read them", "Forget the file as it was"]
+        self.assertEqual([name for name in names if name in order], order)
+        stop = next(one for one in steps if one["name"] == order[5])["ansible.builtin.assert"]
+        for said, passed in (("\n", True), ("line 7: unrecognized authentication option name: \"foo\"\n", False)):
+            templating = templar("postgres", postgres_hba_unread={"stdout": said})
+            self.assertEqual(all(templating.evaluate_conditional(trust_as_template(c)) for c in stop["that"]), passed)
+        self.assertIn('(line 7: unrecognized authentication option name: "foo"), so its port wasn\'t opened', templating.template(trust_as_template(stop["fail_msg"])))
+        for before, runs in (({"exists": False}, False), ({"exists": True, "container": {"State": {"Running": True}}}, True), ({"exists": True, "container": {"State": {"Running": False}}}, False), ({"skipped": True}, False)):
+            self.assertEqual(templar("postgres", postgres_before=before).evaluate_conditional(trust_as_template("postgres_runs_before")), runs)
 
 
 if __name__ == "__main__":

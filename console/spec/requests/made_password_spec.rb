@@ -96,7 +96,7 @@ RSpec.describe "A password the console makes", :signed_in, type: :request do
       install({ **typed, kamal_network: "kamal", kamal_subnet: "172.30.5.0/24" }, **with_code)
       expect(page.at_css("#made_password_from").text).to eq("Only from containers on db-1, on the Docker network kamal")
       expect(page.at_css("#made_password").text).not_to include("db-1.example.net")
-      compose = YAML.safe_load(Rails.root.join("../ansible/roles/postgres/templates/postgres-compose.yml.j2").read.sub(/^\{% if postgres_used_by is defined %\}\n.*?^\{% endif %\}\n/m, "").gsub(/^\{%.*%\}\n/, "").gsub(/\{\{.*?\}\}/, "x"))
+      compose = YAML.safe_load(Rails.root.join("../ansible/roles/postgres/templates/postgres-compose.yml.j2").read.sub(/^\{% if postgres_used_by is defined [^\n]*%\}\n.*?^\{% endif %\}\n/m, "").gsub(/^\{%.*%\}\n/, "").gsub(/\{\{.*?\}\}/, "x"))
       expect(compose.dig("services", "postgres")).to include("container_name" => MadePassword::HOST)
       expect(compose.dig("services", "postgres").keys).not_to include("ports", "network_mode")
       expect(compose["networks"].keys).to include("postgres_net") # postgres_ before it: the project's name
