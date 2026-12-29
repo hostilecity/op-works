@@ -162,6 +162,9 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       SshKey.transaction { SshKey.console_seen!(Integrations::InstanceAccess.fingerprint(added)) }
       add
       expect(page.at_css("#ssh_key_error").text).to eq("That was the console's own key. Use another")
+      Instance.current.find_by!(name: "web-1").update!(deploy_key: { "public_key" => public_key(:second), "fingerprint" => console_key(:second) })
+      add(public_key: public_key(:second))
+      expect(page.at_css("#ssh_key_error").text).to eq("That key is web-1's deploy key already")
     end
 
     it "says why a key isn't taken, and never draws what was typed" do
