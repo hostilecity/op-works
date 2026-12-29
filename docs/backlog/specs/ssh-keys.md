@@ -1,10 +1,10 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2a and 2b are built.
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2a and 2b are built. **Since then the owner decided that a deploy key belongs to one instance:** [below](#a-deploy-key-belongs-to-one-instance).
 
 ## Decided by the owner, 2026-12-28
 
-- Three kinds of key: his laptop's, the console's, and **one deploy key per app**, on that app's tenant only.
+- Three kinds of key: his laptop's, the console's, and **one deploy key per app**, on that app's tenant only. Later that day: on one instance only.
 - **A new instance comes with all three.** The deploy key's pair can be downloaded right then, and is never stored.
 - **A rebuild puts all three back** by itself.
 - **SSH keys is a page in Settings,** where the laptop's and the console's key can be rotated.
@@ -29,6 +29,10 @@ He approved the drawings with these answers:
 | [`keys-review-has.html`](../../mockups/console/keys-review-has.html) | The same in a tenant that has one |
 | [`keys-approve.html`](../../mockups/console/keys-approve.html) | Approving that instance with its new key |
 | [`keys-tenant.html`](../../mockups/console/keys-tenant.html), [`keys-tenant-replace.html`](../../mockups/console/keys-tenant-replace.html) | A tenant's deploy key, and replacing it |
+
+## A deploy key belongs to one instance
+
+The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what is live today. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) takes its place once he has approved its drawings and it is built. His laptop's and the console's key are as below.
 
 ## Which key goes where
 
