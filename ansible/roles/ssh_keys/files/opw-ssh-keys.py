@@ -2,11 +2,12 @@
 """Who may sign in to this instance over SSH (SSH-KEYS): puts the console's list of public keys in the admin user's
 authorized_keys, and takes that back by itself unless the console signs in again with a new connection.
 
-    put    reads {"user", "keys": [line]} on stdin. Adds each key that is missing, as one plain line. Every other line stays
-           as it is. Before it changes anything it keeps the old file and sets the undo: in 2 minutes, and at the next start.
+    put    reads {"user", "keys": [line], "removed": [fingerprint]} on stdin. Adds each key that is missing, as one plain line, and
+           takes off every line with a removed one, with options too, in each file sshd reads. Every other line stays as it is.
+           Before it changes anything it keeps the old files and sets the undo: in 2 minutes, and at the next start.
     keep   the console signed in anew and names the change (its token): the undo is called off.
-    undo   puts the old file back, when a change is still waiting to be kept. systemd runs it. From a file that someone edited
-           since, it only takes out what the console added.
+    undo   puts the old files back, when a change is still waiting to be kept. systemd runs it. In a file that someone edited
+           since, it only takes out what the console added and puts back what it took out.
     read   USER: only says every key the user can sign in with. It changes nothing, and needs nothing on the instance.
 
 One file says that a change waits: pending.json, written before the change and removed by keep or undo, whichever takes the
@@ -88,6 +89,13 @@ def lines_of(text):
 
 def text_of(lines):
     return "".join(f"{line}\n" for line in lines)
+
+
+def without(text, removed):
+    """text without the lines that hold a removed key, whatever else is on them."""
+    lines = [(line, key_of(line)) for line in lines_of(text)]
+    kept = [line for line, key in lines if key is None or fingerprint(key[0]) not in removed]
+    return text if len(kept) == len(lines) else text_of(kept)
 
 
 def with_keys(text, wanted):
@@ -265,7 +273,24 @@ def put_back(change):
             os.unlink(account.path)
     else:
         account.write(before, change["mode"])
+    for path, was in change.get("others", {}).items():
+        now, before = account.read(path), decoded(was["before"])
+        back = before if now is None or digest(now) == was["written"] else taken_back(now, before, decoded(was["after"]))
+        atomic(path, back, was["mode"], was["uid"], was["gid"])
     call_off()
+
+
+def others_without(account, removed):
+    """The other files sshd reads that hold a removed key: {path: how it was, and the text without it}."""
+    found = {}
+    for path in account.read_by_sshd:
+        text = account.read(path) if path != account.path else None
+        if text is None or without(text, removed) == text:
+            continue
+        was = os.lstat(path)
+        after = without(text, removed)
+        found[path] = {"before": encoded(text), "after": encoded(after), "written": digest(after), "mode": stat.S_IMODE(was.st_mode), "uid": was.st_uid, "gid": was.st_gid}, text, after
+    return found
 
 
 def say(account, changed, token=None):
@@ -282,23 +307,30 @@ def put(asked):
     wanted = asked["keys"]
     if not wanted or any(key_of(line) is None or key_of(line)[2] or "\n" in line or fingerprint(line) is None for line in wanted):
         raise Stop("the list isn't one of plain public keys")
+    removed = set(asked.get("removed", []))
+    if removed & {fingerprint(line) for line in wanted}:
+        raise Stop("a key can't be both added and taken off")
     with locked():
         if pending():
             put_back(pending()) # an earlier change nobody kept
         account = Account(asked["user"])
         before = account.read()
-        after = with_keys(before or "", wanted)
-        if after == before:
+        after = with_keys(without(before or "", removed), wanted)
+        others = others_without(account, removed)
+        if after == before and not others:
             return say(account, False)
         token = secrets.token_hex(16)
         note = {"token": token, "user": asked["user"], "mode": account.mode(), "written": digest(after), "after": encoded(after),
-                "before": None if before is None else encoded(before)}
+                "before": None if before is None else encoded(before),
+                "others": {path: was for path, (was, _, _) in others.items()}}
         atomic(pending_file(), json.dumps(note), 0o600)
         set_undo()
-        if account.read() != before:
+        if account.read() != before or any(account.read(path) != text for path, (_, text, _) in others.items()):
             call_off()
             raise Stop("authorized_keys changed at the same moment, so nothing was changed")
         account.write(after, account.mode() or 0o600)
+        for path, (was, _, text) in others.items():
+            atomic(path, text, was["mode"], was["uid"], was["gid"])
         return say(account, True, token)
 
 
@@ -308,8 +340,8 @@ def keep(token):
         if change is None or change["token"] != token:
             raise Stop("the change was undone already")
         account = Account(change["user"])
-        if digest(account.read()) != change["written"]:
-            raise Stop("authorized_keys was changed since, so what was added is taken out again")
+        if digest(account.read()) != change["written"] or any(digest(account.read(path)) != was["written"] for path, was in change.get("others", {}).items()):
+            raise Stop("authorized_keys was changed since, so the console's change is taken out again")
         call_off()
         return say(account, True, token)
 

@@ -15,7 +15,7 @@ On your Mac, on the VPN:
 
 - Terraform 1.17, and `jq`.
 - Your usual clone of op-works, on `main`, up to date. Its `tf-config/terraform.tfvars` holds the vSphere login.
-- The SSH key named in `tf-config/shared.tfvars`, loaded: `ssh-add -l` lists it.
+- The SSH key named in `tf-config/generated/ssh_keys.tfvars`, loaded: `ssh-add -l` lists it.
 - A copy of the current Debian image's `.ova`.
 
 Look at these first. Each must be so before you run anything:

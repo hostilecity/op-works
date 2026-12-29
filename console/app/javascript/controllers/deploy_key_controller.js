@@ -122,7 +122,7 @@ export default class extends Controller {
 
   // A private key pasted by mistake never leaves the page.
   check(event) {
-    if (!this.typedTarget.value.includes("PRIVATE KEY")) return
+    if (!/PRIVATE KEY|PuTTY-User-Key-File/.test(this.typedTarget.value)) return
     event.preventDefault()
     this.typedTarget.value = ""
     this.say("That's a private key. It wasn't kept. Paste the one that ends in .pub")

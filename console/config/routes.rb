@@ -66,6 +66,7 @@ Rails.application.routes.draw do
     member do
       post "deploy-key" => "deploy_keys#create", as: :deploy_key
       post "deploy-key/keep" => "deploy_keys#keep", as: :keep_deploy_key
+      post "deploy-key/remove" => "deploy_keys#remove", as: :remove_deploy_key
       post "deploy-key/try-again" => "deploy_keys#try_again", as: :try_deploy_key_again
     end
     # The Disks tab (INSTANCE-DISKS-TAB): each opens a change request.
@@ -243,6 +244,9 @@ Rails.application.routes.draw do
     resources :service_secrets, path: "service-secrets", only: %i[index create destroy], param: :name, constraints: { name: /[A-Z][A-Z0-9_]{0,62}/ }
     # Settings → SSH keys (SSH-KEYS): who can sign in to the instances.
     get "ssh-keys" => "ssh_keys#index", as: :ssh_keys
+    post "ssh-keys" => "ssh_keys#create"
+    post "ssh-keys/:id/keep" => "ssh_keys#keep", as: :keep_ssh_key, constraints: { id: /\d+/ }
+    post "ssh-keys/:id/try-again" => "ssh_keys#try_again", as: :try_ssh_key_again, constraints: { id: /\d+/ }
     post "ssh-keys/read" => "ssh_keys#read", as: :read_ssh_keys
   end
 end

@@ -67,7 +67,7 @@ module CiScope
     "spec/services/vsphere_disks_spec.rb" => [ "tf-config/test-rename/detach.xml" ],
     # The role's names for what a change's own run asks of it.
     "spec/services/runs/volume_ansible_spec.rb" => [ "ansible/roles/volumes/tasks/main.yml" ],
-    "spec/services/runs/console_key_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/shared.tfvars", "tf-config/modules/vm/main.tf" ],
+    "spec/services/runs/console_key_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/shared.tfvars", "tf-config/generated/ssh_keys.tfvars", "tf-config/modules/vm/main.tf" ],
     "spec/jobs/backup_folder_spec.rb" => [ "ansible/roles/backup_agent/**/*" ],
     # The hosts and images that each role names, which its catalog entry must list (SERVICE-REACH).
     "spec/models/service_catalog_spec.rb" => [ "ansible/roles/*/{tasks,templates,defaults,vars}/**/*" ],
