@@ -12,7 +12,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 - The switch locks GitHub out of nothing.
 - The laptop's and the console's key stay on every instance. His earlier picks stand where they fit: the private half is made in the browser and never stored, Replace and download, and removing needs only his code.
 - **Replace swaps the key in one change.** For deploy keys only, this takes the place of his earlier pick that the old key goes when he says so. His words, on #710: "any reason to keep the old key if we went through the process to replace it with a new key? that seems to make more work and not what a traditional cloud service would do".
-- **An app on two instances** can use one key for both, if he pastes its public half. He first agreed to a key for each, then said: "yeah i can just paste the public key, lets keep it simple". Make and download still makes a key for one instance.
+- **An app on two instances** can use one key for both, if he pastes its public half. He first agreed to a key for each, then said: "yeah i can just paste the public key, lets keep it simple". Make and download still makes a key for one instance. And: "yeah, one instance key doesnt need to know about the other".
 - **The older instances' keys are kept as everyone's are,** in a small file beside the instance's own. None has to be rebuilt for it: the console puts the key on over SSH, and the file's line in the instance's own file comes with its next rebuild.
 
 ## Drawn
@@ -21,7 +21,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 |---|---|
 | [`deploy-key-review.html`](../../mockups/console/deploy-key-review.html), [`deploy-key-review-downloaded.html`](../../mockups/console/deploy-key-review-downloaded.html) | Request instance, Review: its key, and once it is downloaded |
 | [`deploy-key-review-none.html`](../../mockups/console/deploy-key-review-none.html) | A database, after Not needed |
-| [`deploy-key-approve.html`](../../mockups/console/deploy-key-approve.html), [`deploy-key-approve-shared.html`](../../mockups/console/deploy-key-approve-shared.html) | Approving the instance; with a pasted key that another instance has too |
+| [`deploy-key-approve.html`](../../mockups/console/deploy-key-approve.html) | Approving the instance |
 | [`deploy-key-instance.html`](../../mockups/console/deploy-key-instance.html), [`deploy-key-instance-none.html`](../../mockups/console/deploy-key-instance-none.html) | The instance's Settings, with a key and without |
 | [`deploy-key-replace.html`](../../mockups/console/deploy-key-replace.html), [`deploy-key-replace-approve.html`](../../mockups/console/deploy-key-replace-approve.html) | Replacing it, and approving that |
 | [`deploy-key-replace-off.html`](../../mockups/console/deploy-key-replace-off.html) | The new key waits, as the instance is off |
@@ -32,7 +32,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 
 **At Request instance.** Make and download saves the public half with the request, then starts the download. Leaving Review and coming back shows the key that was made, with Replace and download, as the private half is gone. A request that is dropped or rejected takes its key with it: the next one makes another. The approval names the instance the key opens, who made it and when.
 
-**Paste a public key instead** is a small link wherever a key is made: on Review, in the Replace dialog, and in the one that Make and download opens in an instance's Settings. It may be a public key that another instance has, so one GitHub secret serves both. Nothing ties the two together: each instance keeps its own record and file, and Replace or Remove acts on the one it is pressed for. The approval says "Opens web-2 only", or "Also opens web-1" when the key is on, or on its way to, another instance. That is worked out from the keys' fingerprints when the change is planned, and an approval of another answer isn't taken. The console's own key, one of his that is on every instance, and a private key are refused, as today.
+**Paste a public key instead** is a small link wherever a key is made: on Review, in the Replace dialog, and in the one that Make and download opens in an instance's Settings. It may be a public key that another instance has, so one GitHub secret serves both. **No screen, approval or check compares an instance's deploy key with another instance's.** Each has its own record, file, Replace and Remove. So the approval says what this change does, "Opens web-2", and not "only". A private key is refused, and so are the console's own key and one of his that is on every instance, as those are on the instance already.
 
 **No key.** Not needed is pressed for that one instance. A runner or a tunnel shows no deploy key at all, on Review or in Settings. One can be made later in the instance's Settings, with an approval.
 
