@@ -27,7 +27,10 @@ class SshKeysPage
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
-  def deploy = instances.select(&:deploy_key).map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key["fingerprint"], instances: [ instance ], instance:) }
+  # One that was taken off is there until it is known to be off.
+  def deploy
+    instances.select { _1.deploy_key || _1.deploy_key_owed? }.map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key&.fetch("fingerprint") || instance.old_deploy_keys.last, instances: [ instance ], instance:) }
+  end
 
   # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
   # says nothing of a line added since.

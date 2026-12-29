@@ -94,7 +94,7 @@ module Runs
 
           refuse_stuck_volumes!(change, plan.new_volume_files)
           open_reach!(change, log) # before anything of its own
-          APPLY_STEP[change.kind]&.then { steps.start(_1) }
+          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) }
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
           Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
@@ -477,15 +477,15 @@ module Runs
       names = change.applied? ? change.puts_key_on : []
       return if names.empty?
 
-      steps.follows(:put_key)
-      if change.instance_key.nil?
+      steps.follows(change.removes_key? ? :take_key_off : :put_key)
+      if change.gives_tenant_key?
         key = SshKey.find_by(kind: "deploy", tenant: change.root, fingerprint: change.plan_facts["puts_key"])
         return log.console("#{change.root}'s deploy key is another by now, so it goes on no other instance.") unless key
 
         Instance.current.where(tenant: change.root, name: names, deploy_key: nil).find_each { InstanceKey.keep_tenants!(_1, key) }
       end
-      steps.following(:put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:), root: change.root)
-      log.console("Adding the deploy key to #{names.to_sentence}, in a run of its own.")
+      steps.following(change.removes_key? ? :take_key_off : :put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:), root: change.root)
+      log.console("#{change.removes_key? ? 'Taking the deploy key off' : 'Adding the deploy key to'} #{names.to_sentence}, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start adding the deploy key to #{names.to_sentence} (#{e.class.name.demodulize}): Try again in the instance's Settings starts it.")
     end

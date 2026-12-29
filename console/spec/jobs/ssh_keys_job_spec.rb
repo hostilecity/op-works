@@ -114,6 +114,23 @@ RSpec.describe Runs::SshKeysJob do
       expect(web.reload).to have_attributes(ssh_keys_note: "web-1 still reports the deploy key that was taken off", deploy_key_owed?: true)
     end
 
+    it "takes one that was removed off, and gives the instance none, while main has none" do
+      web.update!(deploy_key: nil)
+      off!(old)
+      expect(run!.state).to eq("failed")
+      expect(web.reload.ssh_keys_note).to eq("main has a deploy key for web-1")
+      fake.join("instance_web-1.deploy.pub").delete
+      answer("web-1", "put", { changed: true, token:, keys: listed(laptop) })
+      answer("web-1", "keep", { changed: true, token:, keys: listed(laptop) })
+      expect(run!).to have_attributes(state: "succeeded", summary: "The deploy key is off web-1 now.")
+      asked = JSON.parse(plays.first[4])
+      expect([ asked["ssh_keys_removed"], asked["ssh_keys_wanted"].size ]).to eq([ [ old ], 2 ])
+      expect(web.reload.deploy_key_owed?).to be(false)
+      web.update!(ssh_keys: nil) # nobody knows what it has
+      OwedSshKeysJob.perform_now
+      expect(Run.where(job_type: "ssh_keys", state: "queued").count).to eq(1)
+    end
+
     it "does nothing while the list of old ones isn't as the console wrote it" do
       fake.join("instance_web-1.deploy.old").write("#{console_key}\n")
       expect(run!.state).to eq("failed")
@@ -159,7 +176,7 @@ RSpec.describe Runs::SshKeysJob do
     answer("db-1", "put", nil, recap: "ok=0 changed=0 unreachable=1 failed=0", error: "fatal: [db-1.example.net]: UNREACHABLE! => {\"msg\": \"Connection timed out\"}\n")
     run = run!
     reach = "Can't reach db-1: check that it's on and that its address is right"
-    expect(run).to have_attributes(state: "failed", summary: "The deploy key is on web-1 now. old-1 is off: it goes on once it's back. It isn't on db-1: #{reach}.")
+    expect(run).to have_attributes(state: "failed", summary: "The deploy key is on web-1 now. old-1 is off: that's done once it's back. It wasn't changed on db-1: #{reach}.")
     expect([ db, web, old ].map { _1.reload.ssh_keys_note }).to eq([ reach, nil, "It's off" ])
     expect(Runs.put_owed_keys!("shop").parameters).to eq("tenant" => "shop")
     expect(Runs.put_owed_keys!("shop")).to be_nil # one is at it
@@ -198,7 +215,7 @@ RSpec.describe Runs::SshKeysJob do
     expect(plays.size).to eq(5) # what isn't a token is never handed on
     answer("web-1", "put", nil, recap: "ok=2 changed=0 unreachable=0 failed=1")
     run!
-    expect(web.reload.ssh_keys_note).to eq("The keys weren't added to web-1: read the log")
+    expect(web.reload.ssh_keys_note).to eq("The keys on web-1 weren't changed: read the log")
   end
 
   it "puts a key that was its old tenant's on an instance that moved before it was there" do

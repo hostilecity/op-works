@@ -136,9 +136,9 @@ RSpec.describe "An instance's deploy key", :request_steps, :signed_in, type: :re
 
     it "says whose it is, why it isn't there yet, and tries again what was approved" do
       web.update!(deploy_key: own, ssh_keys: [ { "fingerprint" => console_key } ], ssh_keys_read_at: Time.current)
-      expect(settings).to eq("Deploy key #{console_key.first(15)}… Made by jane@example.com, 28 Dec Replace and download")
+      expect(settings).to eq("Deploy key #{console_key.first(15)}… Made by jane@example.com, 28 Dec Replace and download Remove")
       web.update!(ssh_keys: [], ssh_keys_note: "Can't reach web-1")
-      expect(settings).to end_with("Not on web-1 Can't reach web-1 Try again Replace and download")
+      expect(settings).to end_with("Not on web-1 Can't reach web-1 Try again Replace and download Remove")
       post try_deploy_key_again_instance_path(web)
       expect(Run.where(job_type: "ssh_keys").sole).to have_attributes(root: "shop", started_by_id: operator.id)
       expect(settings).to end_with("Being added to web-1")
@@ -163,17 +163,50 @@ RSpec.describe "An instance's deploy key", :request_steps, :signed_in, type: :re
       expect(settings).to eq("Deploy key #{console_key.first(15)}… Made by jane@example.com, 28 Dec Being replaced")
       change.update_columns(state: "applied")
       web.update!(deploy_key: own.merge("fingerprint" => console_key(:third)), old_deploy_keys: [ console_key ], ssh_keys_note: "Can't reach web-1")
-      expect(settings).to end_with("New key isn't on web-1 yet Can't reach web-1. The old key still works Try again Replace and download")
+      expect(settings).to end_with("New key isn't on web-1 yet Can't reach web-1. The old key still works Try again Replace and download Remove")
       web.update!(power_state: "off")
       expect(settings).to eq("Deploy key #{console_key(:third).first(15)}… Made by jane@example.com, 28 Dec New key goes on when web-1 is back")
       settings(dialog: "deploy_key")
       expect(page.at_css("#deploy_key_dialog")).to be_nil
     end
 
+    it "is removed with a new code each time, and says so until it is off" do
+      secret = enrol_second_factor(operator).first
+      web.update!(deploy_key: own, ssh_keys: [ { "fingerprint" => console_key } ], ssh_keys_read_at: Time.current)
+      settings(dialog: "deploy_key_remove")
+      expect(page.at_css("#deploy_key_remove_dialog").text.squish).to eq("Remove web-1's deploy key? GitHub can't deploy to web-1 after that. Sessions that are open stay open. Cancel Remove")
+      remove = ->(**more) { post(remove_deploy_key_instance_path(web), params: { seen: console_key, **more }) }
+      remove.()
+      expect([ response.status, ChangeRequest.count ]).to eq([ 403, 0 ])
+      expect(page.text.squish).to include("remove web-1's deploy key")
+      remove.(second_factor_code: totp_code(secret), seen: console_key(:third))
+      expect(flash[:alert]).to eq("web-1's deploy key is another by now. Reload the page")
+      travel 1.minute
+      remove.(second_factor_code: totp_code(secret))
+      change = ChangeRequest.sole
+      expect(web.reload.deploy_key["removing"]).to include("change" => change.id, "by" => operator.id)
+      expect(settings).to end_with("28 Dec Being removed")
+      get change_request_path(change)
+      expect(response).to have_http_status(:ok)
+      settings(dialog: "deploy_key_remove")
+      expect(page.at_css("#deploy_key_remove_dialog")).to be_nil
+      change.update_columns(state: "applied")
+      web.update!(deploy_key: nil, old_deploy_keys: [ console_key ], ssh_keys_note: "Can't reach web-1")
+      expect(settings).to eq("Deploy key Not off web-1 yet Can't reach web-1. It still works Try again Make and download")
+      get ssh_keys_path
+      expect(page.css(".tn").map { _1.text.squish }.last).to include("Tenant shop · #{console_key.first(15)}…", "Not off web-1 yet")
+      post try_deploy_key_again_instance_path(web)
+      expect(settings).to eq("Deploy key Being removed from web-1")
+      web.update!(power_state: "off")
+      expect(settings).to eq("Deploy key Comes off when web-1 is back")
+      web.update!(ssh_keys: [])
+      expect(settings).to eq("Deploy key None Make and download")
+    end
+
     it "asks for a code to keep one that main has and nobody made here" do
       secret = enrol_second_factor(operator).first
       web.update!(deploy_key: own.except("by", "at").merge("stranger" => true), ssh_keys: [], ssh_keys_read_at: Time.current)
-      expect(settings).to eq("Deploy key #{console_key.first(15)}… Nobody made it here It goes on no instance until you keep it Keep it Replace and download")
+      expect(settings).to eq("Deploy key #{console_key.first(15)}… Nobody made it here It goes on no instance until you keep it Keep it Replace and download Remove")
       post keep_deploy_key_instance_path(web)
       expect(response).to have_http_status(:forbidden)
       expect(page.text.squish).to include("keep web-1's deploy key")

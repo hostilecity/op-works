@@ -157,13 +157,22 @@ class ChangeRequest < ApplicationRecord
   # The fingerprint of the key whose place that one takes, or nil.
   def replaces_key = instance_key&.fetch("replaces", nil)
 
+  # Whether it takes its instance's deploy key off main (InstanceKey.remove!): its file deleted, where main has one, and its fingerprint
+  # with those that were taken off.
+  def removes_key? = kind == "deploy_key" && files_shaped? && files.none? { _1.key?("deploy_key") }
+
+  # The fingerprint of the key it takes off, once its run read main, or nil.
+  def removes = (old_keys&.last if removes_key?)
+
+  after_update(if: -> { saved_change_to_state?(to: "rejected") && removes_key? }) { InstanceKey.kept!(self) }
+
   # The fingerprints of the deploy keys that are taken off its instance, as it writes them, or nil when it doesn't.
   def old_keys = files.find { _1.key?("old_keys") }&.then { _1["old_keys"]["keys"].pluck("fingerprint") }
 
   # Whether its instance was to get its tenant's deploy key, from before a key was one instance's: it asked for it, or its approval says
   # so. It still does, so what was approved is what is applied.
   def gives_tenant_key?
-    return false unless %w[request rebuild deploy_key].include?(kind) && files_shaped? && instance_key.nil?
+    return false unless %w[request rebuild deploy_key].include?(kind) && files_shaped? && instance_key.nil? && !removes_key?
 
     key_files.any? || Array(ssh_keys).any? { _1["kind"] == "deploy" && _1["name"] != Runs::InstanceKeys::OWN }
   end
@@ -308,7 +317,7 @@ class ChangeRequest < ApplicationRecord
   # The instance this change is for, by its file's name: also the VM's hostname.
   # A put_back's is the one it was asked for on, or "" for its whole tenant.
   # A tenant's deploy key, from before a key was one instance's, is its whole tenant's.
-  def instance_name = kind == "deploy_key" && instance_key.nil? ? "" : puts_back? ? files.first["put_back"]["name"].to_s : File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.deploy\.pub|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
+  def instance_name = kind == "deploy_key" && gives_tenant_key? ? "" : puts_back? ? files.first["put_back"]["name"].to_s : File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.deploy\.(?:pub|old)|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
 
   # Whether the volume a Grow or Delete acts on is attached: its instance's file is the change's.
   def attached_volume? = VOLUME_CHANGE_KINDS.include?(kind) && files.first.to_h.key?("write")
@@ -871,7 +880,7 @@ class ChangeRequest < ApplicationRecord
 
   # The instance's pending change (open, or merged and not applied), or nil: its file's, or its rename, whose file is the
   # new name's (INSTANCE-RENAME).
-  def self.pending_for(instance) = instance.instance_file && (pending.find_by(target_path: [ instance.instance_file, Generated::InstanceKeyFile.path_for(instance.tenant, instance.name) ]) || pending.find_by(kind: "rename", root: instance.tenant, renamed_from: instance.name))
+  def self.pending_for(instance) = instance.instance_file && (pending.find_by(target_path: [ instance.instance_file, *[ Generated::InstanceKeyFile, Generated::OldKeysFile ].map { _1.path_for(instance.tenant, instance.name) } ]) || pending.find_by(kind: "rename", root: instance.tenant, renamed_from: instance.name))
 
   # The change that writes or deletes a retired instance's volumes file (VOLUME-DISKS) and isn't finished with it, or
   # nil: a retire of that name, or an Attach of one of its volumes.
@@ -1260,6 +1269,7 @@ class ChangeRequest < ApplicationRecord
       drop_first_copy!(actor: Audit::SYSTEM)
     end
     reopen_taken_back! if failed
+    InstanceKey.kept!(self) if failed && !merged? && removes_key?
     failed
   end
 
@@ -1379,12 +1389,22 @@ class ChangeRequest < ApplicationRecord
     tenant_file_matches if kind == "tenant"
   end
 
-  # Its key, then those that are taken off (the worker adds that file from main, Runs::ProposeJob#list_old_keys!), all one instance's.
+  # Its key, or its file's deletion, then those that are taken off (the worker adds that file from main, Runs::ProposeJob#list_old_keys!), all one instance's.
   def deploy_key_files_match
+    return removal_files_match if removes_key?
+
     key, old = files.map { |file| file.values.first if file.one? }
     return if [ [ [ "deploy_key" ] ], [ [ "deploy_key" ], [ "old_keys" ] ] ].include?(files.map(&:keys)) && key["tenant"] == root && (old.nil? || old.values_at("tenant", "name") == key.values_at("tenant", "name"))
 
     errors.add(:files, "must be one instance's deploy key, then those that were taken off it")
+  end
+
+  def removal_files_match
+    names = paths.filter_map { |path| [ Generated::InstanceKeyFile, Generated::OldKeysFile ].filter_map { _1::PATH.match(path) }.first }
+    shapes = [ [ [ "delete" ] ], [ [ "delete" ], [ "old_keys" ] ], [ [ "old_keys" ] ] ]
+    return if shapes.include?(files.map(&:keys)) && names.size == paths.size && names.map { _1[:name] }.uniq.one? && names.all? { Tenants::Roots.key_at(_1[:root]) == root }
+
+    errors.add(:files, "must delete one instance's deploy key, and list it with those that were taken off it")
   end
 
   # The instance's deploy key, which a request writes, and a rebuild while main hasn't got it (InstanceKey).
@@ -1611,6 +1631,7 @@ class ChangeRequest < ApplicationRecord
 
     file_operations.each do |operation, target|
       next unless operation == :delete # a tenant_root change's folder is checked with its kind (root_deletion_matches)
+      next if kind == "deploy_key" # its instance's own (removal_files_match)
 
       if kind == "access"
         errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s) || Generated::TenantAccessFile::PATH.match?(target.to_s)
