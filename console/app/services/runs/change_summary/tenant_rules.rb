@@ -9,6 +9,8 @@ module Runs
       def about_tenant
         @tenant = Tenants::Roots.label(@change.tenant_key)
         entry = tenant_entry
+        return about_rail if @change.tenant_rail
+
         case @change.tenant_step
         when "create"
           return about_rails if tenant_entries.many?
@@ -20,6 +22,22 @@ module Runs
         when "drop" then effect("warn", "#{@tenant}'s network stops working")
         when "remove"
           gone("Tenant", @tenant)
+          effect("note", "Its address range is free again")
+        end
+      end
+
+      # One rail of a tenant that stays (RailAddition, RailDrop).
+      def about_rail
+        entry = tenant_entry
+        posture = Tenant.by_key(@change.tenant_key)&.posture_of(@change.tenant_rail) || @change.tenant_rail.split("/").last
+        case @change.tenant_step
+        when "create"
+          row("Rail", POSTURES.fetch(posture), note: "#{Tenants::VM_ADDRESSES} instances")
+          row("Address range", entry["subnet"]) if entry["subnet"]
+          row("Opens", "Nothing yet", note: "Its rules need a second approval")
+        when "drop" then gone("Rail", POSTURES.fetch(posture))
+        when "remove"
+          gone("Rail", POSTURES.fetch(posture))
           effect("note", "Its address range is free again")
         end
       end
@@ -36,7 +54,7 @@ module Runs
 
       # The tenant as the network project's plan took it, from the tenants file: each network's entry, in the rails' order.
       def tenant_entries
-        @tenant_entries ||= @plans[Tenants::Roots::NETWORK]&.variable("tenants").to_h.select { |key, _| TenantRail.tenant_of(key) == @change.tenant_key }.values.map(&:to_h).sort_by { Tenants::POSTURES.index(_1["posture"]).to_i }
+        @tenant_entries ||= @plans[Tenants::Roots::NETWORK]&.variable("tenants").to_h.select { |key, _| @change.tenant_rail ? key == @change.tenant_rail : TenantRail.tenant_of(key) == @change.tenant_key }.values.map(&:to_h).sort_by { Tenants::POSTURES.index(_1["posture"]).to_i }
       end
 
       def tenant_entry = tenant_entries.first.to_h
@@ -48,8 +66,9 @@ module Runs
       end
 
       def tenant?(action)
-        return opened?(action) if own_access?(action)
-        return false unless TenantRail.object_of?(@change.tenant_key, action.address)
+        return opened?(action) if own_access?(action) && !@change.rules_dropped.include?(action.address)
+        return rule_dropped?(action) if @change.rules_dropped.include?(action.address)
+        return false unless @change.tenant_rail ? action.address[TenantRail::OBJECT, :key] == @change.tenant_rail : TenantRail.object_of?(@change.tenant_key, action.address)
         return port_group?(action) if action.address.start_with?("vsphere_host_port_group.")
 
         case action.type
@@ -76,7 +95,11 @@ module Runs
 
       # One thing of each network: a row of its own, or a line of one row for a tenant with several.
       def tenant_row(label, value, note:)
-        return row(label, value, note:) unless tenant_entries.many?
+        unless tenant_entries.many?
+          row(label, value, note:) or return false
+          @rows.last["technical"] = true if @change.tenant_rail && @change.tenant_step == "create"
+          return true
+        end
 
         lines_of(label.pluralize, "#{value}, #{note.sub(/\A(?:On|Gives)/, &:downcase)}")
         @rows.find { _1["label"] == label.pluralize }["technical"] = true if @change.tenant_step == "create" # the page has them in Technical details
@@ -86,6 +109,14 @@ module Runs
       # The ports that a rail opens as it becomes ready beside others (RailOpenings): each listed, as nothing else says so.
       def opened?(action)
         firewall?(action) { |label, line, note, _| lines_of(label == "New rule" ? "Opens" : label, [ line, note ].compact_blank.join(", ")) }
+      end
+
+      # A rule that goes with its rail: an outbound one, or what it reached on the rail behind.
+      def rule_dropped?(action)
+        return false unless action.delete?
+        return part_of(action, "goes with its rules") if action.type == FirewallRules::ALIAS
+
+        firewall?(action) { |_, line, note, _| lines_of("Its rules", [ line, note ].compact_blank.join(", "), counted: "rule") }
       end
 
       # What the network tells its instances to use, with one address said once: "gateway, DNS and
@@ -101,7 +132,7 @@ module Runs
 
       # Created, as the block says, or deleted in a step that removes the tenant, whose own rows say so.
       def made_or_gone?(action)
-        return removing?(action) && part_of(action, "goes with the tenant") if action.delete?
+        return removing?(action) && part_of(action, @change.tenant_rail ? "goes with the rail" : "goes with the tenant") if action.delete?
         return false unless action.create?
 
         yield

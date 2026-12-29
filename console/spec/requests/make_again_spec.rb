@@ -70,6 +70,18 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
     expect(controller.helpers.make_again(move)).to eq([ instance_path(web, tab: "settings", dialog: "move", move_target: "media"), :get ])
   end
 
+  it "opens Add a rail with the rail (RAILS-ADD-DROP)" do
+    shop = railed_tenant!("solo", "protected")
+    state_bucket!(actor: operator)
+    change = RailAddition.new(tenant: shop, posture: "private").submit!(actor: operator)
+    change.failed!(from: "proposing", message: "x")
+    expect(shop.reload.postures).to eq(%w[protected])
+    get change_request_path(change)
+    link = page.at_css("a[href*='dialog=add_rail']") or raise page.at_css("main").text.squish
+    get link["href"]
+    expect(page.at_css("#add_rail_dialog input[checked]")["value"]).to eq("private")
+  end
+
   it "opens Create tenant with the name and the posture" do
     change = failed!("tenant", root: "network", title: "Create tenant media (private)", files: [ { "tenants" => { "tenant" => "media", "step" => "create", "entries" => [] } } ])
     get way(change)

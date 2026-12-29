@@ -116,7 +116,7 @@ RSpec.describe "tf-config/bin/tf" do
         echo "$folder $2 ${TF_PLUGIN_CACHE_DIR-none}" >> "#{@dir}/calls"
         case "$2-$folder" in init-*noinit) echo "$folder: no provider" >&2; exit 1 ;; esac
         echo "$folder $2 one"; sleep 0.05; echo "$folder $2 two" >&2
-        case "$2-$folder" in validate-*bad*) exit 255 ;; esac
+        case "$2-$folder" in validate-*bad*) exit 255 ;; test-*empty*) echo "Success! 0 passed, 0 failed." ;; test-*) printf 'Success!\\033[0m 10 passed, 0 failed.\\n' ;; esac
       SH
     end
 
@@ -134,6 +134,14 @@ RSpec.describe "tf-config/bin/tf" do
       out, code = each_of("validate", "bad-1", "a", "noinit", "b", "c", "d", "bad-2", "e")
       expect([ code, out.last ]).to eq([ 1, "::error::terraform validate passed in 5 of 8 folders. Failed: bad-1 bad-2 noinit " ])
       expect(out).to include("== noinit FAILED", "noinit: no provider", "== bad-2 FAILED", "bad-2 validate two", "== e ok")
+    end
+
+    # Terraform calls that a success: a test that .gitignore kept out of git passed (review of #728).
+    it "fails a test of a folder where none ran" do
+      expect(each_of("test", "a", "b").then { |out, code| [ out.last, code ] }).to eq([ "terraform test passed in all 2 folders.", 0 ])
+      out, code = each_of("test", "a", "empty")
+      expect([ out.last, code ]).to eq([ "::error::terraform test passed in 1 of 2 folders. Failed: empty ", 1 ])
+      expect(out).to include("== empty FAILED: no test ran", "== a ok")
     end
 
     # It said that all had passed, with Terraform never run (review of #636).

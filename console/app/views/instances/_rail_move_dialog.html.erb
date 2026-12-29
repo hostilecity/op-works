@@ -1,0 +1,49 @@
+<%# Move to another rail (RAILS-MOVE; mockup rails-move.html): the rail, whose select opens the dialog again for another, what is
+    kept, its new address, and what closes, stays and opens. A rail that can't take it says why in place of the rest. %>
+<%# locals: (instance:, move:) %>
+<% back = setting_card_path(instance, :rail_move) %>
+<% blocked = setting_reason(:rail_move, move) %>
+<% refused = move.rail_blocked unless blocked %>
+<% ready = !blocked && !refused %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="rail_move_dialog" class="svc-dialog" open aria-labelledby="rail_move_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>" data-drawer-opener-value="rail_move_open" data-action="cancel->drawer#cancel">
+  <div class="svc-dh">
+    <h2 id="rail_move_dialog_title">Move <%= instance.name %> to another rail</h2>
+    <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+  </div>
+  <div class="svc-db">
+    <% if blocked %>
+      <div class="notice-alert" role="alert"><p>Nothing was done. <%= blocked_why(instance, blocked) %>.</p></div>
+    <% else %>
+      <%= form_with url: instance_path(instance), method: :get, class: "svc-f", data: { controller: "autosubmit" } do %>
+        <%= hidden_field_tag :tab, "settings", id: nil %>
+        <%= hidden_field_tag :dialog, "rail_move", id: nil %>
+        <label for="rail_move_rail">Rail</label>
+        <div class="flex items-center gap-2">
+          <%= select_tag :rail, options_for_select(move.targets.map { [ _1.words, _1.rail.posture, { disabled: _1.reason.present? } ] }, move.to&.posture), id: "rail_move_rail", class: "fld min-w-0", data: { action: "change->autosubmit#submit" } %>
+          <noscript><button type="submit" class="btn-outline">Show</button></noscript>
+        </div>
+      <% end %>
+      <% if refused %>
+        <div class="notice-alert" role="alert" id="rail_move_refused"><p><%= "Nothing was done. " if move.errors.any? %><%= blocked_why(instance, refused) %>.</p></div>
+      <% else %>
+        <% if move.errors.any? %><div class="notice-alert" role="alert"><div><% move.errors[:base].each do |message| %><p><%= message %></p><% end %></div></div><% end %>
+        <h3>Kept</h3>
+        <ul class="kept-list" id="rail_move_kept">
+          <% [ "Name and DNS", "Disks, volumes, services and backups" ].each do |kept| %><li><%= icon(:check, size: 18) %><span><%= kept %></span></li><% end %>
+        </ul>
+        <p id="rail_move_address">Its address changes<% if move.old_address %> from <span class="font-mono text-[13px]"><%= move.old_address %></span><% end %>, and it restarts once. Update anything that uses the old address.</p>
+        <div class="svc-callout" id="rail_move_access"><strong>Access changes</strong><ul><% [ *move.closes, *move.keeps, *move.opens ].each do |line| %><li><%= line %></li><% end %></ul></div>
+        <% if (lost = move.unreached).any? %>
+          <div class="svc-callout" id="rail_move_unreached"><strong>Its services also need</strong><ul><% lost.each do |row| %><li><%= row.to %> on <%= RailMoveEffects.numbers([ row.port ], row.protocol) %></li><% end %></ul></div>
+        <% end %>
+        <%= form_with url: move_rail_instance_path(instance), method: :post, id: "rail_move_form", data: { turbo: false } do %><%= hidden_field_tag :rail, move.to.posture, id: nil %><% end %>
+      <% end %>
+    <% end %>
+  </div>
+  <div class="svc-df">
+    <%= needs_approval if ready %>
+    <%= link_to ready ? "Cancel" : "Close", back, class: "btn-outline", data: { action: "drawer#close" } %>
+    <% if ready %><button type="submit" form="rail_move_form" class="btn">Move</button><% end %>
+  </div>
+</dialog>

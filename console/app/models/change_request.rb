@@ -49,6 +49,8 @@
 class ChangeRequest < ApplicationRecord
   include MoveChange
   include RenameChange
+  include RailMoveChange
+  include TenantChange
   include DetachChange
   include ChangeReach
 
@@ -71,7 +73,7 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key ssh_key].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back rail_move deploy_key ssh_key].freeze
   # An ssh_key change (SSH-KEYS) adds a key to the ones on every instance ([{ "personal_keys" => { "add", "roots", "lines" } }]), or takes
   # one off them ("remove" => { "fingerprint", "name" }), and then writes the list of removed ones ({ "removed_keys" => { "keys" } }). Its
   # plans are every instance root's, as each takes the list; its own root, for the pull request's place in the queue, is the network.
@@ -104,7 +106,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key ssh_key].freeze
+  SUPERSEDABLE_KINDS = %w[rail_move request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key ssh_key].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -249,7 +251,7 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("removed_keys")
         [ :write, Generated::RemovedKeysFile.new(keys: file.fetch("removed_keys").fetch("keys")) ]
       elsif file.key?("tenant_root")
-        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails").symbolize_keys) ]
+        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails", "first").symbolize_keys) ]
       elsif file.key?("access_control")
         values = file.fetch("access_control")
         [ :write, Generated::AccessControlFile.new(tenant: values.fetch("tenant"), name: values.fetch("name"), hostnames: values.fetch("hostnames"), **moved_from(file)) ]
@@ -261,7 +263,7 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
       elsif file.key?("tunnel")
         values = file.fetch("tunnel")
-        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file),
+        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file), zones: values["zones"].to_h,
                                              takeovers: values["takeovers"].to_h.transform_values { _1["record"] }, let_go: values["leaving"].to_h.select { |_, record| record["kept"] }.keys) ]
       elsif file.key?("volumes")
         values = file.fetch("volumes")
@@ -330,6 +332,7 @@ class ChangeRequest < ApplicationRecord
   def roots
     return [ root, source_root, Tenants::Roots::NETWORK ] if %w[move revert].include?(kind)
     return rename_roots if kind == "rename"
+    return [ Tenants::Roots::NETWORK, root ] if moves_rail?
     return files.first.fetch("access_list").fetch("roots") if kind == "access_list"
     return put_back_roots if puts_back_several?
     return files.first.fetch("personal_keys").fetch("roots") if kind == "ssh_key"
@@ -339,7 +342,7 @@ class ChangeRequest < ApplicationRecord
 
     case tenant_step
     when "create" then [ *(tenant_key if writes_root?), Tenants::Roots::HOST, Tenants::Roots::NETWORK ]
-    when "remove" then [ Tenants::Roots::NETWORK, Tenants::Roots::HOST ]
+    when "remove" then [ *(tenant_key if writes_root?), Tenants::Roots::NETWORK, Tenants::Roots::HOST ] # its root first: it lets go of the port group
     when "root" then [ tenant_key ]
     else [ root ]
     end
@@ -350,11 +353,17 @@ class ChangeRequest < ApplicationRecord
   # VLAN device and port group go); root, its root's files alone (Write its root).
   def tenant_key = kind == "tenant" ? (files.first["tenants"] || files.first["tenant_root"])&.fetch("tenant", nil) : nil
 
+  # The one rail it adds to a tenant that was there or drops from it, by its key, or nil (RailAddition, RailDrop).
+  def tenant_rail = kind == "tenant" ? files.first.dig("tenants", "rail") : nil
+
   # The rail that the instance it writes is on, by posture, or nil.
   def rail = files_shaped? ? files.first.dig("write", "rail") : nil
 
+  # What a rail's drop takes out of the network project beside the rail itself, by address (RailDrop#rules_gone).
+  def rules_dropped = tenant_rail ? Array(files.first.dig("tenants", "gone")) : []
+
   # The openings between a tenant's rails that it lists, by their ids: of a port it exposes, or of a rail that becomes ready.
-  def opens = exposure ? (exposure["operation"] == "expose" ? exposure["opens"].map { _1["id"] } : []) : (tenant_step == "assign" ? Array(tenant_access_for(tenant_key).to_h["openings"]).map { _1["id"] } : [])
+  def opens = moves_rail? ? opening_rules.filter_map { _1["id"] if _1["opening"] } : exposure ? (exposure["operation"] == "expose" ? exposure["opens"].map { _1["id"] } : []) : (tenant_step == "assign" ? Array(tenant_access_for(tenant_key).to_h["openings"]).map { _1["id"] } : [])
 
   # The rules a port it exposes or closes has, as Runs::ReachWork compares them, and the file's state with them.
   def exposure_rules = exposure["opens"].map { |opening| { "id" => opening["id"], "opening" => true, "tenant" => TenantRail.tenant_of(opening["from"]), "from" => opening["from"], "to" => exposure["vm"], "vm" => exposure["vm"], "port" => exposure["name"], **exposure.slice("ports", "protocol") } }
@@ -658,9 +667,13 @@ class ChangeRequest < ApplicationRecord
   # planned: { hostname => { "record" => their import ID, "from" => the target they had } }. The worker finds them.
   def takes_over = tunnel_values.to_h["takeovers"].to_h.slice(*Array(tunnel_values.to_h["taking"]))
 
-  # The records taken over before whose routes this change removes: the same, with "kept", whether the record is left as it
-  # is, since it points to another tunnel again ("now").
+  # The records of the root's own whose routes this change removes, taken over before or in another zone than the tunnel's
+  # (TUNNEL-ZONES): the same, with "kept", whether the record is left as it is, since it points to another tunnel again ("now") or
+  # its zone isn't one the token can edit any more ("unreached").
   def leaves_records = tunnel_values.to_h["leaving"].to_h
+
+  # The zone of a route's record, by name: the tunnel's, or another that the route is in (TUNNEL-ZONES).
+  def tunnel_zone(hostname) = tunnel_values.dig("zones", hostname, "name") || tunnel_values.fetch("dns_zone")
 
   # A merged takeover whose apply stopped: Plan again finishes it, or a change that removes its routes takes its place
   # (ServicesRequest#stopped_takeover).
@@ -1033,13 +1046,16 @@ class ChangeRequest < ApplicationRecord
   # Every change that writes or deletes a tenant's access file, or any tenant's: those, and renames (INSTANCE-RENAME).
   def self.touching_tenant_access(key = nil)
     own = key ? tenant_access.where(target_path: Generated::TenantAccessFile.path_for(key)) : tenant_access
-    own.or(where(kind: [ "rename", "tenant", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
+    own = own.or(where(kind: [ "rename", "tenant", "rail_move", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
+    # The drop of a rail that had its last rules (RailDrop).
+    own.or(where(kind: %w[tenant rail_move]).where(key ? [ "files @> ?", [ { delete: Generated::TenantAccessFile.path_for(key) } ].to_json ] : [ "jsonb_path_exists(files, ?::jsonpath)", '$[*].delete ? (@ starts with "tf-config/projects/network/access_tenant_")' ]))
   end
 
   # The state this change leaves each tenant's access file in: { tenant => state, or nil when it deletes it }.
   def tenant_access_entries
     written = files.filter_map { _1["tenant_access"] }.to_h { [ _1["tenant"], _1["state"] ] }
-    written.empty? && (match = Generated::TenantAccessFile::PATH.match(target_path.to_s)) ? { match[:tenant] => nil } : written
+    gone = %w[tenant rail_move].include?(kind) ? files.last["delete"].to_s : target_path.to_s
+    written.empty? && (match = Generated::TenantAccessFile::PATH.match(gone)) ? { match[:tenant] => nil } : written
   end
 
   def tenant_access_for(key) = tenant_access_entries[key]
@@ -1128,7 +1144,7 @@ class ChangeRequest < ApplicationRecord
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
-  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save? || unfinished_put_back? || replan?) && !(kind == "move" && merged?)
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save? || unfinished_put_back? || replan?) && !(%w[move rail_move].include?(kind) && merged?) && !passed_on?
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.
@@ -1478,6 +1494,7 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
     return errors.add(:files, "must write a tenant's access file, then delete its instances' access files, for a migration") if kind == "access_migrate" && (shape.first != [ "tenant_access" ] || shape.drop(1).empty? || shape.drop(1).any? { _1 != [ "delete" ] })
     return move_files_match if MOVE_KINDS.include?(kind)
+    return rail_move_files_match if moves_rail?
     return root_deletion_matches(shape) if kind == "tenant_root"
     return access_list_matches(shape) if kind == "access_list"
     return access_control_matches(shape) if kind == "access_control"
@@ -1686,6 +1703,8 @@ class ChangeRequest < ApplicationRecord
   def tenant_file_matches
     root_files = files.drop(1)
     # The rules of a rail that comes beside others open the ports between them (RailOpenings).
+    return tenant_rail_matches(root_files) if tenant_rail && tenant_step != "assign"
+
     root_files = [] if tenant_step == "assign" && root_files.map { _1.dig("tenant_access", "tenant") } == [ tenant_key ]
     return tenant_root_files_match(files, "write its root") if tenant_step == "root"
     return errors.add(:files, "must be the tenants file first for a tenant change") unless files.first.keys == [ "tenants" ]
@@ -1703,6 +1722,20 @@ class ChangeRequest < ApplicationRecord
       errors.add(:files, "must hold the tenant it's for") unless entry
       errors.add(:files, "must leave out the interface of the tenant it drops") if tenant_step == "drop" && entry && entry["interface"]
     end
+  end
+
+  # One rail's: the tenants file with it, without its interface, or without it, then the tenant's root file that names its rails
+  # (create, remove), or its rules without that rail's (drop).
+  def tenant_rail_matches(rest)
+    return errors.add(:files, "must name one of its tenant's rails") unless TenantRail.keys_of(tenant_key).include?(tenant_rail) && %w[create drop remove].include?(tenant_step)
+
+    fits = if tenant_step == "drop" then rest.empty? || (rest.one? && (rest.first.dig("tenant_access", "tenant") == tenant_key || rest.first == { "delete" => Generated::TenantAccessFile.path_for(tenant_key) }))
+    else rest.one? && rest.first["tenant_root"].to_h.values_at("tenant", "file") == [ tenant_key, "providers.tf" ]
+    end
+    errors.add(:files, "must be the tenants file and what else of its tenant names the rail") unless fits
+    entry = files.first.dig("tenants", "entries").find { Generated::TenantsFile.key_of(_1) == tenant_rail }
+    errors.add(:files, "must #{tenant_step == 'remove' ? 'leave out' : 'hold'} the rail it's for") unless entry.present? == (tenant_step != "remove")
+    errors.add(:files, "must leave out the interface of the rail") if entry && entry["interface"]
   end
 
   # A legacy tenant's deletion (LEGACY-TENANT-DELETE): its one entry names its own root's tenant, a legacy one, and the
@@ -1777,6 +1810,7 @@ class ChangeRequest < ApplicationRecord
       next rename_delete_allowed(target.to_s) if kind == "rename"
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
+      next if moves_rail? && target.to_s == Generated::TenantAccessFile.path_for(root)
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
               ([ Generated::ServicesFile, Generated::InstanceKeyFile, Generated::OldKeysFile ].filter_map { _1::PATH.match(target.to_s) }.first if kind == "retire") ||

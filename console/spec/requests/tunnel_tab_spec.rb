@@ -265,6 +265,33 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     dump("takeover-remove")
   end
 
+  it "offers every zone the token can edit, names those the tunnel has, and says what stays of a route in one it can't (TUNNEL-ZONES)" do
+    installed!
+    cloudflare_checked!("example.org", "hostilecity.net", account:)
+    get instance_path(vm, tab:, route: "add")
+    expect(page.css("#tunnel_route_zone option").map(&:text)).to eq([ "hostilecity.net", "example.org" ])
+    expect(facts("#tunnel_card")).to include("DNS zone" => "hostilecity.net")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "app", zone: "example.org", vm: "console", port: "443", scheme: "https" } }
+    change = ChangeRequest.order(:id).last
+    expect(change.files.last["tunnel"]["zones"].keys).to eq([ "app.example.org" ])
+    change.update_columns(state: "applied", merge_sha: "d" * 40, merged_at: now)
+    InstanceService.last.update!(services: change.files.first.dig("services", "services"))
+    get instance_path(vm, tab:)
+    expect(facts("#tunnel_card")).to include("DNS zones" => "hostilecity.net, example.org")
+    get instance_path(vm, tab:, route: "remove", hostname: "app.example.org")
+    expect(page.at_css("#service_dialog").text).to include("Its DNS record is deleted, so the hostname stops working.")
+    cloudflare_checked!("hostilecity.net", account:)
+    get instance_path(vm, tab:, route: "remove", hostname: "app.example.org")
+    expect(page.at_css("#route_lost_zone").text).to eq("The hostname stops working. Its DNS record stays, as the Cloudflare token can't edit example.org.")
+    get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
+    expect(page.at_css("#service_dialog .svc-callout").text).to eq("The Cloudflare token can't edit example.org any more, so nothing else can be removed while app.example.org is a route. Give the token that zone, or remove that route first.")
+    expect(page.at_css("#service_dialog").text).not_to include("Its DNS record is deleted")
+    expect(page.at_css("#service_dialog button[type=submit]")).to be_key("disabled")
+    dump("zones-held-remove")
+    get instance_path(vm, tab:, route: "edit", hostname: "app.example.org")
+    expect(page.at_css("#service_dialog button[type=submit]")).not_to be_key("disabled")
+  end
+
   it "shows a route whose takeover stopped, and lets Remove take its place, from the tab and from the change's page" do
     installed!
     host = "app.hostilecity.net"

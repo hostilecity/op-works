@@ -224,7 +224,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal || change.put_back_refusal || change.system_refusal || change.stranger_refusal || change.reach_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rail_move_refusal || change.rename_refusal || change.root_deletion_refusal || change.put_back_refusal || change.system_refusal || change.stranger_refusal || change.reach_refusal
   end
 
   def power_off_at = change.volume_powered_off_at
@@ -287,6 +287,7 @@ class ChangePage
     return "Waiting for tests to pass.#{' Nothing has been done yet.' if untouched?}" if change.apply_wait
     return "Checking once more before anything is touched." if !change.merged? && !change.of_main? && untouched?
     return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"
+    return RAIL_MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.moves_rail?
     return "#{@name} was shut down for this, and is started again after it." if power_off_at
 
     "Working on it."
@@ -361,6 +362,23 @@ class ChangePage
     "done" => ->(_) { "Every step is done, but the console didn't record it." }
   }.freeze
 
+  # The same for a move to another rail of its tenant (RailMoveChange).
+  RAIL_MOVE_DOING = {
+    "" => ->(_) { "Closing what no longer holds." }, "closed" => ->(page) { "Moving #{page.name} to the #{page.change.rail_to} rail." }, "carded" => ->(page) { "Restarting #{page.name}." },
+    **MOVE_DOING.slice("restarted", "addressed", "done"), "dns" => ->(page) { page.change.opens_to_it? ? "Opening what is new, 10 minutes after its address changed." : "Opening what is new." }
+  }.freeze
+  RAIL_MOVE_FAILED = {
+    "" => ->(page) { "Couldn't close what no longer holds for #{page.name}" }, "closed" => ->(page) { "Couldn't move #{page.name} to the #{page.change.rail_to} rail" }, "carded" => MOVE_FAILED["network_applied"],
+    **MOVE_FAILED.slice("restarted", "addressed", "done"), "dns" => ->(page) { "Couldn't open what is new for #{page.name}" }
+  }.freeze
+  RAIL_MOVE_NOW = {
+    "" => ->(page) { "#{page.name} is still on the #{page.change.rail_from} rail. Some of what the move closes may be closed already." },
+    "closed" => ->(page) { "What the move closes is closed. #{page.name} may still be on the #{page.change.rail_from} rail." },
+    "carded" => ->(page) { "#{page.name} is on the #{page.change.rail_to} rail, and not known to have restarted." },
+    "restarted" => ->(page) { "#{page.name} is on the #{page.change.rail_to} rail and restarted, but isn't known to have an address there." },
+    **MOVE_NOW.slice("addressed", "done"), "dns" => ->(page) { "#{page.name} runs on the #{page.change.rail_to} rail. What is new there may not be open yet." }
+  }.freeze
+
   private
 
   # What the page says of the state it is in, before why (notice).
@@ -419,7 +437,7 @@ class ChangePage
     return "Couldn't start #{@name}" if power_off_at && known_off? && !confirm_power_first?
     return "#{@name} may be off" if power_off_at
     return "The fleet agent is gone from #{@name}" if agent_gone?
-    return MOVE_FAILED.fetch(change.move_step.to_s).call(self) if change.resume?
+    return (change.moves_rail? ? RAIL_MOVE_FAILED : MOVE_FAILED).fetch(change.move_step.to_s).call(self) if change.resume?
     return title.now if change.checks_main? && !change.plan_again?
     return "#{title.now} can't go ahead" unless attention?
     return "Couldn't #{steps.stopped.failing}" if copy_stopped?
@@ -541,7 +559,8 @@ class ChangePage
 
   # Step 1 says what is where from what the worker read of the target's state after it failed.
   def move_now
-    return "#{@name} is on #{change.target_label}'s network, but vSphere wouldn't restart it. Restart it yourself if you haven't already, then resume." if steps.restart_by_hand?
+    return "#{@name} is on #{change.moves_rail? ? "the #{change.rail_to} rail" : "#{change.target_label}'s network"}, but vSphere wouldn't restart it. Restart it yourself if you haven't already, then resume." if steps.restart_by_hand?
+    return RAIL_MOVE_NOW.fetch(change.move_step.to_s).call(self) if change.moves_rail?
     return MOVE_NOW.fetch(change.move_step).call(self) if change.move_step
     return "#{@name} is still in #{change.source_label}. Nothing moved." if change.move_target_state == []
 

@@ -8,8 +8,8 @@ class InstancesController < ApplicationController
   include ShowsMadePassword
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner refresh_repositories restart_runner restart_services refresh_docker prune_docker container_logs]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show choose_system rename resize retire rebuild move restore]
+  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move move_rail reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner refresh_repositories restart_runner restart_services refresh_docker prune_docker container_logs]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show choose_system rename resize retire rebuild move move_rail restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   before_action :read_restore_time, only: :restore # the same: what is confirmed is a moment
   before_action :refuse_restore_time, only: :restore # the same
@@ -443,6 +443,15 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "Moving #{@instance.name} to #{@move.target.name}. It needs your approval once it is ready."
   end
 
+  # Move to another rail of its tenant (RAILS-MOVE, ADR 0026 section 9; mockup rails-move.html).
+  def move_rail
+    params[:dialog] = "rail_move"
+    change = @rail_move.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Moving #{@instance.name} to the #{@rail_move.to.posture} rail. It needs your approval once it is ready."
+  end
+
   def refresh
     Runs.refresh_plans!(roots:, actor: Current.operator)
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
@@ -659,7 +668,7 @@ class InstancesController < ApplicationController
 
   def exposure_change(operation, said)
     form = params[:expose_request].is_a?(ActionController::Parameters) ? params[:expose_request] : ActionController::Parameters.new
-    @expose_attempt = ExposeRequest.new(instance: @instance, operation:, params: form.permit(:name, :ports, :protocol).to_h)
+    @expose_attempt = ExposeRequest.new(instance: @instance, operation:, params: form.permit(:name, :ports, :protocol).to_h.merge(preset: params[:preset].to_s))
     exposure = @expose_attempt.submit!(actor: Current.operator)
     if exposure.is_a?(ChangeRequest)
       return redirect_to(change_request_path(exposure), notice: "#{operation == "expose" ? "Exposing" : "Closing"} #{exposure.exposure["name"]} on #{@instance.name}. It needs your approval once it is ready.")
@@ -681,6 +690,7 @@ class InstancesController < ApplicationController
     @rebuild = RebuildRequest.new(instance: @instance)
     # Which tenant a move would go to is asked of each of them, so only where the Settings tab shows it.
     @move = MoveRequest.new(instance: @instance, target: (move_target if !request.get? || params[:tab] == "settings"))
+    @rail_move = RailMoveRequest.new(instance: @instance, rail: (params[:rail] if params[:rail].is_a?(String)))
     @resize = default_resize
     @reboot = RebootRequest.new(instance: @instance)
     @maintenance = asked_maintenance

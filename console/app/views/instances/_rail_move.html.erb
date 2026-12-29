@@ -1,0 +1,10 @@
+<%# The Settings tab's Rail line (RAILS-MOVE; mockup rails-instance.html), of a tenant with several. %>
+<%# locals: (instance:, move:) %>
+<div class="setting" id="rail_move">
+  <div class="setting-row">
+    <h3 id="rail_move_heading">Rail</h3>
+    <div class="setting-state"><%= move.from&.label || "Not read yet" %></div>
+    <%= render "setting_act", instance:, action: :rail_move, request: move, label: "Move" %>
+  </div>
+  <%= render "setting_status", instance:, action: :rail_move, request: move %>
+</div>

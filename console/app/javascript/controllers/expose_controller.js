@@ -1,15 +1,30 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Expose port (ACCESS-PORTS): a preset fills the name, ports and protocol; Custom clears them for the owner's own. The
-// server checks everything again when it's submitted.
+// Expose port (ACCESS-PORTS): Name, Ports and Protocol are Custom's alone, and show with it (by style, custom-only). They are
+// cleared each time a choice is made, and asked for only while they show. The server checks everything again.
 export default class extends Controller {
-  static targets = ["name", "ports", "protocol"]
+  static targets = ["custom", "field", "protocol"]
 
-  preset(event) {
-    const { port, protocol, name } = event.target.dataset
-    this.nameTarget.value = name || ""
-    this.portsTarget.value = port || ""
-    if (protocol) this.protocolTarget.value = protocol
-    this.nameTarget.focus()
+  connect() {
+    this.ask()
+  }
+
+  chosen() {
+    this.fieldTargets.forEach((field) => {
+      field.value = ""
+      field.dispatchEvent(new Event("input", { bubbles: true })) // what was said of it goes too
+    })
+    this.protocolTarget.selectedIndex = 0
+    this.ask()
+    if (this.customTarget.checked) this.fieldTargets[0].focus()
+  }
+
+  ask() {
+    const custom = this.customTarget.checked
+    this.fieldTargets.forEach((field) => {
+      field.required = custom
+      if (custom && field.dataset.pattern) field.pattern = field.dataset.pattern
+      else field.removeAttribute("pattern")
+    })
   }
 }

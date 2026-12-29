@@ -646,7 +646,7 @@ RSpec.describe "Move jobs" do
       expect(change).to have_attributes(state: "failed", move_step: "restarted")
       expect(change.failure).to eq("sandbox has no address on 10.27.192.0/28 after 0 minutes: check that its network uses DHCP, not a static address, that the uplink carries " \
                                    "VLAN 2701 and that Kea serves t_ci, then resume")
-      expect(lines(change.apply_run)).to include("Still no address in 10.27.192.0/28: sandbox is in ci's state alone, on t_ci, with its egress rules moved.")
+      expect(lines(change.apply_run)).to include("Still no address in 10.27.192.0/28: sandbox is on t_ci.")
 
       allow(guest).to receive(:ipv4).and_return("10.27.192.3")
       show("ci", 1, move_dns_plan(extra: [ resource_change("module.runner.vsphere_virtual_machine.this", "vsphere_virtual_machine", %w[update]) ]))

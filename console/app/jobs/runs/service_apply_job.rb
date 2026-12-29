@@ -62,7 +62,7 @@ module Runs
         recheck_records!(change, run, log)
         recheck_reach!(change, log)
         refuse_leftovers!(change, run, log) if change.takes_over.any?
-        refuse_unfinished_takeover_unmerged!(change, run, log) if change.tunnel? && change.leaves_records.empty?
+        refuse_unfinished_takeover_unmerged!(change, run, log) if change.tunnel? && change.leaves_records.none? { |_, was| was.key?("from") }
         copy_data!(change, run, log) if change.moves_data?
         with_first_copy(change, run, log) { merge!(change, log) } unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|

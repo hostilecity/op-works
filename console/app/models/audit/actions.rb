@@ -66,6 +66,8 @@ module Audit
     INSTANCE_KEY_KEPT = "instance.deploy_key_kept"
     INSTANCE_KEY_REMOVED = "instance.deploy_key_removed"
     TENANT_DELETING = "tenant.deleting"
+    RAIL_DROPPING = "tenant.rail_dropping"
+    RAIL_DROPPED = "tenant.rail_dropped"
     TENANT_DELETED = "tenant.deleted"
     # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
     TENANTS_RENAMED = "tenants.renamed"
@@ -147,6 +149,8 @@ module Audit
       INSTANCE_KEY_KEPT => "Deploy key kept",
       INSTANCE_KEY_REMOVED => "Deploy key removal requested",
       TENANT_DELETING => "Tenant deletion started",
+      RAIL_DROPPING => "Rail drop started",
+      RAIL_DROPPED => "Rail dropped",
       TENANT_DELETED => "Tenant deleted",
       TENANTS_RENAMED => "Projects became tenants",
       TENANTS_RENAME_REVERTED => "Tenants became projects again",

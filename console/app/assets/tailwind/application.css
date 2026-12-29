@@ -744,6 +744,7 @@
   .tl .rail-set li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid #eceff2; }
   .tl .rail-set li:first-child { border-top: 0; }
   .tl .rail-set small { display: block; color: #5f6368; font-size: 12.5px; }
+  @media (max-width: 760px) { .tl .rail-set li > .act-why { grid-column: 2 / -1; } }
   .tl .stuck-rail { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
   .tl details.stuck-rail { display: block; }
   .tl details.stuck-rail > summary { list-style: none; cursor: pointer; }
@@ -955,6 +956,7 @@
   .preset span { @apply font-mono text-xs text-muted; }
   .preset .ex { @apply absolute top-1.5 right-2 font-sans text-[11px] font-medium text-ok; }
   .row2 { @apply mt-2.5 flex flex-wrap gap-2.5; }
+  .presets:not(:has(input[value=custom]:checked)) + .row2.custom-only { @apply hidden; }
   .fld-label { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
   .fld { @apply box-border h-9 rounded-md border border-line bg-white px-2.5 text-[13.5px] text-ink aria-invalid:border-fail; }
   .pick-grp { @apply mt-2.5; }

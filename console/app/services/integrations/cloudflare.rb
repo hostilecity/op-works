@@ -26,6 +26,10 @@ module Integrations
       integration.check_results.filter_map { _1["zone"] }.map { Zone.new(name: _1["name"], id: _1["id"], wildcard: _1["wildcard"] == "yes", tunneled: _1["tunneled"].to_h) }.select { allowed.include?(_1.name) }.sort_by(&:name)
     end
 
+    # The zone a hostname's record goes in, or nil: the longest of those whose name it ends with. Where one zone is in another, as
+    # staging.example.net in example.net, Cloudflare answers for the names of the longer one from that one alone.
+    def zone_of(hostname) = zones.to_a.select { hostname.end_with?(".#{_1.name}") }.max_by { _1.name.length }
+
     # Cloudflare Access as the last check found it, or nil when there is no check of the saved token, or it couldn't
     # reach the Access reads (a check from before CLOUDFLARE-ACCESS-SERVICE, or one that stopped at the zones).
     def access(integration = Integration.for("cloudflare"))

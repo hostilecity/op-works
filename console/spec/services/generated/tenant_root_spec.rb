@@ -84,6 +84,13 @@ RSpec.describe Generated::TenantRoot do
     [ [], %w[private public], %w[dmz] ].each { |rails| expect { described_class::File.new(tenant: "web", file: "providers.tf", bucket: "tf-state-example", rails:) }.to raise_error(ArgumentError, /each once/) }
   end
 
+  it "keeps the one port group a tenant had beside those of the rails added to it (tf-config/test-tenant-root/added)" do
+    fixture = Rails.root.join("../tf-config/test-tenant-root/added")
+    entries = described_class.entries(tenant: "added", bucket: "tf-state-example", rails: %w[public private], first: true)
+    entries.each { |entry| described_class::File.new(**entry["tenant_root"].symbolize_keys).then { |file| expect(fixture.join(file.file).read).to eq(file.content), file.file } }
+    expect(fixture.join("providers.tf").read.scan(/var\.tenants\["([^"]+)"\]/).flatten.uniq).to eq(%w[added added/public added/private])
+  end
+
   it "refuses a name that isn't a new tenant's, a file that isn't a root's, and a bucket that isn't one" do
     expect { described_class::File.new(tenant: "legacy/fleet", file: "backend.tf", bucket: "b-ucket") }.to raise_error(ArgumentError, /isn't a new tenant's name/)
     expect { described_class::File.new(tenant: "web", file: "main.tf", bucket: "b-ucket") }.to raise_error(ArgumentError, /isn't a tenant root's file/)

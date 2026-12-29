@@ -42,9 +42,12 @@ module Generated
     }.freeze
 
     # What a change records of each of the four, for a tenant with rails of its own by their postures (File).
-    def self.entries(tenant:, bucket:, rails: nil)
-      FILES.map { |file| { "tenant_root" => { "tenant" => tenant, "file" => file, "bucket" => bucket, **(rails && file == "providers.tf" ? { "rails" => rails } : {}) } } }
+    def self.entries(tenant:, bucket:, rails: nil, first: false)
+      FILES.map { |file| { "tenant_root" => { "tenant" => tenant, "file" => file, "bucket" => bucket, **(rails && file == "providers.tf" ? { "rails" => rails, **(first ? { "first" => true } : {}) } : {}) } } }
     end
+
+    # The one of them that names its rails, as they are now, or without the one that goes (RailAddition, RailDrop).
+    def self.rails_entry(tenant:, bucket:, except: nil) = [ { "tenant_root" => { "tenant" => tenant.key, "file" => "providers.tf", "bucket" => bucket, **tenant.root_rails(except:).stringify_keys } } ]
 
     # The four files of tenant's root (a new tenant's key), in the bucket the state bucket integration names.
     def self.files(tenant:, bucket:) = FILES.map { File.new(tenant:, file: _1, bucket:) }
@@ -59,11 +62,12 @@ module Generated
     # without it needs no allow lists, by hand or from the worker.
     #
     # rails: providers.tf with each of the tenant's rails (their postures, ADR 0026) in place of its one port group. It names
-    # each, never all that are in the tenants file: a plan may stand while another tenant's change (Runs::MainMoved).
+    # each, never all that are in the tenants file: a plan may stand while another tenant's change (Runs::MainMoved). first:
+    # beside the one port group it had before, which its instances' files still name.
     class File
-      attr_reader :tenant, :file, :bucket, :access, :rails
+      attr_reader :tenant, :file, :bucket, :access, :rails, :first
 
-      def initialize(tenant:, file:, bucket:, access: false, rails: nil)
+      def initialize(tenant:, file:, bucket:, access: false, rails: nil, first: false)
         raise ArgumentError, "#{tenant.to_s.first(64).inspect} isn't a new tenant's name" unless Tenants::Roots::NAME.match?(tenant.to_s)
         raise ArgumentError, "#{file.to_s.first(32).inspect} isn't a tenant root's file" unless FILES.include?(file)
         raise ArgumentError, "the state bucket must be a bucket name" unless Integrations::Catalog::BUCKET.match?(bucket.to_s)
@@ -76,6 +80,7 @@ module Generated
 
         @access = access == true
         @rails = rails
+        @first = first == true
       end
 
       def path = "#{Tenants::Roots.path(tenant)}/#{file}"
@@ -149,7 +154,7 @@ module Generated
           module "placement" {
             source = "../../modules/placement"
 
-          #{(rails ? rails_body : one_body).gsub(/^/, '  ').rstrip}
+          #{[ (one_body if first || !rails), (rails_body if rails) ].compact.join("\n").gsub(/^(?=.)/, '  ').rstrip}
           }
         HCL
       end

@@ -20,6 +20,21 @@ RSpec.describe ExposeRequest do
     expect(Audit::Actions.label("exposure.removed")).to eq("Port no longer exposed")
   end
 
+  it "takes a preset's name, port and protocol from the preset, and what was typed only for Custom" do
+    typed = { name: "Web", ports: "8443", protocol: "UDP" }
+    expect(request("expose", typed.merge(preset: "https")).submit!(actor: operator)).to have_attributes(name: "https", label: "443/tcp")
+    expect(request("expose", { preset: "ssh" }).submit!(actor: operator)).to have_attributes(name: "ssh", label: "22/tcp")
+    [ "custom", "moon", "", nil ].each { |preset| expect(request("expose", typed.merge(preset:, name: "web")).params).to include("name" => "web", "ports" => "8443", "protocol" => "UDP") }
+    expect(request("remove", { name: "ssh", preset: "https" }).params["name"]).to eq("ssh")
+  end
+
+  it "says what to do where a preset's name is another port's" do
+    exposed!(stg, "https", "8443")
+    refused = request("expose", { preset: "https" })
+    expect(refused.submit!(actor: operator)).to be_nil
+    expect(refused.errors.full_messages).to eq([ "stg-shadetree exposes something as https already. Choose Custom and give it another name." ])
+  end
+
   it "refuses a name taken, bad ports or a protocol it doesn't know" do
     exposed!(stg, "https")
     taken = request("expose", { name: "https", ports: "8443", protocol: "TCP" })

@@ -26,7 +26,7 @@
     <% if (made = page.summary.to_h["rows"].to_a.select { _1["technical"] }).any? %>
       <section class="part" aria-labelledby="made_heading">
         <h2 id="made_heading">What it makes</h2>
-        <dl class="kv"><% made.each do |row| %><dt><%= row["label"] %></dt><dd><%= safe_join(row["lines"], tag.br) %></dd><% end %></dl>
+        <dl class="kv"><% made.each do |row| %><dt><%= row["label"] %></dt><dd><%= safe_join(row["lines"] || [ "#{row["value"]}, #{row["note"].sub(/\AOn/, "on")}" ], tag.br) %></dd><% end %></dl>
       </section>
     <% end %>
     <% if change.detach? %>

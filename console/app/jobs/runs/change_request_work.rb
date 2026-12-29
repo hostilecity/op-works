@@ -363,6 +363,7 @@ module Runs
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
+      return Runs::RailMoveCheck.new(change).check!(plan.plans) if change.moves_rail?
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
       return if %w[deploy_key ssh_key].include?(change.kind) # no resource is its own: what the plan does comes from main, and the page lists it
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
@@ -585,10 +586,11 @@ module Runs
                                          "which this retire never does: nothing was changed")
     end
 
-    # The records its tunnel took over (TUNNEL-ROUTE-TAKEOVER) go with it only while they point at it: one sent back to another
+    # The records its tunnel took over (TUNNEL-ROUTE-TAKEOVER), and those in another zone (TUNNEL-ZONES), go with it only while they point at it: one sent back to another
     # tunnel in Cloudflare isn't its to delete. Any other tunnel's are never a retire's.
     def refuse_taken_over_retire!(plan, change)
-      own = change.deletes_tunnel? ? ServicesRequest.tunnel_on_main(change.root, change.instance_name).to_h["takeovers"].to_h : {}
+      main = change.deletes_tunnel? ? ServicesRequest.tunnel_on_main(change.root, change.instance_name).to_h : {}
+      own = main["zones"].to_h.merge(main["takeovers"].to_h)
       tunnel = plan.resources_of("cloudflare_zero_trust_tunnel_cloudflared", side: "before")["module.tunnel_#{change.instance_name}.cloudflare_zero_trust_tunnel_cloudflared.this"].to_h["id"]
       plan.managed_changes.each do |record|
         host = Generated::TunnelFile.hostname_at(record["address"]) or next
@@ -753,7 +755,7 @@ module Runs
     def refuse_tenant_root_plan!(plans, change)
       root = plans[change.tenant_key] or return
       changed = root.resource_actions.map { |address, actions| "#{address} (#{actions.join(' and ')})" }
-      held = root.state_resources
+      held = change.tenant_rail ? [] : root.state_resources # a tenant that was there has its instances in it
       return if changed.empty? && held.empty?
 
       what = changed.any? ? "would change #{changed.first(3).to_sentence}" : "finds #{held.first(3).to_sentence} in its state"
@@ -769,15 +771,17 @@ module Runs
     def refuse_tenant_removal!(plan, change)
       device = /\Amodule\.tenant\["[^"]+"\]\.opnsense_interfaces_vlan\.this\z/
       plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
+      refuse_tenant_root_plan!(plans, change) if change.tenant_rail
       wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
-          allowed = TenantRail.object_of?(change.tenant_key, address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
+          own = change.tenant_rail ? address[TenantRail::OBJECT, :key] == change.tenant_rail || change.rules_dropped.include?(address) : TenantRail.object_of?(change.tenant_key, address)
+          allowed = own && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
           "#{address} (#{key}, #{actions.join(' and ')})" unless allowed
         end
       end
       return if wrong.empty?
 
-      raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which deleting tenant #{change.tenant_key} never does: nothing was changed")
+      raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which #{change.tenant_rail ? "dropping a rail of" : "deleting tenant"} #{change.tenant_key} never does: nothing was changed")
     end
 
     # A tenant's deletion's last change (step remove) deletes its root's files, so first, on main (when it's proposed, and
@@ -786,7 +790,7 @@ module Runs
     # root's state must hold no resource, read under the root's lock and recorded on the tenant. Data sources (its
     # placement lookups) aren't resources: nothing in ESXi or Cloudflare is left behind by them.
     def check_tenant_removable!(change, workspace, log)
-      return unless change.kind == "tenant" && change.tenant_step == "remove"
+      return unless change.kind == "tenant" && change.tenant_step == "remove" && !change.tenant_rail
 
       tenant = Tenant.by_key(change.tenant_key) or return
       refuse_port_group_passed!(tenant, workspace)
@@ -800,6 +804,37 @@ module Runs
                                            "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
       end
       log.console("Tenant #{tenant.name}'s root state holds no resource: its files can go.")
+    end
+
+    # A rail's drop, before each of its changes is pushed and again before it is merged: nothing came onto it, or into a rule from
+    # it, in a way that its mark doesn't stop (RailDrop#still_free).
+    # The files of its tenant's root on main are looked at too: the console may not have read an instance yet.
+    def refuse_used_rail!(change, workspace)
+      return unless change.tenant_rail && %w[drop remove].include?(change.tenant_step) && (drop = RailDrop.of(change))
+
+      why = drop.still_free || used_on_main(drop, workspace) or return
+      raise Runs::Failure.new("refused", "#{why.delete_suffix('.')}: nothing was changed") if change.approved_plan_hash.nil?
+
+      refuse_unmerged!(change, "#{why} Nothing was merged")
+    end
+
+    def used_on_main(drop, workspace)
+      on, unclear = Runs::RailFiles.new(workspace.join("repo", drop.tenant.root)).on(drop.rail)
+      refuse_port_group_passed!(drop.tenant, workspace) unless drop.rail.long_key?
+      return if (on + unclear).empty?
+
+      "#{drop.tenant.name}'s #{drop.rail.posture} rail can't be dropped now. On main, #{TenantRail.words((on.presence || unclear).first(3))} #{on.any? ? 'has an instance on it' : "doesn't say which rail its instance is on"}."
+    end
+
+    # A change of a tenant or a rail that points to another change by now, or that is gone (TenantChange).
+    def refuse_passed_on!(change)
+      raise Runs::Final.new("refused", "#{change.tenant_rail ? 'the rail' : "tenant #{change.tenant_key}"} has moved on since this was asked for, so it can't go on. Nothing was changed") if change.passed_on?
+      change.rail_move_refusal&.then { raise Runs::Failure.new("refused", "#{_1.delete_suffix('.')}: nothing was changed", plan_again: true) }
+      return unless %w[request move].include?(change.kind) && !change.merged? && (tenant = Tenant.by_key(change.root)) && !tenant.legacy?
+
+      rail = tenant.rail_for(change.rail)
+      raise Runs::Failure.new("refused", "the rail it goes on is being dropped: nothing was changed") if rail.nil? || rail.dropping?
+      raise Runs::Failure.new("refused", "an instance just left the rail it goes on, which is free again at #{rail.held_until.utc.strftime('%H:%M')} UTC: nothing was changed", plan_again: true) if rail.held?
     end
 
     def refuse_port_group_passed!(tenant, workspace)

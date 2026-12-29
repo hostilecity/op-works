@@ -1,19 +1,30 @@
-<%# A rail that isn't ready beside others that are (RAILS-CREATE; mockup rails-half.html): the tenant goes on without it. What is
-    the owner's to do opens under it. %>
+<%# A rail that isn't ready beside others that are (RAILS-CREATE; mockup rails-half.html), or is on its way out (RAILS-ADD-DROP):
+    the tenant goes on without it. What is the owner's to do opens under it. %>
 <%# locals: (tenant:, rail:) %>
-<% by_hand = rail.state == "awaiting_assignment" %>
+<% drop = RailDrop.new(tenant:, rail:) if rail.dropping? %>
+<% by_hand = drop ? drop.by_hand? : rail.state == "awaiting_assignment" %>
 <% others = "#{TenantRail.words(tenant.ready_rails.map(&:label))} #{tenant.ready_rails.one? ? "works" : "work"}." %>
-<% waiting = tenant.waiting_rails.include?(rail) %>
-<% said = capture do %><span class="msg"><b>The <%= rail.posture %> rail isn't ready.</b> <%= by_hand ? "OPNsense didn't take its interface. " : waiting ? "Its setup stopped. " : "" %><%= others %></span><% end %>
-<% if waiting && !(why = tenant.rules_refusal) %>
+<% waiting = drop ? by_hand : tenant.waiting_rails.include?(rail) %>
+<% stopped = drop ? drop.stopped? : waiting %>
+<% change = [ rail.drop_change_request, rail.change_request, rail.assign_change_request ].find { _1&.pending? } %>
+<% why = by_hand ? (drop ? "OPNsense didn't unassign its interface. " : "OPNsense didn't take its interface. ") : stopped ? "#{drop ? "It" : "Its setup"} stopped. " : "" %>
+<% said = capture do %><span class="msg"><b>The <%= rail.posture %> rail <%= drop ? "is being dropped" : rail.change_request&.pending? ? "is being added" : "isn't ready" %>.</b> <%= why %><%= others %></span><% end %>
+<% if waiting && !(first = (tenant.rules_refusal unless drop)) %>
   <details class="stuck-rail" id="rail_<%= rail.posture %>"<%= " open" if @assign_error %>>
     <summary class="act-line warn"><%= said %><span class="end">See how to finish it</span></summary>
-    <% if by_hand %><%= render "tenants/by_hand", tenant:, rail: %><% else %><%= render "tenants/assign", tenant:, rail:, verify: false %><% end %>
+    <% if drop %>
+      <p class="hint"><%= rail.note %></p>
+      <div class="flex flex-wrap gap-2">
+        <%= button_to drop.unchecked? ? "Confirm again: it is unassigned" : "I've unassigned it", unassigned_tenant_rail_path(tenant.name, rail.posture), class: "btn", form: { data: { turbo: false } } %>
+        <%= button_to "Try again", drop_tenant_rail_path(tenant.name, rail.posture), class: "btn-outline", form: { data: { turbo: false } } %>
+      </div>
+    <% elsif by_hand %><%= render "tenants/by_hand", tenant:, rail: %><% else %><%= render "tenants/assign", tenant:, rail:, verify: false %><% end %>
   </details>
 <% else %>
   <div class="stuck-rail" id="rail_<%= rail.posture %>">
-    <div class="act-line <%= waiting ? "warn" : "run" %>" role="status"><%= said %>
-      <% if !waiting && (change = rail.assign_change_request)&.pending? %><span class="end"><%= link_to "Change ##{change.id}", change_request_path(change) %></span><% end %></div>
-    <% if why %><p class="hint"><%= why %></p><% end %>
+    <div class="act-line <%= stopped ? "warn" : "run" %>" role="status"><%= said %>
+      <% if change %><span class="end"><%= link_to "Change ##{change.id}", change_request_path(change) %></span>
+      <% elsif drop && stopped %><span class="end"><%= link_to "Finish dropping it", tenant_path(tenant.name, tab: "settings") %></span><% end %></div>
+    <% if first %><p class="hint"><%= first %></p><% end %>
   </div>
 <% end %>

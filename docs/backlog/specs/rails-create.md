@@ -32,7 +32,6 @@ Implementation details for the GitHub issue with this key. Decision: [ADR 0026](
   - What an outbound rule led to isn't known, so what it opened lasts, and the approval says so. A port closed in the same change is ended.
   - What another rule still lets in to the same port isn't ended.
 - **A port that waits for its approval** shows as pending, and one that was refused can be asked for again.
-- **"You can add a rail later"** is not on Create tenant yet: it comes with RAILS-ADD-DROP.
 - **A database on a private rail can't be used from another instance yet:** the postgres role publishes no port. That is POSTGRES-LISTEN's.
 
 What only the homelab can prove is in [TENANT-RAILS](tenant-rails.md#on-the-homelab).

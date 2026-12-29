@@ -22,12 +22,17 @@ one() {
   if ! terraform -chdir="$1" init -backend=false -input=false > "$said" 2>&1 || ! terraform -chdir="$1" "$WHAT" > "$said" 2>&1; then
     how=FAILED
     echo "$1" >> "$OUT/failed"
+  elif ! tested "$said"; then
+    how="FAILED: no test ran"
+    echo "$1" >> "$OUT/failed"
   else
     echo "$1" >> "$OUT/passed"
   fi
   { flock 9; echo "== $1 $how"; cat "$said"; } 9> "$OUT/lock"
 }
-export -f one
+# Whether what a folder's test said counts a test that passed: Terraform calls none at all a success.
+tested() { [ "$WHAT" != test ] || grep -Eq '(^|[^0-9])[1-9][0-9]* passed, 0 failed' "$1"; }
+export -f one tested
 
 # shellcheck disable=SC2016 # for the inner shell to expand
 printf '%s\0' "$@" | xargs -0 -n 1 -P 4 bash -c 'one "$1"' _

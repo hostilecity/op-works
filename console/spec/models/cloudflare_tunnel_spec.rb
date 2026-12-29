@@ -24,11 +24,11 @@ RSpec.describe "Cloudflare Tunnel" do
   def recorded(services) = InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
 
   # The install's change, merged: main's tunnel file, as the tab and route changes read it.
-  def installed!(routes: [], tunnel: { "tunnel_name" => "apps" })
+  def installed!(routes: [], zones: nil, tunnel: { "tunnel_name" => "apps" })
     recorded(ServiceCatalog::TUNNEL => tunnel.merge(routes.any? ? { "routes" => routes } : {}))
     ChangeRequest.create!(root: "apps", title: "Install Cloudflare Tunnel", kind: "services", state: "applied", merge_sha: "c" * 40, merged_at: 1.day.ago,
                           files: [ { "services" => { "name" => "cloudflared", "services" => { ServiceCatalog::TUNNEL => tunnel } } },
-                                   { "tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => routes.map { _1["hostname"] } } } ],
+                                   { "tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => routes.map { _1["hostname"] }, "zones" => zones }.compact } ],
                           **ChangeRequest.requested_by(operator))
   end
 
@@ -103,11 +103,11 @@ RSpec.describe "Cloudflare Tunnel" do
 
     it "refuses an install with the instance's zone outside the token's" do
       cloudflare_checked!("example.org", account:)
-      expect(install.()).to eq([ "cloudflared's record is in hostilecity.net, which the Cloudflare token can't edit: its routes go in that zone." ])
+      expect(install.()).to eq([ "cloudflared's record is in hostilecity.net, which the Cloudflare token can't edit: Cloudflare Tunnel needs it." ])
       instance.update!(dns_name: nil, file_values: { "dns_zone" => "example.org" })
       expect(install.()).to be_empty
       instance.update!(file_values: nil)
-      expect(install.()).to eq([ "cloudflared's record is in no zone, which the Cloudflare token can't edit: its routes go in that zone." ])
+      expect(install.()).to eq([ "cloudflared's record is in no zone, which the Cloudflare token can't edit: Cloudflare Tunnel needs it." ])
     end
 
     it "refuses Edit settings, and a Remove while routes are there; a Remove without routes deletes the tunnel file" do
@@ -156,6 +156,95 @@ RSpec.describe "Cloudflare Tunnel" do
       expect(removal.files.last.dig("tunnel", "routes")).to eq([ "shadetree.hostilecity.net" ])
     end
 
+    # TUNNEL-ZONES.
+    describe "in another zone" do
+      let(:org) { { "name" => "example.org", "id" => Digest::MD5.hexdigest("example.org") } }
+      let(:app) { route.merge("hostname" => "app.example.org") }
+
+      before { cloudflare_checked!("aaa.net", "example.org", "hostilecity.net", "dev.hostilecity.net", account:) }
+
+      def errors(hostname, zone) = route_form("add", hostname:, zone:, vm: "prod-shadetree", port: "443").tap(&:validate).errors.full_messages
+
+      it "offers every zone of the token, the tunnel's own first, and writes the route's zone with it" do
+        installed!(routes: [ route ])
+        expect(route_form("add").zones).to eq([ "hostilecity.net", "aaa.net", "dev.hostilecity.net", "example.org" ])
+        change = route_form("add", hostname: "app", zone: "example.org", vm: "prod-shadetree", port: "443").submit!(actor: operator)
+        expect(change.files.last["tunnel"]).to include("dns_zone" => "hostilecity.net", "routes" => %w[app.example.org shadetree.hostilecity.net], "zones" => { "app.example.org" => org })
+        expect([ change.tunnel_zone("app.example.org"), change.tunnel_zone("shadetree.hostilecity.net") ]).to eq([ "example.org", "hostilecity.net" ])
+        change.update_columns(state: "applied", merge_sha: "d" * 40, merged_at: Time.current)
+        recorded = InstanceService.last.tap { _1.update!(services: change.files.first.dig("services", "services")) }
+        another = route_form("add", hostname: "shop", zone: "hostilecity.net", vm: "prod-shadetree", port: "443").submit!(actor: operator)
+        expect(another.files.last["tunnel"]).to include("zones" => { "app.example.org" => org }).and(satisfy { !_1.key?("leaving") })
+        another.update_columns(state: "rejected")
+        gone = route_form("remove", route: "app.example.org").submit!(actor: operator)
+        expect(gone.files.last["tunnel"]).to include("routes" => [ "shadetree.hostilecity.net" ], "leaving" => { "app.example.org" => {} }, "zones" => { "app.example.org" => org })
+        gone.update_columns(state: "applied", merge_sha: "e" * 40, merged_at: 1.minute.from_now)
+        recorded.update!(services: gone.files.first.dig("services", "services"))
+        after = route_form("add", hostname: "shop", zone: "hostilecity.net", vm: "prod-shadetree", port: "443").submit!(actor: operator)
+        expect(after.files.last["tunnel"].keys).to match_array(%w[name tunnel_name account_id dns_zone routes])
+      end
+
+      it "takes the zone the hostname is in where one is in another, and never the name of a zone" do
+        installed!
+        expect(errors("app.dev", "hostilecity.net")).to eq([ "Zone app.dev.hostilecity.net belongs in dev.hostilecity.net: choose that zone" ])
+        expect(errors("dev", "hostilecity.net")).to eq([ "Hostname dev.hostilecity.net is a zone of its own: its records are there" ])
+        expect(errors("app", "dev.hostilecity.net")).to eq([])
+        expect(Integrations::Cloudflare.zone_of("shopexample.org")).to be_nil # which only ends as example.org does
+      end
+
+      it "leaves a route from before where it is, though a zone of the token is nearer by now" do
+        nested = route.merge("hostname" => "app.dev.hostilecity.net")
+        installed!(routes: [ nested ])
+        change = route_form("add", hostname: "shop", zone: "hostilecity.net", vm: "prod-shadetree", port: "443").submit!(actor: operator)
+        expect(change.files.last["tunnel"]).not_to have_key("zones")
+      end
+
+      it "offers only the tunnel's own while the zones aren't known to be in its account, and none without its own" do
+        installed!
+        cloudflare_checked!("example.org", "hostilecity.net", account: "0" * 32)
+        expect(route_form("add").zones).to eq([ "hostilecity.net" ])
+        cloudflare_checked!("example.org", "hostilecity.net")
+        expect(errors("app", "example.org")).to eq([ "Zone example.org isn't a zone the Cloudflare token can edit in the tunnel's account" ])
+        cloudflare_checked!("example.org", account:)
+        expect(errors("app", "example.org")).to eq([ "Zone example.org can't be used: the Cloudflare token can't edit hostilecity.net, the tunnel's own zone" ])
+      end
+
+      it "edits and removes a route whose zone the token can't edit any more, and adds nothing meanwhile" do
+        installed!(routes: [ route, app ], zones: { "app.example.org" => org })
+        expect(route_form("remove", route: "app.example.org").lost_zone).to be_nil
+        cloudflare_checked!("hostilecity.net", account:)
+        expect(route_form("remove", route: "app.example.org").lost_zone).to eq("example.org")
+        expect(route_form("remove", route: "shadetree.hostilecity.net").lost_zone).to be_nil
+        expect(errors("shop", "hostilecity.net")).to eq([ "The Cloudflare token can't edit example.org any more, so nothing can be added while app.example.org is a route. Give the token that zone, or remove the route." ])
+        edit = route_form("edit", route: "app.example.org", vm: "cloudflared").submit!(actor: operator)
+        expect(edit.files.size).to eq(1)
+        edit.update_columns(state: "rejected")
+        expect(route_form("remove", route: "app.example.org").submit!(actor: operator).files.last["tunnel"]).to include("leaving" => { "app.example.org" => {} })
+      end
+
+      it "removes no other route meanwhile, and takes no zone for lost when Cloudflare's test failed" do
+        com = { "name" => "example.com", "id" => "d" * 32 }
+        installed!(routes: [ route, app, route.merge("hostname" => "app.example.com") ], zones: { "app.example.org" => org, "app.example.com" => com })
+        cloudflare_checked!("example.com", "hostilecity.net", account:)
+        words = "The Cloudflare token can't edit example.org any more, so nothing else can be removed while app.example.org is a route."
+        removing = ->(host) { route_form("remove", route: host).tap(&:validate).errors.full_messages }
+        expect(removing.("shadetree.hostilecity.net")).to eq([ "#{words} Give the token that zone, or remove that route first." ])
+        expect(removing.("app.example.org")).to eq([])
+        cloudflare_checked!("hostilecity.net", account:)
+        expect(removing.("app.example.com")).to eq([ "#{words} Give the token that zone first." ])
+        Integration.for("cloudflare").update_columns(last_check_state: "failed")
+        form = route_form("remove", route: "app.example.org")
+        expect([ form.lost_zone, form.held ]).to eq([ nil, nil ])
+      end
+
+      it "says of each zone's hostnames which are on another tunnel" do
+        installed!(routes: [ route ])
+        integration = Integration.for("cloudflare")
+        integration.update_columns(check_results: integration.check_results.map { |one| one["zone"] ? one.merge("zone" => one["zone"].merge("tunneled" => { "x.#{one['zone']['name']}" => "t", "shadetree.#{one['zone']['name']}" => "t" })) : one })
+        expect(route_form("add").elsewhere.keys).to match_array(%w[aaa.net example.org hostilecity.net dev.hostilecity.net].map { "x.#{_1}" } + %w[shadetree.aaa.net shadetree.example.org shadetree.dev.hostilecity.net])
+      end
+    end
+
     it "drops the routes input with the last route" do
       installed!(routes: [ route ])
       change = route_form("remove", route: "shadetree.hostilecity.net").submit!(actor: operator)
@@ -171,7 +260,7 @@ RSpec.describe "Cloudflare Tunnel" do
       expect(duplicate.errors.full_messages).to eq([ "shadetree.hostilecity.net is already a route: edit it instead." ])
       errors = ->(operation, **params) { route_form(operation, **params).tap(&:validate).errors.full_messages }
       expect(errors.("add", hostname: "bad_name", vm: "prod-shadetree", port: "443")).to eq([ "Hostname must be a name such as shadetree, or app.staging, without the zone" ])
-      expect(errors.("add", hostname: "shop", zone: "example.org", vm: "prod-shadetree", port: "443")).to eq([ "Zone example.org isn't a zone the Cloudflare token can edit: the tunnel's routes go in hostilecity.net" ])
+      expect(errors.("add", hostname: "shop", zone: "example.org", vm: "prod-shadetree", port: "443")).to eq([ "Zone example.org isn't a zone the Cloudflare token can edit in the tunnel's account" ])
       expect(errors.("add", hostname: "#{'a' * 63}.#{'b' * 63}.#{'c' * 63}.#{'d' * 50}", vm: "prod-shadetree", port: "443").first).to end_with("isn't a valid hostname")
       expect(errors.("add", hostname: "shop", vm: "gone", port: "70000")).to eq([ "Vm must be a current instance", "Port must be a port from 1 to 65535" ])
       expect(errors.("edit", route: "nope.hostilecity.net")).to eq([ "nope.hostilecity.net isn't one of cloudflared's routes." ])
@@ -192,7 +281,7 @@ RSpec.describe "Cloudflare Tunnel" do
       recorded(ServiceCatalog::TUNNEL => { "tunnel_name" => "apps" })
       form = route_form("add", hostname: "shop", zone: "hostilecity.net", vm: "prod-shadetree", port: "443")
       expect(form.zones).to be_empty
-      expect(form.tap(&:validate).errors.full_messages).to eq([ "Zone hostilecity.net isn't a zone the Cloudflare token can edit: the tunnel's routes go in its zone" ])
+      expect(form.tap(&:validate).errors.full_messages).to eq([ "Zone hostilecity.net isn't a zone the Cloudflare token can edit" ])
       request = ServicesRequest.new(instance:, services: { ServiceCatalog::TUNNEL => { "tunnel_name" => "apps", "routes" => [ route ] } })
       expect(request.tap(&:validate).errors.full_messages).to eq([ "No merged change wrote cloudflared's tunnel file, so the console can't change its records: install Cloudflare Tunnel again." ])
     end

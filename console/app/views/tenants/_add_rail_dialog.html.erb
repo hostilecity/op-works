@@ -1,0 +1,31 @@
+<%# Add a rail (RAILS-ADD-DROP; mockup rails-add.html): those the tenant doesn't have, and for the one chosen its room, its
+    network and what it opens. %>
+<%# locals: (tenant:, addition:) %>
+<% back = tenant_path(tenant.name, tab: "settings") %>
+<% open = addition.choices.reject { TenantRequest.full(_1) } %>
+<% chosen = ([ addition.posture ] & open).first || open.first %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="add_rail_dialog" class="svc-dialog" open aria-labelledby="add_rail_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>" data-drawer-opener-value="add_rail" data-action="cancel->drawer#cancel">
+  <%= form_with url: tenant_rails_path(tenant.name), method: :post, data: { turbo: false, controller: "posture-preview" } do %>
+    <div class="svc-dh"><h2 id="add_rail_title">Add a rail to <%= tenant.name %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+    <div class="svc-db">
+      <% if addition.errors.any? %><div class="notice-alert" role="alert"><div><% addition.errors.each do |error| %><p><%= error.message %></p><% end %></div></div><% end %>
+      <fieldset class="flex flex-col gap-2"><legend class="sr-only">Rail</legend>
+        <% addition.choices.each do |posture| %>
+          <% full = TenantRequest.full(posture) %>
+          <label class="svc-opt"><%= radio_button_tag :posture, posture, posture == chosen, id: "add_rail_#{posture}", disabled: full.present?, data: { posture_preview_target: "posture", action: "posture-preview#update" } %><b><%= posture.capitalize %></b><span><%= full || "#{TenantsHelper::RUNS.fetch(posture).first}." %></span></label>
+        <% end %>
+      </fieldset>
+      <% open.each do |posture| %>
+        <div data-posture-preview-target="preview" data-postures="<%= posture %>" class="flex flex-col gap-4"<%= " hidden" unless posture == chosen %>>
+          <dl class="svc-dl"><dt>Room</dt><dd><%= Tenants::VM_ADDRESSES %> instances</dd><dt>Network</dt><dd class="font-mono text-xs"><%= Tenants.cidr(tenant_preview(posture).last) %></dd></dl>
+          <% if (opens = addition.opens(posture)).any? %>
+            <div class="svc-callout"><strong>What it opens</strong><ul><% opens.each do |front, name, ports| %><li><%= front.capitalize %> reaches <%= name %> on <%= ports.to_sentence %>, which <%= ports.one? ? "is" : "are" %> exposed.</li><% end %></ul></div>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+    <div class="svc-df"><%= needs_approval if chosen %><%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %><% if chosen %><button type="submit" class="btn">Add rail</button><% end %></div>
+  <% end %>
+</dialog>

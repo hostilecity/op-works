@@ -42,6 +42,7 @@ class ChangeTitle
     when "tenant_root" then "Delete tenant #{Tenants::Roots.label(@change.root)}"
     when "move" then "Move #{@name} to #{@change.target_label}"
     when "rename" then @change.name_changes? ? "Rename #{@change.renamed_from} to #{@name}" : "Change #{@name}'s DNS name to #{@change.dns_to}"
+    when "rail_move" then "Move #{@name} to the #{@change.rail_to} rail"
     when "tidy" then "Tidy up after moving #{@name}"
     when "revert" then "Undo moving #{@name}"
     when "put_back" then @change.puts_back_several? ? several : stored
@@ -81,6 +82,8 @@ class ChangeTitle
 
   def tenant
     name = Tenants::Roots.label(@change.tenant_key)
+    return @change.tenant_step == "assign" ? "Finish setting up #{name}'s #{@change.tenant_rail.split('/').last} rail" : stored if @change.tenant_rail
+
     { "create" => "Create tenant #{name}", "assign" => "Finish setting up #{name}", "root" => "Prepare #{name} for instances", "drop" => "Remove #{name}'s rules and addresses",
       "remove" => "Delete tenant #{name}" }.fetch(@change.tenant_step, stored)
   end

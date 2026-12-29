@@ -100,13 +100,13 @@ jobs:
             folders+=("$root")
           done
           tf-config/bin/ci-each validate "${folders[@]}"
-      - name: terraform test (modules with tests, and the roots that read the tenants file)
+      - name: terraform test (modules with tests, the roots that read the tenants file, and a tunnel with two zones)
         run: |
           folders=()
           for module in tf-config/modules/*/; do
             [ ! -d "$module/tests" ] || folders+=("$module")
           done
-          folders+=(tf-config/test-tenants-file/*/)
+          folders+=(tf-config/test-tenants-file/*/ tf-config/test-tunnel/zones/)
           tf-config/bin/ci-each test "${folders[@]}"
 
   # What the console's worker does when it can't reach a provider's registry (TERRAFORM-PROVIDER-MIRROR): fetch each locked

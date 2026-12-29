@@ -29,6 +29,9 @@ module Runs
       @actions = Array(change.dig("change", "actions")).map(&:to_s)
     end
 
+    # As the plan has it.
+    def planned = @change
+
     def create? = actions == %w[create] && !import?
 
     def update? = actions == %w[update] && !import?

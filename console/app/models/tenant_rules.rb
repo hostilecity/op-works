@@ -171,7 +171,7 @@ class TenantRules
     by_id(main["egress"], after["egress"]).map do |e, was, is|
       status = status_of(was, is)
       warning = "Not in OPNsense at the last sync: recreate it, or remove this rule." if status != :removing && !aliases.key?(e["alias"])
-      Outbound.new(id: e["id"], kind: :alias, label: e["alias"], detail: ("From #{e["rail"].to_s.split("/").last}" if tenant.several_rails?), ports: "#{e['ports'].to_s.tr(':', '-')}/#{e['protocol'].to_s.downcase}", service: self.class.service(e["ports"]),
+      Outbound.new(id: e["id"], kind: :alias, label: e["alias"], detail: ("From #{tenant.posture_of(e["rail"])}" if tenant.several_rails?), ports: "#{e['ports'].to_s.tr(':', '-')}/#{e['protocol'].to_s.downcase}", service: self.class.service(e["ports"]),
                    note: e["reason"], status:, change: status == :active ? nil : held.change,
                    remove: [ tenant, { "operation" => "unegress", "id" => e["id"] } ], rule: nil, tenant: nil, warning:, note_change: note_change(was, is))
     end
@@ -188,7 +188,7 @@ class TenantRules
         targets_of(was, is, status_of(was, is), main, after).map do |t|
           status = t.mark == :add || !was ? :pending : (t.mark == :rm || !is ? :removing : :active)
           left = Array(is&.dig("targets")).reject { "#{_1['vm']}/#{_1['port']}" == t.key }.map { "#{_1['vm']}/#{_1['port']}" }
-          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "instance in tenant #{other.name}#{", from #{rule["source"].split("/").last}" if tenant.several_rails?}", ports: t.ports, service: t.port,
+          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "instance in tenant #{other.name}#{", from #{tenant.posture_of(rule["source"])}" if tenant.several_rails?}", ports: t.ports, service: t.port,
                        note: rule["reason"], status:, change: status == :active ? nil : held.change,
                        remove: [ other, { "operation" => "edit_rule", "id" => rule["id"], "targets" => left } ], rule:, tenant: other, warning: nil, note_change: nil)
         end

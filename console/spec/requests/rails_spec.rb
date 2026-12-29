@@ -30,10 +30,10 @@ RSpec.describe "Rails", :signed_in, type: :request do
       get new_tenant_path
       expect(page.css("input[name='tenant_request[postures][]'][checked]").map { _1["value"] }).to eq([ "protected" ])
       shown = page.css("[data-posture-preview-target=preview]").reject { _1["hidden"] }
-      expect(said(shown.sole)).to eq("Room 13 instances Network Protected, 10.27.192.0/28 Reaches Only what you allow Its name can't be changed.")
+      expect(said(shown.sole)).to eq("Room 13 instances Network Protected, 10.27.192.0/28 Reaches Only what you allow You can add a rail later. Its name can't be changed.")
       all = page.at_css("[data-postures='public protected private']").then { said(_1) }
       expect(all).to include("13 instances on each rail", "Public, 10.28.192.0/28", "Public reaches Protected, on ports you expose", "Protected reaches Private, on ports you expose")
-      expect(page.at_css("[data-postures='public private']").then { said(_1) }).to end_with("Between them Nothing Its name can't be changed.")
+      expect(page.at_css("[data-postures='public private']").then { said(_1) }).to end_with("Between them Nothing You can add a rail later. Its name can't be changed.")
       expect(page.at_css("[data-postures='']").then { said(_1) }).to eq("Choose what will run here.")
     end
 
@@ -74,7 +74,7 @@ RSpec.describe "Rails", :signed_in, type: :request do
       expect(words("h3.rail-h")).to eq([ "Public 10.28.192.0/28", "Protected 10.27.192.0/28", "Private 10.29.192.0/28", "Rail not read yet" ])
       expect(page.at_css("ul[aria-label=Protected]").text).to include("web-1")
       get tenant_path("shop", tab: "settings")
-      expect(words(".rail-set li")).to eq([ "Public 10.28.192.0/28 · No instances", "Protected 10.27.192.0/28 · 1 instance", "Private 10.29.192.0/28 · No instances" ])
+      expect(words(".rail-set li")).to eq([ "Public 10.28.192.0/28 · No instances Drop", "Protected 10.27.192.0/28 · 1 instance Move or retire web-1 first", "Private 10.29.192.0/28 · No instances Drop" ])
       expect(text).to include("t_shop_private")
       get tenant_path("shop", tab: "access")
       expect(response).to have_http_status(:ok)
@@ -88,7 +88,7 @@ RSpec.describe "Rails", :signed_in, type: :request do
       expect(text).not_to match(/\brails?\b/)
       get tenant_path("solo", tab: "settings")
       expect(text).to include("t_solo_protected")
-      expect(text).not_to match(/\brails?\b/)
+      expect(text.sub("Add a rail", "")).not_to match(/\brails?\b/)
     end
 
     it "says which rail isn't ready and how to finish it, and goes on without it" do
