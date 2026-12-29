@@ -32,8 +32,8 @@ module Runs
       tenant = run.parameters.fetch("tenant")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        @everywhere = everywhere!(tenant, workspace)
-        @removed = removed(workspace)
+        @everywhere = noted(tenant) { everywhere!(tenant, workspace) }
+        @removed = noted(tenant) { removed(workspace) }
         owed = owed(tenant)
         off, on = owed.keys.partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
@@ -47,6 +47,15 @@ module Runs
     end
 
     private
+
+    # What holds the whole run up is why each instance that waits still does.
+    def noted(tenant)
+      yield
+    rescue Runs::Failure => e
+      why = e.message.sub(/\.? Nothing was \w+\.?\z/, "").sub(/\Amain /, "Main ").first(300)
+      SshKey.owed(tenant).each { _1.update_columns(ssh_keys_note: why) }
+      raise
+    end
 
     # The keys on every instance that are approved for those that are there, as main has them. A key that main lists and nobody added here
     # goes on no instance, and nothing else does meanwhile.
@@ -102,7 +111,7 @@ module Runs
 
     # The keys that go from every instance: { fingerprint => name }, main's and those whose removal is under way.
     def removed(workspace)
-      going = SshKey.personal.where.not(removing: nil).pluck(:fingerprint, :name)
+      going = SshKey.leaving.pluck(:fingerprint, :name)
       Generated::RemovedKeysFile.read(workspace.join("repo")).to_h { [ _1["fingerprint"], _1["name"] ] }.merge(going.to_h)
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was changed")
@@ -115,7 +124,7 @@ module Runs
       key = approved_key!(instance, workspace) if deploy
       wanted = wanted_keys(instance, key)
       old = deploy ? old_keys(instance, workspace, wanted) : []
-      old |= @removed.keys - wanted.map { Integrations::InstanceAccess.fingerprint(_1) }
+      old |= @removed.keys - wanted.map { Integrations::InstanceAccess.fingerprint(_1) } - [ Instance.current.find_by(id: instance.id)&.approved_key ]
       host = ansible_host(log, workspace, instance.tenant, name)
       found = play!(name, host, log, workspace, failed: "The keys on #{name} weren't changed: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted, "ssh_keys_removed" => old)
       found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]

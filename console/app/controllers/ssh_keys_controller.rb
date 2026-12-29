@@ -24,7 +24,7 @@ class SshKeysController < ApplicationController
   end
 
   # A key that main lists and nobody added here is the owner's: with a code. So is one that goes back on the instances it is missing on, as
-  # after a removal that was rejected.
+  # after a removal that didn't go through.
   def keep
     return redirect_to(ssh_keys_path) if (!@key.stranger && @key.everywhere_at) || @key.removing || @key.earlier_console? # a page from before
 

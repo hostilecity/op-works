@@ -537,6 +537,7 @@ RSpec.describe "A deploy key's change" do
         expect(change.files.first["personal_keys"]["lines"]).to eq([ "#{added} laptop-2", "#{public_key} homelab-console-worker" ])
         expect(change.files.last["removed_keys"]["keys"].last).to eq(entry)
         expect(change.recorded_paths).to eq(change.paths)
+        expect(row.reload.removing["started"]).to be(true)
         expect(change.plan_summary["rows"]).to eq([ { "label" => "SSH key", "value" => "laptop", "note" => "Comes off every instance", "lines" => [ entry["fingerprint"] ] } ])
         Instance.update_all(ssh_keys: [ { "fingerprint" => entry["fingerprint"] } ])
         stub_ci(ci_passed, branch: change.branch)
@@ -579,7 +580,8 @@ RSpec.describe "A deploy key's change" do
       it "is refused where main hasn't got it, or would be left with the console's keys alone, and the key stays" do
         list.write(Generated::PersonalKeysFile.new(lines: [ "#{added} laptop-2", "#{public_key} homelab-console-worker" ]).content)
         expect(proposed(remove!).failure).to include("main hasn't got that key: nothing was pushed")
-        expect(row.reload.removing).to be_nil
+        expect(row.reload).to have_attributes(removing: nil, off_since: nil) # it was never on its way off
+        expect(Run.where(job_type: "ssh_keys")).to be_empty
         vm_access!
         SshKey.console_seen!(console_key)
         list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{public_key} homelab-console-worker" ]).content)

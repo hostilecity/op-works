@@ -216,6 +216,8 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       post remove_ssh_key_path(row), params: { seen:, second_factor_code: code.() }
       change = ChangeRequest.sole
       expect(row.reload.removing).to include("change" => change.id, "by" => operator.id)
+      expect([ Run.where(job_type: "ssh_keys").count, SshKey.losing("shop") ]).to eq([ 0, [] ]) # main's list is looked at first
+      SshKey.leave!(change)
       expect(Run.where(job_type: "ssh_keys").pluck(:root)).to eq(%w[shop]) # the instances don't wait for the change
       get ssh_keys_path
       expect([ rows.first, page.css(".c-key .bs.bad").size, page.at_css("#add_key") ]).to eq([ [ "laptop", "Being removed" ], 0, nil ])
@@ -230,12 +232,15 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       # Rejected: it stays on main, and goes back where it came off only with a code.
       web.update!(ssh_keys: [ { "fingerprint" => console_key } ])
       expect(change.reload.reject!(actor: operator)).to be(true)
-      expect(row.reload).to have_attributes(removing: nil, everywhere_at: nil)
+      expect(row.reload).to have_attributes(removing: nil, everywhere_at: nil, off_since: be_present)
+      expect([ SshKey.given.pluck(:name), row.others.map(&:name) ]).to eq([ %w[laptop-2], %w[laptop-2] ])
+      expect(SshKey.personal.last.others).to eq([])
       Run.delete_all
       get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Its removal didn't go through On 1 of 2. No instance gets it until you put it back" ])
       expect(page.css(".c-key .act").first.text.squish).to eq("Put it back Remove")
       post keep_ssh_key_path(row), params: { second_factor_code: code.() }
-      expect([ row.reload.everywhere_at.present?, Run.where(job_type: "ssh_keys").count ]).to eq([ true, 1 ])
+      expect([ row.reload.everywhere_at.present?, row.off_since, Run.where(job_type: "ssh_keys").count ]).to eq([ true, nil, 1 ])
       expect(db.reload.opened_by?(laptop)).to be(true)
     end
 
@@ -254,6 +259,15 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       web.update!(power_state: "off")
       get ssh_keys_path
       expect(rows.last).to eq([ "laptop", "Comes off when web-1 is back" ])
+    end
+
+    it "leaves an instance the key as its own deploy key, though it was taken off every instance" do
+      RemovedSshKey.create!(name: "old", fingerprint: deploy, removed_on: "2026-12-28")
+      web = instance!("web-1", laptop, console_key, deploy, deploy_key: own)
+      get ssh_keys_path
+      expect([ SshKey.owed("shop"), rows.map(&:first) ]).to eq([ [], %w[laptop Console web-1] ])
+      web.update!(deploy_key: own.merge("stranger" => true))
+      expect(SshKey.losing("shop")).to eq([ web ]) # nobody approved that one
     end
 
     it "says where one is still being added, why it isn't on one, and tries again" do

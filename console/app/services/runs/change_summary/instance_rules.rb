@@ -91,7 +91,7 @@ module Runs
         row("Goes on", names.to_sentence) if @change.instance_key.nil?
         off = there.select { _1.power_state == "off" }.map(&:name)
         effect("note", "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: the #{'new ' if @change.replaces_key}key goes on once #{off.one? ? "it's" : "they're"} back") if off.any?
-        also = SshKey.staying.reject { |key| there.all? { _1.opened_by?(key.fingerprint) } }.map(&:name)
+        also = SshKey.given.reject { |key| there.all? { _1.opened_by?(key.fingerprint) } }.map(&:name)
         effect("note", "#{also.to_sentence} #{also.one? ? 'goes' : 'go'} on too, where #{also.one? ? "it's" : "they're"} missing") if also.any?
         effect("note", "Whoever has it can do anything on #{names.to_sentence}") unless @change.replaces_key
         @puts_key = { "puts_key_on" => names, "puts_key" => Integrations::InstanceAccess.fingerprint(@change.files.first["deploy_key"]["public_key"]) }

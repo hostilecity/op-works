@@ -181,10 +181,10 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 
 ## Taking a key off
 
-- **The instances don't wait for git.** Once his code is given, no new or rebuilt instance gets it, and the runs that take it off every instance that answers start. The pull request is opened at the same moment. It takes the key off the list and puts its fingerprint with the removed ones, from which the rest lose it.
+- **The instances don't wait for git.** Once his code is given, no new or rebuilt instance gets it. The worker looks at main's list first. Then the runs that take it off every instance that answers start, and the pull request is opened. It takes the key off the list and puts its fingerprint with the removed ones, from which the rest lose it.
 - **The code is for that key and those instances.** If either is another by the time it is sent, it asks again.
 - **Never the last personal one, nor the console's.** Where none of the others is known to be on an instance, the dialog names it.
-- **A removal that is rejected or fails** leaves the key on main. The instances that lost it get it back with **Put it back**, which asks for a code.
+- **A removal that is rejected or fails** leaves the key on main. If it was being taken off by then, no instance gets it again until **Put it back**, which asks for a code.
 - **Sessions that are open stay open** until they end, and the dialog says so.
 - A key that was removed can be added again. It then leaves the removed ones.
 

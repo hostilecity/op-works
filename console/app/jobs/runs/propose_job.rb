@@ -687,6 +687,7 @@ module Runs
       was = Generated::RemovedKeysFile.read(repo)
       lines, now = change.removes_common_key? ? without_key(change, lines, was) : with_key(values["add"], lines, was)
       change.update!(files: [ { "personal_keys" => values.merge("lines" => lines) }, ({ "removed_keys" => { "keys" => now } } unless now == was) ].compact)
+      SshKey.leave!(change) if change.removes_common_key?
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
