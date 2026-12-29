@@ -72,6 +72,8 @@ module CiScope
     # The hosts and images that each role names, which its catalog entry must list (SERVICE-REACH).
     "spec/models/service_catalog_spec.rb" => [ "ansible/roles/*/{tasks,templates,defaults,vars}/**/*" ],
     "spec/services/generated/moved_spec.rb" => [ "tf-config/test-instance-file/renamed/**/*" ],
+    # The pools and the order that the network project has to have as the console's settings say.
+    "spec/config/network_pools_spec.rb" => [ "tf-config/projects/network/tenants.tf", "tf-config/modules/tenant/main.tf" ],
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The room a move of PostgreSQL's data needs, which its dialog goes by.
     "spec/requests/mount_move_spec.rb" => [ "ansible/roles/postgres/files/opw-postgres-move.py" ],

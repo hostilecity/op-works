@@ -346,7 +346,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       dump("dialog-move-access")
       expect(lines("#move_access")).to eq([ "Every instance in shop can reach github_web on 443 and dns_out on 53/udp, as web-1 does now.", "fleet can no longer reach github_web on 443 and dns_out on 53/udp.",
                                             "web-1 and each of api-1 and cache-1 need a rule to reach each other.", "shop has no web access out until you add a rule.",
-                                            "Rules that let fleet reach cache-1 no longer cover web-1.", "Rules for web-1 can take up to an hour to follow its new address." ])
+                                            "Rules that let fleet reach cache-1 no longer cover web-1.", "Rules for web-1 can take up to 10 minutes to follow its new address." ])
     end
 
     it "shows the move under way, waiting for approval" do

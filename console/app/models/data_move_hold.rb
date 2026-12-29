@@ -33,10 +33,10 @@ class DataMoveHold
   # Both waits below are decided under the root's lock (Runs::ApplyJob#take_turn!), so of two at once exactly one is first.
   #
   # The change that this one's apply waits for, or nil: a move that had its turn, for a change of its instance; and the other
-  # way round. Put it back is about every instance in its tenant.
+  # way round. Put it back is about every instance in its tenant, or in each of them.
   def self.at_work(change)
     return vm_change_at_work(change) if change.moves_data?
-    return Instance.current.where(tenant: change.root).order(:name).pluck(:name).lazy.filter_map { move_at_work(change.root, _1) }.first if change.puts_back?
+    return Instance.current.where(tenant: change.roots).order(:tenant, :name).pluck(:tenant, :name).lazy.filter_map { move_at_work(*_1) }.first if change.puts_back?
     return unless VM_KINDS.include?(change.kind)
 
     [ change.instance_name, change.try(:renamed_from) ].compact.uniq.product([ change.root, change.source_root ].compact.uniq).each do |name, tenant|
