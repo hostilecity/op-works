@@ -37,7 +37,7 @@ RSpec.describe Generated::TunnelFile do
   it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-tunnel/example)" do
     fixture = Rails.root.join("../tf-config/test-tunnel/example/instance_cloudflared.tunnel.tf")
     expect(fixture.read).to eq(file.content), "render it again: File.write(fixture, file.content) from this spec's values"
-    expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-tunnel/*/")
+    expect(Rails.root.join("../.github/actions/terraform/action.yml").read).to include("tf-config/test-tunnel/*/")
     variables = Rails.root.join("../tf-config/modules/cloudflare_tunnel/variables.tf").read.scan(/^variable "(\w+)"/).flatten
     expect(file.body[/\Amodule.*?^}/m].scan(/^  (\w+) +=/).flatten - [ "source" ]).to match_array(variables)
   end

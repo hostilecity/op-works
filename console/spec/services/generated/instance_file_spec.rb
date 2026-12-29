@@ -277,7 +277,7 @@ RSpec.describe Generated::InstanceFile do
       kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk", "create_directories" => false } ]) # as a new volume has it
       expect(fixture.join("volumes_old-web.tf").read).to eq(kept.content)
       Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }
-      expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-instance-file/*/")
+      expect(Rails.root.join("../.github/actions/terraform/action.yml").read).to include("tf-config/test-instance-file/*/")
       expect(Rails.root.join("../.gitignore").read).to include("!tf-config/test-instance-file/*/.terraform.lock.hcl")
     end
   end
