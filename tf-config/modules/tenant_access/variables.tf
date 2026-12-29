@@ -4,23 +4,29 @@ variable "tenant" {
 }
 
 variable "tenants" {
-  description = "Each ready tenant by name: its OPNsense interface (optN), its /28's alias and its posture (the network project's local.tenant_access)."
+  description = "Each ready tenant's network by its key, which is the tenant's name or <tenant>/<posture>: its OPNsense interface (optN), its /28's alias and its posture (the network project's local.tenant_access)."
   type = map(object({
     interface = string
     alias     = string
     posture   = string
   }))
   validation {
-    condition     = alltrue(concat([contains(keys(var.tenants), var.tenant)], [for r in var.rules : contains(keys(var.tenants), coalesce(r.source, "-")) if r.from == "tenant"]))
+    condition = alltrue(concat(
+      [for v in values(var.vms) : contains(keys(var.tenants), coalesce(v.rail, var.tenant))],
+      [for e in var.egress : contains(keys(var.tenants), coalesce(e.rail, var.tenant))],
+      [for r in var.rules : contains(keys(var.tenants), coalesce(r.source, "-")) if r.from == "tenant"]
+    ))
     error_message = "A tenant these rules use isn't ready: it has no interface in tf-config/generated/tenants.tfvars."
   }
   # The posture's limits (ADR 0024, amending ADR 0021 section 2), enforced here as well as by the console's form and the
   # generated file: a protected tenant takes no rule from the internet, and a private one takes rules only from
-  # protected tenants (never a public or private tenant, a legacy network, a VM on one or the internet).
+  # protected tenants (never a public or private tenant, a legacy network, a VM on one or the internet). One target at a
+  # time, by the network its VM is on (ADR 0026).
   validation {
-    condition = (try(var.tenants[var.tenant].posture, "") == "private" ? alltrue([for r in var.rules : r.from == "tenant" && try(var.tenants[coalesce(r.source, "-")].posture, "") == "protected"]) : (
-      try(var.tenants[var.tenant].posture, "") == "protected" ? length([for r in var.rules : r.id if r.from == "internet"]) == 0 : true
-    ))
+    condition = alltrue(flatten([for r in var.rules : [for t in r.targets : (
+      try(var.tenants[coalesce(var.vms[t.vm].rail, var.tenant)].posture, "") == "private" ? r.from == "tenant" && try(var.tenants[coalesce(r.source, "-")].posture, "") == "protected" :
+      try(var.tenants[coalesce(var.vms[t.vm].rail, var.tenant)].posture, "") == "protected" ? r.from != "internet" : true
+    )]]))
     error_message = "This tenant's posture refuses these rules: a protected tenant takes none from the internet, a private one only rules from protected tenants."
   }
 }
@@ -47,8 +53,9 @@ variable "sequence" {
 }
 
 variable "vms" {
-  description = "The tenant's VMs a rule targets, by name: DNS name, host alias, and the exposed ports targeted (alias, ports such as 5432 or 8000:8010, and TCP, UDP or TCP/UDP), copied in so the file stands alone."
+  description = "The tenant's VMs a rule targets, by name: DNS name, host alias, and the exposed ports targeted (alias, ports such as 5432 or 8000:8010, and TCP, UDP or TCP/UDP), copied in so the file stands alone. rail: the key in tenants of the network it is on, when that isn't the tenant's name."
   type = map(object({
+    rail       = optional(string)
     host       = string
     host_alias = string
     ports = map(object({
@@ -61,6 +68,10 @@ variable "vms" {
   validation {
     condition     = alltrue([for v in values(var.vms) : can(regex("^opw_[A-Za-z0-9_]{1,27}$", v.host_alias)) && alltrue([for p in values(v.ports) : contains(["TCP", "UDP", "TCP/UDP"], p.protocol) && length(p.ports) > 0 && can(regex("^opw_[A-Za-z0-9_]{1,27}$", p.alias))])])
     error_message = "Each VM needs an opw_ host alias, and each port at least one port, a protocol of TCP, UDP or TCP/UDP, and an opw_ alias."
+  }
+  validation {
+    condition     = alltrue([for v in values(var.vms) : startswith(coalesce(v.rail, "${var.tenant}/"), "${var.tenant}/")])
+    error_message = "A VM's rail is one of its own tenant's: <tenant>/<posture>."
   }
 }
 
@@ -113,9 +124,10 @@ variable "rules" {
 }
 
 variable "egress" {
-  description = "Aliases made in OPNsense the tenant's VMs may reach outbound, with ports and protocol (ACCESS-EGRESS), and the owner's note."
+  description = "Aliases made in OPNsense the tenant's VMs may reach outbound, with ports and protocol (ACCESS-EGRESS), and the owner's note. rail: the network they are on, as in vms."
   type = list(object({
     id       = string
+    rail     = optional(string)
     alias    = string
     ports    = string
     protocol = string
@@ -129,5 +141,9 @@ variable "egress" {
       can(regex("^[0-9]+(:[0-9]+)?$", e.ports)) && contains(["TCP", "UDP", "TCP/UDP"], e.protocol)
     )])
     error_message = "Each outbound rule is to an alias the owner made in OPNsense (not opw_), on a port or a range such as 443 or 8000:8010, over TCP, UDP or TCP/UDP."
+  }
+  validation {
+    condition     = alltrue([for e in var.egress : startswith(coalesce(e.rail, "${var.tenant}/"), "${var.tenant}/")])
+    error_message = "An outbound rule's rail is one of its own tenant's: <tenant>/<posture>."
   }
 }

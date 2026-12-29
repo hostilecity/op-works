@@ -284,3 +284,94 @@ run "notes_are_text" {
     error_message = "A note's template sequences are text, however many $ or % come first."
   }
 }
+
+# A tenant with rails (ADR 0026) and nothing under its own name: each instance and outbound rule says which it is on, and
+# the limits are those of the rail that a target is on.
+run "rails" {
+  command = plan
+  variables {
+    tenants = {
+      "shadetree/public"    = { interface = "opt10", alias = "opw_shadetree_public_0a1b2c", posture = "public" }
+      "shadetree/protected" = { interface = "opt11", alias = "opw_shadetree_protected_1a2b3", posture = "protected" }
+      "shadetree/private"   = { interface = "opt12", alias = "opw_shadetree_private_2a3b4c", posture = "private" }
+      "fleet/protected"     = { interface = "opt9", alias = "opw_fleet_protected_3a4b5c", posture = "protected" }
+    }
+    vms = {
+      "web" = { rail = "shadetree/public", host = "web.example.net", host_alias = "opw_web_aaaaaa", ports = { https = { alias = "opw_web_https_aaaaaa", ports = ["443"], protocol = "TCP" } } }
+      "db"  = { rail = "shadetree/private", host = "db.example.net", host_alias = "opw_db_aaaaaa", ports = { postgres = { alias = "opw_db_postgres_aaaaaa", ports = ["5432"], protocol = "TCP" } } }
+    }
+    rules = [
+      { id = "r1", from = "internet", targets = [{ id = "t1", vm = "web", port = "https", wan_port = 8443 }] },
+      { id = "r2", from = "tenant", source = "fleet/protected", targets = [{ id = "t2", vm = "db", port = "postgres" }, { id = "t3", vm = "web", port = "https" }] },
+    ]
+    egress = [{ id = "e1", rail = "shadetree/protected", alias = "Sentry", ports = "443", protocol = "TCP" }]
+  }
+
+  assert {
+    condition     = opnsense_firewall_filter.targets["t2"].interface.interface == toset(["opt9"]) && opnsense_firewall_filter.targets["t2"].filter.source.net == "opw_fleet_protected_3a4b5c"
+    error_message = "A rule from a rail is on its interface, from its alias."
+  }
+  assert {
+    condition     = length(opnsense_firewall_filter.internet) == 1
+    error_message = "A public rail takes the internet beside a private one."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.egress["e1"].interface.interface == toset(["opt11"]) && opnsense_firewall_filter.egress["e1"].filter.source.net == "opw_shadetree_protected_1a2b3"
+    error_message = "An outbound rule is on the interface of the rail it names, from its alias."
+  }
+}
+
+run "private_rail_takes_no_public_one" {
+  command = plan
+  variables {
+    tenants = {
+      shadetree           = { interface = "opt10", alias = "opw_t_shadetree", posture = "public" }
+      "shadetree/private" = { interface = "opt12", alias = "opw_shadetree_private_2a3b4c", posture = "private" }
+      lb                  = { interface = "opt11", alias = "opw_t_lb", posture = "public" }
+    }
+    vms = {
+      "db" = { rail = "shadetree/private", host = "db.example.net", host_alias = "opw_db_aaaaaa", ports = { postgres = { alias = "opw_db_postgres_aaaaaa", ports = ["5432"], protocol = "TCP" } } }
+    }
+    rules = [{ id = "r2", from = "tenant", source = "lb", targets = [{ id = "t2", vm = "db", port = "postgres" }] }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "protected_rail_takes_no_internet_rule" {
+  command = plan
+  variables {
+    tenants = {
+      shadetree             = { interface = "opt10", alias = "opw_t_shadetree", posture = "public" }
+      "shadetree/protected" = { interface = "opt11", alias = "opw_shadetree_protected_1a2b3", posture = "protected" }
+    }
+    vms = {
+      "app" = { rail = "shadetree/protected", host = "app.example.net", host_alias = "opw_app_aaaaaa", ports = { https = { alias = "opw_app_https_aaaaaa", ports = ["443"], protocol = "TCP" } } }
+    }
+    rules = [{ id = "r1", from = "internet", targets = [{ id = "t1", vm = "app", port = "https", wan_port = 8443 }] }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "rail_not_ready" {
+  command = plan
+  variables {
+    vms    = {}
+    rules  = []
+    egress = [{ id = "e1", rail = "shadetree/private", alias = "Sentry", ports = "443", protocol = "TCP" }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "another_tenants_rail" {
+  command = plan
+  variables {
+    tenants = {
+      shadetree         = { interface = "opt10", alias = "opw_t_shadetree", posture = "public" }
+      "fleet/protected" = { interface = "opt9", alias = "opw_fleet_protected_3a4b5c", posture = "protected" }
+    }
+    vms    = {}
+    rules  = []
+    egress = [{ id = "e1", rail = "fleet/protected", alias = "Sentry", ports = "443", protocol = "TCP" }]
+  }
+  expect_failures = [var.egress]
+}

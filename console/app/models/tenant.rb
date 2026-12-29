@@ -34,12 +34,17 @@ class Tenant < ApplicationRecord
   # with legacy-: Ansible's group for legacy/fleet is tenant_legacy_fleet, which a new tenant legacy-fleet would share.
   RESERVED = %w[legacy network host new].freeze
   RESERVED_PREFIX = "legacy-".freeze
+  # Nor may a new one end as a rail's posture does: payments-public's network would have the name of payments/public's
+  # (t_payments_public, TenantRail). Asked only of one being made: no name that is there may stop being valid.
+  RESERVED_SUFFIX = /-(?:#{Tenants::POSTURES.join('|')})\z/
   # The four former projects (TENANT-RENAME): the legacy tenants every console has, made by the rename's migration on
   # an existing database and by db/seeds.rb on a new one.
   LEGACY_NAMES = %w[homealert fleet shadetree platform].freeze
   # The network columns a legacy tenant never has.
   NETWORK_COLUMNS = %w[posture vlan_id subnet state vlan_device interface_identifier].freeze
 
+  # Its networks' rows (TenantRail), which follow its own columns: nothing reads them yet.
+  has_many :rails, class_name: "TenantRail", dependent: nil # the database deletes them with it
   belongs_to :change_request, optional: true
   belongs_to :assign_change_request, class_name: "ChangeRequest", optional: true
   # The change its deletion is on now (TenantDeletion): step drop, then remove.
@@ -52,6 +57,9 @@ class Tenant < ApplicationRecord
   validates :name, format: { with: Tenants::Roots::NAME, message: "must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter" }
   validates :key, uniqueness: true
   validate :shaped_by_its_kind
+  validate(on: :create) { errors.add(:name, "is reserved: it ends as a tenant's network does") if !legacy? && self.class.like_a_rail?(name) }
+
+  after_save { TenantRail.fill_in!(only: id) if !legacy? && saved_changes.keys.intersect?(TenantRail::COLUMNS) }
 
   # A tenant made later under its name never gets its deploy key (SSH-KEYS).
   after_destroy { SshKey.where(kind: "deploy", tenant: key).delete_all }
@@ -66,6 +74,8 @@ class Tenant < ApplicationRecord
   scope :ordered, -> { order(:legacy, :name) }
 
   def self.reserved?(name) = RESERVED.include?(name) || name.to_s.start_with?(RESERVED_PREFIX)
+
+  def self.like_a_rail?(name) = name.to_s.match?(RESERVED_SUFFIX)
 
   # The legacy tenants a new database starts with (LEGACY-TENANT-DELETE): the four former projects, less those deleted
   # once emptied. config/console.yml's deleted_legacy_tenants, which ships in the image, names those, added by the owner
@@ -182,18 +192,14 @@ class Tenant < ApplicationRecord
   # ADR 0021 tenant became (TENANT-RENAME). Its own self for a new tenant.
   def network_tenant = legacy? ? self.class.current.networked.find_by(key: name) : self
 
+  # Its one network, as its own columns say (ADR 0026): they are what counts until a later release, not the rail's row,
+  # which the version before this one doesn't write. A legacy tenant's is the new tenant's of its name.
+  def rail = TenantRail.new(tenant_id: id, key: name, **attributes.slice(*NETWORK_COLUMNS))
+
   # The subnet, with its prefix (the cidr column's IPAddr).
   def network = subnet
 
-  def gateway = Tenants.gateway(network)
-
-  def pool_range = Tenants.pool_range(network)
-
-  def cidr = Tenants.cidr(network, network.prefix)
-
-  # OPNsense's description for its interface and the ESXi port group's name: unique, since a name can't hold an
-  # underscore (Tenants::Roots::NAME).
-  def interface_name = "t_#{name.tr('-', '_')}"
+  delegate :gateway, :gateway_cidr, :pool_range, :cidr, :interface_name, :alias_name, to: :rail
 
   def ready? = state == "ready"
 
@@ -231,9 +237,6 @@ class Tenant < ApplicationRecord
 
     update!(root_written: true)
   end
-
-  # The address OPNsense takes on the tenant's VLAN, with the prefix, as the assignment sets it.
-  def gateway_cidr = "#{gateway}/#{Tenants::SUBNET_PREFIX}"
 
   # The assignment run, its first try or another (Try again: after an error, or once the owner has granted the key's
   # privilege), or its check of an assignment the owner made by hand (verify, with the optN OPNsense gave it). Only
@@ -283,7 +286,7 @@ class Tenant < ApplicationRecord
   # merged tenant change's, or nil when main never held it.
   def main_entry
     files = ChangeRequest.merged_newest_first.where(kind: "tenant").first&.files
-    files&.first&.dig("tenants", "entries")&.find { _1["tenant"] == key }
+    files&.first&.dig("tenants", "entries")&.find { Generated::TenantsFile.key_of(_1) == rail.key }
   end
 
   # The next step its deletion takes, by what main and OPNsense still hold: :drop while main sets its interface,
@@ -338,7 +341,7 @@ class Tenant < ApplicationRecord
   def deletion_entries(step)
     others = Generated::TenantsFile.for(self.class.networked.where.not(id:)).entries
     own = Generated::TenantsFile.for([ self ]).entries.first.merge(interface: nil)
-    (step == "drop" ? (others + [ own ]).sort_by { _1[:tenant] } : others).map(&:stringify_keys)
+    (step == "drop" ? (others + [ own ]).sort_by { Generated::TenantsFile.key_of(_1) } : others).map(&:stringify_keys)
   end
 
   # Change 2 (ADR 0021 section 5): the tenants file with this tenant's interface set, which adds its Kea subnet, alias

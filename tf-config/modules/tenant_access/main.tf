@@ -12,7 +12,7 @@
 #     filter moves instead of being made again). A legacy VM source is a host alias of the target's own.
 #   - A target of a rule from the internet (a public tenant only, ADR 0024) is a port forward on WAN from its own WAN
 #     port to the VM and the port's first port, with its pass rule.
-#   - Egress is a pass rule on the tenant's interface, from its /28's alias, to an alias the owner made in OPNsense
+#   - Egress is a pass rule on the tenant's interface (of the network that its rail names, ADR 0026), from its /28's alias, to an alias the owner made in OPNsense
 #     (ACCESS-EGRESS); the console never creates or changes that alias.
 
 terraform {
@@ -130,13 +130,13 @@ resource "opnsense_firewall_filter" "egress" {
 
   description = "${local.description} egress ${each.key} to ${each.value.alias}"
   sequence    = var.sequence
-  interface   = { interface = [try(var.tenants[var.tenant].interface, "")] }
+  interface   = { interface = [try(var.tenants[coalesce(each.value.rail, var.tenant)].interface, "")] }
   filter = {
     quick       = true
     action      = "pass"
     direction   = "in"
     protocol    = each.value.protocol
-    source      = { net = try(var.tenants[var.tenant].alias, "") }
+    source      = { net = try(var.tenants[coalesce(each.value.rail, var.tenant)].alias, "") }
     destination = { net = each.value.alias, port = replace(each.value.ports, ":", "-") } # a rule's range is 8000-8010 (R153-2)
   }
 }

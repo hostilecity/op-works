@@ -299,6 +299,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/models/postgres_read_spec.rb" => { 'Rails.root.join("../ansible/sql")' => "ansible/sql/*.sql" },
     "spec/models/reboot_request_spec.rb" => { 'Rails.root.join("..").glob("tf-config/{projects,tenants}/*/instance_console.tf")' => "tf-config/{projects,tenants}/*/instance_console.tf" },
     "spec/models/service_catalog_spec.rb" => { "repo" => CATALOG, 'repo.join("ansible/roles", role)' => "ansible/roles/*/{tasks,templates,defaults,vars}/**/*" },
+    "spec/models/tenant_rail_spec.rb" => { 'Rails.root.join("../tf-config", file)' => "tf-config/{modules/tenant,projects/host}/variables.tf" },
     "spec/requests/vm_requests_spec.rb" => { 'Rails.root.join("../tf-config/projects", _1)' => "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" },
     "spec/services/generated/access_control_file_spec.rb" => { 'Rails.root.join("../tf-config/test-access-control/example")' => "tf-config/test-access-control/example/**/*" },
     "spec/services/generated/instance_file_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/example")' => "tf-config/test-instance-file/example/**/*" },

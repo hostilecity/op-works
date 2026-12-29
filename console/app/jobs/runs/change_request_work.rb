@@ -692,18 +692,17 @@ module Runs
     end
 
     # A tenant's deletion (part 5) only deletes that tenant's own objects: drop, its rules, Kea subnet and alias in
-    # module.tenant["<tenant>"], never its VLAN device, which the remove step takes once OPNsense has unassigned it;
+    # module.tenant["<tenant>"], or that of any rail of its (<tenant>/<posture>, ADR 0026), never its VLAN device, which the remove step takes once OPNsense has unassigned it;
     # remove, its VLAN device and its port group (vsphere_host_port_group.tenant["<tenant>"]). Each must be a delete:
     # a forget would leave the object in OPNsense or ESXi with nothing managing it, and a create or update is never a
     # deletion's (review of #232). Anything else, in either root, is refused: another tenant's objects and main's other
     # changes are never this change's to apply.
     def refuse_tenant_removal!(plan, change)
-      own = /\A(?:module\.tenant|vsphere_host_port_group\.tenant)\["#{Regexp.escape(change.tenant_key)}"\]/
-      device = /\Amodule\.tenant\["#{Regexp.escape(change.tenant_key)}"\]\.opnsense_interfaces_vlan\.this\z/
+      device = /\Amodule\.tenant\["[^"]+"\]\.opnsense_interfaces_vlan\.this\z/
       plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
       wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
-          allowed = own.match?(address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
+          allowed = TenantRail.object_of?(change.tenant_key, address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
           "#{address} (#{key}, #{actions.join(' and ')})" unless allowed
         end
       end

@@ -16,6 +16,10 @@ module Generated
   #          "egress" => [ { "id" => "e1a2b3c", "alias" => name, "ports" => "443", "protocol" => "TCP", "reason" => text } ],
   #          "moved" => [ { "from" => address, "to" => address } ] }
   #
+  # An instance and an outbound rule may name the rail they are on ("rail" => its key, TenantRail, ADR 0026), and a source may
+  # be one. Without it they are on the network that has the tenant's name, so it is only written for another: a tenant with
+  # that one alone has the file it always had.
+  #
   # A target's id keys its filter and is kept on edits, so adding or removing one target creates or destroys only its
   # own. A target migrated from a VM's access file keeps its grant's id (g1a2b3c), and the migration (AccessMigration)
   # adds moved blocks from the old module's addresses, which the next write of the file drops.
@@ -55,7 +59,8 @@ module Generated
 
     def self.source_alias(vm, target) = AccessFile.alias_name("source", vm, target)
 
-    # posture: the tenant's, which limits its rules (ADR 0024); by default its row's.
+    # posture: the tenant's, which limits its rules (ADR 0024); by default its row's. It is that of the rail with the
+    # tenant's name: a rule to an instance on another is limited by that one's.
     def initialize(tenant:, state:, posture: nil)
       raise ArgumentError, "tenant must be a new tenant's name" unless Tenants::Roots::NAME.match?(tenant.to_s)
 
@@ -78,11 +83,11 @@ module Generated
     def body
       vms = state["vms"].map do |vm, spec|
         ports = spec["ports"].map { |port, p| "#{quote(port)} = { alias = #{quote(self.class.port_alias(vm, port))}, ports = #{list(p['ports'])}, protocol = #{quote(p['protocol'])} }" }
-        [ quote(vm), "{ host = #{quote(spec['host'])}, host_alias = #{quote(self.class.host_alias(vm))}, ports = #{ports.empty? ? '{}' : "{ #{ports.join(', ')} }"} }" ]
+        [ quote(vm), "{ #{"rail = #{quote(spec['rail'])}, " if spec['rail']}host = #{quote(spec['host'])}, host_alias = #{quote(self.class.host_alias(vm))}, ports = #{ports.empty? ? '{}' : "{ #{ports.join(', ')} }"} }" ]
       end
       rules = state["rules"].map { object(rule_values(_1)) }
       egress = state["egress"].map do |e|
-        object([ [ "id", quote(e["id"]) ], [ "alias", quote(e["alias"]) ], [ "ports", quote(e["ports"]) ], [ "protocol", quote(e["protocol"]) ], *([ [ "note", text(e["reason"]) ] ] if e["reason"].present?) ])
+        object([ [ "id", quote(e["id"]) ], *([ [ "rail", quote(e["rail"]) ] ] if e["rail"]), [ "alias", quote(e["alias"]) ], [ "ports", quote(e["ports"]) ], [ "protocol", quote(e["protocol"]) ], *([ [ "note", text(e["reason"]) ] ] if e["reason"].present?) ])
       end
       arguments = [ [ "source", quote("../../modules/tenant_access") ], [ "tenant", quote(tenant) ], [ "tenants", "local.tenant_access" ],
                     [ "interfaces", "var.network_interfaces" ], [ "wan_interface", "var.wan_interface" ] ]
@@ -127,7 +132,7 @@ module Generated
 
       vms = vms.sort.to_h { |vm, spec| [ vm, check_vm(vm, spec) ] }
       rules = Array(state["rules"]).map { check_rule(_1, vms) }
-      check_posture(rules)
+      check_posture(rules, vms)
       egress = Array(state["egress"]).map { check_egress(_1) }
       ids = rules.map { _1["id"] } + rules.flat_map { |r| r["targets"].map { _1["id"] } } + egress.map { _1["id"] }
       raise ArgumentError, "an id is used twice" unless ids.uniq.size == ids.size
@@ -157,7 +162,15 @@ module Generated
 
         [ port, { "ports" => list, "protocol" => p["protocol"] } ]
       end
-      { "host" => spec["host"], "ports" => ports }
+      { "host" => spec["host"], "ports" => ports, **check_rail(vm, spec["rail"]) }
+    end
+
+    # The rail as the file has it: none for the one with the tenant's name.
+    def check_rail(what, rail)
+      return {} if rail.blank? || rail == tenant
+      raise ArgumentError, "#{what}'s rail must be one of tenant #{tenant}'s" unless TenantRail.keys_of(tenant).include?(rail)
+
+      { "rail" => rail }
     end
 
     def check_rule(rule, vms)
@@ -181,7 +194,7 @@ module Generated
         values["source"] = rule["source"]
       when "tenant"
         # From the tenant itself is never made here (TenantAccessRequest), but a migrated grant may be one, kept as it was.
-        raise ArgumentError, "rule #{id}'s source must be a new tenant's name" unless Tenants::Roots::NAME.match?(rule["source"].to_s)
+        raise ArgumentError, "rule #{id}'s source must be a new tenant's name" unless TenantRail::KEY.match?(rule["source"].to_s)
 
         values["source"] = rule["source"]
       end
@@ -205,14 +218,16 @@ module Generated
       values.merge("wan_port" => target["wan_port"])
     end
 
-    # The posture's limits (AccessPosture, ADR 0024): modules/tenant_access refuses the same in the plan.
-    def check_posture(rules)
-      return if @posture.nil?
+    # The posture's limits (AccessPosture, ADR 0024), by the rail that each target is on: modules/tenant_access refuses the
+    # same in the plan.
+    def check_posture(rules, vms)
+      rules.flat_map { |rule| rule["targets"].map { |target| [ vms.dig(target["vm"], "rail"), rule ] } }.uniq.group_by(&:first).each do |rail, found|
+        posture = rail ? rail.split("/").last : @posture
+        next if posture.nil?
 
-      refused = AccessPosture.refused(@posture, rules)
-      return if refused.empty?
-
-      raise ArgumentError, "tenant #{tenant} is #{@posture}, which #{AccessPosture.limit(@posture)}: #{refused.map { _1['id'] }.join(', ')}"
+        refused = AccessPosture.refused(posture, found.map(&:last))
+        raise ArgumentError, "tenant #{rail || tenant} is #{posture}, which #{AccessPosture.limit(posture)}: #{refused.map { _1['id'] }.join(', ')}" if refused.any?
+      end
     end
 
     def check_egress(egress)
@@ -222,7 +237,7 @@ module Generated
       raise ArgumentError, "egress #{egress['id']}'s protocol must be #{AccessFile::PROTOCOLS.join(', ')}" unless AccessFile::PROTOCOLS.include?(egress["protocol"])
       raise ArgumentError, "egress #{egress['id']}'s reason is too long" if egress["reason"].to_s.length > AccessFile::REASON
 
-      egress.slice("id", "alias", "ports", "protocol").merge(egress["reason"].present? ? { "reason" => egress["reason"].to_s } : {})
+      egress.slice("id", "alias", "ports", "protocol").merge(egress["reason"].present? ? { "reason" => egress["reason"].to_s } : {}).merge(check_rail("egress #{egress['id']}", egress["rail"]))
     end
 
     def check_moved(moved)

@@ -1,18 +1,18 @@
 variable "name" {
-  description = "The tenant's interface name, t_<project>: OPNsense's description for its interface and objects."
+  description = "The tenant's interface name, t_<project>, or t_<project>_<posture>: OPNsense's description for its interface and objects."
   type        = string
   validation {
-    condition     = can(regex("^t_[a-z][a-z0-9_]{0,23}$", var.name))
+    condition     = can(regex("^t_[a-z][a-z0-9_]{0,33}$", var.name))
     error_message = "A tenant's name is t_ then its project, lower case, with _ for -."
   }
 }
 
 variable "alias" {
-  description = "The tenant's network alias: opw_t_<project>, under 32 characters."
+  description = "The tenant's network alias: opw_t_<project>, or one made for it with a hash last, under 32 characters."
   type        = string
   validation {
-    condition     = can(regex("^opw_t_[a-z][a-z0-9_]{0,23}$", var.alias))
-    error_message = "A tenant's alias is opw_t_ then its project."
+    condition     = can(regex("^opw_[a-z][a-z0-9_]{0,26}$", var.alias))
+    error_message = "A tenant's alias is opw_ then lower-case letters, digits and _, under 32 characters."
   }
 }
 
