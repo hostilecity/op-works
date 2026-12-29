@@ -35,8 +35,8 @@ The change writes the services file and, where there is something to open, the t
 - **Instances on the same rail need no rule,** and none can stop them: their traffic never passes OPNsense. The dialog and the approval say so.
 - **Back to this instance only:** the rule goes first, then the port. A port that is exposed with others under one name stays: closing it would close those too. Refused while another tenant's rule uses the port, with that rule in the button's place, as Remove is today.
 - **Checked again before the merge, and again before anything is opened or closed:** if the rails in front changed since, or another tenant's rule uses the port by then, it stops.
-- **Merged, it can only be finished:** main has the setting then, so rejected, the next change of any service would open or close the port. While it isn't done, the tab names it, and the instance's other services changes wait. One that lets others in and can't be finished is ended by taking it back.
-- **Any other change whose play would open or close the port says so** on its approval, as after an edit by hand: main's setting against the one that was last applied.
+- **Merged, it can only be finished:** main has the setting then, so rejected, the next change of any service would open or close the port. While it isn't done, the tab names it, and the instance's other services changes wait. One that lets others in and can't be finished is ended by taking it back. If that ends unmerged, the first is open again. Changed back on GitHub, a change ends when it is tried again.
+- **Any other change whose play would open or close the port says so** on its approval, as after an edit by hand: main's setting against the one that was last applied, or against the default where nothing is known of that.
 - **PostgreSQL isn't removed** while apps on other instances use it: its tab, where that is taken back, would go.
 - **It waits for RAILS-CREATE** for the openings between rails. The rest works in today's tenants.
 
