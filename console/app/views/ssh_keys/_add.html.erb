@@ -14,12 +14,7 @@
         <label class="field-label" for="ssh_key_name">Name</label>
         <input type="text" id="ssh_key_name" name="name" value="<%= name %>" class="field-input" required maxlength="63" autocomplete="off" spellcheck="false" placeholder="laptop">
       </div>
-      <div>
-        <label class="field-label" for="ssh_key_public_key">Public key</label>
-        <p class="field-error" role="alert" id="ssh_key_error" data-deploy-key-target="error"<%= " hidden" unless refused %>><%= refused %></p>
-        <textarea id="ssh_key_public_key" name="public_key" rows="4" required maxlength="2048" spellcheck="false" autocomplete="off" class="field-input font-mono" placeholder="ssh-ed25519 AAAA… laptop"
-                  aria-describedby="ssh_key_error"<%= ' aria-invalid="true"'.html_safe if refused %> data-deploy-key-target="typed"></textarea>
-      </div>
+      <%= render "ssh_keys/public_key", id: "ssh_key_public_key", placeholder: "ssh-ed25519 AAAA… laptop", refused: %>
     </div>
     <div class="svc-df">
       <%= needs_approval %>

@@ -95,7 +95,7 @@ module Runs
 
           refuse_stuck_volumes!(change, plan.new_volume_files)
           open_reach!(change, log) # before anything of its own
-          (change.removes_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) } unless change.puts_back_several?
+          (change.removes_key? || change.removes_common_key? ? :drop_key : APPLY_STEP[change.kind])&.then { steps.start(_1) } unless change.puts_back_several?
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
           Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
@@ -518,7 +518,10 @@ module Runs
     def put_personal_key(change, log)
       return unless change.applied? && change.kind == "ssh_key"
 
+      return SshKey.removed!(change) if change.removes_common_key?
+
       SshKey.added_by(change).put!
+      SshKey.take_off! # what it took the place of, also where the new one is already
       log.console("Adding the key to the instances, in a run for each tenant.")
     rescue StandardError => e
       log.console("Couldn't start adding the key to the instances (#{e.class.name.demodulize}): the daily run does.")

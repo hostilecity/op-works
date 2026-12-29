@@ -1,18 +1,25 @@
 <%# Keys and where each is (SSH-KEYS). A deploy key's row opens its instance's Settings. %>
-<%# locals: (rows:, color:, adding: nil) %>
+<%# changing: the open change of their list. fixed: whether none can be changed. removed: those that were taken off every instance, and that one still has. %>
+<%# locals: (rows:, color:, adding: nil, changing: nil, fixed: false, removed: []) %>
 <% if rows.empty? && adding.nil? %><div class="blank"><strong>None known yet</strong></div><% else %>
 <%= list_columns "c-key", "Key", "Status", "" %>
 <ul class="list" role="list">
   <% rows.each do |row| %>
     <% path = setting_card_path(row.instance, :deploy_key) if row.instance %>
-    <% kind, words, detail, to = ssh_key_status(row) %>
+    <% kind, words, detail, to = ssh_key_status(row, changing:) %>
     <%= render layout: "shared/list_row", locals: { css: "c-key", path:, label: "Open #{row.name}'s deploy key" } do %>
-      <div class="who"><%= list_tile :key, color %><span><strong><%= row.name %></strong><small><%= "Tenant #{row.instance.tenant_label} · " if row.instance %><%= short_fingerprint(row.fingerprint) %></small></span></div>
+      <div class="who"><%= list_tile :key, color %><span><strong><%= row.name %></strong><small><%= "Tenant #{row.instance.tenant_label} · " if row.instance %><% if row.swapping.any? %>New: <%= short_fingerprint(row.fingerprint) %><% row.olds.each do |old| %><br>Old: <%= short_fingerprint(old.fingerprint) %><% end %><% else %><%= short_fingerprint(row.fingerprint) %><% end %></small></span></div>
       <div class="sta"><%= list_status kind, words, detail:, path: to %></div>
       <% if path %><%= row_arrow %>
-      <% elsif row.key&.stranger && !row.key.earlier_console? %><div class="act"><%= button_to "Keep it", keep_ssh_key_path(row.key), class: "bs", form: { data: { turbo: false, second_factor: true } } %></div>
-      <% elsif kind == :warn && row.key&.everywhere_at && row.missing.any? { _1.power_state != "off" } %><div class="act"><%= button_to "Try again", try_ssh_key_again_path(row.key), class: "bs", form: { data: { turbo: false } } %></div>
-      <% end %>
+      <% elsif row.key %><%= render "ssh_keys/acts", row:, kind:, fixed: fixed || changing.present? %><% end %>
+    <% end %>
+  <% end %>
+  <% removed.each do |key| %>
+    <% kind, words, detail, to = removed_common_key_status(key) %>
+    <%= render layout: "shared/list_row", locals: { css: "c-key", path: nil, label: nil } do %>
+      <div class="who"><%= list_tile :key, :gry %><span><strong><%= key.name %></strong><small><%= short_fingerprint(key.fingerprint) %></small></span></div>
+      <div class="sta"><%= list_status kind, words, detail:, path: to %></div>
+      <% if kind == :warn %><div class="act"><%= button_to "Try again", take_ssh_keys_off_again_path, class: "bs", form: { data: { turbo: false } } %></div><% end %>
     <% end %>
   <% end %>
   <% if adding %>

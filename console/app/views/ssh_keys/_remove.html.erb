@@ -1,0 +1,23 @@
+<%# Remove a key that is on every instance (SSH-KEYS): laid out as a deploy key's (mockup deploy-key-remove.html). Asks for a new code, which approves it. %>
+<%# locals: (key:) %>
+<% off, last = SshKey.instances.select { _1.power_state == "off" }.map(&:name), key.last_on.map(&:name) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="remove_key_dialog" class="svc-dialog" open aria-labelledby="remove_key_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= ssh_keys_path %>"
+        data-drawer-opener-value="remove_ssh_key_<%= key.id %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: remove_ssh_key_path(key), data: { turbo: false, second_factor: true } do %>
+    <%= hidden_field_tag :seen, key.removal_as, id: nil %>
+    <div class="svc-dh">
+      <h2 id="remove_key_dialog_title">Remove <%= key.name %>?</h2>
+      <%= link_to ssh_keys_path, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <p>It can't sign in to any instance after that. Sessions that are open stay open.</p>
+      <% if off.any? %><p><%= off.to_sentence %> <%= off.one? ? "is" : "are" %> off: it comes off once <%= off.one? ? "it's" : "they're" %> back.</p><% end %>
+      <% if last.any? %><p class="svc-callout">None of your other keys is known to be on <%= last.to_sentence %>.</p><% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", ssh_keys_path, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn-danger">Remove</button>
+    </div>
+  <% end %>
+</dialog>

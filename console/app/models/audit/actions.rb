@@ -55,6 +55,7 @@ module Audit
     DEPLOY_KEY_PUT = "tenant.deploy_key_put"
     DEPLOY_KEY_NOT_NEEDED = "tenant.deploy_key_not_needed"
     SSH_KEY_KNOWN = "ssh_key.known"
+    SSH_KEY_REMOVED = "ssh_key.removed"
     SSH_KEYS_TAKEN = "ssh_keys.taken"
     SSH_KEYS_ADDABLE = "ssh_keys.addable"
     SSH_KEYS_CONSOLE = "ssh_keys.console"
@@ -133,6 +134,7 @@ module Audit
       DEPLOY_KEY_PUT => "Deploy key added to instances",
       DEPLOY_KEY_NOT_NEEDED => "Deploy key not needed",
       SSH_KEY_KNOWN => "SSH key kept",
+      SSH_KEY_REMOVED => "SSH key removal requested",
       SSH_KEYS_TAKEN => "SSH keys taken from main",
       SSH_KEYS_ADDABLE => "SSH keys can be added",
       SSH_KEYS_CONSOLE => "Console's SSH key seen on main",

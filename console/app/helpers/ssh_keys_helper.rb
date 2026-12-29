@@ -1,19 +1,49 @@
 # Settings, SSH keys (SSH-KEYS): where a key is, in words.
 module SshKeysHelper
   # A row's one status, as list_status takes it: [ kind, words, detail ]. What is wrong comes before what isn't known.
-  def ssh_key_status(row)
+  def ssh_key_status(row, changing: nil)
     all = row.instances.size
     count = "On #{row.on.size} of #{all}"
     limited = "Limited on #{few_instances(row.limited)}" if row.limited.any?
     return instance_key_status(row.instance) if row.instance
 
-    if row.key&.earlier_console? then [ :warn, "The console's earlier key", "Take it off main" ]
+    if changing && row.key && changing.rotates_key == row.fingerprint then changing.waiting_for_approval? ? [ :wait, "Its new key waits for your approval", nil, change_request_path(changing) ] : [ :run, "Its new key is being added", nil, change_request_path(changing) ]
+    elsif row.swapping.any? && !row.key.removing && row.key.off_since.nil? then rotation_status(row)
+    elsif row.key&.removing then common_removal_status(row.key)
+    elsif row.key&.earlier_console? then [ :warn, "The console's earlier key", "Take it off main" ]
     elsif row.key&.stranger then [ :warn, "Nobody added it here", "Until you keep it, no instance is made and no key goes on one" ]
+    elsif row.key&.off_since then [ :warn, "Its removal didn't go through", all.zero? ? nil : "#{count}. No instance gets it until you put it back" ]
     elsif all.zero? then [ :idle, "No instances", nil ]
     elsif row.missing.any? && row.key&.everywhere_at && (run = Run.where(job_type: "ssh_keys", root: row.missing.map(&:tenant), state: %w[queued running]).last) then [ :run, "Being added to #{few_instances(row.missing)}", count, run_path(run) ]
     elsif row.missing.any? then [ :warn, "Not on #{few_instances(row.missing)}", [ (row.missing.first.ssh_keys_note if row.missing.one? && row.key&.everywhere_at) || count, limited ].compact.join(". ") ]
     elsif row.unread.any? then [ :idle, count, [ "Not known for #{few_instances(row.unread)}", limited ].compact.join(". ") ]
     else [ :ok, all == 1 ? "On #{row.on.first.name}" : "On all #{all}", limited ]
+    end
+  end
+
+  # A key that was rotated, while an instance still has the old one: said as of a deploy key that is replaced.
+  def rotation_status(row)
+    left = row.swapping
+    off, on = left.partition { _1.power_state == "off" }
+    if on.empty? then [ :held, "New key goes on when #{few_instances(off)} #{off.one? ? 'is' : 'are'} back", nil ]
+    elsif (run = Run.where(job_type: "ssh_keys", root: on.map(&:tenant), state: %w[queued running]).last) then [ :run, "Being replaced on #{few_instances(on)}", nil, run_path(run) ]
+    else [ :warn, "New key isn't on #{few_instances(left)} yet", [ (on.first.ssh_keys_note if on.one?), "The old key still works" ].compact.join(". ") ]
+    end
+  end
+
+  # A key that is being taken off every instance, and off main.
+  def common_removal_status(key)
+    change = key.removal_change
+    change&.waiting_for_approval? ? [ :wait, "Its removal waits for your approval", nil, change_request_path(change) ] : [ :run, "Being removed", nil, (change_request_path(change) if change) ]
+  end
+
+  # One that was, on those that still have it.
+  def removed_common_key_status(key)
+    there = key.on
+    off, on = there.partition { _1.power_state == "off" }
+    if on.empty? then [ :held, "Comes off when #{few_instances(off)} #{off.one? ? 'is' : 'are'} back", nil ]
+    elsif (run = Run.where(job_type: "ssh_keys", root: on.map(&:tenant), state: %w[queued running]).last) then [ :run, "Being removed from #{few_instances(on)}", nil, run_path(run) ]
+    else [ :warn, "Not off #{few_instances(there)} yet", [ (on.first.ssh_keys_note if on.one?), "It still works" ].compact.join(". ") ]
     end
   end
 

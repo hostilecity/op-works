@@ -72,9 +72,9 @@ The owner had picked the same day: "Removing a key needs his code in the dialog,
 
 > **Exception: removing an SSH key.** A change that only takes an SSH key out of the repo can merge with the code you entered for that key, and no other approval.
 
-It covers nothing else. How it is built, for an instance's deploy key:
+It covers nothing else. How it is built:
 
-- **"Only" is checked twice.** The commit deletes that key's file and adds its fingerprint to the instance's list of keys that were taken off, and has no other file. And its plan does nothing: no resource, output or import, no record that moves, no rebuild marker, no failed check, and Terraform finished it. Any other change waits for an approval on its page.
+- **"Only" is checked twice.** The commit deletes that key's file and adds its fingerprint to the instance's list of keys that were taken off, and has no other file. For a key that is on every instance, it is that key's line in `ssh_keys.tfvars`, and its fingerprint in `ssh_keys_removed.yml`. And its plan does nothing, every root's where it has several: no resource, output or import, no record that moves, no rebuild marker, no failed check, and Terraform finished it. Any other change waits for an approval on its page.
 - **The code is a new one each time,** and counts for this key, this change and this person, for a day. Trying again after a failure before the merge needs a new code.
 - **Rejecting the change ends it.** The key stays.
 - **A key that has no file of its own in git yet,** as it was its tenant's, waits for an approval: no key leaves the repository.

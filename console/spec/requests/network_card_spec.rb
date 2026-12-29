@@ -42,16 +42,20 @@ RSpec.describe "Network card", :signed_in, type: :request do
     expect(dialog.css("label.preset").map { _1.text.squish }).to eq([ "HTTPS 443/tcp exposed", "SSH 22/tcp", "Custom any port" ])
     expect(dialog.at_css("#expose_preset_https")["disabled"]).to be_present
     expect(dialog.at_css("#expose_preset_ssh")["checked"]).to be_present
-    expect(dialog.at_css("#expose_request_ports")["value"]).to eq("22")
-    expect { post expose_instance_path(stg), params: { expose_request: { name: "ssh", ports: "22", protocol: "TCP" } } }.not_to change(ChangeRequest, :count)
+    # Custom's own fields are empty and ask for nothing: without script they are hidden by style, and could keep the form from being sent.
+    fields = dialog.css(".custom-only input")
+    expect(fields.map { [ _1["value"].to_s, _1.key?("required"), _1.key?("pattern") ] }).to eq([ [ "", false, false ] ] * 2)
+    # What a hidden field has is never taken for a preset.
+    expect { post expose_instance_path(stg), params: { preset: "ssh", expose_request: { name: "Oops", ports: "2222", protocol: "UDP" } } }.not_to change(ChangeRequest, :count)
     expect(response).to redirect_to(instance_path(stg, anchor: "network_heading"))
     expect(flash[:notice]).to eq("Exposed ssh on stg-shadetree. It changes no rule: add it to a rule on stg-shadetree's tenant's Access tab.")
-    expect(stg.port_exposures.pluck(:name)).to eq(%w[https ssh])
+    expect(stg.port_exposures.map { [ _1.name, _1.label ] }).to eq([ %w[https 443/tcp], %w[ssh 22/tcp] ])
 
-    post expose_instance_path(stg), params: { expose_request: { name: "ssh", ports: "2222", protocol: "TCP" } }
+    post expose_instance_path(stg), params: { preset: "custom", expose_request: { name: "ssh", ports: "2222", protocol: "UDP" } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#expose_dialog [role=alert]").text.squish).to eq("Nothing was exposed. Name is exposed already on this instance")
-    expect(page.at_css("#expose_request_ports")["value"]).to eq("2222")
+    expect([ page.at_css("#expose_request_name")["value"], page.at_css("#expose_request_ports")["value"], page.at_css("#expose_request_protocol option[selected]")["value"] ]).to eq(%w[ssh 2222 UDP])
+    expect(page.at_css("#expose_preset_custom")["checked"]).to be_present
     get instance_path(stg, dialog: "expose", preset: "custom")
     expect(page.at_css("#expose_preset_custom")["checked"]).to be_present
   end

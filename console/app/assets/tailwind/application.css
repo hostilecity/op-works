@@ -452,11 +452,12 @@
   .tl .c-st { grid-template-columns: minmax(240px,1.5fr) minmax(150px,1fr) minmax(120px,.6fr) minmax(105px,.6fr) minmax(170px,1fr) 18px; }
   .tl .c-sz { grid-template-columns: minmax(180px,1.4fr) repeat(3, minmax(90px,.7fr)) 160px; }
   .tl .c-sc { grid-template-columns: minmax(220px,1.4fr) minmax(150px,1fr) minmax(220px,1.3fr) 84px; }
-  .tl .c-key { grid-template-columns: minmax(200px,1fr) minmax(220px,1.2fr) 96px; }
-  .tl .c-key .act { white-space: nowrap; }
+  .tl .c-key { grid-template-columns: minmax(200px,1fr) minmax(220px,1.2fr) 200px; }
+  .tl .c-key .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; white-space: nowrap; }
   .tl .c-key .act, .tl .c-key .chev { justify-self: end; }
-  .tl .keys-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .tl .keys-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0 10px; }
   .tl .keys-h { margin: 26px 0 10px; font-size: 16px; font-weight: 500; }
+  .tl .keys-top .keys-h { margin: 0; }
   .tl .keys-h ~ .det { margin-top: 22px; }
   .tl .keys-h ~ .det .hint { margin-top: 10px; }
   .tl .keys-unread { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
@@ -493,7 +494,7 @@
     .tl .c-st .at { display: none; }
     .tl .c-st .to:has(.none) { display: none; }
     .tl .tn:is(.c-sz, .c-sc) .lab { display: inline; }
-    .tl .tn:is(.c-sz, .c-sc) .act { justify-content: flex-start; }
+    .tl .tn:is(.c-sz, .c-sc, .c-key) .act { justify-content: flex-start; justify-self: start; }
     .tl .tn.c-sz.ed .act { margin: 0; flex: 1 1 100%; }
     .tl .tn.c-sz:not(.ed) { flex-flow: row wrap; gap: 8px 14px; }
     .tl .tn.c-sz:not(.ed) :is(.who, .act) { flex: 1 1 100%; }
@@ -952,6 +953,7 @@
   .preset span { @apply font-mono text-xs text-muted; }
   .preset .ex { @apply absolute top-1.5 right-2 font-sans text-[11px] font-medium text-ok; }
   .row2 { @apply mt-2.5 flex flex-wrap gap-2.5; }
+  .presets:not(:has(input[value=custom]:checked)) + .row2.custom-only { @apply hidden; }
   .fld-label { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
   .fld { @apply box-border h-9 rounded-md border border-line bg-white px-2.5 text-[13.5px] text-ink aria-invalid:border-fail; }
   .pick-grp { @apply mt-2.5; }

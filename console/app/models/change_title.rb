@@ -38,7 +38,7 @@ class ChangeTitle
     when "access_migrate" then "Move #{@change.files.first.dig('tenant_access', 'tenant')}'s rules together"
     when "tenant" then tenant
     when "deploy_key" then "#{@change.removes_key? ? 'Remove' : @change.replaces_key ? 'Replace' : 'Add'} #{@change.instance_name.presence || Tenants::Roots.label(@change.root)}'s deploy key"
-    when "ssh_key" then "Add SSH key #{@change.files.first.dig('personal_keys', 'add', 'name')}"
+    when "ssh_key" then @change.removes_common_key? ? "Remove SSH key #{@change.files.first.dig('personal_keys', 'remove', 'name')}" : "#{@change.rotates_key ? 'Rotate' : 'Add'} SSH key #{@change.files.first.dig('personal_keys', 'add', 'name')}"
     when "tenant_root" then "Delete tenant #{Tenants::Roots.label(@change.root)}"
     when "move" then "Move #{@name} to #{@change.target_label}"
     when "rename" then @change.name_changes? ? "Rename #{@change.renamed_from} to #{@name}" : "Change #{@name}'s DNS name to #{@change.dns_to}"

@@ -251,6 +251,9 @@ Rails.application.routes.draw do
     post "ssh-keys" => "ssh_keys#create"
     post "ssh-keys/:id/keep" => "ssh_keys#keep", as: :keep_ssh_key, constraints: { id: /\d+/ }
     post "ssh-keys/:id/try-again" => "ssh_keys#try_again", as: :try_ssh_key_again, constraints: { id: /\d+/ }
+    post "ssh-keys/:id/rotate" => "ssh_keys#rotate", as: :rotate_ssh_key, constraints: { id: /\d+/ }
+    post "ssh-keys/:id/remove" => "ssh_keys#remove", as: :remove_ssh_key, constraints: { id: /\d+/ }
+    post "ssh-keys/take-off-again" => "ssh_keys#take_off_again", as: :take_ssh_keys_off_again
     post "ssh-keys/read" => "ssh_keys#read", as: :read_ssh_keys
   end
 end

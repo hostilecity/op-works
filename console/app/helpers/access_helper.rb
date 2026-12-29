@@ -4,9 +4,6 @@ module AccessHelper
   # One choice in a drawer's list. refusal: why it can't be picked. edit: the Edit of the rule that source has already.
   Choice = Data.define(:value, :label, :small, :meta, :icon, :refusal, :edit, :data)
 
-  # Expose's presets (mockup access-v4-expose.html; owner, 2026-12-16: HTTPS, SSH and Custom only): key, label, port,
-  # protocol.
-  EXPOSE_PRESETS = [ [ "https", "HTTPS", "443", "TCP" ], [ "ssh", "SSH", "22", "TCP" ], [ "custom", "Custom", nil, nil ] ].freeze
   OUTBOUND_PRESETS = [ [ "https", "HTTPS", "443", "TCP" ], [ "smtp", "SMTP", "587", "TCP" ], [ "ssh", "SSH", "22", "TCP" ], [ "custom", "Custom", nil, nil ] ].freeze
   RULE_ICONS = { instance: :instances, tenant: :tenants, network: :network, internet: :internet, alias: :alias, gateway: :gateway }.freeze
   DRAWERS = %w[inbound edit remove note outbound].freeze
