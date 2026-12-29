@@ -50,5 +50,5 @@ The owner decided: "Version for new instances could just be configurable by the 
 The owner decided on 2026-12-28 that a deploy key belongs to one instance. It isn't built yet. Once it is, it takes the place of what is said above of a tenant's deploy key.
 
 - **One file per instance that has a deploy key,** `instance_<name>.deploy.pub`, beside the instance's file: the key's public half, one line. It is one of the instance's generated files, so it is renamed, moved and retired with them.
-- **A new or rebuilt instance's file reads it.** An instance file that exists stays as it is until its next rebuild.
+- **A new or rebuilt instance's file reads it, only if it is there.** The file has no checksum: the console knows an edit by the key's recorded fingerprint. An instance file that exists stays as it is until its next rebuild.
 - **`tf-config/generated/ssh_keys/` goes,** with what the worker and `tf-config/bin/tf` do for it.
