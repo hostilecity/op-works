@@ -6,13 +6,13 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 
 ## Decided by the owner, 2026-12-28
 
-- It is made and downloaded when the instance is requested, and it opens only that instance.
+- It is made and downloaded when the instance is requested, and it opens only that instance, unless he pastes its public half on another too (below).
 - It survives a rebuild, and moves with the instance to another tenant.
 - An instance that is never deployed to can have none.
 - The switch locks GitHub out of nothing.
 - The laptop's and the console's key stay on every instance. His earlier picks stand where they fit: the private half is made in the browser and never stored, Replace and download, and removing needs only his code.
 - **Replace swaps the key in one change.** For deploy keys only, this takes the place of his earlier pick that the old key goes when he says so. His words, on #710: "any reason to keep the old key if we went through the process to replace it with a new key? that seems to make more work and not what a traditional cloud service would do".
-- **An app on two instances has a key for each.** GitHub then has two secrets, and a public key that is on another instance is refused.
+- **An app on two instances** can use one key for both, if he pastes its public half. He first agreed to a key for each, then said: "yeah i can just paste the public key, lets keep it simple". Make and download still makes a key for one instance.
 - **The older instances' keys are kept as everyone's are,** in a small file beside the instance's own. None has to be rebuilt for it: the console puts the key on over SSH, and the file's line in the instance's own file comes with its next rebuild.
 
 ## Drawn
@@ -21,7 +21,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 |---|---|
 | [`deploy-key-review.html`](../../mockups/console/deploy-key-review.html), [`deploy-key-review-downloaded.html`](../../mockups/console/deploy-key-review-downloaded.html) | Request instance, Review: its key, and once it is downloaded |
 | [`deploy-key-review-none.html`](../../mockups/console/deploy-key-review-none.html) | A database, after Not needed |
-| [`deploy-key-approve.html`](../../mockups/console/deploy-key-approve.html) | Approving the instance |
+| [`deploy-key-approve.html`](../../mockups/console/deploy-key-approve.html), [`deploy-key-approve-shared.html`](../../mockups/console/deploy-key-approve-shared.html) | Approving the instance; with a pasted key that another instance has too |
 | [`deploy-key-instance.html`](../../mockups/console/deploy-key-instance.html), [`deploy-key-instance-none.html`](../../mockups/console/deploy-key-instance-none.html) | The instance's Settings, with a key and without |
 | [`deploy-key-replace.html`](../../mockups/console/deploy-key-replace.html), [`deploy-key-replace-approve.html`](../../mockups/console/deploy-key-replace-approve.html) | Replacing it, and approving that |
 | [`deploy-key-replace-off.html`](../../mockups/console/deploy-key-replace-off.html) | The new key waits, as the instance is off |
@@ -31,6 +31,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 ## How it works
 
 **At Request instance.** Make and download saves the public half with the request, then starts the download. Leaving Review and coming back shows the key that was made, with Replace and download, as the private half is gone. A request that is dropped or rejected takes its key with it: the next one makes another. The approval names the instance the key opens, who made it and when.
+
+**Paste a public key instead** is a small link wherever a key is made: on Review, in the Replace dialog, and in the one that Make and download opens in an instance's Settings. It may be a public key that another instance has, so one GitHub secret serves both. Nothing ties the two together: each instance keeps its own record and file, and Replace or Remove acts on the one it is pressed for. The approval says "Opens web-2 only", or "Also opens web-1" when the key is on, or on its way to, another instance. That is worked out from the keys' fingerprints when the change is planned, and an approval of another answer isn't taken. The console's own key, one of his that is on every instance, and a private key are refused, as today.
 
 **No key.** Not needed is pressed for that one instance. A runner or a tunnel shows no deploy key at all, on Review or in Settings. One can be made later in the instance's Settings, with an approval.
 
@@ -52,7 +54,7 @@ One run does both, in one write of the instance's file: the new key's line in, e
 - **A second Replace waits for the first.** While one waits for his approval, the buttons' place has a link to that change. While the new key waits for an instance that is off, no button is shown, as drawn: that is meant. Once it is merged and the instance runs, he can replace or remove again: only the newest goes on, and every earlier one comes off.
 - **What is still owed is the instance's own,** not its tenant's: which key goes on and which come off are recorded by the instance, so a rename or a move takes them along. The run that is under way, and the change, hold the instance until they end.
 - **Remove takes off every deploy key that the instance has or is owed,** the new and the old.
-- **A removal counts for one instance.** The list of removed keys in git names the instance beside the fingerprint. The change that renames or moves the instance writes its entries again, and the one that retires it drops them. So a tenant's key that was replaced on web-1 stays on web-2.
+- **A removal counts for one instance.** The list of removed keys in git names the instance beside the fingerprint. The change that renames or moves the instance writes its entries again, and the one that retires it drops them. So a key that both have, pasted or a tenant's from before the switch, stays on web-2 when it is taken off web-1.
 - **In that time** the key's line says that the new key waits. On an instance that is off it says no more, as no key works there. On one that runs, where the run failed or couldn't reach it, it says why, and that the old key still works. If he has saved the new one in GitHub already, deploys fail until the run is confirmed.
 
 **What happens to the instance:**
@@ -75,4 +77,4 @@ One run does both, in one write of the instance's file: the new key's line in, e
 
 **What goes:** Also goes on, a key kept after a move, the tenant's Settings' part, and the tenant's own Not needed.
 
-**A tenant's key made before the switch.** Git has none today. If one is made meanwhile, each instance that has it gets it as its own and keeps it until it is replaced there. Nothing on an instance changes. Only such a key may be on more than one.
+**A tenant's key made before the switch.** Git has none today. If one is made meanwhile, each instance that has it gets it as its own and keeps it until it is replaced there. Nothing on an instance changes.
