@@ -58,7 +58,7 @@ module Runs
           key = Generated::InstanceKeyFile.read(@root_workspaces.fetch(root).join("repo"), root, name)
           next if key.nil? || InstanceKey.approved?(key, tenant: root, name:, change:)
 
-          raise Runs::Failure.new("refused", "main has a deploy key for #{name} that nobody approved in this console. Nothing was changed", plan_again: true)
+          raise Runs::Failure.new("refused", "#{name} would get a deploy key that nobody approved in this console. Take #{File.basename(Generated::InstanceKeyFile.path_for(root, name))} out in a pull request. Nothing was changed", plan_again: true)
         end
       end
     rescue Generated::Refused => e

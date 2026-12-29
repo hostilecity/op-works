@@ -90,7 +90,7 @@ RSpec.describe "A deploy key's change" do
 
   it "makes no instance with a key on main that nobody approved, whatever the change is for" do
     file = main.join("instance_web-1.deploy.pub").tap { _1.write("#{public_key(:third)} x\n") }
-    refused = "main has a deploy key for web-1 that nobody approved in this console. Nothing was changed"
+    refused = "web-1 would get a deploy key that nobody approved in this console. Take instance_web-1.deploy.pub out in a pull request. Nothing was changed"
     change = proposed(request!)
     expect(change.failure).to include(refused)
     change.update_columns(state: "rejected")
@@ -388,6 +388,9 @@ RSpec.describe "A deploy key's change" do
       tenants_file.write("x\n")
       fresh.update_columns(state: "rejected")
       expect(proposed(request!(old)).failure).to include("fleet.tfvars")
+      ChangeRequest.last.update_columns(state: "rejected")
+      approved = request!.tap { _1.update_columns(ssh_keys: [ { "name" => "fleet", "fingerprint" => console_key(:second), "kind" => "deploy" } ]) }
+      expect(proposed(approved).failure).to include("fleet.tfvars").and include("Nothing was planned")
     end
 
     it "for the instances that were there says what was approved, and each keeps the key as its own" do

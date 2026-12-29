@@ -75,6 +75,15 @@ RSpec.describe "SSH keys from main and from plans" do
       sync(now:, names: %w[app-1])
       expect([ web, db ].map { _1.reload.deploy_key }).to eq([ own, own ])
       expect(ChangeRequest).to have_received(:renames_unsettled).with("shop", seen: %w[app-1], since: now)
+      # A move that ended after the plan had read main.
+      allow(ChangeRequest).to receive_messages(moving_names: [], renames_unsettled: %w[db-1])
+      move = ChangeRequest.new(root: "shop", kind: "move", title: "x", state: "applied", merge_sha: "a" * 40, target_path: "tf-config/tenants/shop/instance_web-1.tf", files: [ {} ], **ChangeRequest.requested_by(create(:operator)))
+      move.save!(validate: false)
+      move.update_columns(target_path: "tf-config/tenants/shop/instance_web-1.tf", updated_at: now + 1)
+      sync(now:)
+      expect(web.reload.deploy_key).to eq(own)
+      sync(now: now + 2)
+      expect(web.reload.deploy_key).to be_nil
     end
 
     it "knows a key that a merged change put on main, though its apply failed" do
