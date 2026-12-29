@@ -30,7 +30,7 @@ module Runs
       tenant = run.parameters.fetch("tenant")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        @everywhere = everywhere!(tenant, workspace)
+        @everywhere = noted(tenant) { everywhere!(tenant, workspace) }
         owed = owed(tenant)
         off, on = owed.keys.partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
@@ -44,6 +44,15 @@ module Runs
     end
 
     private
+
+    # What holds the whole run up is why each instance that waits still does.
+    def noted(tenant)
+      yield
+    rescue Runs::Failure => e
+      why = e.message.sub(/\.? Nothing was \w+\.?\z/, "").sub(/\Amain /, "Main ").first(300)
+      SshKey.owed(tenant).each { _1.update_columns(ssh_keys_note: why) }
+      raise
+    end
 
     # The keys on every instance that are approved for those that are there, as main has them. A key that main lists and nobody added here
     # goes on no instance, and nothing else does meanwhile.

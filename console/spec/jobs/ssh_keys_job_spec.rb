@@ -35,6 +35,8 @@ RSpec.describe Runs::SshKeysJob do
 
   def on_main(text, name = "web-1") = fake.join("instance_#{name}.deploy.pub").write(text)
 
+  def helper_status(instance) = ApplicationController.helpers.instance_key_status(instance)
+
   def run!(**)
     run = Runs.put_keys!(tenant: "shop", actor: operator, **)
     described_class.perform_now(run.id)
@@ -148,6 +150,30 @@ RSpec.describe Runs::SshKeysJob do
       expect(run!.state).to eq("failed")
       expect([ web.reload.ssh_keys_note, fake.join("calls").read.include?("ansible-playbook") ]).to match([ /instance_web-1.deploy.old isn't as the console wrote it/, false ])
     end
+  end
+
+  it "says on each instance that waits what holds the whole run up, until that is put right" do
+    old = console_key(:third)
+    web = instance!("web-1", deploy_key: nil, old_deploy_keys: [ old ], ssh_keys: [ { "fingerprint" => old, "kind" => "deploy" } ])
+    db = instance!("db-1")
+    had = instance!("had-1", ssh_keys: [ { "fingerprint" => console_key(:second), "kind" => "deploy" } ])
+    SshKey.transaction { SshKey.taken!([ Integrations::InstanceAccess.fingerprint(laptop) ]) }
+    SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+    list = ->(*lines) { fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n#{lines.map { "  \"#{_1}\",\n" }.join}]\n") }
+    notes = -> { [ web, db, had ].map { _1.reload.ssh_keys_note } }
+    list.(laptop, "#{public_key(:third)} who")
+    expect(run!.state).to eq("failed")
+    why = "Main lists a key that nobody added in this console (who): look at it in Settings, SSH keys"
+    expect(notes.call).to eq([ why, why, nil ])
+    expect(helper_status(web)).to eq([ :warn, "Not off web-1 yet", "#{why}. It still works" ])
+    list.()
+    expect(run!.state).to eq("failed")
+    expect(notes.call).to eq([ *[ "tf-config/generated/ssh_keys.tfvars is missing, so nobody knows which keys belong on the instances. Put it back as it was in a pull request" ] * 2, nil ])
+    list.(laptop)
+    on_main("#{public_key(:second)} x\n", "db-1")
+    good("db-1")
+    run!
+    expect(db.reload.ssh_keys_note).to be_nil
   end
 
   it "signs in once where the keys were there already" do
