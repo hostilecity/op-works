@@ -66,7 +66,7 @@ git fetch origin main pull/$P/head:pr-$P
 B=$(git rev-parse pr-$P)
 A=$(git merge-base origin/main $B)
 W='$(docker ps -qf label=service=console -f label=role=worker | head -1)'
-git show $B:console/script/same_plans.rb | ssh $C "docker exec -i $W bin/rails runner - $A $B"
+git show ${B}:console/script/same_plans.rb | ssh $C "docker exec -i $W bin/rails runner - $A $B"
 ```
 
 `A` is the commit before and `B` the one after, by their whole ids, so what was compared is what is merged. The script itself comes from `B`; for a pull request without it, take it from a commit that has it.
