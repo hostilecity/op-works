@@ -90,6 +90,16 @@ RSpec.describe Runs::SshKeysJob do
     expect(plays.size).to eq(2)
   end
 
+  it "puts no key back that the console had before, though main lists it" do
+    instance!("web-1")
+    good("web-1")
+    earlier = "#{laptop.sub('YWFh', 'YmJi').split.first(2).join(' ')} homelab-console-worker"
+    fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{earlier}\",\n]\n")
+    SshKey.transaction { SshKey.console_seen!(Integrations::InstanceAccess.fingerprint(earlier)) }
+    expect(run!.state).to eq("succeeded")
+    expect(JSON.parse(plays.first[4])["ssh_keys_wanted"]).to eq([ laptop, "#{public_key} homelab-console-worker", "#{public_key(:second)} shop-deploy-key" ])
+  end
+
   it "signs in once where the keys were there already" do
     instance!("web-1")
     answer("web-1", "put", { changed: false, token: nil, keys: listed("#{public_key(:second)} x") })
