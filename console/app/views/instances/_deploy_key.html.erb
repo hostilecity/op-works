@@ -1,22 +1,26 @@
-<%# The Settings tab's Deploy key line (DEPLOY-KEY-INSTANCE; mockups deploy-key-instance*.html): the instance's own, and what is to be done about it. %>
+<%# The Settings tab's Deploy key line (DEPLOY-KEY-INSTANCE; mockups deploy-key-instance*.html, deploy-key-replace-off.html): the instance's own, and what is to be done about it. %>
 <%# locals: (instance:) %>
 <% key, change = instance.deploy_key, instance.deploy_key_change %>
 <% kind, words, detail, to = instance_key_status(instance) if key %>
+<% open = change || ChangeRequest.pending_for(instance) %>
 <div class="setting" id="deploy_key">
   <div class="setting-row">
     <h3 id="deploy_key_heading">Deploy key</h3>
     <div class="setting-state">
       <% if key %>
-        <%= short_fingerprint(key["fingerprint"]) %> <span class="hint"><%= deploy_key_by(key) %></span>
-        <% unless kind == :ok %><div><%= list_status kind, words, detail:, path: to %></div><% end %>
-      <% elsif change %><%= list_status change.waiting_for_approval? ? :wait : :run, change.waiting_for_approval? ? "Waits for your approval" : "Being added", path: change_request_path(change) %>
-      <% else %><span class="text-muted">None</span><% end %>
+        <%= short_fingerprint(key["fingerprint"]) %>
+        <% if key["by"] %><small class="hint dk-line"><%= deploy_key_by(key) %></small><% end %>
+        <% unless kind == :ok %><div class="dk-line"><%= list_status kind, words, detail:, path: to %></div><% end %>
+      <% elsif change.nil? %><span class="text-muted">None</span><% end %>
+      <% if change %><div class="dk-line"><%= list_status change.waiting_for_approval? ? :wait : :run, change.waiting_for_approval? ? "Waits for your approval" : key ? "Being replaced" : "Being added", path: change_request_path(change) %></div><% end %>
     </div>
-    <% if key&.fetch("stranger", nil) %><%= button_to "Keep it", keep_deploy_key_instance_path(instance), class: "bs", form: { class: "setting-act", data: { turbo: false, second_factor: true } } %>
-    <% elsif kind == :warn && instance.deploy_key_owed? %><%= button_to "Try again", try_deploy_key_again_instance_path(instance), class: "bs", form: { class: "setting-act", data: { turbo: false } } %>
-    <% elsif key.nil? && change.nil? %>
-      <% if (open = ChangeRequest.pending_for(instance)) %><span class="setting-why setting-act"><%= link_to "Finish the open change", change_request_path(open) %> first</span>
-      <% else %><%= link_to "Make and download", setting_dialog_path(instance, :deploy_key), id: "deploy_key_open", class: "bs setting-act" %><% end %>
+    <% unless change || (key && InstanceKey.goes_on?(instance)) %>
+      <div class="setting-act dk-acts">
+        <% if key&.fetch("stranger", nil) %><%= button_to "Keep it", keep_deploy_key_instance_path(instance), class: "bs", form: { data: { turbo: false, second_factor: true } } %>
+        <% elsif kind == :warn && instance.deploy_key_owed? %><%= button_to "Try again", try_deploy_key_again_instance_path(instance), class: "bs", form: { data: { turbo: false } } %><% end %>
+        <% if open %><span class="setting-why"><%= link_to "Finish the open change", change_request_path(open) %> first</span>
+        <% else %><%= link_to key ? "Replace and download" : "Make and download", setting_dialog_path(instance, :deploy_key), id: "deploy_key_open", class: "bs" %><% end %>
+      </div>
     <% end %>
   </div>
 </div>

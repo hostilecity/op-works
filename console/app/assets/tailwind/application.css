@@ -329,6 +329,9 @@
   .tl .settings h3 { grid-column: 1; grid-row: 1; font-size: 14.5px; font-weight: 500; color: inherit; }
   .tl .settings .setting-state { grid-column: 1; grid-row: 2; color: #5f6368; overflow-wrap: anywhere; }
   .tl .settings .setting-act { grid-column: 2; grid-row: 1 / span 2; }
+  @media (width < 760px) {
+    .tl .settings .dk-acts:has(> * + *) { grid-column: 1 / -1; grid-row: 3; }
+  }
   .tl .settings .setting-foot { margin: 0 0 14px; padding: 10px 14px; border: 0; border-radius: 10px; background: #f5f7f9; }
   .tl .settings .setting-foot.now { background: #eef4fe; }
   .tl .settings .setting-foot.bad { background: #fdf0ef; }
@@ -1579,6 +1582,7 @@
   .dk-done { @apply flex items-start gap-1.5; }
   .dk-done svg { @apply mt-0.5 flex-none text-ok; }
   .dk-paste { @apply mt-2; }
+  .dk-line { @apply basis-full; }
   .dk-paste[open] > :is(textarea, button, p) { @apply mt-2; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-small { @apply text-[13px] text-muted; }

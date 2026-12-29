@@ -54,7 +54,7 @@ RSpec.describe Runs::SshKeysJob do
         clone)
           mkdir -p "$8/ansible" "$8/tf-config/tenants/shop" "$8/tf-config/generated/ssh_keys"
           cp "#{fake}/shared.tfvars" "$8/tf-config/"
-          cp "#{fake}"/instance_*.deploy.pub "$8/tf-config/tenants/shop/" 2>/dev/null
+          cp "#{fake}"/instance_*.deploy.* "$8/tf-config/tenants/shop/" 2>/dev/null
           for list in shop old; do [ -f "#{fake}/$list.tfvars" ] && cp "#{fake}/$list.tfvars" "$8/tf-config/generated/ssh_keys/"; done ;;
         rev-parse) echo "#{'a' * 40}" ;;
       esac
@@ -80,7 +80,7 @@ RSpec.describe Runs::SshKeysJob do
     expect(run).to have_attributes(state: "succeeded", summary: "The deploy key is on web-1 now."), lines(run).last
     put, keep = plays
     expect(put.first(3)).to eq([ "ssh_keys.yml", "--limit", "web-1.example.net" ])
-    expect(JSON.parse(put[4])).to eq("ssh_keys_user" => "engineer", "ssh_keys_wanted" => [ laptop, "#{public_key} homelab-console-worker", "#{public_key(:second)} web-1-deploy-key" ])
+    expect(JSON.parse(put[4])).to eq("ssh_keys_user" => "engineer", "ssh_keys_wanted" => [ laptop, "#{public_key} homelab-console-worker", "#{public_key(:second)} web-1-deploy-key" ], "ssh_keys_removed" => [])
     expect(JSON.parse(keep[4])).to eq("ssh_keys_keep" => token)
     first, second = calls.select { _1["tool"] == "ansible-playbook" }
     [ first["ssh"], first["vars"]["ansible_ssh_args"] ].each { expect(_1).to include("ControlMaster=auto", "ControlPersist=60s", "IdentitiesOnly=yes") }
@@ -89,6 +89,36 @@ RSpec.describe Runs::SshKeysJob do
     expect([ web.ssh_keys_note, web.ssh_keys_read_at.present?, InstanceKey.owed("shop") ]).to eq([ nil, true, [] ])
     expect(run!.summary).to eq("Every instance had the deploy key already.")
     expect(plays.size).to eq(2)
+  end
+
+  describe "for a key that was replaced" do
+    let(:old) { console_key(:third) }
+    let!(:web) { instance!("web-1", old_deploy_keys: [ old ], ssh_keys: [ { "fingerprint" => old, "kind" => "deploy" } ]) }
+
+    def off!(*fingerprints) = fake.join("instance_web-1.deploy.old").write(Generated::OldKeysFile.new(tenant: "shop", name: "web-1", keys: fingerprints.map { { "fingerprint" => _1, "on" => "2026-12-28" } }).content)
+
+    it "takes the old one off in the same write, and never one that belongs there" do
+      off!(old, console_key)
+      good("web-1")
+      expect(run!).to have_attributes(state: "succeeded", summary: "The deploy key is on web-1 now.")
+      expect(JSON.parse(plays.first[4])["ssh_keys_removed"]).to eq([ old ])
+      expect([ web.reload.opened_by?(old), web.deploy_key_owed? ]).to eq([ false, false ])
+    end
+
+    it "goes on though the new one is there, until the old one is off, and says so when it isn't" do
+      web.update!(ssh_keys: [ { "fingerprint" => old }, { "fingerprint" => console_key(:second) } ])
+      expect(InstanceKey.owed("shop")).to eq([ web ])
+      off!(old)
+      answer("web-1", "put", { changed: false, token: nil, keys: listed("#{public_key(:second)} x", "#{public_key(:third)} y") })
+      expect(run!.state).to eq("failed")
+      expect(web.reload).to have_attributes(ssh_keys_note: "web-1 still reports the deploy key that was taken off", deploy_key_owed?: true)
+    end
+
+    it "does nothing while the list of old ones isn't as the console wrote it" do
+      fake.join("instance_web-1.deploy.old").write("#{console_key}\n")
+      expect(run!.state).to eq("failed")
+      expect([ web.reload.ssh_keys_note, fake.join("calls").read.include?("ansible-playbook") ]).to match([ /instance_web-1.deploy.old isn't as the console wrote it/, false ])
+    end
   end
 
   it "signs in once where the keys were there already" do

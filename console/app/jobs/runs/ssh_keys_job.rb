@@ -1,8 +1,9 @@
 module Runs
   # Puts the keys main lists, the console's own and the instance's own deploy key (InstanceKey) on each of the tenant's instances that
-  # isn't known to have its deploy key (SSH-KEYS; ansible/ssh_keys.yml), one after another. It adds, and takes nothing off.
+  # isn't known to have its deploy key (SSH-KEYS; ansible/ssh_keys.yml), one after another. In the same write the
+  # deploy keys that main says were taken off that instance (Generated::OldKeysFile) go, so it is never without both. It takes off nothing else.
   #
-  # On each it plays twice. The first sets an undo on the instance, then adds the keys. The second signs in by a connection of its
+  # On each it plays twice. The first sets an undo on the instance, then changes the keys. The second signs in by a connection of its
   # own, with the console's key alone, and calls the undo off: an open connection proves nothing about the file. When it can't,
   # the instance puts its old file back by itself, within 2 minutes or when it next starts.
   #
@@ -64,15 +65,23 @@ module Runs
       [ *listed, "#{console.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}", "#{key['public_key']} #{instance.name}-deploy-key" ].uniq { _1.split(" ").first(2) }
     end
 
+    # The fingerprints of those that go: never one that belongs there.
+    def old_keys(instance, workspace, wanted)
+      Generated::OldKeysFile.read(workspace.join("repo"), instance.tenant, instance.name).pluck("fingerprint") - wanted.map { Integrations::InstanceAccess.fingerprint(_1) }
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", e.message)
+    end
+
     # Whether the instance has them now.
     def put(instance, log, workspace)
       name = instance.name
       key = approved_key!(instance, workspace)
       wanted = wanted_keys(instance, workspace, key)
+      old = old_keys(instance, workspace, wanted)
       host = ansible_host(log, workspace, instance.tenant, name)
-      found = play!(name, host, log, workspace, failed: "The keys weren't added to #{name}: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted)
+      found = play!(name, host, log, workspace, failed: "The keys weren't added to #{name}: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted, "ssh_keys_removed" => old)
       found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]
-      record!(instance, found["keys"], key)
+      record!(instance, found["keys"], key, old)
       true
     rescue Runs::Failure => e
       log.console("#{name}: #{e.message}")
@@ -92,9 +101,10 @@ module Runs
     end
 
     # Every key that opens the instance, as it was read there.
-    def record!(instance, found, key)
+    def record!(instance, found, key, old)
       keys = named(found, console: @console_fingerprint, deploy: key)
       raise Runs::Failure.new("error", "#{instance.name} doesn't report the deploy key it was given") unless keys.any? { _1["kind"] == "deploy" }
+      raise Runs::Failure.new("error", "#{instance.name} still reports the deploy key that was taken off") if keys.any? { old.include?(_1["fingerprint"]) }
 
       instance.update_columns(ssh_keys: keys, ssh_keys_note: nil, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
     end

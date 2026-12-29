@@ -235,11 +235,12 @@ module Runs
   def replace_database!(tenant:, name:, actor:, **parameters) = start_once!("restore", tenant:, name:, actor:, **parameters)
 
   # Puts the deploy keys of a tenant's instances on those that aren't known to have theirs (InstanceKey), unless a run is at it. change: the one
-  # that approved it, whose step it is. Returns the run, or nil.
-  def put_keys!(tenant:, actor:, change: nil)
+  # that approved it, whose step it is. behind: one that is under way began before this key was approved, so another goes after it.
+  # Returns the run, or nil.
+  def put_keys!(tenant:, actor:, change: nil, behind: false)
     Run.transaction do
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.ssh_keys:#{tenant}" ]))
-      busy = Run.where(job_type: "ssh_keys", state: %w[queued running], root: tenant).exists?
+      busy = Run.where(job_type: "ssh_keys", state: behind ? "queued" : %w[queued running], root: tenant).exists?
       busy ? nil : start!(job_type: "ssh_keys", parameters: { tenant:, change_request: change&.id }.compact, actor:)
     end
   end

@@ -33,6 +33,15 @@ RSpec.describe Generated::InstanceKeyFile do
     expect(refusal { described_class.read(repo, "shop", "web-1") }).to include("isn't one public key")
   end
 
+  it "takes the place of the key it names, and of no other" do
+    writer.write(file)
+    replacing = ->(fingerprint) { described_class.new(tenant: "shop", name: "web-1", public_key: public_key(:second), replaces: fingerprint) }
+    expect(refusal { writer.write(replacing.(console_key(:third))) }).to include("has another key than the one that was approved")
+    expect(writer.write(replacing.(console_key))).to eq(:updated)
+    path.write("nonsense\n")
+    expect(refusal { writer.write(replacing.(console_key)) }).to include("isn't one public key")
+  end
+
   it "takes no other key's place, and goes when it is a key" do
     writer.write(file)
     expect(writer.write(file)).to eq(:unchanged)

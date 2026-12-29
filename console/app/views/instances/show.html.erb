@@ -63,7 +63,7 @@
   <% when "move" %>
     <% if setting_dialog?(:move, @move) %><%= render "move_dialog", instance: @instance, move: @move %><% end %>
   <% when "deploy_key" %>
-    <% if deploy_key_line?(@instance) && @instance.deploy_key.nil? && ChangeRequest.pending_for(@instance).nil? %><%= render "deploy_key_dialog", instance: @instance %><% end %>
+    <% if deploy_key_line?(@instance) && !InstanceKey.goes_on?(@instance) && ChangeRequest.pending_for(@instance).nil? %><%= render "deploy_key_dialog", instance: @instance %><% end %>
   <% when "retire" %>
     <% if setting_dialog?(:retire, @retire) %><%= render "retire_dialog", instance: @instance, retire: @retire %><% end %>
   <% end %>

@@ -484,7 +484,7 @@ module Runs
 
         Instance.current.where(tenant: change.root, name: names, deploy_key: nil).find_each { InstanceKey.keep_tenants!(_1, key) }
       end
-      steps.following(:put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:), root: change.root)
+      steps.following(:put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:, behind: true), root: change.root)
       log.console("Adding the deploy key to #{names.to_sentence}, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start adding the deploy key to #{names.to_sentence} (#{e.class.name.demodulize}): Try again in the instance's Settings starts it.")

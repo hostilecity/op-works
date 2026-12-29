@@ -1,19 +1,21 @@
-<%# Make and download, for an instance that is there (DEPLOY-KEY-INSTANCE): laid out as the Replace dialog (mockup deploy-key-replace.html). It stays once the key is
+<%# Make and download, for an instance that is there, or Replace and download (DEPLOY-KEY-INSTANCE; mockup deploy-key-replace.html). It stays once the key is
     made, as the private half is in this page alone. %>
 <%# locals: (instance:) %>
 <% back, file = setting_card_path(instance, :deploy_key), "#{instance.name}-deploy-key" %>
+<% old = instance.deploy_key&.fetch("fingerprint") %>
 <% turbo_exempts_page_from_cache %><%# A key made here, or typed, is in no copy of the page. %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="deploy_key_dialog" class="svc-dialog" open aria-labelledby="deploy_key_dialog_title" data-controller="drawer deploy-key" data-drawer-close-url-value="<%= back %>"
-        data-drawer-opener-value="deploy_key_open" data-action="cancel->drawer#cancel" data-deploy-key-url-value="<%= deploy_key_instance_path(instance) %>" data-deploy-key-file-value="<%= file %>">
+        data-drawer-opener-value="deploy_key_open" data-action="cancel->drawer#cancel" data-deploy-key-url-value="<%= deploy_key_instance_path(instance) %>" data-deploy-key-file-value="<%= file %>" data-deploy-key-replaces-value="<%= old %>">
   <div class="svc-dh">
-    <h2 id="deploy_key_dialog_title">Make <%= instance.name %>'s deploy key?</h2>
+    <h2 id="deploy_key_dialog_title"><%= old ? 'Replace' : 'Make' %> <%= instance.name %>'s deploy key?</h2>
     <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
   </div>
   <div class="svc-db">
     <div data-deploy-key-target="before">
-      <p>Save it in GitHub as <span class="font-mono">SSH_PRIVATE_KEY</span>. Whoever has it can do anything on <%= instance.name %>.</p>
-      <%= render "deploy_keys/paste", form: "paste_deploy_key", file:, button: "Add" %>
+      <% if old %><p>The old key stops working once you approve. Save the new one in GitHub as <span class="font-mono">SSH_PRIVATE_KEY</span> first.</p>
+      <% else %><p>Save it in GitHub as <span class="font-mono">SSH_PRIVATE_KEY</span>. Whoever has it can do anything on <%= instance.name %>.</p><% end %>
+      <%= render "deploy_keys/paste", form: "paste_deploy_key", file:, button: old ? "Replace" : "Add" %>
     </div>
     <div data-deploy-key-target="after" hidden tabindex="-1"><%= render "deploy_keys/made", file: %></div>
     <p class="field-error" role="alert" data-deploy-key-target="error" hidden></p>
@@ -21,8 +23,8 @@
   <div class="svc-df">
     <span class="l">Needs approval</span>
     <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close", deploy_key_target: "cancel" } %>
-    <button type="button" class="btn" data-deploy-key-target="make" data-action="deploy-key#make" hidden>Make and download</button>
+    <button type="button" class="btn" data-deploy-key-target="make" data-action="deploy-key#make" hidden><%= old ? 'Replace' : 'Make' %> and download</button>
     <a class="btn" data-deploy-key-target="change" hidden>Go to the approval</a>
   </div>
-  <%= form_with url: deploy_key_instance_path(instance), id: "paste_deploy_key", data: { turbo: false } do %><% end %>
+  <%= form_with url: deploy_key_instance_path(instance), id: "paste_deploy_key", data: { turbo: false } do %><%= hidden_field_tag :replaces, old, id: nil if old %><% end %>
 </dialog>

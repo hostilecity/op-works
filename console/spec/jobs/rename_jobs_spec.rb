@@ -32,6 +32,15 @@ RSpec.describe "Rename jobs" do
       expect(proposed.failure).to include("instance_web-1.deploy.pub isn't one public key").and include("Nothing was pushed")
     end
 
+    it "takes the list of the deploy keys that were taken off it along too, with a key or without" do
+      old = [ { "fingerprint" => console_key(:second), "on" => "2026-12-28" } ]
+      main_file("tf-config/tenants/shop/instance_web-1.deploy.old", Generated::OldKeysFile.new(tenant: "shop", name: "web-1", keys: old).content)
+      change = proposed
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
+      expect(change.files.last(2)).to eq([ { "old_keys" => { "tenant" => "shop", "name" => "shop-1", "keys" => old } }, { "delete" => "tf-config/tenants/shop/instance_web-1.deploy.old" } ])
+      expect(change.rename_refusal).to be_nil
+    end
+
     it "keeps the first folder of its backups through a second rename, and writes none on the way back to that name" do
       job = Object.new.extend(Runs::RenameFiles)
       repo = fake.join("files")

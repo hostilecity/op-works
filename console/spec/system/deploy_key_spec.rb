@@ -144,6 +144,17 @@ RSpec.describe "Making an instance's deploy key", type: :system do
       expect(change).to have_attributes(kind: "deploy_key", state: "proposing")
     end
 
+    it "is replaced there, by a pair that names the one it replaces" do
+      web.update!(deploy_key: { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com", "at" => "2026-12-28T15:30:00Z", "main_at" => "2026-12-28T16:00:00Z" }, ssh_keys: [ { "fingerprint" => console_key } ], ssh_keys_read_at: Time.current)
+      visit instance_path(web, tab: "settings")
+      click_on "Replace and download"
+      within("#deploy_key_dialog:modal") { click_on "Replace and download" }
+      expect(page).to have_text("Downloaded as web-1-deploy-key")
+      click_on "Go to the approval"
+      expect(page).to have_css("h1", text: "Replace web-1's deploy key")
+      expect(ChangeRequest.sole.replaces_key).to eq(console_key)
+    end
+
     it "leaves nothing of a key behind on the page it was made or typed on" do
       visit instance_path(web, tab: "settings", dialog: "deploy_key")
       find("summary", text: "Paste a public key instead").click

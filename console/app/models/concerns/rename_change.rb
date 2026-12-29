@@ -338,7 +338,7 @@ module RenameChange
 
   private
 
-  RENAME_FILES = [ %w[write moved_from], %w[write], %w[delete], %w[services], %w[tunnel moved_from], %w[access_control moved_from], %w[tenant_access], %w[deploy_key] ].freeze
+  RENAME_FILES = [ %w[write moved_from], %w[write], %w[delete], %w[services], %w[tunnel moved_from], %w[access_control moved_from], %w[tenant_access], %w[deploy_key], %w[old_keys] ].freeze
 
   # The files at the top of this module, and nothing else: the instance's under its new name, the old name's gone.
   def rename_files_match
@@ -353,7 +353,7 @@ module RenameChange
 
   # A rename deletes the old name's own files, in its own root.
   def rename_delete_allowed(path)
-    own = [ Generated::Writer, Generated::ServicesFile, Generated::TunnelFile, Generated::InstanceKeyFile ].map { _1.path_for(root, renamed_from) }
+    own = [ Generated::Writer, Generated::ServicesFile, Generated::TunnelFile, Generated::InstanceKeyFile, Generated::OldKeysFile ].map { _1.path_for(root, renamed_from) }
     own << Generated::AccessControlFile.path_for(root, renamed_from)
     errors.add(:files, "can delete only #{renamed_from}'s own files") unless own.include?(path)
   end

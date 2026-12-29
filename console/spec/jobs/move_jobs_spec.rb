@@ -184,15 +184,18 @@ RSpec.describe "Move jobs" do
     it "takes its deploy key's file into the new tenant, as main has it, and a revert takes it back (DEPLOY-KEY-INSTANCE)" do
       source, target = %w[projects/shadetree tenants/ci].map { "tf-config/#{_1}/instance_sandbox.deploy.pub" }
       fake.join("files", source).write("#{public_key} sandbox-deploy-key\n")
+      old = [ { "fingerprint" => console_key(:second), "on" => "2026-12-28" } ]
+      old_source, old_target = [ source, target ].map { _1.sub(".pub", ".old") }
+      fake.join("files", old_source).write(Generated::OldKeysFile.new(tenant: "legacy/shadetree", name: "sandbox", keys: old).content)
       change = proposed
-      expect(change.files.last(2)).to eq([ { "deploy_key" => { "tenant" => "ci", "name" => "sandbox", "public_key" => public_key } }, { "delete" => source } ]), change.failure
-      expect(change.paths.last(2)).to eq([ target, source ])
+      expect(change.files.last(4)).to eq([ { "deploy_key" => { "tenant" => "ci", "name" => "sandbox", "public_key" => public_key } }, { "delete" => source }, { "old_keys" => { "tenant" => "ci", "name" => "sandbox", "keys" => old } }, { "delete" => old_source } ]), change.failure
+      expect(change.paths.last(4)).to eq([ target, source, old_target, old_source ])
       fake.join("apply_fails_ci").write("")
       revert = approved(change).revert!(actor: operator)
       expect([ source, target ].map { fake.join("files", _1).exist? }).to eq([ false, true ])
       plans(target: empty_plan, source: empty_plan, network: empty_plan)
       revert = propose(revert)
-      expect(revert.files.last(2)).to eq([ { "deploy_key" => { "tenant" => "legacy/shadetree", "name" => "sandbox", "public_key" => public_key } }, { "delete" => target } ]), revert.failure
+      expect(revert.files.last(4)).to eq([ { "deploy_key" => { "tenant" => "legacy/shadetree", "name" => "sandbox", "public_key" => public_key } }, { "delete" => target }, { "old_keys" => { "tenant" => "legacy/shadetree", "name" => "sandbox", "keys" => old } }, { "delete" => old_target } ]), revert.failure
       expect(revert.state).to eq("waiting_for_approval")
     end
 

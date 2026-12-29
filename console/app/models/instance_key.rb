@@ -6,6 +6,11 @@
 #   public_key, fingerprint. by, at: who made it and when; none for one that nobody made in this console. pasted: true for one that was.
 #   main_at: since when main has its file; none for one that was the tenant's before, until the instance's next rebuild writes it.
 #   stranger: true for one that main has and nobody made here, until it is kept with a code. It goes on no instance.
+#   instead_of: the fingerprints of those that had its place on main before such a one took it: the instance still has them, so they come
+#     off with it.
+#
+# Replacing it (replaces: the old one's fingerprint, in the change) is one change: the new key's file, and the old one's fingerprint with
+# those that were taken off (Generated::OldKeysFile, Instance#old_deploy_keys). One run then takes the old one's place with the new one.
 #
 # No instance's key is compared with another's (owner, 2026-12-28): the same one may be pasted on two.
 module InstanceKey
@@ -26,7 +31,7 @@ module InstanceKey
     end
 
     # The change's file for it.
-    def file(tenant:, name:, key:) = { "deploy_key" => { "tenant" => tenant, "name" => name, **key.slice(*MADE) } }
+    def file(tenant:, name:, key:, replaces: nil) = { "deploy_key" => { "tenant" => tenant, "name" => name, **key.slice(*MADE), "replaces" => replaces }.compact }
 
     # What a rebuild writes: its key's file, while main hasn't got it.
     def files_for(instance)
@@ -38,7 +43,8 @@ module InstanceKey
     # another tenant, is on the record already.
     def saved!(change)
       values = change.instance_key or return
-      Instance.current.where(tenant: change.root, name: values["name"]).find_each { _1.update!(deploy_key: record(values)) }
+      old = change.old_keys
+      Instance.current.where(tenant: change.root, name: values["name"]).find_each { _1.update!(deploy_key: record(values), old_deploy_keys: old || _1.old_deploy_keys) }
     end
 
     def record(values) = { **values.slice(*MADE), "fingerprint" => Integrations::InstanceAccess.fingerprint(values["public_key"]), "main_at" => Time.current.utc.iso8601(6) }
@@ -59,10 +65,10 @@ module InstanceKey
     end
 
     # A key made for a tenant before a key was one instance's: each instance that has one keeps it as its own, its own tenant's first.
-    # Another's is one that it kept when it moved.
+    # Another's is one that it kept when it moved. None that was taken off it.
     def carry_over!(tenant)
       SshKey.where(kind: "deploy").sort_by { [ _1.tenant == tenant ? 0 : 1, _1.id ] }.each do |key|
-        Instance.current.where(tenant:, deploy_key: nil).where("ssh_keys @> ?", [ { fingerprint: key.fingerprint } ].to_json).find_each { keep_tenants!(_1, key) }
+        Instance.current.where(tenant:, deploy_key: nil).where("ssh_keys @> ?", [ { fingerprint: key.fingerprint } ].to_json).where.not("old_deploy_keys @> ?", [ key.fingerprint ].to_json).find_each { keep_tenants!(_1, key) }
       end
     end
 
@@ -80,20 +86,31 @@ module InstanceKey
     # Those of a tenant whose key was approved and that aren't known to have it.
     def owed(tenant) = Instance.current.where(tenant:, in_git: true, in_state: true).where.not(deploy_key: nil).order(:name).select(&:deploy_key_owed?)
 
-    # Asks to give an instance that is there its deploy key: a change to approve, or SshKey::Refused.
-    def propose!(instance:, key:, actor:)
+    # Asks to give an instance that is there its deploy key: a change to approve, or SshKey::Refused. replaces: the fingerprint of the
+    # one it has, as the page showed it, whose place the new one takes.
+    def propose!(instance:, key:, actor:, replaces: nil)
       ChangeRequest.transaction do
         RequestLock.take
         instance.reload
-        raise SshKey::Refused, "#{instance.name} has a deploy key already. Reload the page" if instance.deploy_key
+        raise SshKey::Refused, "#{instance.name}'s deploy key is another by now. Reload the page" unless instance.deploy_key&.fetch("fingerprint") == replaces.presence
+        raise SshKey::Refused, "That is #{instance.name}'s deploy key already" if replaces.present? && replaces == Integrations::InstanceAccess.fingerprint(key["public_key"])
         raise SshKey::Refused, "#{instance.name} isn't in git and in Terraform's state yet" unless instance.instance_file && instance.in_state?
         open = ChangeRequest.pending_for(instance) and raise SshKey::Refused, "Change ##{open.id} is open: finish it first"
+        raise SshKey::Refused, "#{instance.name}'s new key goes on first" if goes_on?(instance)
 
-        ChangeRequest.propose!(root: instance.tenant, kind: "deploy_key", title: "Add #{instance.name}'s deploy key", files: [ file(tenant: instance.tenant, name: instance.name, key:) ], actor:)
+        ChangeRequest.propose!(root: instance.tenant, kind: "deploy_key", title: "#{replaces.present? ? 'Replace' : 'Add'} #{instance.name}'s deploy key", files: [ file(tenant: instance.tenant, name: instance.name, key:, replaces: replaces.presence) ], actor:)
       end
     rescue ChangeRequest::Held => e
       raise SshKey::Refused, e.message
     end
+
+    # The fingerprints of the keys that go when the one an instance has is replaced or removed: those a stranger's took the place of, then it.
+    def going(instance) = [ *instance.deploy_key["instead_of"], instance.deploy_key["fingerprint"] ]
+
+    # Whether its key waits for it to be back, or is being put on it now: no other takes its place until then.
+    def goes_on?(instance) = instance.deploy_key_owed? && (instance.power_state == "off" || running(instance).present?)
+
+    def running(instance) = Run.where(job_type: "ssh_keys", root: instance.tenant, state: %w[queued running]).last
 
     # One that main has and nobody made here is the owner's after all: he gave a code for it.
     def keep!(instance, actor:)
