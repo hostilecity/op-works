@@ -216,6 +216,26 @@ RSpec.describe Runs::SshKeysJob do
       expect([ web, db ].map { _1.reload.ssh_keys_note }).to eq([ nil, nil ])
     end
 
+    it "goes on where a deploy key comes off too, and leaves the list of old ones alone where nothing is owed of it" do
+      gone, had = console_key(:third), { "fingerprint" => console_key(:second) }
+      web = instance!("web-1", deploy_key: nil, old_deploy_keys: [ gone ], ssh_keys: [ { "fingerprint" => gone, "kind" => "deploy" } ])
+      instance!("db-1", deploy_key: key.merge("fingerprint" => console_key(:second)), old_deploy_keys: [ gone ], ssh_keys: [ had ])
+      fake.join("instance_web-1.deploy.pub").delete
+      %w[web-1 db-1].each { |name| fake.join("instance_#{name}.deploy.old").write(Generated::OldKeysFile.new(tenant: "shop", name:, keys: [ { "fingerprint" => gone, "on" => "2026-12-28" } ]).content) }
+      answer("web-1", "put", { changed: false, token: nil, keys: listed("#{added} x") })
+      answer("db-1", "put", { changed: false, token: nil, keys: listed("#{added} x", "#{public_key(:second)} y") })
+      expect(run!).to have_attributes(state: "succeeded", summary: "laptop-2 is on db-1 now. laptop-2 is on web-1 now. The deploy key is off web-1 now.")
+      expect(plays.to_h { [ _1[2], JSON.parse(_1[4])["ssh_keys_removed"] ] }).to eq("db-1.example.net" => [], "web-1.example.net" => [ gone ])
+      expect(web.reload.deploy_key_owed?).to be(false)
+    end
+
+    it "goes on after a run that is under way, which may have begun before it was approved" do
+      instance!("web-1")
+      Runs.put_keys!(tenant: "shop", actor: operator).update_columns(state: "running")
+      expect(own.put!).to have_attributes(root: "shop", state: "queued")
+      expect(own.put!).to be_nil
+    end
+
     it "starts for each tenant with an instance that is on and hasn't got it" do
       new_tenant!("payments")
       instance!("web-1")
