@@ -24,13 +24,13 @@ class SshKeysController < ApplicationController
     return redirect_to(ssh_keys_path) if !@key.stranger || @key.earlier_console? # a page from before
 
     @key.known!(actor: Current.operator)
-    Runs.put_owed_keys!(@key)
+    @key.put!
     redirect_to ssh_keys_path
   end
 
   # Once more on the instances that it was approved for and that haven't got it.
   def try_again
-    Runs.put_owed_keys!(@key)
+    @key.put!
     redirect_to ssh_keys_path
   end
 

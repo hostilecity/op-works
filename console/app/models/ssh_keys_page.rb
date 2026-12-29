@@ -1,10 +1,11 @@
 # Settings, SSH keys (SSH-KEYS; mockup keys-settings.html): who can sign in to the instances, as was last read on each. The keys on
-# every instance are those main lists and the console's own; a deploy key is on its tenant's. A key that is none of those was
-# added by hand, or is what an instance kept from the tenant it was in.
+# every instance are those main lists and the console's own; a deploy key is one instance's. A key that is none of those was added by
+# hand.
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
-  Row = Data.define(:name, :fingerprint, :instances, :elsewhere, :tenant, :key) do
-    def initialize(tenant: nil, key: nil, elsewhere: [], **) = super
+  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own.
+  Row = Data.define(:name, :fingerprint, :instances, :instance, :key) do
+    def initialize(instance: nil, key: nil, **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
@@ -16,8 +17,8 @@ class SshKeysPage
     def limited = on.select { |instance| instance.ssh_keys.any? { _1["fingerprint"] == fingerprint && _1["limited"] } }
   end
 
-  # Another key on an instance. tenant: whose deploy key it is, or nil for one added by hand.
-  Extra = Data.define(:instance, :name, :fingerprint, :limited, :tenant)
+  # A key on an instance that was added by hand.
+  Extra = Data.define(:instance, :name, :fingerprint, :limited)
 
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
@@ -31,7 +32,7 @@ class SshKeysPage
   # The open change that adds one to them, or nil.
   def adding = @adding ||= SshKey.adding_change
 
-  def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: elsewhere(key)) }
+  def deploy = instances.select(&:deploy_key).map { |instance| Row.new(name: instance.name, fingerprint: instance.deploy_key["fingerprint"], instances: [ instance ], instance:) }
 
   # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
   # says nothing of a line added since.
@@ -40,12 +41,10 @@ class SshKeysPage
       Array(instance.ssh_keys).filter_map do |key|
         next if belongs?(key["fingerprint"], instance)
 
-        Extra.new(instance:, name: key["name"], fingerprint: key["fingerprint"], limited: key["limited"], tenant: deploy_keys.find { _1.fingerprint == key["fingerprint"] }&.tenant)
+        Extra.new(instance:, name: key["name"], fingerprint: key["fingerprint"], limited: key["limited"])
       end
     end
   end
-
-  def by_hand = extras.reject(&:tenant)
 
   # Those whose keys nobody knows now.
   def unread = instances.select(&:ssh_keys_unknown)
@@ -59,13 +58,7 @@ class SshKeysPage
 
   def console = (@console ||= Integrations::InstanceAccess.current)
 
-  def deploy_keys = @deploy_keys ||= SshKey.deploy.order(:tenant).to_a
-
-  def tenants = @tenants ||= Tenant.current.networked.index_by(&:key)
-
   def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
 
-  def belongs?(fingerprint, instance) = common.include?(fingerprint) || deploy_keys.any? { _1.tenant == instance.tenant && _1.fingerprint == fingerprint }
-
-  def elsewhere(key) = instances.select { _1.tenant != key.tenant && _1.opened_by?(key.fingerprint) }
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint
 end

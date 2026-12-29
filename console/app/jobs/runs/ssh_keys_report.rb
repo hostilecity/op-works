@@ -35,11 +35,11 @@ module Runs
     # A line for the console's own key.
     def console_line(key) = "#{key.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}"
 
-    # As Instance#ssh_keys keeps them. console: the console's own key's fingerprint; deploy: the tenant's deploy key, or nil.
+    # As Instance#ssh_keys keeps them. console: the console's own key's fingerprint; deploy: its own deploy key (Instance#deploy_key), or nil.
     def named(found, console:, deploy:)
       found.map do |one|
-        kind = { console => "console", deploy&.fingerprint => "deploy" }.fetch(one["fingerprint"], "personal")
-        { "name" => { "console" => "Console", "deploy" => deploy&.name }.fetch(kind) { one["comment"].to_s.first(255).presence || "Unnamed" }, "fingerprint" => one["fingerprint"].first(64), "kind" => kind, "limited" => (true if one["limited"] == true) }.compact
+        kind = { console => "console", deploy&.fetch("fingerprint") => "deploy" }.fetch(one["fingerprint"], "personal")
+        { "name" => { "console" => "Console", "deploy" => InstanceKeys::OWN }.fetch(kind) { one["comment"].to_s.first(255).presence || "Unnamed" }, "fingerprint" => one["fingerprint"].first(64), "kind" => kind, "limited" => (true if one["limited"] == true) }.compact
       end
     end
   end

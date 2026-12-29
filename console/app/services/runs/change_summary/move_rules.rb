@@ -6,8 +6,6 @@ module Runs
 
       def about_move
         row("Tenant", @change.target_label, was: @change.source_label)
-        key = SshKey.deploy_of(@change.root)
-        row("Deploy key", key.name, note: "Goes on #{@name} once it has moved") if key&.everywhere_at
       end
 
       def move?(action)

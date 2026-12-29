@@ -10,9 +10,9 @@ RSpec.describe "SSH keys from main and from plans" do
 
   def shared(*keys) = repo.join("tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n#{keys.map { "  \"#{_1}\",\n" }.join}]\n")
 
-  def on_main(key) = repo.join("tf-config/generated/ssh_keys/shop.tfvars").write(Generated::DeployKeyFile.new(tenant: "shop", public_key: key).content)
+  def on_main(text) = repo.join("tf-config/tenants/shop/instance_web-1.deploy.pub").tap { _1.dirname.mkpath }.write(text)
 
-  def sync(tenant = "shop") = Runs::SshKeysSync.new(repo:, tenant:, log:).call
+  def sync(tenant = "shop", **) = Runs::SshKeysSync.new(repo:, tenant:, log:, **).call
 
   describe Runs::SshKeysSync do
     it "records the personal keys by their comments, without the console's own, and forgets one that is gone" do
@@ -40,28 +40,64 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(SshKey.personal.count).to eq(1)
     end
 
-    it "knows since when main has the tenant's deploy key, and takes one that nobody made here for what it is" do
-      tenant = new_tenant!("shop")
+    it "knows since when main has an instance's deploy key, takes another for one nobody made, and forgets one that is gone" do
+      new_tenant!("shop")
       shared("#{laptop} laptop")
-      key = SshKey.make!(tenant:, public_key:, actor: create(:operator))
+      web = Instance.create!(tenant: "shop", name: "web-1", address: "module.web-1", in_git: true, in_state: true, deploy_key: { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com" })
+      sync # one that was the tenant's stays, though main hasn't its file
+      expect(web.reload.deploy_key).to include("by" => "jane@example.com").and(satisfy { !_1.key?("main_at") })
+      on_main("#{public_key} web-1-deploy-key\n")
       sync
-      expect(key.reload.main_at).to be_nil
-      on_main(public_key)
+      expect(web.reload.deploy_key).to include("by" => "jane@example.com", "main_at" => be_present)
+      on_main("#{public_key(:second)} x\n")
+      sync(now: 1.minute.ago) # a plan that began before main had the first
+      expect(web.reload.deploy_key["fingerprint"]).to eq(console_key)
       sync
-      expect(key.reload).to have_attributes(main_at: be_present, made_by_label: be_present)
-      on_main(public_key(:second))
+      expect(web.reload.deploy_key).to match("public_key" => public_key(:second), "fingerprint" => console_key(:second), "main_at" => be_present, "stranger" => true)
+      on_main("not a key\n")
       sync
-      expect(key.reload).to have_attributes(fingerprint: console_key(:second), made_by_label: nil, made_at: nil, used_at: nil)
-      # One made since, which main hasn't got yet, stays.
-      SshKey.make!(tenant:, public_key:, actor: create(:operator), replaces: console_key(:second))
+      expect(log).to have_received(:console).with(/instance_web-1.deploy.pub isn't one public key, so web-1's deploy key can't be read/)
+      repo.join("tf-config/tenants/shop/instance_web-1.deploy.pub").delete
       sync
-      expect(key.reload).to have_attributes(fingerprint: console_key, main_at: nil)
-      SshKey.delete_all
+      expect(web.reload.deploy_key).to be_nil
+    end
+
+    it "leaves an instance alone that is being moved or renamed, whose key's file has the other name or tenant already" do
+      new_tenant!("shop")
+      shared
+      own = { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com", "main_at" => "2026-12-28T09:00:00Z" }
+      web, db = %w[web-1 db-1].map { |name| Instance.create!(tenant: "shop", name:, address: "module.#{name}", in_git: true, in_state: true, deploy_key: own) }
+      allow(ChangeRequest).to receive(:moving_names).with("shop").and_return(%w[web-1])
+      allow(ChangeRequest).to receive(:renames_unsettled).and_return(%w[db-1])
+      now = Time.current
+      sync(now:, names: %w[app-1])
+      expect([ web, db ].map { _1.reload.deploy_key }).to eq([ own, own ])
+      expect(ChangeRequest).to have_received(:renames_unsettled).with("shop", seen: %w[app-1], since: now)
+    end
+
+    it "knows a key that a merged change put on main, though its apply failed" do
+      new_tenant!("shop", root_written: true)
+      shared
+      web = Instance.create!(tenant: "shop", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
+      key = { "public_key" => public_key, "by" => "jane@example.com", "at" => "2026-12-28T09:00:00Z" }
+      ChangeRequest.create!(root: "shop", kind: "deploy_key", title: "x", state: "failed", failure: "x", merge_sha: "a" * 40, merged_at: Time.current, files: [ InstanceKey.file(tenant: "shop", name: "web-1", key:) ], **ChangeRequest.requested_by(create(:operator)))
+      on_main("#{public_key} web-1-deploy-key\n")
       sync
-      expect(SshKey.deploy_of("shop").fingerprint).to eq(console_key(:second))
-      repo.join("tf-config/generated/ssh_keys/shop.tfvars").delete
+      expect(web.reload.deploy_key).to include("by" => "jane@example.com", "main_at" => be_present).and(satisfy { !_1.key?("stranger") })
+    end
+
+    it "keeps a tenant's key from before as each instance's own, where it is on one" do
+      new_tenant!("shop")
+      shared
+      SshKey.create!(kind: "deploy", tenant: "shop", name: "shop", public_key:, fingerprint: console_key, made_by_label: "jane@example.com", made_at: Time.utc(2026, 12, 28, 9), main_at: Time.current)
+      web, db = %w[web-1 db-1].map { |name| Instance.create!(tenant: "shop", name:, address: "module.#{name}", in_git: true, in_state: true) }
+      web.update!(ssh_keys: [ { "fingerprint" => console_key } ])
       sync
-      expect(SshKey.deploy_of("shop").main_at).to be_nil
+      expect([ web, db ].map { _1.reload.deploy_key }).to eq([ { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com", "at" => "2026-12-28T09:00:00Z" }, nil ])
+      new_tenant!("blog")
+      moved = Instance.create!(tenant: "blog", name: "app-1", address: "module.app-1", in_git: true, in_state: true, ssh_keys: [ { "fingerprint" => console_key } ])
+      sync("blog") # it kept shop's when it moved
+      expect(moved.reload.deploy_key).to include("fingerprint" => console_key)
     end
   end
 
@@ -135,6 +171,32 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(given).not_to include(public_key)
       list(*lines, "#{public_key(:second)} new")
       expect(Runs::ConsoleKey.new(VmAccessSupport.pair(:second).first).arguments([ repo.join("tf-config/generated/ssh_keys.tfvars") ]).sole).not_to include(public_key)
+    end
+
+    # The owner's own key may have been the one the console signed in with, at some time.
+    it "never takes a person's key that main had from the start for the console's earlier one" do
+      list("#{public_key} laptop", "#{laptop} homelab-console-worker")
+      vm_access! # with the laptop's key
+      sync
+      expect(keys).to eq([ [ "homelab-console-worker", false ] ])
+      allow(Integrations::InstanceAccess).to receive(:current).and_return(nil)
+      Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, console_key:)
+      expect(SshKey.console_was?(console_key)).to be(true)
+      [ nil, console_key(:second) ].each do |own|
+        allow(Integrations::InstanceAccess).to receive(:current).and_return(own)
+        expect(SshKey.earlier_console?(console_key)).to be(false)
+        sync
+        expect(SshKey.personal.map(&:name)).to include("laptop")
+        expect(Runs::ConsoleKey.new(VmAccessSupport.pair(:second).first).arguments([ repo.join("tf-config/generated/ssh_keys.tfvars") ]).sole).to include(public_key)
+      end
+    end
+
+    it "takes none for an earlier one before main's list was taken" do
+      Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, console_key:)
+      expect(SshKey.without_earlier([ "#{public_key} laptop" ], own: console_key(:second))).to eq([ "#{public_key} laptop" ])
+      list("#{public_key} laptop")
+      sync
+      expect(keys).to eq([ [ "laptop", false ] ])
     end
 
     it "knows an earlier one by an instance made with it, and by a change that was approved with it" do

@@ -1,23 +1,30 @@
 module Runs
   # Records which keys main lists (SSH-KEYS), from a plan of main, for the web app, which has no checkout: the personal ones in
-  # admin_ssh_public_keys, and the tenant's deploy key. Main is the list: a deploy key on it that isn't the one made here
-  # takes its place, as one nobody made here.
+  # admin_ssh_public_keys, and each of the tenant's instances' own deploy key. Main is the list: a key on it that isn't the one
+  # made here takes its place, as one nobody made here.
   class SshKeysSync
-    def initialize(repo:, tenant:, log:, now: Time.current)
+    # now: when the plan that read main began. names: the instances it saw.
+    def initialize(repo:, tenant:, log:, now: Time.current, names: [])
       @repo = Pathname(repo)
       @tenant = tenant
       @log = log
       @now = now
+      @names = names
     end
 
     def call
-      personal
-      deploy if Tenants::Roots::NAME.match?(@tenant)
-    rescue Runs::Failure, Generated::Refused, SshKey::Refused, ActiveRecord::RecordInvalid => e
-      @log.console("The SSH keys on main weren't recorded: #{e.message}")
+      record { personal }
+      record { deploy }
     end
 
     private
+
+    # What is wrong with the one says nothing of the other.
+    def record
+      yield
+    rescue Runs::Failure, Generated::Refused, SshKey::Refused, ActiveRecord::RecordInvalid => e
+      @log.console("The SSH keys on main weren't recorded: #{e.message}")
+    end
 
     def personal
       Generated::PersonalKeysFile.check!(@repo)
@@ -27,17 +34,16 @@ module Runs
         key, comment = SshKey.read(line), line.split(" ", 3)[2]
         [ Integrations::InstanceAccess.fingerprint(key), { name: (comment.presence || "Unnamed").first(255), public_key: key } ]
       end
-      listed = found.key?(own)
-      found = found.except(own)
-      # While its own isn't known, as after a test that failed, that one is neither a person's nor an earlier one.
-      found = found.reject { |fingerprint, _| SshKey.console_was?(fingerprint) } unless own
       SshKey.transaction do
         RequestLock.take
         SshKey.addable! unless Generated::PersonalKeysFile.shared_lines(@repo)
-        SshKey.console_seen!(own) if listed
+        SshKey.console_seen!(own) if found.key?(own)
         taken = SshKey.taken?
         first = !taken && SshKey.personal.none? # a new console takes main's list as it is, once: asked before any goes
-        SshKey.taken!(found.keys) unless taken
+        SshKey.taken!(found.reject { |_, values| values[:name] == ConsoleKey::COMMENT }.keys) unless taken
+        found = found.except(own)
+        # While its own isn't known, as after a test that failed, that one is neither a person's nor an earlier one.
+        found = found.reject { |fingerprint, _| SshKey.earlier_console?(fingerprint, own: nil) } unless own
         SshKey.personal.where.not(fingerprint: found.keys).delete_all
         found.each do |fingerprint, values|
           row = SshKey.personal.find_or_initialize_by(fingerprint:)
@@ -51,18 +57,25 @@ module Runs
       end
     end
 
+    # Each instance's own (InstanceKey). A plan that read main before a change put a key there says nothing of it, and none says anything of
+    # an instance that is being moved or renamed, whose file has the other name or tenant already (as Runs::InstanceSync).
     def deploy
-      key = Generated::DeployKeyFile.read(@repo, @tenant)
-      SshKey.transaction do
-        RequestLock.take
-        row = SshKey.deploy_of(@tenant)
-        next row&.update!(main_at: nil) unless key
+      InstanceKey.carry_over!(@tenant)
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
+      Instance.current.where(tenant: @tenant, in_git: true).where.not(name: moving).order(:name).each do |instance|
+        next if (since = instance.deploy_key&.fetch("main_at", nil)) && Time.zone.parse(since) >= @now
 
-        found = Integrations::InstanceAccess.fingerprint(key)
-        next row.update!(main_at: @now) if row&.fingerprint == found
-        next if row && row.main_at.nil? # made here since, and not on main yet: the next instance's change writes it
+        found = Generated::InstanceKeyFile.read(@repo, @tenant, instance.name)
+        kept = instance.deploy_key
+        next (instance.update!(deploy_key: nil) if kept&.fetch("main_at", nil)) unless found
 
-        (row || SshKey.new(kind: "deploy", tenant: @tenant)).update!(name: @tenant, public_key: key, fingerprint: found, made_by_label: nil, made_at: nil, main_at: @now, used_at: nil, everywhere_at: nil)
+        fingerprint = Integrations::InstanceAccess.fingerprint(found)
+        next (instance.update!(deploy_key: kept.merge("main_at" => @now.utc.iso8601(6))) if kept["main_at"].nil?) if kept&.fetch("fingerprint") == fingerprint
+
+        merged = InstanceKey.merged(@tenant, instance.name)
+        next instance.update!(deploy_key: InstanceKey.record(merged)) if merged&.fetch("public_key") == found
+
+        instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true })
       end
     end
   end

@@ -3,10 +3,14 @@ module Runs
   # data. So the approval says what the instance gets, not what was asked for. Each is { "name", "fingerprint", "kind" },
   # kind one of console, deploy and personal.
   module InstanceKeys
+    # What a list of keys calls an instance's own deploy key (InstanceKey).
+    OWN = "its deploy key".freeze
+
     module_function
 
-    # change: the plan's change of the instance. console: the console's own key's fingerprint. deploy: the tenant's deploy key
-    # ("type body") or nil. nil when the plan doesn't say.
+    # change: the plan's change of the instance. console: the console's own key's fingerprint. deploy: its own deploy key
+    # ("type body") or nil; tenant: the tenant whose key that is, for a change from before a key was one instance's. nil when the plan
+    # doesn't say.
     def of(change, console:, deploy: nil, tenant: nil)
       data = change.dig("change", "after").to_h["extra_config"].to_h["guestinfo.userdata"] or return nil
       users = YAML.safe_load(data.unpack1("m").force_encoding(Encoding::UTF_8)).then { _1["users"] if _1.is_a?(Hash) }
@@ -24,7 +28,7 @@ module Runs
       fingerprint = Integrations::InstanceAccess.fingerprint("#{type} #{body}")
       case fingerprint
       when console then { "name" => "Console", "fingerprint" => fingerprint, "kind" => "console" }
-      when deploy then { "name" => tenant, "fingerprint" => fingerprint, "kind" => "deploy" }
+      when deploy then { "name" => tenant || OWN, "fingerprint" => fingerprint, "kind" => "deploy" }
       else { "name" => comment.presence || "Unnamed", "fingerprint" => fingerprint, "kind" => "personal" }
       end
     end

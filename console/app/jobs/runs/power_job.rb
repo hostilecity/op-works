@@ -216,7 +216,7 @@ module Runs
 
     # The keys it waited for while it was off (SSH-KEYS).
     def put_keys
-      SshKey.approved_for(@run.root).each { |key| Runs.put_owed_keys!(key) }
+      Runs.put_owed_keys!(@run.root)
     rescue StandardError => e
       say("Couldn't start adding its SSH keys (#{e.class.name.demodulize}): the daily run does.")
     end
