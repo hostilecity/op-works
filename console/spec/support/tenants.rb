@@ -22,7 +22,7 @@ module TenantHelpers
   # interfaces given ({ "public" => "opt21" }) or opt21 on; ready: only these.
   def railed_tenant!(name, *postures, interfaces: {}, ready: postures, root_written: true)
     Tenant.allocate_rails!(name:, postures:).tap do |tenant|
-      tenant.update!(root_written:)
+      tenant.update!(root_written:, deploy_key_not_needed: true) # as new_tenant!
       @rail_interfaces ||= 20
       tenant.all_rails.each { |rail| tenant.write_rail!(rail, interface_identifier: interfaces.fetch(rail.posture) { "opt#{@rail_interfaces += 1}" }, state: "ready") if ready.include?(rail.posture) }
     end
