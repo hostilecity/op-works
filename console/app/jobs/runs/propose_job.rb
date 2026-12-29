@@ -38,7 +38,7 @@ module Runs
         next plan_main(change, run, log) if change.merged?
         next propose_root_deletion(change, run, log) if change.kind == "tenant_root"
 
-        refuse_static!(change, log) if change.kind == "move"
+        refuse_static!(change, log) if change.kind == "move" || change.moves_rail?
 
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
@@ -829,6 +829,7 @@ module Runs
       return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
       return refuse_unexpected_rules!(target, result) if operation == :write && target.is_a?(Generated::TenantAccessFile) && (change.reach_rules.any? || change.kind == "tenant") # its first rules too
       return if change.tenant_rail && operation == :delete && result == :deleted # its tenant's last rules went with it (RailDrop)
+      return refuse_unexpected_rail_move!(target, result) if change.moves_rail?
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.
@@ -859,6 +860,13 @@ module Runs
       return if %i[created updated].include?(result)
 
       raise Runs::Failure.new("refused", "main already has these rules for tenant #{target.tenant}: make the change again. Nothing was pushed")
+    end
+
+    # The instance's file and its tenant's rules as this change found them: another's may be new.
+    def refuse_unexpected_rail_move!(target, result)
+      return if result == :updated || result == :deleted || (result == :created && target.is_a?(Generated::TenantAccessFile))
+
+      raise Runs::Failure.new("refused", "#{target.respond_to?(:path) ? target.path : target} isn't as the move expects on main (#{result}): nothing was pushed")
     end
 
     def refuse_unexpected_move!(change, operation, target, result)

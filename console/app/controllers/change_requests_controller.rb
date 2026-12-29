@@ -132,7 +132,7 @@ class ChangeRequestsController < ApplicationController
   # What may have changed since the plan: a volume in use, what a rebuild loses, and a move's, a rename's or a legacy tenant's own
   # refusals (ADR 0023 points 3 and 5). The reason, and nothing approved. approve! checks a deletion once more under the request lock.
   def refuse_rechecked
-    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.rename_refusal if @change.waiting_for_approval?) || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check || @change.put_back_refusal || @change.system_refusal || @change.stranger_refusal or return
+    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.rail_move_refusal if @change.waiting_for_approval?) || (@change.rename_refusal if @change.waiting_for_approval?) || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check || @change.put_back_refusal || @change.system_refusal || @change.stranger_refusal or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 

@@ -48,6 +48,8 @@ RSpec.describe "After a tenant is deleted", :signed_in, type: :request do
       "rename" => [ { renamed_from: "app-1", rename_facts: {} }, [ { "write" => write, "moved_from" => "app-1" }, { "delete" => "#{folder(key)}/instance_app-1.tf" } ], [ file, "#{folder(key)}/instance_app-1.tf" ] ],
       "move" => [ { root: "media", source_root: key }, [ { "write" => write }, { "import" => { "name" => "web-1", "record_id" => "#{'a' * 32}/#{'b' * 32}" } }, { "removed" => { "name" => "web-1" } } ],
                   [ "tf-config/tenants/media/instance_web-1.tf", "tf-config/tenants/media/import_web-1.tf", "#{folder(key)}/removed_web-1.tf" ] ],
+      "rail_move" => [ { rail_move: { "from" => "protected", "to" => "public", "address" => "10.27.192.2", "closes" => [], "keeps" => [], "opens" => [] } },
+                       [ { "write" => write(**{ "network" => "tenant", "rail" => "public" }) }, { "tenant_access" => { "tenant" => key, "state" => rules(key) } } ], [ file, access ] ],
       "tidy" => [ { root: "media", source_root: key }, [ { "delete" => "#{folder(key)}/removed_web-1.tf" } ], [ "#{folder(key)}/removed_web-1.tf" ] ],
       "revert" => [ { source_root: "media" }, [ { "write" => write } ], [ file ] ],
       "access" => [ { root: "network" }, [ { "tenant_access" => { "tenant" => key, "state" => rules(key) } } ], [ access ] ],
@@ -77,7 +79,7 @@ RSpec.describe "After a tenant is deleted", :signed_in, type: :request do
   end
 
   # Those about the tenant's own kind: a legacy one has no network of its own, and only its root is deleted by a change.
-  def kinds_of(tenant) = kinds(tenant.key).reject { |kind, _| tenant.legacy? ? kind.in?(%w[access access_migrate tenant access_control deploy_key]) : kind == "tenant_root" }
+  def kinds_of(tenant) = kinds(tenant.key).reject { |kind, _| tenant.legacy? ? kind.in?(%w[access access_migrate tenant access_control rail_move deploy_key]) : kind == "tenant_root" }
 
   def delete!(tenant) = tenant.legacy? ? tenant.update!(deleted_at: Time.current) : tenant.destroy!
 

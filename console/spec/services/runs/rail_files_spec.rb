@@ -20,9 +20,13 @@ RSpec.describe Runs::RailFiles do
     file!("e.tf", "local.somewhere")
     file!("f.tf", nil)
     file!("g.tf", "module.placement.rail_network_ids.private", "module.placement.rail_network_ids.public")
+    file!("i.tf", "module.placement.network_ids.protected")
+    file!("j.tf", 'module.placement.network_ids["public"]')
+    root.join("k.tf").write("/* once\nmodule \"x\" {\n  source = \"../../modules/vm\"\n  network_id = module.placement.rail_network_ids.public\n}\n*/\n")
+    root.join("l.tf").write("/* a */\nmodule \"x\" {\n  source = \"../../modules/vm\"\n  network_id = module.placement.rail_network_ids.public\n}\n/* b */\n")
     root.join("providers.tf").write("# modules/vm\"\nvariable \"x\" {}\n")
     File.symlink(root.join("a.tf"), root.join("h.tf"))
-    expect(on(public_rail)).to eq([ %w[a.tf b.tf g.tf], %w[e.tf f.tf h.tf] ])
+    expect(on(public_rail)).to eq([ %w[a.tf b.tf g.tf l.tf], %w[e.tf f.tf h.tf] ])
     expect(on(first_rail)).to eq([ %w[d.tf], %w[e.tf f.tf h.tf] ])
   end
 

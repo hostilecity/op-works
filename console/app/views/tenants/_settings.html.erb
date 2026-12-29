@@ -8,7 +8,7 @@
       <ul class="rail-set">
         <% tenant.all_rails.each do |rail| %>
           <% count = held.fetch(rail.posture, []).size %>
-          <li><%= list_tile posture_tile(rail.posture).last, posture_tile(rail.posture).first %><div><strong><%= rail.label %></strong><small><span class="mono"><%= rail.cidr %></span> · <%= count.zero? ? "No instances" : pluralize(count, "instance") %></small></div><%= render "tenants/rail_way", tenant:, rail: %></li>
+          <li><%= list_tile posture_tile(rail.posture).last, posture_tile(rail.posture).first %><div><strong><%= rail.label %></strong><small><span class="mono"><%= rail.cidr %></span> · <%= count.zero? ? "No instances" : pluralize(count, "instance") %><% if rail.held? %> · Takes instances again at <%= local_time(rail.held_until) %><% end %></small></div><%= render "tenants/rail_way", tenant:, rail: %></li>
         <% end %>
       </ul>
     <% else %>

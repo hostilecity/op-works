@@ -342,8 +342,8 @@ class Tenant < ApplicationRecord
     coming.merge(placed).group_by(&:last).transform_values { |all| all.map(&:first) }
   end
 
-  # Those of its instances that may be on any of its rails, by name: their network or their rail isn't read, or they came with a
-  # request or a move merged since the last plan of its root began, which is when the console lists them.
+  # Those of its instances that may be on any of its rails, by name: [ those that a plan saw without telling their network or their
+  # rail, so another says no more; those to come, with a request or a move merged since the last plan of its root began ].
   def unread_instances
     here = Instance.current.where(tenant: key).to_a
     lost = here.select { _1.network.blank? } + self.class.placed_among(Instance.current.where(tenant: placement_keys)).select { rail_of(_1).nil? }
@@ -351,7 +351,8 @@ class Tenant < ApplicationRecord
     since = ChangeRequest.merged_newest_first.where(root: key, kind: %w[request move retire])
     since = since.where(merged_at: read..) if read
     new = since.to_a.uniq(&:instance_name).reject { |change| change.kind == "retire" || change.pending? || here.any? { _1.name == change.instance_name && _1.observed_at&.after?(change.merged_at) && _1.network.present? } }
-    (lost.map(&:name) + new.map(&:instance_name)).uniq.sort
+    seen, unseen = lost.uniq.partition(&:observed_at)
+    [ seen.map(&:name).sort, (unseen.map(&:name) + new.map(&:instance_name)).uniq.sort ]
   end
 
   # Whether nothing more fits: on this rail, or on any that is ready.

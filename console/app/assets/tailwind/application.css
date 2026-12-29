@@ -742,6 +742,7 @@
   .tl .rail-set li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid #eceff2; }
   .tl .rail-set li:first-child { border-top: 0; }
   .tl .rail-set small { display: block; color: #5f6368; font-size: 12.5px; }
+  @media (max-width: 760px) { .tl .rail-set li > .act-why { grid-column: 2 / -1; } }
   .tl .stuck-rail { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
   .tl details.stuck-rail { display: block; }
   .tl details.stuck-rail > summary { list-style: none; cursor: pointer; }

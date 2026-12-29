@@ -2,7 +2,7 @@
 # Move and Retire, each under way, failed or neither, so that the tab shows one status line and the other actions wait. Read
 # from their changes (a rebuild's from RebuildRequest#status, whose backup and later runs count too). Read-only.
 class InstanceSettings
-  ACTIONS = %i[rename resize rebuild move retire].freeze
+  ACTIONS = %i[rename resize rebuild move rail_move retire].freeze
   UNDER_WAY = %i[proposing waiting applying].freeze
 
   # action's latest change: state proposing, waiting (for approval), applying or failed.

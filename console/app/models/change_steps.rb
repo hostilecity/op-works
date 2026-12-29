@@ -251,7 +251,7 @@ class ChangeSteps
   end
 
   # A move that hasn't seen its instance come back yet.
-  RESTARTING = %w[network_applied restarted].freeze
+  RESTARTING = %w[network_applied carded restarted].freeze
 
   # What a step left running came to. Every one of an applied change's own was done: it is applied only after them.
   def ended_as(row)
@@ -314,7 +314,7 @@ class ChangeSteps
 
   # A resumed move goes on where it stopped: what it did before that is done, in the attempt that did it.
   def before_resume
-    return [] unless @change.kind == "move" && @change.merged?
+    return [] unless %w[move rail_move].include?(@change.kind) && @change.merged?
 
     order = plan.map(&:first)
     first = rows.keys.map(&:first).drop(1).filter_map { order.index(_1) }.min || moved_to(order)
@@ -326,9 +326,9 @@ class ChangeSteps
   end
 
   # A move's steps done, by what it records of itself (MoveChange), while this attempt is still at its checks.
-  MOVED = { "target_applied" => "release", "forgotten" => "outbound_rules", "network_applied" => "restart_instance", "restarted" => "new_address", "addressed" => "dns_name", "dns" => "move_records" }.freeze
+  MOVED = { "target_applied" => "release", "forgotten" => "outbound_rules", "network_applied" => "restart_instance", "restarted" => "new_address", "addressed" => "dns_name", "dns" => "move_records", "closed" => "move_card", "carded" => "restart_instance" }.freeze
 
-  def moved_to(order) = order.index(MOVED[@change.move_step]) || 1
+  def moved_to(order) = order.index(@change.moves_rail? && @change.move_step == "dns" ? "open_rules" : MOVED[@change.move_step]) || 1
 
   # Whether a step of a rename is left (RenameChange#rename_left).
   def rename_left?(name) = (name == "rename_hostnames" && @change.left_tunnels.any?) || (name == "rename_hostname" && @change.hostname_left?)
@@ -408,6 +408,7 @@ class ChangeSteps
   }.freeze
   TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
                    "remove" => %w[delete_firewall_network delete_host_network] }.freeze
+  RAIL_MOVE_PLAN = %w[close_rules move_card restart_instance new_address dns_name open_rules].freeze
   MOVE_PLAN = %w[connect release outbound_rules restart_instance new_address dns_name move_records].freeze
 
   def kind_plan
@@ -426,6 +427,7 @@ class ChangeSteps
     when "tenant" then [ *("prepare_tenant" if @change.tenant_rail && @change.tenant_step == "remove"), *TENANT_PLANS.fetch(@change.tenant_step) ]
     when "move" then [ *MOVE_PLAN, ("restart_containers" if services&.services.to_h.key?("docker")) ].compact
     when "rename" then rename_plan
+    when "rail_move" then [ *RAIL_MOVE_PLAN, ("restart_containers" if services&.services.to_h.key?("docker")) ].compact
     else PLANS.fetch(@change.kind, [])
     end
   end
@@ -502,6 +504,9 @@ class ChangeSteps
     when "outbound_rules" then [ "Move its outbound rules", "move #{@name}'s outbound rules" ]
     when "move_records" then [ "Move its services, backups and history", "move #{@name}'s services, backups and history" ]
     when "connect" then [ "Connect #{@name} to #{@change.target_label}'s network" ]
+    when "close_rules" then [ "Close what no longer holds", "close what no longer holds for #{@name}" ]
+    when "move_card" then [ "Move it to the #{@change.rail_to} rail", "move #{@name} to the #{@change.rail_to} rail" ]
+    when "open_rules" then [ "Open what is new", "open what is new for #{@name}" ]
     when "release" then [ "Release it from #{@change.source_label}", "release #{@name} from #{@change.source_label}" ]
     when "rename_instance", "rename_hostnames" then rename_words(name)
     when "rename_hostname" then [ "Change its hostname", "change #{@name}'s hostname" ]

@@ -7,6 +7,8 @@ module Runs
     RAIL = /\Amodule\.placement\.rail_network_ids(?:\.|\[")(?<posture>public|protected|private)(?:"\])?\s*\z/
     FIRST = /\Amodule\.placement\.tenant_network_id\s*\z/ # the rail with the tenant's name
 
+    LEGACY = /\Amodule\.placement\.network_ids(?:\.|\[")(?:public|protected|private)(?:"\])?\s*\z/ # a legacy /24, so on no rail
+
     # root: the folder in a checkout.
     def initialize(root) = @root = root
 
@@ -23,7 +25,7 @@ module Runs
     def rails_in(file, rail)
       return [ nil ] if file.symlink?
 
-      text = file.read.gsub(%r{^\s*(?:#|//).*$}, "")
+      text = file.read.gsub(%r{^\s*/\*.*?\*/}m, "").gsub(%r{^\s*(?:#|//).*$}, "")
       count = text.scan(INSTANCE).size
       return [] if count.zero?
 
@@ -33,6 +35,7 @@ module Runs
 
     def on?(value, rail)
       return !rail.long_key? if value.match?(FIRST)
+      return false if value.match?(LEGACY)
 
       (posture = value[RAIL, :posture]) && rail.long_key? ? posture == rail.posture : (false if posture)
     end

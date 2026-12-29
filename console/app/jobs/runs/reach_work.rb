@@ -72,15 +72,16 @@ module Runs
     # OPNsense is asked for its aliases, once a run: a rule to one that isn't there would let nothing through, or fail halfway.
     # nothing: what wasn't done.
     def refuse_lost_aliases!(change, log, nothing: "nothing was changed")
-      return if @aliases_found || !change.opens_reach? || change.reach_aliases.empty?
+      named = change.moves_rail? ? change.opening_rules.filter_map { _1["alias"] }.uniq : (change.opens_reach? ? change.reach_aliases : [])
+      return if @aliases_found || named.empty?
 
       rows = Integrations::OpnsenseAliases.new(@integrations["opnsense"], @credentials["opnsense"], beat: -> { @run.beat! }).rows
       OpnsenseAlias.record!(rows)
-      gone = change.reach_aliases - rows.map { _1["name"] }
+      gone = named - rows.map { _1["name"] }
       raise Runs::Failure.new("refused", "OPNsense has no #{'alias'.pluralize(gone.size)} #{gone.to_sentence} any more: make #{gone.one? ? 'it' : 'them'} again first; #{nothing}", plan_again: true) if gone.any?
 
       @aliases_found = true
-      log.console("OPNsense has #{change.reach_aliases.to_sentence}.")
+      log.console("OPNsense has #{named.to_sentence}.")
     rescue Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", "#{log.mask(e.message)}; #{nothing}", plan_again: true)
     end

@@ -363,6 +363,7 @@ module Runs
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
+      return Runs::RailMoveCheck.new(change).check!(plan.plans) if change.moves_rail?
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
       return if %w[deploy_key ssh_key].include?(change.kind) # no resource is its own: what the plan does comes from main, and the page lists it
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
@@ -828,9 +829,12 @@ module Runs
     # A change of a tenant or a rail that points to another change by now, or that is gone (TenantChange).
     def refuse_passed_on!(change)
       raise Runs::Final.new("refused", "#{change.tenant_rail ? 'the rail' : "tenant #{change.tenant_key}"} has moved on since this was asked for, so it can't go on. Nothing was changed") if change.passed_on?
-      return unless %w[request move].include?(change.kind) && !change.merged? && Tenant.by_key(change.root)&.then { |tenant| !tenant.legacy? && (rail = tenant.rail_for(change.rail)).then { rail.nil? || rail.dropping? } }
+      change.rail_move_refusal&.then { raise Runs::Failure.new("refused", "#{_1.delete_suffix('.')}: nothing was changed", plan_again: true) }
+      return unless %w[request move].include?(change.kind) && !change.merged? && (tenant = Tenant.by_key(change.root)) && !tenant.legacy?
 
-      raise Runs::Failure.new("refused", "the rail it goes on is being dropped: nothing was changed")
+      rail = tenant.rail_for(change.rail)
+      raise Runs::Failure.new("refused", "the rail it goes on is being dropped: nothing was changed") if rail.nil? || rail.dropping?
+      raise Runs::Failure.new("refused", "an instance just left the rail it goes on, which is free again at #{rail.held_until.utc.strftime('%H:%M')} UTC: nothing was changed", plan_again: true) if rail.held?
     end
 
     def refuse_port_group_passed!(tenant, workspace)

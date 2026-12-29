@@ -204,21 +204,24 @@ module Runs
 
       unless %w[addressed dns].include?(change.move_step)
         steps.start(change.move_step == "restarted" ? :new_address : :restart_instance)
-        guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
+        guest = guest_reader
         address = moved_address(guest, name, rail)
-        if address.nil? && change.move_step == "network_applied"
+        if address.nil? && %w[network_applied carded].include?(change.move_step)
           restart(guest, name, log)
           change.move_step!("restarted")
-        elsif change.move_step == "network_applied"
+        elsif %w[network_applied carded].include?(change.move_step)
           steps.done(note: :there_already)
         end
         steps.start(:new_address)
         address ||= wait_for_address(guest, name, rail, log)
         log.console("#{name} has #{address} on tenant #{rail.tenant_name}'s #{rail.cidr}.")
+        note_new_address!(change, name, address) if change.moves_rail?
         change.move_step!("addressed")
       end
+      read_address_again(change, name, rail) if change.moves_rail? && change.move_step == "addressed"
       steps.start(:dns_name) unless change.move_step == "dns"
       dns(change, log, name) unless change.move_step == "dns"
+      change.note_rail_move!(dns_at: Time.current.utc.iso8601) if change.moves_rail? && change.move_step != "dns"
       change.move_step!("dns")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", "the worker couldn't read #{name} over the vSphere API (#{log.mask(e.message)}): resume once it can")
@@ -248,10 +251,35 @@ module Runs
         found = moved_address(guest, name, rail) and return found
         next if monotonic < deadline
 
-        log.console("Still no address in #{rail.cidr}: #{name} is in #{rail.tenant_name}'s state alone, on #{rail.interface_name}, with its egress rules moved.")
+        log.console("Still no address in #{rail.cidr}: #{name} is on #{rail.interface_name}.")
         raise Runs::Failure.new("error", "#{name} has no address on #{rail.cidr} after #{MOVE_TIMEOUT.in_minutes.to_i} minutes: check that its network uses " \
                                          "DHCP, not a static address, that the uplink carries VLAN #{rail.vlan_id} and that Kea serves #{rail.interface_name}, then resume")
       end
+    end
+
+    # A resume may come long after the address was read, and DHCP may have given it another since.
+    def read_address_again(change, name, rail)
+      address = moved_address(guest_reader, name, rail)
+      note_new_address!(change, name, address) if address
+    end
+
+    # What lets others in to it would let them in to the other one, if both had it.
+    def note_new_address!(change, name, address)
+      other = Instance.current.where(ipv4: address).where.not(tenant: change.root, name:).order(:name).first
+      raise Runs::Failure.new("error", "#{name} reports #{address}, which #{other.name} has: nothing more was changed; see which of them really has it, refresh, then resume") if other
+
+      change.note_rail_move!(new_address: address)
+    end
+
+    def guest_reader = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
+
+    # The record must end at the address it got: until then OPNsense can't follow its name there (RAILS-MOVE), and nothing opens.
+    def refuse_other_address!(change, name, plan)
+      content = plan.resources_of("cloudflare_record").find { |address, _| address.start_with?("module.#{name}.cloudflare_record.this") }&.last.to_h["content"]
+      wanted = change.rail_move["new_address"]
+      return if content.present? && content == wanted
+
+      raise Runs::Failure.new("error", "#{name} has #{wanted}, but its DNS record would #{content.present? ? "say #{content}" : "have an address that isn't known"}: nothing more was changed; resume once vSphere reports the new address")
     end
 
     # The record's plan (ADR 0021 section 4's second plan), targeted and under the target's lock: only that record's
@@ -268,6 +296,7 @@ module Runs
         if other.any?
           raise Runs::Failure.new("refused", "the plan for #{name}'s DNS record also changes #{other.first(3).to_sentence}: nothing more was applied; resume once it doesn't")
         end
+        refuse_other_address!(change, name, plan) if change.moves_rail?
         next log.console("#{name}'s DNS record already has its new address.") if plan.resource_actions.empty?
 
         terraform_apply(log, dir, root)

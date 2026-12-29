@@ -13,7 +13,7 @@ class RebootRequest
   end
 
   # What a change does to an instance, and what it is called.
-  DOING = { "request" => %w[created creation], "resize" => %w[resized resize], "rebuild" => %w[rebuilt rebuild], "move" => %w[moved move], "retire" => %w[retired retire],
+  DOING = { "request" => %w[created creation], "resize" => %w[resized resize], "rebuild" => %w[rebuilt rebuild], "move" => %w[moved move], "rail_move" => %w[moved move], "retire" => %w[retired retire],
             "rename" => %w[renamed rename] }.freeze
   NOUNS = { "services" => "services change", "tidy" => "move", "revert" => "move", "access_control" => "access change", "access_list" => "access change", "tenant" => "tenant change",
             "tenant_root" => "tenant change", "volume_add" => "volume change", "volume_attach" => "volume change", "volume_grow" => "volume change", "volume_delete" => "volume change", "volume_detach" => "volume change" }.freeze

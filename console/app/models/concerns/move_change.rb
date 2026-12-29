@@ -17,7 +17,7 @@ module MoveChange
   extend ActiveSupport::Concern
 
   # Each step's name once done, in order (ADR 0023 point 5, "The run, in order").
-  MOVE_STEPS = %w[target_applied forgotten network_applied restarted addressed dns done].freeze
+  MOVE_STEPS = %w[target_applied forgotten network_applied restarted addressed dns done closed carded].freeze # the last two are a rail move's (RailMoveChange)
   # The kinds of a move and the changes that follow it, which plan more than one root.
   MOVE_KINDS = %w[move tidy revert].freeze
 
@@ -38,7 +38,7 @@ module MoveChange
       scope = pending.where(root: keys).or(pending.where(source_root: keys))
       scope = scope.or(pending.where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' IN (?) OR files -> 0 -> 'tenant_root' ->> 'tenant' IN (?)", keys, keys))
       if keys.include?(Tenants::Roots::NETWORK) # a move plans the network project too, and so does a rename whose instance has rules
-        scope = scope.or(pending.where(kind: %w[move revert])).or(pending.where(kind: "rename").where("files @> ?", [ { tenant_access: {} } ].to_json)).or(opening_reach)
+        scope = scope.or(pending.where(kind: %w[move revert rail_move])).or(pending.where(kind: "rename").where("files @> ?", [ { tenant_access: {} } ].to_json)).or(opening_reach)
       end
       scope = keys.reduce(scope) { |found, key| found.or(pending.putting_back(key)) }
       scope = scope.where.not(id: except) if except
@@ -55,7 +55,7 @@ module MoveChange
     # records aren't changed yet: instance and services sync leave them as they are, until step 5 moves the rows (ADR 0023
     # point 5, "Holds"), or the rename changes its own (INSTANCE-RENAME).
     def moving_names(key)
-      renaming(key).flatten + where(kind: "move").where.not(merge_sha: nil).where.not(state: %w[applied superseded]).where("root = :key OR source_root = :key", key:).map(&:instance_name)
+      renaming(key).flatten + where(kind: %w[move rail_move]).where.not(merge_sha: nil).where.not(state: %w[applied superseded]).where("root = :key OR source_root = :key", key:).map(&:instance_name)
     end
 
     # The instances a move or its revert took out of this tenant or into it after a plan began, which may have read main from before.
@@ -84,11 +84,12 @@ module MoveChange
   end
 
   # A merged move not done yet: it holds its three roots.
-  def moving? = kind == "move" && merged? && !applied? && !superseded?
+  def moving? = %w[move rail_move].include?(kind) && merged? && !applied? && !superseded?
 
   # The step a move takes next (1 to 5), or nil when it's done.
   def move_step_number
     return nil if move_step == "done"
+    return RailMoveChange::RAIL_STEPS.fetch(move_step) if moves_rail?
 
     { nil => 1, "target_applied" => 2, "forgotten" => 3, "network_applied" => 4, "restarted" => 4, "addressed" => 4, "dns" => 5 }.fetch(move_step)
   end
@@ -117,17 +118,17 @@ module MoveChange
   def revert_change = follow_ups.find_by(kind: "revert")
 
   # Resume (ADR 0023 point 5, "Failure and resume"): a merged move whose run stopped, from its first step not done.
-  def resume? = kind == "move" && failed? && merged?
+  def resume? = %w[move rail_move].include?(kind) && failed? && merged?
 
   # Resume, unless its revert is open: the two would put different files on main.
   def resumable? = resume? && !revert_change&.pending?
 
   # Revert: a failed step 1 whose target state holds nothing under module.<vm>, as the worker last found it (the
   # failed apply, or an abandon run), and no revert open or applied already.
-  def revert? = resume? && move_step.nil? && move_target_state == [] && !revert_change&.then { _1.pending? || _1.applied? }
+  def revert? = kind == "move" && resume? && move_step.nil? && move_target_state == [] && !revert_change&.then { _1.pending? || _1.applied? }
 
   # Abandon: a failed step 1 whose target state may hold what it imported (or wasn't read), before any revert.
-  def abandon? = resume? && move_step.nil? && move_target_state != [] && !abandoning?
+  def abandon? = kind == "move" && resume? && move_step.nil? && move_target_state != [] && !abandoning?
 
   def abandoning? = Run.where(job_type: "abandon", state: %w[queued running]).where("parameters->>'change_request' = ?", id.to_s).exists?
 
