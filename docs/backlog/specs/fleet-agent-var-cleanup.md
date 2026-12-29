@@ -82,3 +82,7 @@ The services files and the agents on those VMs: nothing changes there.
    It prints `Took fleet_agent out of N instances' recorded values and M recorded changes.`, or `Nothing to do.`, and writes no file. A refusal naming a file means main isn't what the console would generate for it: Refresh, then repeat this step.
 
 **Second pull request: the variable,** opened as a draft from main at the same time. It drops `variable "fleet_agent"` from `tf-config/modules/vm/variables.tf` and updates FLEET-AGENT-SERVICE's "As built". Infra CI's `terraform validate` of every root is its guard: it fails on the unknown argument while any instance file still sets `fleet_agent`, so the draft goes green only once the rewrite above is on main (update its branch from main, then mark it ready).
+
+## As built: the variable
+
+`variable "fleet_agent"` is gone from `tf-config/modules/vm/variables.tf`, and FLEET-AGENT-SERVICE's "As built" says so. This change merges only once the seven rewritten files are on main. Until then, Infra CI's `terraform validate` of every root fails on the unknown argument, which is its guard.

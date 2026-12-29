@@ -85,13 +85,6 @@ variable "dns_name" {
   default     = null
 }
 
-variable "fleet_agent" {
-  description = "Unused since FLEET-AGENT-SERVICE: whether a VM has the fleet agent is whether its services file lists fleet_agent. Kept only so instance files written before still validate; the console no longer writes or reads it. Drop it once no instance file sets it."
-  type        = bool
-  default     = false
-  nullable    = false
-}
-
 variable "dns_record" {
   description = "Whether the VM gets its A record. False only for the image test boot's throwaway VM (P3-GATES)."
   type        = bool
