@@ -898,13 +898,20 @@ class ChangeRequest < ApplicationRecord
   # may still be rejected (review of #253).
   def rejectable_while_waiting? = applying? && !merged? && apply_run&.parked?
 
+  # Why it can't be rejected any more, as main has it, or nil: a move or rename has only its own ways out (Resume, Revert,
+  # Abandon; a rename is finished, then renamed back), a Detach is finished, moved data is tried again or moved back
+  # (MountMoveRequest), rules that aren't applied would be opened by another change, listed nowhere, and a hostname whose
+  # sign-in isn't there would come online without it (Runs::SignInFirst).
+  def merged_reject_refusal
+    return unless merged?
+
+    "It has started, so it can't be rejected." if %w[move rename volume_detach].include?(kind) || moves_data? || opens_reach? || sign_in_left?
+  end
+
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
-      next false if merged? && opens_reach? # main has rules that aren't applied: another change would open them, listed nowhere
-      next false if sign_in_left? # main has the hostname's route, and its sign-in isn't there: another change would bring it online without (Runs::SignInFirst)
-      next false if moves_data? && merged? # main names the new disk: tried again, or moved back (MountMoveRequest)
+      next false if merged_reject_refusal
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false if rejecting?
       next reject_detach!(actor) if detach? && pr_number
