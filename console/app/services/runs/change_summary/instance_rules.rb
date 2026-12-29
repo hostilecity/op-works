@@ -57,7 +57,7 @@ module Runs
       # One key in another's place, in one write (mockup deploy-key-replace-approve.html).
       def replaced_key_rows
         deploy_key_row(@change.instance_key, label: "New key goes on")
-        row("Old key comes off", "Stops working at the same time", lines: [ @change.replaces_key ])
+        row("Old key comes off", "Stops working at the same time", lines: @change.replaced_keys - [ Integrations::InstanceAccess.fingerprint(@change.instance_key["public_key"]) ])
         row("Restarts", "Nothing")
       end
 

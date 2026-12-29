@@ -157,6 +157,14 @@ class ChangeRequest < ApplicationRecord
   # The fingerprint of the key whose place that one takes, or nil.
   def replaces_key = instance_key&.fetch("replaces", nil)
 
+  # With those that one took the place of by hand, which its instance may still have.
+  def replaced_keys
+    return [] unless replaces_key
+
+    has = Instance.current.find_by(tenant: root, name: instance_name)
+    has&.deploy_key&.fetch("fingerprint") == replaces_key ? InstanceKey.going(has) : [ replaces_key ]
+  end
+
   # The fingerprints of the deploy keys that are taken off its instance, as it writes them, or nil when it doesn't.
   def old_keys = files.find { _1.key?("old_keys") }&.then { _1["old_keys"]["keys"].pluck("fingerprint") }
 

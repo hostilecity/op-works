@@ -6,6 +6,8 @@
 #   public_key, fingerprint. by, at: who made it and when; none for one that nobody made in this console. pasted: true for one that was.
 #   main_at: since when main has its file; none for one that was the tenant's before, until the instance's next rebuild writes it.
 #   stranger: true for one that main has and nobody made here, until it is kept with a code. It goes on no instance.
+#   instead_of: the fingerprints of those that had its place on main before such a one took it: the instance still has them, so they come
+#     off with it.
 #
 # Replacing it (replaces: the old one's fingerprint, in the change) is one change: the new key's file, and the old one's fingerprint with
 # those that were taken off (Generated::OldKeysFile, Instance#old_deploy_keys). One run then takes the old one's place with the new one.
@@ -101,6 +103,9 @@ module InstanceKey
     rescue ChangeRequest::Held => e
       raise SshKey::Refused, e.message
     end
+
+    # The fingerprints of the keys that go when the one an instance has is replaced or removed: those a stranger's took the place of, then it.
+    def going(instance) = [ *instance.deploy_key["instead_of"], instance.deploy_key["fingerprint"] ]
 
     # Whether its key waits for it to be back, or is being put on it now: no other takes its place until then.
     def goes_on?(instance) = instance.deploy_key_owed? && (instance.power_state == "off" || running(instance).present?)

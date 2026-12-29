@@ -605,13 +605,13 @@ module Runs
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
 
-    # The deploy keys that are taken off the instance, as main lists them, with the one whose place this change's key takes. Its own key is
-    # none of them, though it was taken off before.
+    # The deploy keys that are taken off the instance, as main lists them, with the one whose place this change's key takes, and those that
+    # one took the place of by hand (InstanceKey.going). Its own key is none of them, though it was taken off before.
     def list_old_keys!(change, repo)
       return unless change.kind == "deploy_key" && (key = change.instance_key)
 
       was = Generated::OldKeysFile.read(repo, change.root, key["name"])
-      now = was + [ change.replaces_key ].compact.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } }
+      now = was + change.replaced_keys.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } }
       now = now.uniq { _1["fingerprint"] }.reject { _1["fingerprint"] == Integrations::InstanceAccess.fingerprint(key["public_key"]) }
       list = { "old_keys" => { "tenant" => change.root, "name" => key["name"], "keys" => now } }
       change.update!(files: [ change.files.first, (list unless now == was) ].compact)

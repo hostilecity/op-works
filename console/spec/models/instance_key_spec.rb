@@ -63,6 +63,15 @@ RSpec.describe InstanceKey do
     expect(change.tap(&:valid?).errors[:files]).to include("must be one instance's deploy key, then those that were taken off it")
   end
 
+  it "isn't owed to come off where it is the owner's or the console's own by now" do
+    web.update!(deploy_key: nil, old_deploy_keys: [ console_key, console_key(:second) ], ssh_keys: [ { "fingerprint" => console_key }, { "fingerprint" => console_key(:second) } ])
+    expect(web.old_key_works?).to be(true)
+    vm_access!(:second)
+    expect(web.old_key_works?).to be(true)
+    SshKey.create!(kind: "personal", name: "laptop", public_key:, fingerprint: console_key)
+    expect(web.old_key_works?).to be(false)
+  end
+
   it "stays off an instance it was taken off, though it was the tenant's" do
     SshKey.create!(kind: "deploy", tenant: "shop", name: "shop", public_key:, fingerprint: console_key)
     web.update!(ssh_keys: [ { "fingerprint" => console_key } ], old_deploy_keys: [ console_key ])

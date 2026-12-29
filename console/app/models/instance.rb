@@ -48,8 +48,11 @@ class Instance < ApplicationRecord
   # Whether its deploy key was approved and isn't known to be on it, or one that was taken off is still there (InstanceKey).
   def deploy_key_owed? = deploy_key.present? && !deploy_key["stranger"] && (!opened_by?(deploy_key["fingerprint"]) || old_key_works?)
 
-  # Whether it is known to have a deploy key that main says was taken off.
-  def old_key_works? = (old_deploy_keys - [ deploy_key&.fetch("fingerprint") ]).any? { opened_by?(_1) }
+  # Whether it is known to have a deploy key that main says was taken off. One that is the console's own or on every instance belongs there.
+  def old_key_works?
+    there = (old_deploy_keys - [ deploy_key&.fetch("fingerprint") ]).select { opened_by?(_1) }
+    there.any? && (there - [ Integrations::InstanceAccess.current, *SshKey.personal.pluck(:fingerprint) ]).any?
+  end
 
   # The open change that gives it one, or another, or nil.
   def deploy_key_change = ChangeRequest.pending.find_by(kind: "deploy_key", target_path: Generated::InstanceKeyFile.path_for(tenant, name))

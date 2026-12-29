@@ -195,6 +195,30 @@ RSpec.describe "A deploy key's change" do
       expect(change.files.last["old_keys"]["keys"]).to eq(off(console_key, console_key(:second)))
     end
 
+    it "takes off the approved key too, where somebody put another in its file by hand" do
+      web
+      main.join("instance_web-1.deploy.pub").write("#{public_key} x\n")
+      log = instance_double(RunLog, console: nil)
+      Runs::SshKeysSync.new(repo: fake.join("files"), tenant: "fleet", log:, now: Time.current).call
+      expect(web.reload.deploy_key).to include("stranger" => true, "fingerprint" => console_key)
+      nothing_planned
+      change = proposed(replace!)
+      expect(change.files.last["old_keys"]["keys"]).to eq(off(console_key(:second), console_key)), change.failure
+      expect(change.plan_summary["rows"].find { _1["label"] == "Old key comes off" }["lines"]).to eq([ console_key(:second), console_key ])
+      applied(change)
+      expect(web.reload).to have_attributes(deploy_key: include("fingerprint" => console_key(:third)).and(satisfy { !_1.key?("instead_of") }), old_deploy_keys: [ console_key(:second), console_key ], old_key_works?: true)
+    end
+
+    it "gets a run of its own behind one that began before it was approved" do
+      nothing_planned
+      change = proposed(replace!)
+      busy = Runs.put_keys!(tenant: "fleet", actor: operator)
+      busy.update_columns(state: "running", started_at: Time.current, heartbeat_at: Time.current)
+      applied(change)
+      expect(Run.where(job_type: "ssh_keys", state: "queued").sole.parameters["change_request"]).to eq(change.id)
+      expect(Runs.put_keys!(tenant: "fleet", actor: operator, behind: true)).to be_nil # one waits already
+    end
+
     it "is refused where main has another key than the one it replaces, or its list was edited" do
       main.join("instance_web-1.deploy.pub").write("#{public_key} x\n")
       nothing_planned
