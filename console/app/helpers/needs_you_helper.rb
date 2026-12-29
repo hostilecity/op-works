@@ -38,7 +38,6 @@ module NeedsYouHelper
         Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
         Group.new(key: "runs", title: "Checks and backups that failed", items: needs_you_failed_runs),
         *needs_you_instance_groups,
-        Group.new(key: "keys", title: "SSH keys", items: needs_you_keys),
         Group.new(key: "systems", title: "Support that ends", items: needs_you_systems)
       ]
       NeedsYou.new(groups: groups.reject { _1.items.empty? })
@@ -83,13 +82,6 @@ module NeedsYouHelper
                detail: assign ? "OPNsense refused the assignment" : why, href: assign ? tenant_path(tenant.name, anchor: "assign") : tenant_path(tenant.name, tab: "settings", anchor: "delete"), action: assign ? "Assign" : "Open",
                brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ why ? "Tenant #{tenant.name}: #{step.downcase_first}" : "Tenant #{tenant.name} waits for you", why || step, "Open" ])
     end + needs_you_unprepared
-  end
-
-  # A key of his that was rotated: the old one works until he says that the new one does (SSH-KEYS).
-  def needs_you_keys
-    SshKeysPage.new.everywhere.select { _1.old && _1.old.removing.nil? && _1.missing.empty? && _1.unread.empty? }.map do |row|
-      Item.new(level: :warn, title: "Remove #{row.name}'s old SSH key", detail: "Old and new both work", href: ssh_keys_path, action: "Open")
-    end
   end
 
   # A system that instances run and whose support ends soon or has ended, once for all of them (UBI-REQUEST; owner,

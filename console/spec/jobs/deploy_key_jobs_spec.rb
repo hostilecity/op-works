@@ -501,7 +501,7 @@ RSpec.describe "A deploy key's change" do
       expect(tool_calls("terraform", "plan").first["args"].join(" ")).to include("generated/ssh_keys.tfvars")
       expect(change.files.first["personal_keys"]["lines"]).to eq([ laptop, "#{public_key} homelab-console-worker", "#{added} laptop-2" ])
       expect(change.plan_summary["rows"]).to eq([ { "label" => "New SSH key", "value" => "laptop-2", "lines" => [ Integrations::InstanceAccess.fingerprint(added) ] },
-                                                  { "label" => "Goes on", "value" => "off-1 and web-1", "note" => "off-1 is off: it goes on once it's back" } ])
+                                                  { "label" => "Goes on", "value" => "All 2 instances", "note" => "off-1 and web-1. off-1 is off: it goes on once it's back" } ])
       expect(change.plan_summary).to include("nothing" => false, "effects" => [ { "level" => "note", "text" => "Whoever has it can do anything on every instance" } ])
       applied(change)
       expect(SshKey.personal.last).to have_attributes(name: "laptop-2", public_key: added, everywhere_at: be_present, stranger: false, made_by_label: operator.email)
@@ -509,20 +509,39 @@ RSpec.describe "A deploy key's change" do
       expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Save the key", :done ] ])
     end
 
-    it "joins it in another's place, whose own line stays until it is removed" do
+    it "takes another's place, whose fingerprint goes with those that were taken off, in one change" do
+      gone = fake.join("files/tf-config/generated/ssh_keys_removed.yml")
+      gone.write(Generated::RemovedKeysFile.new(keys: [ { "fingerprint" => Integrations::InstanceAccess.fingerprint(added), "name" => "old", "on" => "2026-12-27" } ]).content)
       old = SshKey.personal.sole
+      Instance.update_all(ssh_keys: [ { "fingerprint" => old.fingerprint } ])
       change = proposed(add!(rotates: old, public_key: added, actor: operator))
-      expect(change.files.first["personal_keys"]["lines"]).to eq([ laptop, "#{public_key} homelab-console-worker", "#{added} laptop" ]), change.failure
-      expect(change.plan_summary["rows"].map { _1.values_at("label", "value", "lines") }).to eq([ [ "New key", "laptop", [ Integrations::InstanceAccess.fingerprint(added) ] ], [ "Goes on", "off-1 and web-1", nil ],
-                                                                                              [ "Old key", "Works until you remove it", [ old.fingerprint ] ], [ "Restarts", "Nothing", nil ] ])
+      expect(change.state).to eq("waiting_for_approval"), change.failure
+      expect(change.files.first["personal_keys"]["lines"]).to eq([ "#{added} laptop", "#{public_key} homelab-console-worker" ])
+      expect(change.files.last["removed_keys"]["keys"]).to eq([ { "fingerprint" => old.fingerprint, "name" => "laptop", "on" => "2026-12-28" } ])
+      expect(change.plan_summary["rows"].map { _1.values_at("label", "value", "note", "lines") }).to eq([ [ "New key", "laptop", nil, [ Integrations::InstanceAccess.fingerprint(added) ] ], [ "Goes on", "All 2 instances", "off-1 and web-1. off-1 is off: it goes on once it's back", nil ],
+                                                                                                      [ "Old key", "Comes off as the new one goes on", nil, [ old.fingerprint ] ], [ "Restarts", "Nothing", nil, nil ] ])
+      expect(SshKey.losing("fleet")).to eq([]) # nothing goes before he approves
       applied(change)
-      fresh = SshKey.find_by!(public_key: added)
-      expect([ fresh.old, fresh.everywhere_at.present?, SshKey.personal.count ]).to eq([ old, true, 2 ])
-      fresh.delete # a plan of main that comes before the record, or a console whose database is older
+      expect([ SshKey.personal.pluck(:public_key), RemovedSshKey.pluck(:fingerprint), SshKey.owed("fleet").map(&:name), Run.where(job_type: "ssh_keys").count ]).to eq([ [ added ], [ old.fingerprint ], %w[off-1 web-1], 1 ])
+
+      # A console whose database is older reads the same from main.
       list.write(Generated::PersonalKeysFile.new(lines: change.files.first["personal_keys"]["lines"]).content)
+      gone.write(Generated::RemovedKeysFile.new(keys: change.files.last["removed_keys"]["keys"]).content)
+      [ SshKey, RemovedSshKey ].each(&:delete_all)
       vm_access!
-      Runs::SshKeysSync.new(repo: fake.join("files"), tenant: "fleet", log: instance_double(RunLog, console: nil)).call
-      expect(SshKey.find_by!(public_key: added)).to have_attributes(replaces: old.fingerprint, stranger: false)
+      Runs::SshKeysSync.new(repo: fake.join("files"), tenant: "fleet", log: instance_double(RunLog, console: nil), now: 1.minute.from_now).call
+      expect([ SshKey.personal.pluck(:name, :stranger), RemovedSshKey.pluck(:name) ]).to eq([ [ [ "laptop", false ] ], %w[laptop] ])
+    end
+
+    it "takes no other's place than that of one of his that main has" do
+      vm_access!
+      change = add!(rotates: SshKey.personal.sole, public_key: added, actor: operator)
+      list.write(Generated::PersonalKeysFile.new(lines: [ "#{public_key} homelab-console-worker" ]).content)
+      expect(proposed(change).failure).to include("main hasn't got the key that it takes the place of: nothing was pushed")
+      change.update_columns(state: "rejected")
+      SshKey.personal.sole.update!(fingerprint: console_key)
+      SshKey.taken!([ console_key ])
+      expect(proposed(add!(rotates: SshKey.personal.sole, public_key: added, actor: operator)).failure).to include("that is the console's own key: nothing was pushed")
     end
 
     describe "removing one" do
@@ -553,6 +572,7 @@ RSpec.describe "A deploy key's change" do
         expect(change.files.first["personal_keys"]["lines"]).to eq([ "#{added} laptop-2", "#{public_key} homelab-console-worker" ])
         expect(change.files.last["removed_keys"]["keys"].last).to eq(entry)
         expect(change.recorded_paths).to eq(change.paths)
+        expect(row.reload.removing["started"]).to be(true)
         expect(change.plan_summary["rows"]).to eq([ { "label" => "SSH key", "value" => "laptop", "note" => "Comes off every instance", "lines" => [ entry["fingerprint"] ] } ])
         Instance.update_all(ssh_keys: [ { "fingerprint" => entry["fingerprint"] } ])
         stub_ci(ci_passed, branch: change.branch)
@@ -595,7 +615,8 @@ RSpec.describe "A deploy key's change" do
       it "is refused where main hasn't got it, or would be left with the console's keys alone, and the key stays" do
         list.write(Generated::PersonalKeysFile.new(lines: [ "#{added} laptop-2", "#{public_key} homelab-console-worker" ]).content)
         expect(proposed(remove!).failure).to include("main hasn't got that key: nothing was pushed")
-        expect(row.reload.removing).to be_nil
+        expect(row.reload).to have_attributes(removing: nil, off_since: nil) # it was never on its way off
+        expect(Run.where(job_type: "ssh_keys")).to be_empty
         vm_access!
         SshKey.console_seen!(console_key)
         list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{public_key} homelab-console-worker" ]).content)

@@ -137,7 +137,7 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       get ssh_keys_path
       expect(rows.last).to eq([ "laptop-2", "Waits for your approval" ])
       add(name: "third", public_key: public_key(:second))
-      expect(page.at_css("#ssh_key_error").text).to eq("Change ##{change.id} changes these keys already. Finish or reject it first")
+      expect(page.at_css("#ssh_key_public_key_error").text.squish).to eq("Change ##{change.id} changes these keys already. Finish or reject it first")
       get activity_path(type: "access")
       expect(page.text).to include("laptop-2")
     end
@@ -164,10 +164,10 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       expect(row.reload).to have_attributes(stranger: true, everywhere_at: nil)
       SshKey.transaction { SshKey.console_seen!(Integrations::InstanceAccess.fingerprint(added)) }
       add
-      expect(page.at_css("#ssh_key_error").text).to eq("That was the console's own key. Use another")
+      expect(page.at_css("#ssh_key_public_key_error").text.squish).to eq("That was the console's own key. Use another")
       Instance.current.find_by!(name: "web-1").update!(deploy_key: { "public_key" => public_key(:second), "fingerprint" => console_key(:second) })
       add(public_key: public_key(:second))
-      expect(page.at_css("#ssh_key_error").text).to eq("That key is web-1's deploy key already")
+      expect(page.at_css("#ssh_key_public_key_error").text.squish).to eq("That key is web-1's deploy key already")
     end
 
     it "says why a key isn't taken, and never draws what was typed" do
@@ -177,16 +177,16 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
         { name: "Laptop" } => "Laptop is another key's name. Give it one of its own" }.each do |typed, why|
         SshKey.personal.first.update_columns(fingerprint: typed[:public_key] == public_key ? console_key : laptop)
         add(**typed)
-        expect([ response.status, page.at_css("#ssh_key_error").text ]).to eq([ 422, why ])
+        expect([ response.status, page.at_css("#ssh_key_public_key_error").text.squish ]).to eq([ 422, why ])
         expect(page.at_css("#ssh_key_public_key").text.strip).to eq("")
       end
       Tenant.update_all(root_written: false)
       add
-      expect(page.at_css("#ssh_key_error").text).to eq("There is no tenant yet")
+      expect(page.at_css("#ssh_key_public_key_error").text.squish).to eq("There is no tenant yet")
       allow(ChangeRequest).to receive(:propose!).and_raise(ChangeRequest::Held, "The network project is held by move #7 (web-1): resume or finish it first.")
       Tenant.update_all(root_written: true)
       add
-      expect(page.at_css("#ssh_key_error").text).to include("held by move #7")
+      expect(page.at_css("#ssh_key_public_key_error").text.squish).to include("held by move #7")
       expect(ChangeRequest.count).to eq(0)
     end
 
@@ -216,6 +216,8 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       post remove_ssh_key_path(row), params: { seen:, second_factor_code: code.() }
       change = ChangeRequest.sole
       expect(row.reload.removing).to include("change" => change.id, "by" => operator.id)
+      expect([ Run.where(job_type: "ssh_keys").count, SshKey.losing("shop") ]).to eq([ 0, [] ]) # main's list is looked at first
+      SshKey.leave!(change)
       expect(Run.where(job_type: "ssh_keys").pluck(:root)).to eq(%w[shop]) # the instances don't wait for the change
       get ssh_keys_path
       expect([ rows.first, page.css(".c-key .bs.bad").size, page.at_css("#add_key") ]).to eq([ [ "laptop", "Being removed" ], 0, nil ])
@@ -230,26 +232,30 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       # Rejected: it stays on main, and goes back where it came off only with a code.
       web.update!(ssh_keys: [ { "fingerprint" => console_key } ])
       expect(change.reload.reject!(actor: operator)).to be(true)
-      expect(row.reload).to have_attributes(removing: nil, everywhere_at: nil)
+      expect(row.reload).to have_attributes(removing: nil, everywhere_at: nil, off_since: be_present)
+      expect([ SshKey.given.pluck(:name), row.others.map(&:name) ]).to eq([ %w[laptop-2], %w[laptop-2] ])
+      expect(SshKey.personal.last.others).to eq([])
       Run.delete_all
       get ssh_keys_path
+      expect(rows.first).to eq([ "laptop", "Its removal didn't go through On 1 of 2. No instance gets it until you put it back" ])
       expect(page.css(".c-key .act").first.text.squish).to eq("Put it back Rotate Remove")
       post keep_ssh_key_path(row), params: { second_factor_code: code.() }
-      expect([ row.reload.everywhere_at.present?, Run.where(job_type: "ssh_keys").count ]).to eq([ true, 1 ])
+      expect([ row.reload.everywhere_at.present?, row.off_since, Run.where(job_type: "ssh_keys").count ]).to eq([ true, nil, 1 ])
       expect(db.reload.opened_by?(laptop)).to be(true)
     end
 
-    it "rotates one: the new key goes on beside the old one, which stays until it is removed" do
-      secret = enrol_second_factor(operator).first
+    it "rotates one: the new key takes the old one's place at once, and an instance that is off swaps when it is back" do
       row = SshKey.personal.sole
       web = instance!("web-1", laptop, console_key)
+      db = instance!("db-1", laptop, console_key, power_state: "off")
       get ssh_keys_path
       expect(page.css(".c-key .bs").map { _1["aria-label"] }).to eq([ "Rotate laptop" ])
       get ssh_keys_path(rotate: row.id)
-      expect(page.at_css("#rotate_key_dialog").text.squish).to eq("Rotate laptop New public key The old key keeps working until you remove it. Needs approval Cancel Rotate")
+      expect(page.at_css("#rotate_key_dialog").text.squish).to eq("Rotate laptop New public key The old key stops working once you approve. Make sure you can sign in with the new one. Needs approval Cancel Rotate")
+      expect(page.at_css("#new_public_key_error").key?("hidden")).to be(true)
       typed = VmAccessSupport.pair(:second).first
       post rotate_ssh_key_path(row), params: { public_key: typed }
-      expect([ response.status, page.at_css("#new_public_key_error").text ]).to eq([ 422, SshKey::ITS_PRIVATE_HALF ])
+      expect([ response.status, page.at_css("#new_public_key_error").text.squish, page.at_css("#new_public_key")["aria-invalid"], page.at_css("#new_public_key_error svg").present? ]).to eq([ 422, SshKey::ITS_PRIVATE_HALF, "true", true ])
       expect(page.text).not_to include(typed.lines[1].strip)
       post rotate_ssh_key_path(row), params: { public_key: "#{added} jane@home" }
       change = ChangeRequest.sole
@@ -265,41 +271,41 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
 
       change.update_columns(state: "applied")
       fresh = SshKey.added_by(change)
-      expect([ fresh.old, row.newer, fresh.rotatable?, row.rotatable? ]).to eq([ row, fresh, false, false ])
-      post rotate_ssh_key_path(row), params: { public_key: public_key(:third) }
-      expect(page.at_css("#new_public_key_error").text).to eq("laptop can't be rotated now. Reload the page")
+      expect([ SshKey.personal.to_a, RemovedSshKey.pluck(:name, :fingerprint), SshKey.losing("shop").map(&:name) ]).to eq([ [ fresh ], [ [ "laptop", laptop ] ], %w[db-1 web-1] ])
       get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "New key on 0 of 1 Not on web-1" ])
+      expect(rows).to eq([ [ "laptop", "New key isn't on db-1 and web-1 yet The old key still works" ], [ "Console", "On all 2" ] ])
       expect(page.css(".c-key small").first.text.squish).to eq("New: #{fresh.fingerprint.first(15)}…Old: #{laptop.first(15)}…")
-      expect(page.css(".c-key .act").first.text.squish).to eq("Try again Remove old key")
-      fresh.put!
+      expect([ page.css(".c-key .act").first.text.squish, page.at_css("#keys_by_hand") ]).to eq([ "Try again Rotate", nil ])
+      post try_ssh_key_again_path(fresh)
+      expect(Run.where(job_type: "ssh_keys").count).to eq(1)
       get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "New key on 0 of 1" ])
+      expect(rows.first).to eq([ "laptop", "Being replaced on web-1" ])
       Run.delete_all
-      web.update!(power_state: "off")
+      web.update!(ssh_keys: [ console_key, fresh.fingerprint ].map { { "fingerprint" => _1 } })
       get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "New key on 0 of 1 web-1 is off. It goes on when web-1 is back" ])
-      web.update!(ssh_keys_unread: "It's off")
+      expect(rows.first).to eq([ "laptop", "New key goes on when db-1 is back" ])
+      db.update!(power_state: "on", ssh_keys_note: "Can't reach db-1")
       get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "New key on 0 of 1 Not known for web-1" ])
-      get activity_path
-      expect(page.at_css("section[aria-labelledby=bell_keys]")).to be_nil
+      expect(rows.first).to eq([ "laptop", "New key isn't on db-1 yet Can't reach db-1. The old key still works" ])
 
-      web.update!(power_state: "on", ssh_keys_unread: nil, ssh_keys: [ laptop, console_key, fresh.fingerprint ].map { { "fingerprint" => _1 } })
+      # The new one was wrong: rotated again, back to the first, before the swap was done everywhere.
+      again = ChangeRequest.find(SshKey.add!(rotates: fresh, public_key: public_key(:third), actor: operator).id)
+      again.update_columns(state: "applied")
+      last = SshKey.added_by(again)
+      expect([ SshKey.personal.to_a, RemovedSshKey.count ]).to eq([ [ last ], 2 ])
+      back = ChangeRequest.find(SshKey.add!(rotates: last, public_key: added, actor: operator).id)
+      back.update_columns(state: "applied")
+      SshKey.added_by(back)
       get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "Old and new both work Sign in with the new one, then remove the old" ])
-      expect(page.at_css("section[aria-labelledby=bell_keys]").text.squish).to include("Remove laptop's old SSH key", "Old and new both work")
-      get ssh_keys_path(remove: row.id)
-      expect(page.at_css("#remove_key_dialog h2").text).to eq("Remove laptop's old key?")
-      post remove_ssh_key_path(row), params: { seen: row.removal_as, second_factor_code: totp_code(secret) }
-      get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "Old key is being removed" ])
-      ChangeRequest.last.update_columns(state: "waiting_for_approval")
-      get ssh_keys_path
-      expect(rows.first).to eq([ "laptop", "Removing the old key waits for your approval" ])
-      expect(page.at_css("section[aria-labelledby=bell_keys]")).to be_nil
-      row.destroy!
-      expect([ fresh.reload.old, fresh.rotatable? ]).to eq([ nil, true ])
+      expect([ SshKey.personal.pluck(:public_key), RemovedSshKey.pluck(:fingerprint), rows.size ]).to match([ [ added ], contain_exactly(laptop, console_key(:third)), 2 ])
+      expect { SshKey.add!(name: "spare", public_key: public_key(:third), actor: operator) }.to change(ChangeRequest, :count).by(1)
+      row = SshKey.personal.sole
+      post rotate_ssh_key_path(row), params: { public_key: public_key(:second) }
+      expect(flash[:alert]).to eq("Change ##{ChangeRequest.maximum(:id)} changes these keys already. Finish or reject it first")
+      ChangeRequest.last.update_columns(state: "rejected")
+      row.update!(stranger: true)
+      post rotate_ssh_key_path(row), params: { public_key: public_key(:second) }
+      expect(page.at_css("#new_public_key_error").text.squish).to eq("laptop can't be rotated now. Reload the page")
     end
 
     it "says of one that was removed where it still is, and tries again" do
@@ -317,6 +323,15 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
       web.update!(power_state: "off")
       get ssh_keys_path
       expect(rows.last).to eq([ "laptop", "Comes off when web-1 is back" ])
+    end
+
+    it "leaves an instance the key as its own deploy key, though it was taken off every instance" do
+      RemovedSshKey.create!(name: "old", fingerprint: deploy, removed_on: "2026-12-28")
+      web = instance!("web-1", laptop, console_key, deploy, deploy_key: own)
+      get ssh_keys_path
+      expect([ SshKey.owed("shop"), rows.map(&:first) ]).to eq([ [], %w[laptop Console web-1] ])
+      web.update!(deploy_key: own.merge("stranger" => true))
+      expect(SshKey.losing("shop")).to eq([ web ]) # nobody approved that one
     end
 
     it "says where one is still being added, why it isn't on one, and tries again" do
