@@ -52,12 +52,14 @@ RSpec.describe "The migrations of SSH-KEYS" do
     instance.("shop", "db-1", ssh_keys: [ { "fingerprint" => console_key(:third) } ])
     instance.("shop", "gone-1", ssh_keys: has, removed_at: Time.current)
     instance.("blog", "app-1", power_state: "off")
+    new_tenant!("ci")
+    instance.("ci", "app-2", ssh_keys: has) # which kept shop's when it moved
     migration = GiveInstancesTheirDeployKeys.new
     migration.migrate(:down)
     migration.migrate(:up)
     Instance.reset_column_information
     own = ->(pair) { { "public_key" => public_key(pair), "fingerprint" => console_key(pair), "by" => "jane@example.com", "at" => "2026-12-28T09:00:00Z" } }
-    expect(Instance.where(tenant: %w[shop blog]).pluck(:name, :deploy_key).to_h).to eq("web-1" => own.(:first), "db-1" => nil, "gone-1" => nil, "app-1" => own.(:second))
+    expect(Instance.where(tenant: %w[shop blog ci]).pluck(:name, :deploy_key).to_h).to eq("web-1" => own.(:first), "db-1" => nil, "gone-1" => nil, "app-1" => own.(:second), "app-2" => own.(:first))
     expect([ SshKey.where(kind: "deploy").count, Tenant.column_names.include?("deploy_key_not_needed") ]).to eq([ 2, true ])
   end
 end

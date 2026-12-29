@@ -88,6 +88,32 @@ RSpec.describe "A deploy key's change" do
     expect(proposed(other).failure).to include("isn't one public key")
   end
 
+  it "makes no instance with a key on main that nobody approved, whatever the change is for" do
+    file = main.join("instance_web-1.deploy.pub").tap { _1.write("#{public_key(:third)} x\n") }
+    refused = "main has a deploy key for web-1 that nobody approved in this console. Nothing was changed"
+    change = proposed(request!)
+    expect(change.failure).to include(refused)
+    change.update_columns(state: "rejected")
+    web = web! # as another change's plan sees it: made again
+    resize = { "write" => write["write"].except("image_ovf").merge("name" => "app-1") }
+    main.join("instance_app-1.tf").write(Generated::InstanceFile.new(tenant: "fleet", **resize["write"].merge("num_cpus" => 2).symbolize_keys).content)
+    other = -> { proposed(ChangeRequest.propose!(root: "fleet", kind: "resize", title: "x", files: [ resize ], actor: operator)).tap { _1.update_columns(state: "rejected") }.failure.to_s }
+    allow_any_instance_of(Runs::ProposeJob).to receive(:refuse_unexpected_plan!)
+    expect(other.call).to include(refused)
+    web.update!(deploy_key: { "public_key" => public_key(:third), "fingerprint" => console_key(:third), "stranger" => true })
+    expect(other.call).to include(refused)
+    web.update!(deploy_key: web.deploy_key.except("stranger"))
+    expect(other.call).not_to include("deploy key")
+    web.update!(deploy_key: nil)
+    merged = request!(InstanceKey.file(tenant: "fleet", name: "web-1", key: key.merge("public_key" => public_key(:third))))
+    merged.update_columns(state: "failed", merge_sha: "d" * 40, merged_at: Time.current) # and its apply failed
+    expect(InstanceKey.approved?(public_key(:third), tenant: "fleet", name: "web-1")).to be(true)
+    file.write("#{public_key} x\n")
+    expect(InstanceKey.approved?(public_key, tenant: "fleet", name: "web-1")).to be(false)
+    gone = ChangeRequest.create!(root: "fleet", kind: "retire", title: "x", state: "applied", files: [ { "delete" => "tf-config/tenants/fleet/instance_web-1.tf" } ], merge_sha: "e" * 40, merged_at: 1.minute.from_now, **ChangeRequest.requested_by(operator))
+    expect([ gone, InstanceKey.approved?(public_key(:third), tenant: "fleet", name: "web-1") ]).to eq([ gone, false ])
+  end
+
   it "is on the instance's record once it is made, whether the row is there by then or comes with the next plan" do
     change = proposed(request!(own))
     applied(change)

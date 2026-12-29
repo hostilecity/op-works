@@ -86,14 +86,14 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
     it "has one row per setting, in order, each opening its dialog, and no Resize in the header" do
       settings
       dump("tab")
-      expect(page.css(".settings > .card").map { |card| card.css("h3").map(&:text) }).to eq([ %w[Name Size Tenant], %w[Reboot System Image], [ "Retire instance" ], [] ])
-      expect(page.css(".settings h3").map { _1["id"] }).to eq(%w[rename_heading resize_heading move_heading reboot_heading system_heading rebuild_heading retire_heading])
+      expect(page.css(".settings > .card").map { |card| card.css("h3").map(&:text) }).to eq([ %w[Name Size Tenant], [ "Reboot", "System", "Image", "Deploy key" ], [ "Retire instance" ], [] ])
+      expect(page.css(".settings h3").map { _1["id"] }).to eq(%w[rename_heading resize_heading move_heading reboot_heading system_heading rebuild_heading deploy_key_heading retire_heading])
       expect(page.at_css(".settings > .gone").css(".setting").map { _1["id"] }).to eq(%w[retire]) # apart from the rest
       expect(text("#resize .setting-state")).to eq("2 vCPU · 4 GB")
       expect(text("#move .setting-state")).to eq("fleet")
       expect(text("#retire")).to eq("Retire instance Removes db-1 and its system disk Retire")
-      expect(page.css(".settings a.setting-act").map { [ _1.text, _1["href"] ] })
-        .to eq([ [ "Rename", "rename" ], [ "Resize", "resize" ], [ "Reboot", "reboot" ], [ "Choose", "system" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
+      expect(page.css(".settings a.setting-act, .settings .dk-acts a").map { [ _1.text, _1["href"] ] })
+        .to eq([ [ "Rename", "rename" ], [ "Resize", "resize" ], [ "Reboot", "reboot" ], [ "Choose", "system" ], [ "Rebuild", "rebuild" ], [ "Make and download", "deploy_key" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
       expect(text("#move_blocked")).to eq("Can't move with volumes") # owner, 2026-12-21
       expect(page.at_css("#move_blocked a")["href"]).to eq(instance_path(db, tab: "disks"))
       expect(page.css(".setting-foot").map { _1.text.squish }).to eq([ "Volumes and data are kept. Backed up first." ])

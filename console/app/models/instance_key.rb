@@ -47,16 +47,38 @@ module InstanceKey
 
     def record(values) = { **values.slice(*MADE), "fingerprint" => Integrations::InstanceAccess.fingerprint(values["public_key"]), "main_at" => Time.current.utc.iso8601(6) }
 
-    # A key made for a tenant before a key was one instance's: each of its instances that has it keeps it as its own, unless it was
-    # taken off there.
+    # Whether main's key for an instance is one that was approved: what this change gives it, what the instance's record has, or what a
+    # change gave it that is merged and whose apply hasn't got to the record yet.
+    def approved?(public_key, tenant:, name:, change: nil)
+      given = change.instance_key if change && change.root == tenant && change.instance_name == name
+      names = [ name, (change.renamed_from if change&.kind == "rename" && change.instance_name == name) ].compact
+      kept = Instance.current.where(tenant:, name: names).filter_map(&:deploy_key).reject { _1["stranger"] }
+      [ given, *kept, merged(tenant, name) ].compact.any? { _1["public_key"] == public_key }
+    end
+
+    # The key the last merged change gave the instance, or nil: none did, or the instance or its key left that name since.
+    def merged(tenant, name)
+      gone = [ Generated::Writer.path_for(tenant, name), Generated::InstanceKeyFile.path_for(tenant, name) ].map { [ { delete: _1 } ].to_json }
+      ChangeRequest.where.not(merge_sha: nil).where("files @> ? OR files @> ? OR files @> ?", [ { deploy_key: { tenant:, name: } } ].to_json, *gone).order(:merged_at, :id).last&.instance_key
+    end
+
+    # A key made for a tenant before a key was one instance's: each instance that has one keeps it as its own, its own tenant's first.
+    # Another's is one that it kept when it moved. None that was taken off it.
     def carry_over!(tenant)
-      key = SshKey.find_by(kind: "deploy", tenant:) or return
-      Instance.current.where(tenant:, deploy_key: nil).where("ssh_keys @> ?", [ { fingerprint: key.fingerprint } ].to_json).where.not("old_deploy_keys @> ?", [ key.fingerprint ].to_json).find_each { keep_tenants!(_1, key) }
+      SshKey.where(kind: "deploy").sort_by { [ _1.tenant == tenant ? 0 : 1, _1.id ] }.each do |key|
+        Instance.current.where(tenant:, deploy_key: nil).where("ssh_keys @> ?", [ { fingerprint: key.fingerprint } ].to_json).where.not("old_deploy_keys @> ?", [ key.fingerprint ].to_json).find_each { keep_tenants!(_1, key) }
+      end
     end
 
     # That key as the instance's own.
     def keep_tenants!(instance, key)
       instance.update!(deploy_key: { "public_key" => key.public_key, "fingerprint" => key.fingerprint, "by" => key.made_by_label, "at" => key.made_at&.utc&.iso8601 }.compact)
+    end
+
+    # Whether an instance with these services gets one: nothing is deployed to one that is only a runner or a tunnel. Docker comes with them.
+    def for_services?(names)
+      names -= %w[docker]
+      names.empty? || (names - [ ServiceCatalog::TUNNEL, ServiceCatalog::RUNNER ]).any?
     end
 
     # Those of a tenant whose key was approved and that aren't known to have it.

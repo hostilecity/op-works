@@ -348,8 +348,11 @@ class VmRequest
 
   def no_deploy_key? = given_key == "none"
 
+  # Whether Review has a line for it: not where nothing is deployed to, unless one was made before its services were chosen.
+  def deploy_key_line? = deploy_key.present? || InstanceKey.for_services?(services.keys)
+
   # It has none, and nobody said that it needs none.
-  def needs_deploy_key? = tenant_record.present? && deploy_key.nil? && !no_deploy_key?
+  def needs_deploy_key? = tenant_record.present? && deploy_key.nil? && !no_deploy_key? && deploy_key_line?
 
   # What Review shows, and its fingerprint.
   def review = RequestReview.new(self)

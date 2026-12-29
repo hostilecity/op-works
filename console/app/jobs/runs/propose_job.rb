@@ -624,8 +624,7 @@ module Runs
       return unless change.kind == "rebuild"
 
       key = Generated::InstanceKeyFile.read(repo, change.root, change.instance_name) or return
-      kept = Instance.current.find_by(tenant: change.root, name: change.instance_name)&.deploy_key
-      return if kept && !kept["stranger"] && kept["fingerprint"] == Integrations::InstanceAccess.fingerprint(key)
+      return if InstanceKey.approved?(key, tenant: change.root, name: change.instance_name)
 
       raise Runs::Failure.new("refused", "main has a deploy key for #{change.instance_name} that nobody made in this console: look at it in the instance's Settings. Nothing was pushed")
     rescue Generated::Refused => e

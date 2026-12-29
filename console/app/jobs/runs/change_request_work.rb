@@ -47,14 +47,18 @@ module Runs
     end
 
     # An instance's deploy key goes into first boot's data as its file has it (Generated::InstanceKeyFile): one that isn't one plain public
-    # key could put more there than a key, so nothing is made with it, whatever the change is for.
-    def refuse_key_files!(plans)
+    # key could put more there than a key, and one that nobody approved would open the instance to somebody. So nothing is made with
+    # either, whatever the change is for.
+    def refuse_key_files!(plans, change)
       plans.each do |root, plan|
         plan.managed_changes.each do |made|
           name = made["address"][/\Amodule\.([a-z0-9-]+)\.vsphere_virtual_machine\./, 1]
           next unless name && Array(made.dig("change", "actions")).include?("create")
 
-          Generated::InstanceKeyFile.read(@root_workspaces.fetch(root).join("repo"), root, name)
+          key = Generated::InstanceKeyFile.read(@root_workspaces.fetch(root).join("repo"), root, name)
+          next if key.nil? || InstanceKey.approved?(key, tenant: root, name:, change:)
+
+          raise Runs::Failure.new("refused", "main has a deploy key for #{name} that nobody approved in this console. Nothing was changed", plan_again: true)
         end
       end
     rescue Generated::Refused => e
@@ -189,7 +193,7 @@ module Runs
       refuse_disk_changes!(plan, change) unless change.detach? # its own check allows one disk less, and nothing else
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
-      refuse_key_files!(plans)
+      refuse_key_files!(plans, change)
       refuse_keyless!(log, plan)
       record_console_key(change, plan)
       plan

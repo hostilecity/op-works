@@ -5,8 +5,10 @@
   <dl class="rs-kv">
     <% SshKey.personal.each do |key| %><dt class="break-all"><%= key.name %></dt><dd><%= short_fingerprint(key.fingerprint) %></dd><% end %>
     <% if (own = Integrations::InstanceAccess.current) %><dt>Console</dt><dd><%= short_fingerprint(own) %></dd><% end %>
-    <dt>Deploy key</dt>
-    <dd><%= hidden_field_tag :deploy_key, @request.deploy_key_fingerprint, id: "deploy_key_seen" %><%= render "deploy_key", request: @request, draft: @draft %></dd>
+    <% if @request.deploy_key_line? %>
+      <dt>Deploy key</dt>
+      <dd><%= hidden_field_tag :deploy_key, @request.deploy_key_fingerprint, id: "deploy_key_seen" %><%= render "deploy_key", request: @request, draft: @draft %></dd>
+    <% end %>
   </dl>
 </section>
 <% end %>

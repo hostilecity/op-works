@@ -31,8 +31,7 @@ module SshKeysHelper
 
   # Whether its Settings have a line for a deploy key: nothing is deployed to a runner or a tunnel.
   def deploy_key_line?(instance)
-    services = InstanceService.for(instance)&.services.to_h
-    instance.deploy_key || instance.deploy_key_change || (instance.in_git && instance.in_state && (services.keys & [ ServiceCatalog::TUNNEL, ServiceCatalog::RUNNER ]).empty?)
+    instance.deploy_key || instance.deploy_key_change || (instance.in_git && instance.in_state && InstanceKey.for_services?(InstanceService.for(instance)&.services.to_h.keys))
   end
 
   # An instance whose keys nobody knows now: why, and when they were last read.
