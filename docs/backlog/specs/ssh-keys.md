@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 
 ## Decided by the owner, 2026-12-28
 
-- Three kinds of key: his laptop's, the console's, and **one deploy key per app**, on that app's tenant only. Later that day: on one instance only.
+- Three kinds of key: his laptop's, the console's, and **one deploy key per app**, on that app's tenant only. Later that day: it belongs to one instance.
 - **A new instance comes with all three.** The deploy key's pair can be downloaded right then, and is never stored.
 - **A rebuild puts all three back** by itself.
 - **SSH keys is a page in Settings,** where the laptop's and the console's key can be rotated.

@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-S.5. Decisions: [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md). It changes [SSH-KEYS](ssh-keys.md), which has all that isn't said here.
 
-**The owner approved the drawings and this page on 2026-12-28 (#710). Nothing is built.**
+**The owner approved the drawings and this page on 2026-12-28 (#710).** Step 1 is built: an instance's file reads its key's file, if there is one.
 
 ## Decided by the owner, 2026-12-28
 
@@ -32,7 +32,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 
 **At Request instance.** Make and download saves the public half with the request, then starts the download. Leaving Review and coming back shows the key that was made, with Replace and download, as the private half is gone. A request that is dropped or rejected takes its key with it: the next one makes another. The approval names the instance the key opens, who made it and when.
 
-**Paste a public key instead** is a small link wherever a key is made: on Review, in the Replace dialog, and in the one that Make and download opens in an instance's Settings. It may be a public key that another instance has, so one GitHub secret serves both. **No screen, approval or check compares an instance's deploy key with another instance's.** Each has its own record, file, Replace and Remove. So the approval says what this change does, "Opens web-2", and not "only". A private key is refused, and so are the console's own key and one of his that is on every instance, as those are on the instance already.
+**Paste a public key instead** is a small link wherever a key is made: on Review, in the Replace dialog, and in the one that Make and download opens in an instance's Settings, which is laid out as the Replace dialog. It may be a public key that another instance has, so one GitHub secret serves both. **No screen, approval or check compares an instance's deploy key with another instance's.** Each has its own record, file, Replace and Remove. So the approval says what this change does, "Opens web-2", and not "only". A private key is refused, and so are the console's own key and one of his that is on every instance, as those are on the instance already.
 
 **No key.** Not needed is pressed for that one instance. A runner or a tunnel shows no deploy key at all, on Review or in Settings. One can be made later in the instance's Settings, with an approval.
 
@@ -53,6 +53,7 @@ One run does both, in one write of the instance's file: the new key's line in, e
 - **The old key is known by its fingerprint,** which the same change puts with the removed ones in git. So an instance that comes back late loses it, also after the console's database was restored.
 - **A second Replace waits for the first.** While one waits for his approval, the buttons' place has a link to that change. While the new key waits for an instance that is off, no button is shown, as drawn: that is meant. Once it is merged and the instance runs, he can replace or remove again: only the newest goes on, and every earlier one comes off.
 - **What is still owed is the instance's own,** not its tenant's: which key goes on and which come off are recorded by the instance, so a rename or a move takes them along. The run that is under way, and the change, hold the instance until they end.
+- **A key that was taken off and is pasted again** on the same instance goes on: its file wins, and the change takes its entry off the removed list.
 - **Remove takes off every deploy key that the instance has or is owed,** the new and the old.
 - **A removal counts for one instance.** The list of removed keys in git names the instance beside the fingerprint. The change that renames or moves the instance writes its entries again, and the one that retires it drops them. So a key that both have, pasted or a tenant's from before the switch, stays on web-2 when it is taken off web-1.
 - **In that time** the key's line says that the new key waits. On an instance that is off it says no more, as no key works there. On one that runs, where the run failed or couldn't reach it, it says why, and that the old key still works. If he has saved the new one in GitHub already, deploys fail until the run is confirmed.
@@ -67,14 +68,21 @@ One run does both, in one write of the instance's file: the new key's line in, e
 | Retired | Goes with it |
 | Off, or out of reach | Goes on or comes off once it is back, as today |
 
-**In git,** the public half is a file beside the instance's own: `instance_web-1.deploy.pub`, one line. A new or rebuilt instance's file reads it, **only if it is there**: without that, removing a key would break every plan of its tenant, as Terraform stops at a file that is gone. Terraform ignores that part of an instance that exists, so an instance's file needs no change before its next rebuild. Six older instances have no such line until then. `tf-config/generated/ssh_keys/` and what `bin/tf` does for it go. That a plan stays empty when the key comes, changes or goes is proven first in the build.
+**In git,** the public half is a file beside the instance's own: `instance_web-1.deploy.pub`, one line. A new or rebuilt instance's file reads it, **only if it is there**: without that, removing a key would break every plan of its tenant, as Terraform stops at a file that is gone. Terraform ignores that part of an instance that exists, so an instance's file needs no change before its next rebuild. Six older instances have no such line until then. `tf-config/generated/ssh_keys/` and what `bin/tf` does for it go. A plan stays empty when the key comes, changes or goes: `modules/vm`'s `tests/deploy_key.tftest.hcl` shows it.
 
 **An edit by hand is seen by the key's fingerprint.** The file is one line without a checksum, so the console records the fingerprint of the key that was approved. When main has another one, or a file that isn't one plain public key, no plan makes or rebuilds that instance and no run puts keys on it. Its Settings says that nobody made that key here. He keeps it with a code, or replaces it. The same is asked once when the console's database was restored from before the key was made.
 
 **Remove needs ADR 0001's exception** (a pull request that only removes a key is merged with the code given for it). It waits for the owner's approval, so Remove is built last, and not before that.
 
-**Ours, not the owner's:** that a rename carries the key, that a runner or a tunnel shows none, and what is said here of a second Replace and of an edit by hand.
+**Ours, not the owner's:** that a rename carries the key, that a runner or a tunnel shows none, that a removal counts for one instance, that Remove takes off both the new and the old key, that the key's file is read only if it is there, and what is said here of a second Replace and of an edit by hand.
 
 **What goes:** Also goes on, a key kept after a move, the tenant's Settings' part, and the tenant's own Not needed.
 
 **A tenant's key made before the switch.** Git has none today. If one is made meanwhile, each instance that has it gets it as its own and keeps it until it is replaced there. Nothing on an instance changes.
+
+## Order of the work
+
+1. **The key's file, and the line that reads it,** with the proof that they plan nothing for an instance that exists. **Built.**
+2. **The switch.** Request instance, the approval, a rebuild, a rename, a move and a retire, the run that puts keys on, the instance's Settings and Settings, SSH keys. No tenant key any more.
+3. **Replace.**
+4. **Remove,** once ADR 0001's exception is approved.
