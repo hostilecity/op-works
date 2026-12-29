@@ -275,9 +275,13 @@ module Runs
     # known_hosts: the shared file, but a rebuild's first contact, which pins into a file of its own run
     # (with_rebuilt_host_key). After a DNS rename only a key pinned already is taken (@pinned_only: pin_renamed!, and the
     # rename's own runs, Runs::RenameAnsible).
+    #
+    # @fresh_connection: a connection of its own for each task, shared with none before it, and the console's key alone
+    # (Runs::SshKeysJob), so that getting in says that the key is on the instance now.
     def ssh_args(workspace)
-      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{HostKeyRule.checking(@pinned_only && !@first_contact_hosts)} -o IdentitiesOnly=yes -o ControlMaster=auto " \
-        "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
+      shared = @fresh_connection ? "-o ControlMaster=no -o ControlPath=none -o IdentityAgent=none" : "-o ControlMaster=auto -o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C"
+      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{HostKeyRule.checking(@pinned_only && !@first_contact_hosts)} -o IdentitiesOnly=yes " \
+        "#{shared}#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
     end
 
     # A rebuild's volumes run (VOLUME-REBUILD; owner, 2026-12-21; review of #359), around its first contact with the new
@@ -384,11 +388,25 @@ module Runs
 
     # The messages a play's debug tasks printed that start with marker, in order: Ansible's default output with JSON
     # results (ansible_env sets it) prints each as its own "msg": "..." line. Runs::Failure when one isn't JSON.
-    def play_messages(run, marker)
-      lines = run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"#{marker}%").order(:position).pluck(:text)
+    # after: only those past this line of the log.
+    def play_messages(run, marker, after: 0)
+      lines = run.log_lines.where(stream: "out").where("position > ?", after).where("text LIKE ?", "%\"msg\": \"#{marker}%").order(:position).pluck(:text)
       lines.map { JSON.parse("{#{_1.strip.delete_suffix(',')}}").fetch("msg") }.select { _1.start_with?(marker) }
     rescue JSON::ParserError, KeyError, TypeError
+      refuse_cut!(run, marker, lines)
       raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
+    end
+
+    # What a report is about, by its marker's first word, where that needs saying.
+    REPORTS = { "DOCKER" => "Docker", "POSTGRES" => "PostgreSQL", "PG" => "PostgreSQL", "BACKUPS" => "backup", "BACKUP" => "backup", "RESTORE" => "restore", "RUNNER" => "runner", "SIZE" => "disk",
+                "DISK" => "disk", "SERVICES" => "restart", "MAINTENANCE" => "maintenance", "SSH" => "SSH key" }.freeze
+
+    # A report that can't be read because the log couldn't keep it whole says that.
+    def refuse_cut!(run, marker, lines)
+      return if lines.none? { RunLog.cut?(_1) }
+
+      name = run.parameters["instance"] || run.change_request&.instance_name.presence || "The play"
+      raise Runs::Failure.new("error", "#{[ "#{name}'s", REPORTS[marker[/\AOP_WORKS_([A-Z]+)/, 1]], 'report' ].compact.join(' ')} is too long to read.")
     end
 
     # A play's refusal for disk room ("Not enough free disk ..."), its assertion's own words, which say what to free:

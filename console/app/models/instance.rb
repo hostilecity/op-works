@@ -42,6 +42,25 @@ class Instance < ApplicationRecord
 
   def running? = power_state == "on"
 
+  # Whether the key with this fingerprint is known to sign in to it (SSH-KEYS).
+  def opened_by?(fingerprint) = Array(ssh_keys).any? { _1["fingerprint"] == fingerprint }
+
+  # Whether its deploy key was approved and isn't known to be on it (InstanceKey).
+  def deploy_key_owed? = deploy_key.present? && !deploy_key["stranger"] && !opened_by?(deploy_key["fingerprint"])
+
+  # The open change that gives it one, or nil.
+  def deploy_key_change = ChangeRequest.pending.find_by(kind: "deploy_key", target_path: Generated::InstanceKeyFile.path_for(tenant, name))
+
+  # Why nobody knows which keys open it now, or nil: it was never read, the last read failed, or that was long ago. What was read
+  # before stays, with when.
+  SSH_KEYS_CURRENT = 2.days
+  def ssh_keys_unknown
+    return ssh_keys_unread if ssh_keys_unread
+    return "Not read yet" unless ssh_keys
+
+    (power_state == "off" ? "It's off" : "Not read lately") if ssh_keys_read_at&.before?(SSH_KEYS_CURRENT.ago)
+  end
+
   def stopped_here? = power_state == "off" && stopped_at.present?
 
   # Those a scheduled check can reach: [tenant, name] of every current instance that wasn't stopped from the console.

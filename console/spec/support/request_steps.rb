@@ -24,8 +24,9 @@ module RequestSteps
   # New volumes as their rows are posted, by ids nobody has yet: the draft gives each its own.
   def volume_rows(*rows) = { rows: rows.each_with_index.to_h { |row, i| [ (900 + i).to_s, row ] } }
 
-  # Through the steps as far as they let it, then sent, unless review: true stops there. Ends on the page that stopped it.
-  def ask(volumes: nil, services: nil, review: false, **instance)
+  # Through the steps as far as they let it, then sent, unless review: true stops there. Ends on the page that stopped it. deploy_key: what
+  # Review was told of it, nil for nothing yet; most specs aren't about it.
+  def ask(volumes: nil, services: nil, review: false, deploy_key: "none", **instance)
     press("instance", { **defaults, **instance })
     return follow unless response.location.end_with?("/volumes")
 
@@ -33,6 +34,7 @@ module RequestSteps
     return follow unless response.location.end_with?("/services")
 
     press("services", services || cards)
+    draft.update_columns(form: draft.form.merge("deploy_key" => deploy_key)) if deploy_key
     follow
     send_request if response.request.path.end_with?("/review") && !review
   end

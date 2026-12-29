@@ -1,4 +1,0 @@
-<%# What a deploy key's fields and buttons send (tenants/_deploy_key), which may stand inside another form. %>
-<%# locals: (tenant:, key:, draft:) %>
-<%= form_with url: tenant_deploy_key_path(tenant.name), id: "paste_deploy_key", data: { turbo: false } do %><%= hidden_field_tag :replaces, key&.fingerprint, id: nil %><%= hidden_field_tag :draft, draft.id, id: nil if draft %><% end %>
-<%= form_with url: tenant_deploy_key_not_needed_path(tenant.name), id: "deploy_key_not_needed", data: { turbo: false } do %><%= hidden_field_tag :draft, draft.id, id: nil if draft %><% end unless key %>

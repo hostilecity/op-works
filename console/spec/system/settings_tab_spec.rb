@@ -17,7 +17,7 @@ RSpec.describe "Settings tab", type: :system do
     end
 
     it "fits from 320 to 2000 px, with Retire below the rest" do
-      expect(page).to have_css(".settings .setting", count: 7)
+      expect(page).to have_css(".settings .setting", count: 8)
       expect_to_fit
       tops = page.evaluate_script("[...document.querySelectorAll('.settings .setting')].map((each) => [each.id, each.getBoundingClientRect().top])").sort_by(&:last)
       expect(tops.last.first).to eq("retire")

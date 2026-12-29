@@ -115,6 +115,7 @@ class Finder
     Setting.new(name: "Integrations", route: :integrations_path),
     Setting.new(name: "Sizes and capacity", line: "The host's totals and the sizes a request offers", route: :sizes_path, also: "host totals"),
     Setting.new(name: "Service secrets", route: :service_secrets_path),
+    Setting.new(name: "SSH keys", line: "Who can sign in to the instances", route: :ssh_keys_path, also: "deploy keys laptop key"),
     Setting.new(name: "Your account", line: "Time zone, authenticator and recovery codes", route: :account_path, also: "time zone second factor authenticator recovery codes")
   ].freeze
 

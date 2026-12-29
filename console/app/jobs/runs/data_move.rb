@@ -80,6 +80,7 @@ module Runs
       note_copies!(change, said["copies"])
       [ said, recap ]
     rescue JSON::ParserError
+      refuse_cut!(@run, MOVED, [ text.to_s ])
       raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
     ensure
       @moving = @only_copies = false

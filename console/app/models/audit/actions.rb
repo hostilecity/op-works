@@ -52,7 +52,9 @@ module Audit
     # SSH-KEYS: a tenant's deploy key. Its public half's fingerprint; the console never has the other half.
     DEPLOY_KEY_MADE = "tenant.deploy_key_made"
     DEPLOY_KEY_REPLACED = "tenant.deploy_key_replaced"
+    DEPLOY_KEY_PUT = "tenant.deploy_key_put"
     DEPLOY_KEY_NOT_NEEDED = "tenant.deploy_key_not_needed"
+    INSTANCE_KEY_KEPT = "instance.deploy_key_kept"
     TENANT_DELETING = "tenant.deleting"
     RAIL_DROPPING = "tenant.rail_dropping"
     RAIL_DROPPED = "tenant.rail_dropped"
@@ -123,7 +125,9 @@ module Audit
       CHANGE_JOINED => "Change extended",
       DEPLOY_KEY_MADE => "Deploy key made",
       DEPLOY_KEY_REPLACED => "Deploy key replaced",
+      DEPLOY_KEY_PUT => "Deploy key added to instances",
       DEPLOY_KEY_NOT_NEEDED => "Deploy key not needed",
+      INSTANCE_KEY_KEPT => "Deploy key kept",
       TENANT_DELETING => "Tenant deletion started",
       RAIL_DROPPING => "Rail drop started",
       RAIL_DROPPED => "Rail dropped",

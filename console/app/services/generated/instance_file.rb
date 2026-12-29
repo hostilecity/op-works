@@ -220,8 +220,10 @@ module Generated
 
     def content = Header.wrap(body)
 
-    def body(former: false)
-      found = [ (cloud_init_block(former:) if requested?), <<~HCL, *@volumes.map { self.class.volume_block(_1) } ].compact.join("\n")
+    # form: how it was written before: :no_key (without the line that reads its deploy key), or :no_zone (that, and before
+    # cloud-init was always given the zone). nil: as it is written now.
+    def body(form: nil)
+      found = [ (cloud_init_block(form) if requested?), <<~HCL, *@volumes.map { self.class.volume_block(_1) } ].compact.join("\n")
         module "#{name}" {
           source = "../../modules/#{requested? || @disk_label ? 'vm' : 'vm/imported'}"
 
@@ -235,18 +237,22 @@ module Generated
       @moved_from ? found + Moved.block(@moved_from, name) : found
     end
 
-    # The body as the console wrote it before cloud-init was always given the zone: only beside a DNS name of its own.
-    # Such a file on main is still the console's (Runs::InstanceSync), and its next change writes the form above.
-    def former_body = body(former: true)
+    # The body as the console wrote it before: cloud-init without the instance's deploy key, and before that without its zone
+    # too, unless it has a DNS name of its own. Such a file on main is still the console's (Runs::InstanceSync), and its next
+    # change writes the form above.
+    def former_bodies = %i[no_key no_zone].map { body(form: _1) }
+
+    # Its deploy key's public half (DEPLOY-KEY-INSTANCE, ADR 0013), beside this file in its root. Not every instance has one.
+    def self.key_file(name) = "instance_#{name}.deploy.pub"
 
     private
 
-    def cloud_init_block(former:)
+    def cloud_init_block(form)
       # No fleet agent at first boot (FLEET-AGENT-SERVICE): the worker's Ansible run installs it as a service.
       # Its volumes too (VOLUME-DISKS): at first boot, cloud-init formats and mounts them as the volumes step does.
       # Its zone too, and its DNS name when it isn't <name>-vm, for the full name first boot gives it (INSTANCE-RENAME).
-      dns = @dns_zone && (@dns_name || !former) ? { "dns_name" => @dns_name && quoted(@dns_name), "domain" => quoted(@dns_zone) }.compact : {}
-      arguments = { "hostname" => quoted(name), **dns, "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys" }
+      dns = @dns_zone && (@dns_name || form != :no_zone) ? { "dns_name" => @dns_name && quoted(@dns_name), "domain" => quoted(@dns_zone) }.compact : {}
+      arguments = { "hostname" => quoted(name), **dns, "admin_user" => "var.admin_user", "ssh_keys" => form ? "var.admin_ssh_public_keys" : ssh_keys }
       volumes = @volumes.empty? ? "" : "\n\n  volumes = {\n#{aligned(@volumes.to_h { [ _1['name'], _1['unit'].to_s ] }, indent: '    ')}\n  }"
       <<~HCL
         module "#{cloud_init_name}" {
@@ -255,6 +261,12 @@ module Generated
         #{aligned(arguments)}#{volumes}
         }
       HCL
+    end
+
+    # The keys every instance gets, and its own deploy key. fileset, as file() stops the plan of the whole root once the key is
+    # removed. It is read by first boot alone: an instance that exists ignores it (modules/vm's tests/deploy_key.tftest.hcl).
+    def ssh_keys
+      %(concat(var.admin_ssh_public_keys, [for key in fileset(path.module, "#{self.class.key_file(name)}") : trimspace(file("${path.module}/${key}"))]))
     end
 
     def aligned(arguments, indent: "  ")

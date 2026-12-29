@@ -67,7 +67,7 @@ module ActivityHelper
 
   # What a run is about: an instance, its backups, an image, a tenant or the console's own upkeep.
   RUN_ICONS = {
-    "image_build" => :images, "size_check" => :disks, "volumes" => :disks, "old_copy" => :disks, "tenant_assign" => :tenants, "tenant_unassign" => :tenants, "integration_check" => :settings, "repository_read" => :settings, "alias_sync" => :shield,
+    "image_build" => :images, "size_check" => :disks, "volumes" => :disks, "old_copy" => :disks, "tenant_assign" => :tenants, "tenant_unassign" => :tenants, "integration_check" => :settings, "repository_read" => :settings, "alias_sync" => :shield, "ssh_keys" => :key, "ssh_keys_read" => :key,
     "plan" => :refresh, "pull_reconcile" => :branch, "pull_close" => :branch
   }.freeze
 

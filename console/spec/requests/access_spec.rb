@@ -14,10 +14,10 @@ RSpec.describe "Console access", type: :request do
       next if controller.nil? || controller.start_with?("rails/")
 
       verb = route.verb.presence&.split("|")&.first || "GET"
-      # A value each segment's constraint accepts, so the request reaches the controller: 1, a catalog key, or a secret name.
+      # A value each segment's constraint accepts, so the request reaches the controller: 1, a catalog key, a secret name, or a request's id or step.
       path = route.path.spec.to_s.sub("(.:format)", "").gsub(/[:*](\w+)/) do
         requirement = route.requirements[Regexp.last_match(1).to_sym]
-        requirement ? [ "1", *Integrations::Catalog.keys, "A_SECRET" ].find { requirement.match?(_1) } : "1"
+        requirement ? [ "1", *Integrations::Catalog.keys, "A_SECRET", "0a1b2c3d-0000-4000-8000-0a1b2c3d4e5f", "review" ].find { requirement.match?(_1) } : "1"
       end
       { name: "#{controller}##{action}", verb: verb.downcase.to_sym, path: }
     end

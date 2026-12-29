@@ -97,6 +97,21 @@ def finishes(instance, when, services, inputs, reports=()):
     return expect(f"{when}, {' + '.join([*services, inputs.get('backup_agent_method', '')]).removesuffix(' + ')}: {recap}{f', without {missing}' if missing else ''}", fine, log)
 
 
+def unreached(instance):
+    """The package lists alone, last, as the instance's network is gone after: with names that are found and no route to them."""
+    sh("docker", "network", "disconnect", "bridge", instance.name)
+    mirrors = ["deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com"]
+    instance.root("sh", "-c", f"echo '192.0.2.7 {' '.join(mirrors)} download.docker.com' >> /etc/hosts")
+    alone = (["docker"], {}, "--check", "--tags", "package_lists")
+    log, recap = instance.play(*alone)
+    yield expect(f"Without a route, lists that were read are left alone: {recap}", recap == (0, 0, 0), log)
+    for when, gone in [("one suite of them was never read", "*security*Release"), ("none was", "*")]:
+        instance.root("sh", "-c", f"rm -rf /var/lib/apt/lists/{gone}")
+        log, recap = instance.play(*alone)
+        why = re.search(rf"Failed to fetch https?://(?:{'|'.join(map(re.escape, mirrors))})/\S* [^\n]*?Network is unreachable", log)
+        yield expect(f"Without a route it fails and names the mirror, where {when}: {recap}", recap is not None and recap[2] == 1 and why is not None, log)
+
+
 def check(image):
     fine, platform = [], PLATFORMS[image]
     tag = f"first-check-{platform}"
@@ -135,6 +150,7 @@ def check(image):
             instance.root("sh", "-c", "echo '{' > /etc/docker/daemon.json")
             log, recap = instance.play(["docker"], {}, "--check")
             fine.append(expect(f"Docker with settings that can't be read fails: {recap}", recap is not None and recap[2] == 1 and "isn't valid JSON" in log, log))
+            fine += unreached(instance)
     finally:
         subprocess.run(["docker", "rm", "--force", "--volumes", name], check=True, capture_output=True)
     return all(fine)
