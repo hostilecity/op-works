@@ -330,6 +330,13 @@ module Runs
     # Each output the plan changes: { name => its change }.
     def output_changes = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }
 
+    # Whether applying it would do nothing at all, not even to the state: no resource, output or record that moves, and no rebuild
+    # marker (marker_create?). And Terraform finished it, with no check that failed.
+    def does_nothing? = changes.empty? && moves.empty? && output_changes.empty? && unread_changes.empty? && unfinished.nil? && failed_checks.empty?
+
+    # The checks (check blocks, conditions) that failed, or that Terraform couldn't make.
+    def failed_checks = Array(@plan["checks"]).reject { %w[pass unknown].include?(_1["status"]) }.map { _1.dig("address", "to_display").to_s }
+
     # What newer Terraform may plan beside resources and outputs, which nothing here reads: its address, by section.
     UNREAD = %w[deferred_changes action_invocations deferred_action_invocations].freeze
 

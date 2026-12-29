@@ -59,6 +59,7 @@ module Runs
       end
       instance.protected = true if instance.new_record? && console_vm?(found.name) # its own VM (FR-1.2), as console.yml's console_vm names it
       instance.save!
+      SshKeyRemoval.made_with!(instance) if appears
     end
 
     # Its power, unless a stop, a start or a look at one saw it after this plan began (INSTANCE-POWER). Seen running by a later

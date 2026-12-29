@@ -7,10 +7,10 @@
 class DeployKeysController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :load_tenant
-  before_action :load_key, only: %i[put propose try_again take_off take_off_again remove remove_again]
+  before_action :load_key, only: %i[put propose try_again take_off take_off_again remove remove_again keep]
   require_second_factor "add_ssh_key", only: :put, words: -> { "add #{@tenant.name}'s deploy key to #{[ *@key.missing.map(&:name), *@key.moving_in ].to_sentence}" }, button: "Add", back: -> { back }, carry: %i[seen]
   require_second_factor "remove_ssh_key", only: :take_off, words: -> { "remove #{@tenant.name}'s deploy key from #{@key.elsewhere.map(&:name).to_sentence}" }, button: "Remove", back: -> { back }, carry: %i[seen]
-  require_second_factor "remove_ssh_key", only: :remove, words: -> { "remove #{@tenant.name}'s deploy key" }, button: "Remove", back: -> { back }, carry: %i[seen]
+  require_second_factor "remove_ssh_key", only: %i[remove remove_again], words: -> { "remove #{@tenant.name}'s deploy key" }, button: "Remove", back: -> { back }, carry: %i[seen]
 
   def create
     key = SshKey.make!(tenant: @tenant, public_key: params[:public_key], fingerprint: params[:fingerprint].presence&.to_s, replaces: params[:replaces].presence&.to_s, actor: Current.operator)
@@ -68,10 +68,17 @@ class DeployKeysController < ApplicationController
     redirect_to back, alert: e.message
   end
 
-  # Its change failed or was rejected: another, for the code that was given.
+  # Its change failed: another, with a new code.
   def remove_again
-    change = @key.removal_change
-    @key.propose_removal! if change&.failed? || change&.rejected?
+    @key.remove_again!(actor: Current.operator)
+    redirect_to back
+  rescue SshKey::Refused => e
+    redirect_to back, alert: e.message
+  end
+
+  # Not removed after all, once its change failed. One that waits is rejected on its page, which comes to the same.
+  def keep
+    @key.with_lock { @key.keep! if @key.removal_change&.failed? && !@key.removal_change.merged? }
     redirect_to back
   end
 

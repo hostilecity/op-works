@@ -5,7 +5,7 @@ module SshKeysHelper
     all = row.instances.size
     count = "On #{row.on.size} of #{all}"
     limited = "Limited on #{few_instances(row.limited)}" if row.limited.any?
-    if row.removing then [ :run, "Being removed", nil ]
+    if row.removing then row.removing == :going ? [ :run, "Being removed", nil ] : [ :wait, "Its removal waits for you", nil ]
     elsif row.elsewhere.any? then [ :warn, "Also on #{few_instances(row.elsewhere)}", "Not #{row.name}'s" ]
     elsif all.zero? then [ :idle, "No instances", nil ]
     elsif row.missing.any? then [ :warn, "Not on #{few_instances(row.missing)}", [ count, limited ].compact.join(". ") ]

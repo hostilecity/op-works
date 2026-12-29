@@ -1,12 +1,19 @@
-<%# A deploy key that is being removed (SSH-KEYS): off the instances first, then off main. %>
+<%# A deploy key that is being removed (SSH-KEYS): off the instances first, then off main. Or what it waits for him for. %>
 <%# locals: (tenant:, key:, instances:) %>
 <% change = key.removal_change %>
 <p><b class="font-semibold"><%= key.name %></b> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
-<% if change&.failed? || change&.rejected? %>
-  <div id="deploy_key_removing">
-    <p><%= list_status :warn, "Not removed yet", detail: change.failure.presence || "Its change was rejected", path: change_request_path(change) %></p>
-    <% if instances %><%= button_to "Try again", remove_tenant_deploy_key_again_path(tenant.name), class: "btn-outline", form: { data: { turbo: false } } %><% end %>
-  </div>
-<% else %>
-  <p id="deploy_key_removing"><%= list_status :run, "Being removed", detail: "No instance is made with it any more", path: (change_request_path(change) if change) %></p>
-<% end %>
+<div id="deploy_key_removing">
+  <% if change&.waiting_for_approval? %>
+    <p><%= list_status :wait, "Its removal waits for you", detail: change.failure.presence || "Approve or reject it", path: change_request_path(change) %></p>
+  <% elsif change&.failed? %>
+    <p><%= list_status :warn, "Not removed yet", detail: change.failure, path: change_request_path(change) %></p>
+    <% if instances && !change.merged? %>
+      <div class="dk-acts">
+        <%= button_to "Try again", remove_tenant_deploy_key_again_path(tenant.name), class: "btn-outline", form: { data: { turbo: false, second_factor: true } } %>
+        <%= button_to "Keep it", keep_tenant_deploy_key_path(tenant.name), class: "chg-quiet", form: { data: { turbo: false } } %>
+      </div>
+    <% end %>
+  <% else %>
+    <p><%= list_status :run, "Being removed", detail: "No instance is made with it any more", path: (change_request_path(change) if change) %></p>
+  <% end %>
+</div>

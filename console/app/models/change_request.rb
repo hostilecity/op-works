@@ -166,6 +166,8 @@ class ChangeRequest < ApplicationRecord
 
   def audit_label = "Change ##{id}: #{title}"
 
+  after_update(if: -> { saved_change_to_state?(to: "rejected") && removes_key? }) { SshKey.kept!(self) }
+
   # Whether it takes a tenant's deploy key off main (SSH-KEYS).
   def removes_key? = kind == "deploy_key" && files_shaped? && files.first.key?("delete")
 

@@ -346,6 +346,9 @@ class VmRequest
   # The tenant has no deploy key, and nobody said that it needs none.
   def needs_deploy_key? = tenant_record.present? && (deploy_key ? deploy_key.removing_at.present? : !tenant_record.deploy_key_not_needed)
 
+  # A tenant's one deploy key stands in the way of another until it is gone, or kept.
+  def removal_said = deploy_key.removal_goes_on? ? "The deploy key is being removed. Send this once that is done" : "The deploy key's removal waits for you: finish it or keep the key first"
+
   # What Review shows, and its fingerprint.
   def review = RequestReview.new(self)
 
@@ -518,7 +521,7 @@ class VmRequest
   end
 
   # Review asks for it before it can be sent: the browser downloads the private half there, once.
-  def deploy_key_ready = needs_deploy_key? && errors.add(:deploy_key, deploy_key ? "#{tenant}'s deploy key is being removed. Send this once that is done" : "Download the deploy key first")
+  def deploy_key_ready = needs_deploy_key? && errors.add(:deploy_key, deploy_key ? removal_said : "Download the deploy key first")
 
   def tenant_has_room
     return unless Tenants::Roots.tenants.include?(tenant)

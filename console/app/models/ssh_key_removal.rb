@@ -9,6 +9,22 @@ class SshKeyRemoval < ApplicationRecord
   # The tenants with an instance that is on and still has one to lose.
   def self.owed_tenants = pending.joins(:instance).merge(Instance.current.where("power_state IS DISTINCT FROM 'off'")).distinct.pluck("instances.tenant").sort
 
+  # The same for instances that turn out to have a key that was removed for good, with the code that was given for that.
+  def self.ask_again!(instances, fingerprint:, key_name:, by:)
+    asked = instances.reject { |instance| pending.exists?(instance:, fingerprint:) }.each { |instance| create!(instance:, fingerprint:, key_name:, asked_by_label: by) }
+    asked.map(&:tenant).uniq.each { Runs.take_keys_off!(tenant: _1, actor: Audit::SYSTEM) }
+  end
+
+  # An instance that was just made, with a deploy key that is being removed or was, since its change was approved before that.
+  def self.made_with!(instance)
+    Array(instance.ssh_keys).select { _1["kind"] == "deploy" }.each do |key|
+      next if SshKey.deploy.where(fingerprint: key["fingerprint"], removing_at: nil).exists?
+
+      last = where(fingerprint: key["fingerprint"]).order(:id).last or next
+      ask_again!([ instance ], fingerprint: key["fingerprint"], key_name: last.key_name, by: last.asked_by_label)
+    end
+  end
+
   # Takes a deploy key off the instances of other tenants that have it, those the page named, or SshKey::Refused.
   def self.ask!(key:, actor:, seen:)
     transaction do

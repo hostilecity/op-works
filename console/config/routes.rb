@@ -166,6 +166,7 @@ Rails.application.routes.draw do
     post "propose", action: :propose, as: :propose_tenant_deploy_key
     post "try-again", action: :try_again, as: :try_tenant_deploy_key_again
     post "remove", action: :remove, as: :remove_tenant_deploy_key
+    post "keep", action: :keep, as: :keep_tenant_deploy_key
     post "remove/again", action: :remove_again, as: :remove_tenant_deploy_key_again
     post "take-off", action: :take_off, as: :take_off_tenant_deploy_key
     post "take-off/again", action: :take_off_again, as: :take_off_tenant_deploy_key_again

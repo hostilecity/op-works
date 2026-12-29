@@ -607,15 +607,19 @@ module Runs
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
 
-    # Whoever removed the key gave a code for it, and the run took it off the instances already: a change that does nothing else needs
-    # no other approval (owner, 2026-12-28). One whose plan has more to do waits for one, as ever.
+    # Whoever removed the key gave a new code for it, and the run took it off the instances already: a change that does nothing else has
+    # that code for its approval (ADR 0001's exception). The key's own record says whether this is what the code was for
+    # (SshKey#removal_allows?). Any other waits for an approval, as ever.
     def approve_removal!(change, plan, log)
-      return false unless change.removes_key? && change.requested_by_type == "operator" && plan.managed_changes.empty? && nothing_else?(plan)
+      return false unless change.removes_key? && plan.does_nothing?
 
-      operator = Operator.find_by(id: change.requested_by_id)
-      return false unless operator && change.reload.approve!(actor: operator, plan_hash: change.plan_hash)
+      approved = SshKey.transaction do
+        key = SshKey.lock.find_by(kind: "deploy", tenant: change.root)
+        key&.removal_allows?(change.reload) && change.approve!(actor: key.removed_by, plan_hash: change.plan_hash)
+      end
+      return false unless approved
 
-      log.console("It only takes the key off main: approved with the code that was given for it.")
+      log.console("It only takes the key off main: the code that was given for it approves it.")
       true
     end
 

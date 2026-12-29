@@ -42,6 +42,8 @@ class Instance < ApplicationRecord
 
   def running? = power_state == "on"
 
+  scope :opened_with, ->(fingerprint) { where("ssh_keys @> ?", [ { fingerprint: } ].to_json) }
+
   # Whether the key with this fingerprint is known to sign in to it (SSH-KEYS).
   def opened_by?(fingerprint) = Array(ssh_keys).any? { _1["fingerprint"] == fingerprint }
 

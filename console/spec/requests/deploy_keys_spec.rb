@@ -223,35 +223,51 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
       expect(ChangeRequest.where(kind: "request")).to be_empty
     end
 
-    it "says why its change didn't take it off main, and makes another when asked" do
+    it "says why its change didn't take it off main, and makes another with a new code, or keeps the key" do
+      secret = enrol_second_factor(operator).first
       key.update!(main_at: Time.current, used_at: Time.current)
       Instance.update_all(removed_at: Time.current)
       key.remove!(actor: operator, seen: key.removal_as)
       change = key.removal_change # with no instance, at once
-      post remove_tenant_deploy_key_again_path("shop")
-      expect(ChangeRequest.count).to eq(1)
       get change_request_path(change)
-      expect(page.at_css("h1").text).to eq("Removing shop's deploy key").or eq("Remove shop's deploy key")
       expect(page.text).to include("tf-config/generated/ssh_keys/shop.tfvars", "tf-config/generated/ssh_keys_removed.yml")
+      again = lambda { |**code|
+        travel 31.seconds
+        post remove_tenant_deploy_key_again_path("shop"), params: code
+      }
+      again.(second_factor_code: totp_code(secret, at: 31.seconds.from_now))
+      expect(said).to include("isn't waiting to be removed again")
+      change.update_columns(state: "waiting_for_approval", failure: nil)
+      expect(settings).to include("Its removal waits for you Approve or reject it")
+      ask(review: true, name: "new-1")
+      expect(page.at_css(".rs-foot .say").text.squish).to start_with("The deploy key's removal waits for you: finish it or keep the key first")
+      get ssh_keys_path
+      expect(page.css(".tn.c-key .stt").map { _1.text.squish }).to include("Its removal waits for you")
       change.update_columns(state: "failed", failure: "CI failed")
-      expect(settings).to include("Not removed yet CI failed Try again")
-      post remove_tenant_deploy_key_again_path("shop")
-      expect(ChangeRequest.count).to eq(2)
-      ChangeRequest.last.update_columns(state: "rejected", failure: nil)
-      expect(settings).to include("Not removed yet Its change was rejected")
+      expect(settings).to include("Not removed yet CI failed Try again Keep it")
+      again.()
+      expect(response).to have_http_status(:forbidden)
+      expect(ChangeRequest.count).to eq(1)
+      again.(second_factor_code: totp_code(secret, at: 31.seconds.from_now))
+      expect([ ChangeRequest.count, key.reload.removal_change ]).to eq([ 2, ChangeRequest.last ])
+      expect { key.propose_removal! }.not_to raise_error # one is under way: the same answer as pressed twice
+      post keep_tenant_deploy_key_path("shop")
+      expect(key.reload.removing_at).to be_present # it goes on
+      ChangeRequest.last.update_columns(state: "failed", failure: "CI failed")
+      post keep_tenant_deploy_key_path("shop")
+      expect(key.reload).to have_attributes(removing_at: nil, main_at: be_present)
+      expect(settings).to include("Remove").and(satisfy { !_1.include?("Being removed") })
     end
 
-    it "is just forgotten when no instance and no change ever had it, and refused while either is getting it" do
-      key.update!(everywhere_at: Time.current, main_at: Time.current)
-      run = Runs.put_keys!(tenant: "shop", actor: operator)
-      expect { key.remove!(actor: operator, seen: key.removal_as) }.to raise_error(SshKey::Refused, /being added to instances now/)
-      run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
-      key.update!(main_at: nil, everywhere_at: nil)
+    it "is removed only from main, and never while an instance or a change is getting it" do
+      expect { key.remove!(actor: operator, seen: key.removal_as) }.to raise_error(SshKey::Refused, "main hasn't got shop's deploy key, so there is nothing to remove")
       change = key.propose!(actor: operator)
+      key.update!(main_at: Time.current)
       expect { key.remove!(actor: operator, seen: key.removal_as) }.to raise_error(SshKey::Refused, "Change ##{change.id} has this key. Finish or reject it first")
       change.update_columns(state: "rejected")
-      key.remove!(actor: operator, seen: key.removal_as)
-      expect([ SshKey.count, SshKeyRemoval.count ]).to eq([ 0, 0 ])
+      key.update!(everywhere_at: Time.current)
+      Runs.put_keys!(tenant: "shop", actor: operator)
+      expect { key.remove!(actor: operator, seen: key.removal_as) }.to raise_error(SshKey::Refused, /being added to instances now/)
     end
 
     it "asks for a code for one that main has, for the key and the instances the page showed" do

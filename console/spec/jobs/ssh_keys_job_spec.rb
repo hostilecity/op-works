@@ -296,6 +296,15 @@ RSpec.describe Runs::SshKeysJob do
       expect(SshKeyRemoval.owed_tenants).to eq([])
     end
 
+    it "says why it never got to them, so the key leaves main all the same" do
+      ask!
+      allow_any_instance_of(described_class).to receive(:console_public_key).and_raise(Runs::Failure.new("refused", "the key can't be read."))
+      allow(SshKey).to receive(:finish_removals!)
+      expect(remove!.state).to eq("failed")
+      expect(SshKeyRemoval.pending.sole.note).to eq("the key can't be read")
+      expect(SshKey).to have_received(:finish_removals!)
+    end
+
     it "leaves one that moved since to a run in its tenant" do
       db = moved!("db-1")
       ask!

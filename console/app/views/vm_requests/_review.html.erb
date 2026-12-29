@@ -62,6 +62,6 @@
   <%= render "ssh_keys" %>
   <% steps = bad - [ "review" ] %>
   <% waits = @request.needs_deploy_key? %>
-  <% say = steps.any? ? capture { %>Fix <%= safe_join(steps.map { |step| tag.button(VmRequestsHelper::STEP_WORDS.fetch(step), type: "submit", name: "go", value: step, class: "rs-link", formnovalidate: true) }, " and ") %> to send this<% } : capture { %><% if waits %><span data-needs-key><%= @request.deploy_key ? "The deploy key is being removed" : "Download the deploy key first" %></span><% end %><span data-has-key<%= " hidden" if waits %>>Nothing is created until you approve it.</span><% } %>
+  <% say = steps.any? ? capture { %>Fix <%= safe_join(steps.map { |step| tag.button(VmRequestsHelper::STEP_WORDS.fetch(step), type: "submit", name: "go", value: step, class: "rs-link", formnovalidate: true) }, " and ") %> to send this<% } : capture { %><% if waits %><span data-needs-key><%= @request.deploy_key ? @request.removal_said : "Download the deploy key first" %></span><% end %><span data-has-key<%= " hidden" if waits %>>Nothing is created until you approve it.</span><% } %>
   <%= render "foot", back: "services", forward: ("Request instance" if steps.empty?), say:, off: waits %>
 </div>

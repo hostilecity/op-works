@@ -25,6 +25,11 @@ module Runs
         run.update_columns(summary: said.map(&:last).join(" ").presence || "No key was left to remove.")
         raise Runs::Failure.new("check_failed", said.reject(&:first).map(&:last).join(" ")) unless said.all?(&:first)
       end
+    rescue Runs::Failure => e
+      # One that never got to its instances holds nothing up: each says why, and the key leaves main all the same.
+      SshKeyRemoval.pending.where(id: SshKeyRemoval.pending.in_tenant(tenant).where(note: nil).ids).update_all(note: e.message.delete_suffix(".").first(300))
+      SshKey.finish_removals!
+      raise
     end
 
     private

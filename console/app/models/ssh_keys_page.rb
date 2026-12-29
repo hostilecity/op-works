@@ -4,7 +4,7 @@
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
   Row = Data.define(:name, :fingerprint, :instances, :elsewhere, :tenant, :removing) do
-    def initialize(tenant: nil, elsewhere: [], removing: false, **) = super
+    def initialize(tenant: nil, elsewhere: [], removing: nil, **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
@@ -26,7 +26,7 @@ class SshKeysPage
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
-  def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: key.elsewhere, removing: key.removing_at.present?) }
+  def deploy = deploy_keys.map { |key| Row.new(name: key.tenant, fingerprint: key.fingerprint, tenant: tenants[key.tenant], instances: instances.select { _1.tenant == key.tenant }, elsewhere: key.elsewhere, removing: (key.removal_goes_on? ? :going : :waiting if key.removing_at)) }
 
   # What opens an instance beside the keys that belong there, by instance. Only where its keys were read: what it was made with
   # says nothing of a line added since.

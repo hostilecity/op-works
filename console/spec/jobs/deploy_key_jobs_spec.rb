@@ -101,8 +101,10 @@ RSpec.describe "A deploy key's change" do
     answer("head", "c" * 40)
     fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath).join("fleet.tfvars").write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
     change.approve!(actor: operator, plan_hash: change.plan_hash)
+    allow(SshKeyRemoval).to receive(:made_with!)
     Runs::ApplyJob.perform_now(change.reload.apply_run_id)
     expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
+    expect(SshKeyRemoval).to have_received(:made_with!).with(Instance.find_by!(name: "web-1"))
     expect(SshKey.deploy_of("fleet").used_at).to be_present
     expect(SshKey.deploy_of("fleet").spread(Instance.where(tenant: "fleet"))).to eq([ [ Instance.find_by!(name: "web-1") ], [] ])
   end
@@ -219,14 +221,79 @@ RSpec.describe "A deploy key's change" do
       expect(job.send(:deploy_key, workspace, "fleet")).to eq(public_key(:second))
     end
 
-    it "waits for an approval when its plan does more, or nobody gave the code" do
+    def empty(**more) = JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}, **more.transform_keys(&:to_s))
+
+    it "waits for an approval when its plan does anything at all" do
+      marker = { "address" => "module.web-1.terraform_data.rebuild", "module_address" => "module.web-1", "mode" => "managed", "type" => "terraform_data", "name" => "rebuild", "change" => { "actions" => %w[create] } }
+      moved = { "address" => "module.b.x.y", "previous_address" => "module.a.x.y", "mode" => "managed", "type" => "x", "name" => "y", "change" => { "actions" => %w[no-op] } }
+      { "an update" => fleet_plan_with("web-1", "update"), "a rebuild marker" => empty(resource_changes: [ marker ]), "a record that moves" => empty(resource_changes: [ moved ]),
+        "a failed check" => empty(checks: [ { "address" => { "to_display" => "check.x" }, "status" => "fail" } ]), "an output" => empty(output_changes: { "x" => { "actions" => %w[update] } }) }.each do |what, plan|
+        ChangeRequest.delete_all
+        SshKeyRemoval.delete_all
+        key.reload.update!(removing_at: nil)
+        plan_json(plan)
+        expect(propose!(remove!).state).to eq("waiting_for_approval"), what
+      end
+      ChangeRequest.delete_all
+      key.reload.update!(removing_at: nil)
+      plan_json(empty(checks: [ { "address" => { "to_display" => "check.x" }, "status" => "pass" } ]))
+      expect(propose!(remove!).state).to eq("applying")
+    end
+
+    it "is approved only by the code that was given for this key, this removal and by this person, within a day" do
+      { "nobody's" => -> { key.reload.update!(removed_by: nil) }, "another person's" => -> { key.reload.update!(removed_by: create(:operator)) }, "another key's" => -> { key.reload.update_columns(fingerprint: console_key) },
+        "an ended removal's" => -> { key.reload.update!(removing_at: nil) }, "a later removal's" => -> { key.reload.update!(removing_at: 1.minute.from_now) }, "an old one's" => -> { travel 2.days } }.each do |whose, after|
+        ChangeRequest.delete_all
+        SshKeyRemoval.delete_all
+        key.reload.update_columns(removing_at: nil, fingerprint: console_key(:second))
+        change = remove!
+        after.()
+        expect(propose!(change).state).to eq("waiting_for_approval"), whose
+      end
+    end
+
+    it "ends with a reject: the key stays, nothing is still to lose it, and removing it takes another code" do
+      plan_json(fleet_plan_with("web-1", "update"))
+      change = propose!(remove!)
+      expect(change.reject!(actor: operator)).to be(true)
+      expect(key.reload).to have_attributes(removing_at: nil, removed_by: nil, everywhere_at: nil)
+      expect(SshKeyRemoval.pending).to be_empty
+      travel 20.days
+      SshKey.finish_removals!
+      OwedSshKeysJob.perform_now
+      expect(ChangeRequest.count).to eq(1)
+      expect { key.remove_again!(actor: operator) }.to raise_error(SshKey::Refused, /isn't waiting to be removed again/)
+    end
+
+    it "holds up no other tenant's while it waits for him" do
       plan_json(fleet_plan_with("web-1", "update"))
       expect(propose!(remove!).state).to eq("waiting_for_approval")
-      ChangeRequest.delete_all
-      plan_json(JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}))
-      key.update!(removed_by: nil)
+      new_tenant!("shop", interface_identifier: "opt10", root_written: true)
+      other = SshKey.create!(kind: "deploy", tenant: "shop", name: "shop", public_key:, fingerprint: console_key, main_at: Time.current)
+      Instance.create!(tenant: "shop", name: "shop-1", address: "module.shop-1", in_git: true, in_state: true)
+      other.remove!(actor: operator, seen: other.removal_as)
+      SshKeyRemoval.update_all(note: "Can't reach shop-1")
       SshKey.finish_removals!
-      expect(propose!(ChangeRequest.last).state).to eq("waiting_for_approval")
+      expect(other.reload.removal_change).to be_present
+    end
+
+    it "is asked of an instance that was being made with it, whichever is done first" do
+      late = Instance.create!(tenant: "fleet", name: "late-1", address: "module.late-1", in_git: true, in_state: true, ssh_keys: [ { "fingerprint" => console_key(:second), "kind" => "deploy" } ])
+      key.remove!(actor: operator, seen: key.removal_as)
+      SshKeyRemoval.where(instance: late).delete_all
+      Run.where(job_type: "ssh_keys_remove").update_all(state: "succeeded", finished_at: Time.current)
+      SshKeyRemoval.made_with!(late) # its apply ends while the key is being removed
+      expect(SshKeyRemoval.pending.where(instance: late).sole.asked_by_label).to eq(operator.email)
+      expect(Run.where(job_type: "ssh_keys_remove", state: "queued").sole.root).to eq("fleet")
+      SshKeyRemoval.where(instance: late).delete_all
+      SshKey.removed_from_main!(ChangeRequest.new(kind: "deploy_key", root: "fleet", files: [ { "delete" => "x" }, { "removed_keys" => {} } ]))
+      expect(SshKeyRemoval.pending.where(instance: late).count).to eq(1)
+      SshKeyRemoval.pending.update_all(done_at: Time.current)
+      SshKeyRemoval.made_with!(late) # its apply ends after
+      expect(SshKeyRemoval.pending.sole.instance).to eq(late)
+      SshKeyRemoval.delete_all
+      SshKeyRemoval.made_with!(late) # nobody asked for that key to go
+      expect(SshKeyRemoval.count).to eq(0)
     end
 
     it "touches nothing on main that isn't that key, or isn't the console's" do
@@ -236,7 +303,7 @@ RSpec.describe "A deploy key's change" do
       expect(ChangeRequest.count).to eq(1) # one that failed isn't made again by itself
       fake.join("files/tf-config/generated/ssh_keys_removed.yml").write("removed: []\n")
       file.delete
-      key.reload.propose_removal!
+      key.reload.remove_again!(actor: operator)
       expect(propose!(key.removal_change).failure).to include("ssh_keys_removed.yml isn't as the console wrote it")
     end
 

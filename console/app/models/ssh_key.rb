@@ -106,16 +106,28 @@ class SshKey < ApplicationRecord
     # each writes the list of removed keys. waits: how long one whose run never got to its instances is waited for.
     def finish_removals!(waits: 1.hour)
       deploy.where.not(removing_at: nil).order(:removing_at).each do |key|
-        break if ChangeRequest.pending.where(kind: "deploy_key").any?(&:removes_key?)
-        next if key.removal_change&.failed? || key.removal_change&.rejected?
+        break if ChangeRequest.where(kind: "deploy_key", state: %w[proposing applying]).any?(&:removes_key?) # one that waits for him holds up no other
+        next if key.removal_change
 
         key.propose_removal! if key.removing_at < waits.ago || SshKeyRemoval.pending.where(fingerprint: key.fingerprint, note: nil).none?
       end
     end
 
-    # main hasn't got the key that an applied change removed.
+    # main hasn't got the key that an applied change removed. An instance that was being made with it when Remove was pressed has it.
     def removed_from_main!(change)
-      deploy.where(tenant: change.root).where.not(removing_at: nil).destroy_all if change.removes_key?
+      return unless change.removes_key?
+
+      deploy.where(tenant: change.root).where.not(removing_at: nil).each do |key|
+        by = key.removed_by&.email || "System"
+        key.destroy!
+        SshKeyRemoval.ask_again!(Instance.current.opened_with(key.fingerprint), fingerprint: key.fingerprint, key_name: key.file_name, by:)
+      end
+    end
+
+    # A rejected removal ends what the code allowed: the key stays, and goes on nothing by itself. Where it came off already, the
+    # tenant's Settings offers to add it.
+    def kept!(change)
+      deploy.where(tenant: change.root, removing_at: ..change.created_at).each(&:keep!)
     end
 
     private
@@ -165,7 +177,7 @@ class SshKey < ApplicationRecord
   end
 
   # The instances of other tenants that are known to have it: one that moved kept it (SSH-KEYS).
-  def elsewhere = Instance.current.where.not(tenant:).where("ssh_keys @> ?", [ { fingerprint: } ].to_json).order(:name).to_a
+  def elsewhere = Instance.current.where.not(tenant:).opened_with(fingerprint).order(:name).to_a
 
   # What a page showed of those.
   def elsewhere_as = Digest::SHA256.hexdigest([ fingerprint, *elsewhere.map { [ _1.tenant, _1.name ] } ].to_json)
@@ -183,13 +195,13 @@ class SshKey < ApplicationRecord
       RequestLock.take
       lock!
       raise Refused, "#{tenant}'s deploy key is being removed already" if removing_at
+      raise Refused, "main hasn't got #{tenant}'s deploy key, so there is nothing to remove" unless main_at
       raise Refused, "#{tenant}'s deploy key is being added to instances now. Wait until that has ended" if adding
       raise Refused, "Change ##{carried_by.id} has this key. Finish or reject it first" if carried_by
       raise Refused, "The key or the instances are others by now. Check them again" unless seen == removal_as
 
       instances = removed_from
       Audit.record(actor:, action: Audit::Actions::DEPLOY_KEY_REMOVED, target: Tenant.find_by!(key: tenant), changes: { "fingerprint" => fingerprint, "instances" => instances.map(&:name) })
-      next destroy! if main_at.nil? && used_at.nil? # it never left this page
 
       update!(removing_at: Time.current, removed_by: actor, everywhere_at: nil)
       instances.each { |instance| SshKeyRemoval.pending.find_or_initialize_by(instance:, fingerprint:).update!(key_name: file_name, asked_by_label: actor.email, note: nil) }
@@ -198,15 +210,44 @@ class SshKey < ApplicationRecord
     end
   end
 
+  # Its change failed: another, for a new code, whose approval that one is.
+  def remove_again!(actor:)
+    transaction do
+      RequestLock.take
+      lock!
+      raise Refused, "#{tenant}'s deploy key isn't waiting to be removed again. Reload the page" unless removing_at && removal_change&.failed? && !removal_change.merged?
+
+      Audit.record(actor:, action: Audit::Actions::DEPLOY_KEY_REMOVED, target: Tenant.find_by!(key: tenant), changes: { "fingerprint" => fingerprint, "instances" => [] })
+      update!(removing_at: Time.current, removed_by: actor)
+      propose_removal!
+    end
+  end
+
+  # It isn't removed after all: no instance is still to lose it. Another tenant's that has it is named again, with Remove.
+  def keep!
+    SshKeyRemoval.pending.where(fingerprint:).delete_all
+    update!(removing_at: nil, removed_by: nil)
+  end
+
+  # Whether its removal goes on without him: not once its change waits for an approval or failed.
+  def removal_goes_on? = removing_at.present? && !removal_change&.waiting_for_approval? && !removal_change&.failed?
+
+  # Whether the code that was given for the removal approves change: this very key, this removal and its person, within a day.
+  REMOVAL_CODE = 1.day
+  def removal_allows?(change)
+    removing_at.present? && removing_at > REMOVAL_CODE.ago && removal_change == change && fingerprint == change.files.last.dig("removed_keys", "keys").last["fingerprint"] &&
+      removed_by.present? && change.requested_by_type == "operator" && change.requested_by_id == removed_by_id
+  end
+
   # The newest change that takes it off main, or nil before there is one.
-  def removal_change = removing_at && ChangeRequest.where(kind: "deploy_key", root: tenant, created_at: removing_at..).order(:id).select(&:removes_key?).last
+  def removal_change = removing_at && ChangeRequest.where(kind: "deploy_key", root: tenant, created_at: removing_at..).where.not(state: "superseded").order(:id).select(&:removes_key?).last
 
   # As whoever gave the code, whose approval it is (Runs::ProposeJob#approve_removal!).
   def propose_removal!
     entry = { "fingerprint" => fingerprint, "name" => file_name, "tenant" => tenant, "on" => removing_at.utc.to_date.iso8601 }
     ChangeRequest.propose!(root: tenant, kind: "deploy_key", title: "Remove #{tenant}'s deploy key", files: [ { "delete" => Generated::DeployKeyFile.path_for(tenant) }, { "removed_keys" => { "keys" => [ entry ] } } ], actor: removed_by || Audit::SYSTEM)
-  rescue ChangeRequest::Held
-    nil # the daily run tries again
+  rescue ChangeRequest::Held, ActiveRecord::RecordNotUnique
+    nil # a move holds the tenant, and the daily run tries again; or there is one already
   end
 
   # What a page showed of it: the key, and the instances without it.
