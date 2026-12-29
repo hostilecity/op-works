@@ -10,9 +10,9 @@ RSpec.describe "SSH keys from main and from plans" do
 
   def shared(*keys) = repo.join("tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n#{keys.map { "  \"#{_1}\",\n" }.join}]\n")
 
-  def on_main(key) = repo.join("tf-config/generated/ssh_keys/shop.tfvars").write(Generated::DeployKeyFile.new(tenant: "shop", public_key: key).content)
+  def on_main(text) = repo.join("tf-config/tenants/shop/instance_web-1.deploy.pub").tap { _1.dirname.mkpath }.write(text)
 
-  def sync(tenant = "shop") = Runs::SshKeysSync.new(repo:, tenant:, log:).call
+  def sync(tenant = "shop", **) = Runs::SshKeysSync.new(repo:, tenant:, log:, **).call
 
   describe Runs::SshKeysSync do
     it "records the personal keys by their comments, without the console's own, and forgets one that is gone" do
@@ -39,28 +39,36 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(SshKey.personal.count).to eq(1)
     end
 
-    it "knows since when main has the tenant's deploy key, and takes one that nobody made here for what it is" do
-      tenant = new_tenant!("shop")
+    it "knows since when main has an instance's deploy key, takes another for one nobody made, and forgets one that is gone" do
+      new_tenant!("shop")
       shared
-      key = SshKey.make!(tenant:, public_key:, actor: create(:operator))
+      web = Instance.create!(tenant: "shop", name: "web-1", address: "module.web-1", in_git: true, in_state: true, deploy_key: { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com" })
+      sync # one that was the tenant's stays, though main hasn't its file
+      expect(web.reload.deploy_key).to include("by" => "jane@example.com").and(satisfy { !_1.key?("main_at") })
+      on_main("#{public_key} web-1-deploy-key\n")
       sync
-      expect(key.reload.main_at).to be_nil
-      on_main(public_key)
+      expect(web.reload.deploy_key).to include("by" => "jane@example.com", "main_at" => be_present)
+      on_main("#{public_key(:second)} x\n")
+      sync(now: 1.minute.ago) # a plan that began before main had the first
+      expect(web.reload.deploy_key["fingerprint"]).to eq(console_key)
       sync
-      expect(key.reload).to have_attributes(main_at: be_present, made_by_label: be_present)
-      on_main(public_key(:second))
+      expect(web.reload.deploy_key).to match("public_key" => public_key(:second), "fingerprint" => console_key(:second), "main_at" => be_present, "stranger" => true)
+      on_main("not a key\n")
       sync
-      expect(key.reload).to have_attributes(fingerprint: console_key(:second), made_by_label: nil, made_at: nil, used_at: nil)
-      # One made since, which main hasn't got yet, stays.
-      SshKey.make!(tenant:, public_key:, actor: create(:operator), replaces: console_key(:second))
+      expect(log).to have_received(:console).with(/instance_web-1.deploy.pub isn't one public key, so web-1's deploy key can't be read/)
+      repo.join("tf-config/tenants/shop/instance_web-1.deploy.pub").delete
       sync
-      expect(key.reload).to have_attributes(fingerprint: console_key, main_at: nil)
-      SshKey.delete_all
+      expect(web.reload.deploy_key).to be_nil
+    end
+
+    it "keeps a tenant's key from before as each instance's own, where it is on one" do
+      new_tenant!("shop")
+      shared
+      SshKey.create!(kind: "deploy", tenant: "shop", name: "shop", public_key:, fingerprint: console_key, made_by_label: "jane@example.com", made_at: Time.utc(2026, 12, 28, 9), main_at: Time.current)
+      web, db = %w[web-1 db-1].map { |name| Instance.create!(tenant: "shop", name:, address: "module.#{name}", in_git: true, in_state: true) }
+      web.update!(ssh_keys: [ { "fingerprint" => console_key } ])
       sync
-      expect(SshKey.deploy_of("shop").fingerprint).to eq(console_key(:second))
-      repo.join("tf-config/generated/ssh_keys/shop.tfvars").delete
-      sync
-      expect(SshKey.deploy_of("shop").main_at).to be_nil
+      expect([ web, db ].map { _1.reload.deploy_key }).to eq([ { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com", "at" => "2026-12-28T09:00:00Z" }, nil ])
     end
   end
 

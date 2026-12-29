@@ -4,22 +4,44 @@ module SshKeysHelper
   def ssh_key_status(row)
     all = row.instances.size
     count = "On #{row.on.size} of #{all}"
-    if row.elsewhere.any? then [ :warn, "Also on #{few_instances(row.elsewhere)}", "Not #{row.name}'s" ]
-    elsif all.zero? then [ :idle, "No instances", nil ]
+    return instance_key_status(row.instance) if row.instance
+
+    if all.zero? then [ :idle, "No instances", nil ]
     elsif row.missing.any? then [ :warn, "Not on #{few_instances(row.missing)}", count ]
     elsif row.unread.any? then [ :idle, count, "Not known for #{few_instances(row.unread)}" ]
     else [ :ok, all == 1 ? "On #{row.on.first.name}" : "On all #{all}", ("Limited on #{few_instances(row.limited)}" if row.limited.any?) ]
     end
   end
 
+  # The same of an instance's own deploy key (InstanceKey). In its Settings the instance isn't named again.
+  def instance_key_status(instance)
+    key = instance.deploy_key
+    if key["stranger"] then [ :warn, "Nobody made it here", "It goes on no instance until you keep it" ]
+    elsif instance.deploy_key_owed? && instance.power_state == "off" then [ :held, "Not on #{instance.name} yet", "It's off. It goes on once it's back" ]
+    elsif instance.ssh_keys_unknown then [ instance.power_state == "off" ? :held : :warn, "Not known for #{instance.name}", instance.ssh_keys_unknown ]
+    elsif !instance.deploy_key_owed? then [ :ok, "On #{instance.name}", ("Limited" if instance.ssh_keys.any? { _1["fingerprint"] == key["fingerprint"] && _1["limited"] }) ]
+    elsif (run = Run.where(job_type: "ssh_keys", root: instance.tenant, state: %w[queued running]).last) then [ :run, "Being added to #{instance.name}", nil, run_path(run) ]
+    else [ :warn, "Not on #{instance.name}", instance.ssh_keys_note ]
+    end
+  end
+
+  # Who made it, or pasted it, and when.
+  def deploy_key_by(key) = key["by"] && with_times("#{key['pasted'] ? 'Pasted' : 'Made'} by #{key['by']}, %s", local_time(Time.zone.parse(key["at"]), :date))
+
+  # Whether its Settings have a line for a deploy key: nothing is deployed to a runner or a tunnel.
+  def deploy_key_line?(instance)
+    services = InstanceService.for(instance)&.services.to_h
+    instance.deploy_key || instance.deploy_key_change || (instance.in_git && instance.in_state && (services.keys & [ ServiceCatalog::TUNNEL, ServiceCatalog::RUNNER ]).empty?)
+  end
+
   # An instance whose keys nobody knows now: why, and when they were last read.
   def ssh_keys_unknown_status(instance) = list_status(:warn, "Not known for #{instance.name}", detail: safe_join([ instance.ssh_keys_unknown, ssh_keys_last_read(instance) ].compact, ". "))
 
-  # An instance's own line: "3", or "3, and 1 added by hand", or "3, and 1 more" for one that is another tenant's.
+  # An instance's own line: "3", or "3, and 1 added by hand".
   def ssh_keys_line(instance)
     extras = SshKeysPage.new.extras([ instance ])
     known = instance.ssh_keys.size - extras.size
-    extras.none? ? known.to_s : "#{known}, and #{extras.size} #{extras.any?(&:tenant) ? "more" : "added by hand"}"
+    extras.none? ? known.to_s : "#{known}, and #{extras.size} added by hand"
   end
 
   # With when, where that isn't now.

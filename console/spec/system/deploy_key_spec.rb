@@ -1,14 +1,14 @@
 require "rails_helper"
 require "open3"
 
-# A deploy key's pair, made in the browser (SSH-KEYS): only its public half is sent, and what is downloaded is a key OpenSSH reads.
-RSpec.describe "Making a tenant's deploy key", type: :system do
+# A deploy key's pair, made in the browser (DEPLOY-KEY-INSTANCE): only its public half is sent, and what is downloaded is a key OpenSSH reads.
+RSpec.describe "Making an instance's deploy key", type: :system do
   before do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return({ label: "debian13", ovf_path: "/rails/storage/images/debian13.ova" })
     HostCapacity.create!(vcpus: 16, memory_gb: 64, disk_gb: 1000, set_by_label: "owner@example.com")
     size = InstanceType.create!(name: "S", vcpus: 1, memory_gb: 2, disk_gb: 40)
-    new_tenant!("shop", interface_identifier: "opt9", root_written: true, deploy_key_not_needed: false)
+    new_tenant!("shop", interface_identifier: "opt9", root_written: true)
     cloudflare_checked!("example.net")
     vm_access!(:second)
     sign_in_in_browser
@@ -38,24 +38,25 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
     end
   end
 
+  def drafted = @draft.reload.form["deploy_key"]
+
   it "downloads a key OpenSSH reads, sends its public half alone, and then the request can be sent" do
     watched
     visit vm_request_step_path(@draft, "review")
     expect(page).to have_button("Request instance", disabled: true)
-    expect(page).to have_no_text("Paste a public key")
     click_on "Make and download"
-    expect(page).to have_text("Downloaded as shop-deploy-key")
+    expect(page).to have_text("Downloaded as web-1-deploy-key")
     expect(page).to have_no_button("Make and download")
     expect(page).to have_text("Nothing is created until you approve it.").and have_no_text("Download the deploy key first")
-    key = SshKey.deploy_of("shop")
-    expect(page).to have_text(key.fingerprint.first(15))
+    fingerprint = Integrations::InstanceAccess.fingerprint(drafted["public_key"])
+    expect(page).to have_text(fingerprint.first(15))
 
     Timeout.timeout(5) { sleep 0.05 until kept("files").any? }
     file = kept("files").sole
     expect(file).to start_with("-----BEGIN OPENSSH PRIVATE KEY-----\n").and end_with("-----END OPENSSH PRIVATE KEY-----\n")
-    expect(openssh("-y", "-P", "", file)).to eq([ "#{key.public_key} shop-deploy-key", true ])
+    expect(openssh("-y", "-P", "", file)).to eq([ "#{drafted['public_key']} web-1-deploy-key", true ])
     secret = file.lines[1..-2].map(&:strip)
-    expect(kept("sent").sole).to include(key.public_key, key.fingerprint)
+    expect(kept("sent").sole).to include(drafted["public_key"], fingerprint)
     expect([ kept("sent").join, page.html, page.evaluate_script("JSON.stringify([ { ...localStorage }, { ...sessionStorage }, location.href, history.state ])") ].join).not_to include(*secret.last(2), "PRIVATE KEY")
 
     click_on "Copy"
@@ -71,19 +72,20 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
 
     click_on "Request instance"
     expect(page).to have_text("Creating web-1")
-    expect(ChangeRequest.sole.files.last.dig("deploy_key", "public_key")).to eq(key.public_key)
+    expect(ChangeRequest.sole.files.last["deploy_key"]).to include("name" => "web-1", "public_key" => drafted["public_key"])
   end
 
-  it "replaces one that was never used, from the tenant's Settings, and says why when it can't" do
-    first = SshKey.make!(tenant: Tenant.find_by!(key: "shop"), public_key:, actor: Operator.last)
-    visit tenant_path("shop", tab: "settings")
+  it "replaces one that was made for the request before, and says why when it can't" do
+    first = InstanceKey.made(public_key, actor: Operator.last, fingerprint: console_key)
+    @draft.give_key!(first)
+    visit vm_request_step_path(@draft, "review")
     click_on "Replace and download"
-    expect(page).to have_text("Downloaded as shop-deploy-key")
-    expect(first.reload.fingerprint).not_to eq(console_key)
-    visit tenant_path("shop", tab: "settings")
-    first.update!(fingerprint: console_key, public_key:)
+    expect(page).to have_text("Downloaded as web-1-deploy-key")
+    expect(drafted["public_key"]).not_to eq(public_key)
+    visit vm_request_step_path(@draft, "review")
+    @draft.update_columns(form: @draft.form.merge("deploy_key" => first))
     click_on "Replace and download"
-    expect(page).to have_css("[role=alert]", text: "shop's deploy key is another by now. Reload the page")
+    expect(page).to have_css("[role=alert]", text: "The deploy key is another by now. Reload the page")
     expect(page).to have_no_text("Downloaded as")
     page.execute_script("window.fetch = async () => { throw new Error() }")
     click_on "Replace and download"
@@ -93,9 +95,14 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
     expect(page).to have_css("[role=alert]", text: "It wasn't saved. Reload the page and try again")
   end
 
-  it "takes a pasted public key where the browser can't make one, and keeps a private one on the page" do
+  it "takes a pasted public key, alone where the browser can't make one, and keeps a private one on the page" do
+    visit vm_request_step_path(@draft, "review")
+    expect(page).to have_button("Make and download")
+    find("summary", text: "Paste a public key instead").click
+    expect(page).to have_field("Public key")
     page.driver.browser.evaluate_on_new_document("crypto.subtle.generateKey = async () => { throw new Error() }")
     visit vm_request_step_path(@draft, "review")
+    expect(page).to have_field("Public key")
     expect(page).to have_no_button("Make and download")
     fill_in "Public key", with: VmAccessSupport.pair(:first).first
     click_on "Save"
@@ -103,29 +110,9 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
     expect(find_field("Public key").value).to eq("")
     fill_in "Public key", with: public_key
     click_on "Save"
-    expect(page).to have_text("Saved shop's deploy key")
+    expect(page).to have_text("Saved the deploy key")
     expect(page).to have_button("Request instance", disabled: false)
-  end
-
-  it "leaves nothing of a key behind on the page it was made or typed on" do
-    visit tenant_path("shop", tab: "settings")
-    find("summary", text: "Paste a public key").click
-    fill_in "Public key", with: "typed"
-    click_on "Make and download"
-    expect(page).to have_text("Downloaded as shop-deploy-key")
-    click_on "Instances", match: :first
-    expect(page).to have_css("h1", text: "Instances")
-    page.go_back
-    expect(page).to have_button("Replace and download")
-    expect(page).to have_no_text("Downloaded as")
-    find("summary", text: "Paste a public key").click
-    expect(find_field("Public key").value).to eq("")
-    fill_in "Public key", with: "typed"
-    page.execute_script("window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))")
-    expect(find_field("Public key").value).to eq("")
-    page.execute_script("window.stays = true; window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
-    expect(page).to have_button("Replace and download")
-    Timeout.timeout(5) { sleep 0.05 while page.evaluate_script("window.stays") }
+    expect(drafted).to include("public_key" => public_key, "pasted" => true)
   end
 
   it "asks for a public key when making one stops working" do
@@ -138,13 +125,39 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
     expect(page).to have_no_button("Make and download")
   end
 
-  it "goes on the instances that are there right after it was made, once that is approved" do
-    overview_vm!("web-1", "shop")
-    visit tenant_path("shop", tab: "settings")
-    click_on "Make and download"
-    expect(page).to have_text("Downloaded as shop-deploy-key")
-    click_on "Add to web-1"
-    expect(page).to have_css("h1", text: "Add shop's deploy key")
-    expect(ChangeRequest.sole).to have_attributes(kind: "deploy_key", state: "proposing")
+  describe "for an instance that is there" do
+    let!(:web) { overview_vm!("web-1", "shop") }
+
+    it "is made in its Settings, whose dialog stays with the key and leads to the approval" do
+      watched
+      visit instance_path(web, tab: "settings")
+      click_on "Make and download"
+      expect(page).to have_css("#deploy_key_dialog:modal")
+      within("#deploy_key_dialog") { click_on "Make and download" }
+      expect(page).to have_text("Downloaded as web-1-deploy-key")
+      Timeout.timeout(5) { sleep 0.05 until kept("files").any? }
+      change = ChangeRequest.sole
+      expect(openssh("-y", "-P", "", kept("files").sole).first).to eq("#{change.instance_key['public_key']} web-1-deploy-key")
+      within("#deploy_key_dialog") { expect(page).to have_no_button("Make and download").and have_no_link("Cancel") }
+      click_on "Go to the approval"
+      expect(page).to have_css("h1", text: "Add web-1's deploy key")
+      expect(change).to have_attributes(kind: "deploy_key", state: "proposing")
+    end
+
+    it "leaves nothing of a key behind on the page it was made or typed on" do
+      visit instance_path(web, tab: "settings", dialog: "deploy_key")
+      find("summary", text: "Paste a public key instead").click
+      fill_in "Public key", with: "typed"
+      page.execute_script("window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))")
+      expect(find_field("Public key").value).to eq("")
+      fill_in "Public key", with: public_key
+      click_on "Add"
+      expect(page).to have_css("h1", text: "Add web-1's deploy key")
+      page.go_back
+      expect(page).to have_text("Being added")
+      expect(page).to have_no_css("#deploy_key_dialog")
+      page.execute_script("window.stays = true; window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+      expect(page).to have_css("#deploy_key")
+    end
   end
 end

@@ -45,6 +45,12 @@ class Instance < ApplicationRecord
   # Whether the key with this fingerprint is known to sign in to it (SSH-KEYS).
   def opened_by?(fingerprint) = Array(ssh_keys).any? { _1["fingerprint"] == fingerprint }
 
+  # Whether its deploy key was approved and isn't known to be on it (InstanceKey).
+  def deploy_key_owed? = deploy_key.present? && !deploy_key["stranger"] && !opened_by?(deploy_key["fingerprint"])
+
+  # The open change that gives it one, or nil.
+  def deploy_key_change = ChangeRequest.pending.find_by(kind: "deploy_key", target_path: Generated::InstanceKeyFile.path_for(tenant, name))
+
   # Why nobody knows which keys open it now, or nil: it was never read, the last read failed, or that was long ago. What was read
   # before stays, with when.
   SSH_KEYS_CURRENT = 2.days

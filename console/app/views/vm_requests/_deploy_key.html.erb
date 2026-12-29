@@ -1,0 +1,22 @@
+<%# The deploy key of the instance being requested (DEPLOY-KEY-INSTANCE; mockups deploy-key-review*.html), made by the deploy-key controller, in the browser.
+    What it sends beside the request's own form is in deploy_key_forms. %>
+<%# locals: (request:, draft:) %>
+<% key, file = request.deploy_key, "#{request.name.presence || 'instance'}-deploy-key" %>
+<div data-controller="deploy-key" data-deploy-key-url-value="<%= request_deploy_key_path(draft) %>" data-deploy-key-replaces-value="<%= request.deploy_key_fingerprint %>" data-deploy-key-file-value="<%= file %>">
+  <div data-deploy-key-target="before">
+    <% if key %>
+      <p><%= short_fingerprint(request.deploy_key_fingerprint) %></p>
+      <p class="hint text-[12.5px]"><%= deploy_key_by(key) %></p>
+    <% else %>
+      <p><%= request.no_deploy_key? ? "Not needed" : "None yet" %></p>
+    <% end %>
+    <div class="dk-acts">
+      <button type="button" class="btn-outline" data-deploy-key-target="make" data-action="deploy-key#make" hidden><%= key ? "Replace and download" : "Make and download" %></button>
+      <% unless request.no_deploy_key? %><button type="submit" form="deploy_key_not_needed" class="chg-quiet">Not needed</button><% end %>
+    </div>
+    <%= render "deploy_keys/paste", form: "paste_deploy_key", file: %>
+    <p class="hint text-[12.5px]"><% if key && !key["pasted"] %>The file from <%= local_time(Time.zone.parse(key["at"]), :date) %> stops working.<% elsif !request.no_deploy_key? %>Whoever has it can do anything on <%= request.name.presence || "the instance" %>. The console never sees it.<% end %></p>
+  </div>
+  <div data-deploy-key-target="after" hidden tabindex="-1"><%= render "deploy_keys/made", file: %></div>
+  <p class="field-error" role="alert" data-deploy-key-target="error" hidden></p>
+</div>

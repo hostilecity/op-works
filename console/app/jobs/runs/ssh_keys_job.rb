@@ -1,14 +1,13 @@
 module Runs
-  # Puts the keys main lists, the console's own and the tenant's deploy key on the tenant's instances that aren't known to have the
-  # deploy key (SSH-KEYS; ansible/ssh_keys.yml), one after another. It adds, and takes nothing off.
+  # Puts the keys main lists, the console's own and the instance's own deploy key (InstanceKey) on each of the tenant's instances that
+  # isn't known to have its deploy key (SSH-KEYS; ansible/ssh_keys.yml), one after another. It adds, and takes nothing off.
   #
   # On each it plays twice. The first sets an undo on the instance, then adds the keys. The second signs in by a connection of its
   # own, with the console's key alone, and calls the undo off: an open connection proves nothing about the file. When it can't,
   # the instance puts its old file back by itself, within 2 minutes or when it next starts.
   #
   # One that is off is left for later, and one that fails doesn't stop the others: each keeps why (Instance#ssh_keys_note), and
-  # Runs.put_owed_keys! tries them again. Only a key approved for the instances that exist (SshKey#everywhere_at), and only while
-  # main has that very key.
+  # Runs.put_owed_keys! tries them again. Only a key that was approved, and only while main has that very key for the instance.
   class SshKeysJob < RunJob
     include TerraformWork
     include SshKeysReport
@@ -29,14 +28,9 @@ module Runs
       tenant = run.parameters.fetch("tenant")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        key = approved_key!(tenant, workspace)
-        wanted = wanted_keys(tenant, workspace, key)
-        off, on = key.missing.partition { _1.power_state == "off" }
+        off, on = InstanceKey.owed(tenant).partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
-        done, failed = on.partition do |instance|
-          still!(key)
-          put(instance, wanted, key, log, workspace)
-        end
+        done, failed = on.partition { put(_1, log, workspace) }
         said = summary(done, off, failed)
         run.update_columns(summary: said)
         raise Runs::Failure.new("check_failed", said) if failed.any?
@@ -47,34 +41,34 @@ module Runs
 
     private
 
-    def approved_key!(tenant, workspace)
-      key = SshKey.deploy_of(tenant)
-      raise Runs::Failure.new("refused", "#{tenant}'s deploy key isn't approved for its instances: nothing was changed") unless key&.everywhere_at
+    # The instance's deploy key, asked again right before it goes on: the run may be long. On main it is in its own file, or was its
+    # tenant's.
+    def approved_key!(instance, workspace)
+      key = Instance.current.find_by(id: instance.id)&.deploy_key
+      raise Runs::Failure.new("refused", "#{instance.name}'s deploy key was changed while it was being added") unless key && key["fingerprint"] == instance.deploy_key["fingerprint"] && !key["stranger"]
 
-      main = deploy_key(workspace, tenant)
-      return key if main == key.public_key
+      repo = workspace.join("repo")
+      main = Generated::InstanceKeyFile.read(repo, instance.tenant, instance.name) || (Generated::DeployKeyFile.read(repo, instance.tenant) if Tenants::Roots::NAME.match?(instance.tenant))
+      raise Runs::Failure.new("refused", "main has #{main ? 'another' : 'no'} deploy key for #{instance.name}") unless main == key["public_key"]
 
-      raise Runs::Failure.new("refused", "main has #{main ? "another deploy key for #{tenant} than the one approved here" : "no deploy key for #{tenant}"}: nothing was changed")
+      key
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", e.message)
     end
 
-    # Asked again before each instance: the run may be long, and the key another by now.
-    def still!(key)
-      return if SshKey.exists?(id: key.id, fingerprint: key.fingerprint, everywhere_at: key.everywhere_at)
-
-      raise Runs::Failure.new("refused", "#{key.tenant}'s deploy key was changed while it was being added: it went on no more instances")
-    end
-
-    # As a new instance's first boot has them: what main lists, then the console's own and the tenant's.
-    def wanted_keys(tenant, workspace, key)
+    # As a new instance's first boot has them: what main lists, then the console's own and the instance's.
+    def wanted_keys(instance, workspace, key)
       console = Integrations::Checks::VmAccess.public_key(@credentials.fetch("vm_access")) or raise Runs::Failure.new("refused", "the Instance access key can't be read: test it in Settings, Integrations")
-      listed = ConsoleKey.listed(var_files(workspace, root_dir(workspace, tenant)).map { _1.delete_prefix("-var-file=") })
+      listed = ConsoleKey.listed(var_files(workspace, root_dir(workspace, instance.tenant)).map { _1.delete_prefix("-var-file=") })
       @console_fingerprint = Integrations::InstanceAccess.fingerprint(console)
-      [ *listed, "#{console.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}", "#{key.public_key} #{key.file_name}" ].uniq { _1.split(" ").first(2) }
+      [ *listed, "#{console.split(' ').first(2).join(' ')} #{ConsoleKey::COMMENT}", "#{key['public_key']} #{instance.name}-deploy-key" ].uniq { _1.split(" ").first(2) }
     end
 
     # Whether the instance has them now.
-    def put(instance, wanted, key, log, workspace)
+    def put(instance, log, workspace)
       name = instance.name
+      key = approved_key!(instance, workspace)
+      wanted = wanted_keys(instance, workspace, key)
       host = ansible_host(log, workspace, instance.tenant, name)
       found = play!(name, host, log, workspace, failed: "The keys weren't added to #{name}: read the log", "ssh_keys_user" => @ssh_user, "ssh_keys_wanted" => wanted)
       found = keep!(name, host, log, workspace, found["token"].to_s) if found["changed"]
@@ -103,7 +97,6 @@ module Runs
       raise Runs::Failure.new("error", "#{instance.name} doesn't report the deploy key it was given") unless keys.any? { _1["kind"] == "deploy" }
 
       instance.update_columns(ssh_keys: keys, ssh_keys_note: nil, ssh_keys_read_at: Time.current, ssh_keys_unread: nil)
-      SshKey.used!(keys)
     end
 
     def summary(done, off, failed)

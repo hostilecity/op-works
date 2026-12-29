@@ -1,0 +1,8 @@
+<%# A public key in place of one made here (DEPLOY-KEY-INSTANCE). form: the form that sends it, by its id. %>
+<%# locals: (form:, file:, button: "Save") %>
+<details class="det dk-paste" data-deploy-key-target="paste"><summary>Paste a public key instead</summary>
+  <label class="sr-only" for="deploy_key_public_key">Public key</label>
+  <textarea id="deploy_key_public_key" name="public_key" form="<%= form %>" rows="3" required maxlength="2048" spellcheck="false" autocomplete="off" class="field-input font-mono" placeholder="ssh-ed25519 AAAA…" data-deploy-key-target="typed"></textarea>
+  <button type="submit" form="<%= form %>" class="btn-outline" data-action="deploy-key#check"><%= button %></button>
+  <p class="hint text-[12.5px]">Make one with <code>ssh-keygen -t ed25519 -f <%= file %></code></p>
+</details>

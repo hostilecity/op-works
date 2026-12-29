@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-S.5. Decisions: [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md). It changes [SSH-KEYS](ssh-keys.md), which has all that isn't said here.
 
-**The owner approved the drawings and this page on 2026-12-28 (#710).** Step 1 is built: an instance's file reads its key's file, if there is one.
+**The owner approved the drawings and this page on 2026-12-28 (#710).** Steps 1 and 2 are built.
 
 ## Decided by the owner, 2026-12-28
 
@@ -83,6 +83,6 @@ One run does both, in one write of the instance's file: the new key's line in, e
 ## Order of the work
 
 1. **The key's file, and the line that reads it,** with the proof that they plan nothing for an instance that exists. **Built.**
-2. **The switch.** Request instance, the approval, a rebuild, a rename, a move and a retire, the run that puts keys on, the instance's Settings and Settings, SSH keys. No tenant key any more.
+2. **The switch.** Request instance, the approval, a rebuild, a rename, a move and a retire, the run that puts keys on, the instance's Settings and Settings, SSH keys. No tenant key any more. The file goes into first boot's data as it is, so a plan that makes or rebuilds an instance is refused unless its file is one plain public key: one line, no options, no link. The worker and `bin/tf` both check it. **Built.** What stays for changes from before it, `tf-config/generated/ssh_keys/` and the database's tenant keys, goes once none of those waits.
 3. **Replace.**
 4. **Remove,** once ADR 0001's exception is approved.
