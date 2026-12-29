@@ -201,8 +201,26 @@ module Runs
         return false unless action.update?
 
         both(action, fqdn(action, :after), "content") if action.changed.any? { _1.key == "content" }
+        kept_for(action)
         true
       end
+
+      # From an hour to 5 minutes (DNS-TTL); any other time is left to be listed.
+      LIVES = { 3600 => "1 hour", 300 => "5 minutes" }.freeze
+
+      # Its row is marked, so that the page of several tenants tells it from all else.
+      def kept_for(action)
+        return unless life_changes?(action)
+
+        name = fqdn(action, :after)
+        both(action, "#{name}'s DNS record is remembered for", "ttl") { LIVES[_1] }
+        @rows.last["dns_time"] = name if @change.puts_back_several?
+      end
+
+      def life_changes?(action) = action.changed.any? { _1.key == "ttl" } && [ :before, :after ].all? { LIVES.key?(action.public_send(_1, "ttl")) }
+
+      # Whether that is all that changes, which its row says.
+      def only_kept_for?(action) = action.type == "cloudflare_record" && action.update? && life_changes?(action) && action.changed.all? { _1.key == "ttl" || PlanSettings.provider_only?(action.type, _1) }
 
       def retire?(action)
         return tunnel_removed?(action) if action.address.start_with?("module.tunnel_#{@name}.")

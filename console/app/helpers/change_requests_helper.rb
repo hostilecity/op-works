@@ -24,6 +24,8 @@ module ChangeRequestsHelper
     change = page.change
     return "#{change.source_label} → #{change.target_label}" if change.kind == "move"
 
+    return pluralize(change.put_back_kept.size, "tenant") if page.tenant.nil? && change.puts_back_several?
+
     page.tenant && Tenants::Roots.label(page.tenant)
   end
 

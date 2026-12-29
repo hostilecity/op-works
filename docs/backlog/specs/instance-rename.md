@@ -128,7 +128,7 @@ The `moved` blocks go with the file's next write. Until then Terraform refuses a
 ## What is interrupted
 
 - **The instance:** nothing restarts, and its address stays.
-- **The old DNS name:** gone at once. Machines that looked it up may remember it for up to an hour (`ttl = 3600`).
+- **The old DNS name:** gone at once. Machines that looked it up may remember it for up to 5 minutes (`ttl = 300`, DNS-TTL).
 - **Access rules for it:** from the DNS change until OPNsense resolves the new name.
 - **Public hostnames routed to it:** from the DNS change until each tunnel has its new configuration.
 

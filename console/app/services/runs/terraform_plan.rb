@@ -387,11 +387,12 @@ module Runs
 
     # What an apply would do that wasn't changed outside Terraform: what main has that was never applied. Each thing by its
     # instance's name, or its address. What only the apply will know isn't one.
-    def ahead
+    # but: a change to leave out.
+    def ahead(&but)
       outside = Array(@plan["resource_drift"]).index_by { _1["address"] }
       managed_changes.filter_map do |change|
         drift = outside[change["address"]]
-        next if drift && change.dig("change", "actions") != %w[update]
+        next if (drift && change.dig("change", "actions") != %w[update]) || but&.call(change)
 
         changed = PlanAction.new(change, root: nil).changed.reject { _1.unknown || PlanSettings.provider_only?(change["type"], _1) }.map(&:top)
         moved = drift ? PlanAction.new(drift, root: nil).changed.map(&:top) : []

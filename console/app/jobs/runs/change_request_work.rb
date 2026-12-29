@@ -4,6 +4,7 @@ module Runs
   module ChangeRequestWork
     extend ActiveSupport::Concern
     include ReachWork
+    include SeveralPlans
 
     included do
       parameter :root, :root # a tenant's root, or the network project for an access or tenant change
@@ -176,6 +177,8 @@ module Runs
     #
     # A request's rules (Runs::ReachWork) are planned and checked on their own, and bound with the rest.
     def plan_change(log, workspace, change, lock: false)
+      return plan_several(log, workspace, change, lock:) if change.puts_back_several?
+
       rules = reach_plan(change, log, workspace, lock:)
       plan = checked_plan(log, change, plan_roots(log, workspace, change, lock:))
       rules ? ReachWork::RequestPlan.new(rules, plan, root: change.root) : plan
@@ -199,10 +202,11 @@ module Runs
     def checked_plan(log, change, plans)
       why = takeover_moved_by(plans, change) and raise Runs::Failure.new("refused", "#{why}. Nothing was changed", plan_again: true)
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
-      refuse_protected!(plan, change.root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
-      refuse_console_loss!(plan, change)
+      root = change.puts_back_several? ? plans.keys.first : change.root # each of several tenants is checked by itself
+      refuse_protected!(plan, root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
+      refuse_console_loss!(plan, change, root)
       refuse_disk_changes!(plan, change) unless change.detach? # its own check allows one disk less, and nothing else
-      refuse_unexpected_plan!(plan, change)
+      refuse_unexpected_plan!(plan, change, root)
       refuse_outside_access_apps!(plans, change)
       refuse_key_files!(plans, change)
       refuse_keyless!(log, plan)
@@ -216,7 +220,7 @@ module Runs
     # is where the route needs it: then the plan leaves it alone, and this change can clear what holds the takeover up.
     # Every such takeover counts: one whose record is in place says nothing of another's.
     def takeover_moved_by(plans, change)
-      change.unfinished_takeovers.each do |open|
+      change.unfinished_takeovers.select { plans.key?(_1.root) }.each do |open|
         moved = plans.fetch(open.root).managed_changes.find { |record| open.takes_over.key?(Generated::TunnelFile.hostname_at(record["address"])) } or next
         return [ change.unfinished_takeover_refusal(open), by_hand(moved) ].compact.join(". ")
       end
@@ -312,9 +316,9 @@ module Runs
     # A plan that destroys the console's own instance, protected or not, or powers it off, is refused, whatever it was for:
     # the worker applying it would stop midway. A volume's Grow and a rebuild check the instance they shut down themselves
     # (Runs::VolumeSequence#shut_down!); a rename's own check refuses a destroy of any instance.
-    def refuse_console_loss!(plan, change)
+    def refuse_console_loss!(plan, change, root = change.root)
       own = %w[volume_grow rebuild].include?(change.kind) ? [ change.instance_name ] : []
-      gone = change.kind == "rename" ? [] : Instance.current.where(tenant: change.root, address: plan.destroying).select { MoveRequest.console_vm?(_1) }.map(&:name) - own
+      gone = change.kind == "rename" ? [] : Instance.current.where(tenant: root, address: plan.destroying).select { MoveRequest.console_vm?(_1) }.map(&:name) - own
       raise Runs::Failure.new("refused", "the plan would destroy #{gone.first}, which runs this console: nothing was applied") if gone.any?
 
       names = plan.powering_off - own
@@ -349,8 +353,8 @@ module Runs
     # An Add or an Attach (VOLUME-DISKS) attaches a disk to the VM: an update in place.
     ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete], "volume_add" => %w[update], "volume_attach" => %w[update] }.freeze
 
-    def refuse_unexpected_plan!(plan, change)
-      return refuse_put_back_plan!(plan, change) if change.puts_back?
+    def refuse_unexpected_plan!(plan, change, root = change.root)
+      return refuse_put_back_plan!(plan, root) if change.puts_back?
       return refuse_access_control_plan!(plan, change) if %w[access_control access_list].include?(change.kind)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
@@ -415,12 +419,12 @@ module Runs
     # before this.
     MADE_EMPTY = %w[vsphere_virtual_machine vsphere_virtual_disk].freeze
 
-    def refuse_put_back_plan!(plan, change)
+    def refuse_put_back_plan!(plan, root)
       wrong = plan.managed_changes.filter_map do |resource|
         actions = resource.dig("change", "actions")
         "#{actions.join(' and ')} #{resource['address']}" if actions.intersect?(%w[delete forget]) || (actions.include?("create") && MADE_EMPTY.include?(resource["type"]))
       end
-      what = "putting #{Tenants::Roots.label(change.root)} back only changes what is there"
+      what = "putting #{Tenants::Roots.label(root)} back only changes what is there"
       raise Runs::Failure.new("refused", "#{what}, but the plan would #{wrong.first(3).to_sentence}: nothing was changed") if wrong.any?
 
       asleep = plan.updated_while_suspended
@@ -432,11 +436,13 @@ module Runs
 
     # Such a change that did some of it is done; one that did nothing ends, and the instances are read again.
     def nothing_to_put_back!(change, log)
-      Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
-      raise Runs::Final.new("refused", "there is nothing to put back: #{Tenants::Roots.label(change.root)} is as it should be") unless change.applying? || change.touched_at
+      several = change.puts_back_several?
+      Runs.refresh_plans!(roots: several ? change.put_back_tenants : [ change.root ], actor: Audit::SYSTEM)
+      now = several ? "every tenant is" : "#{Tenants::Roots.label(change.root)} is"
+      raise Runs::Final.new("refused", "there is nothing to put back: #{now} as it should be") unless change.applying? || change.touched_at
 
       change.update!(state: "applied", failure: nil)
-      log.console("Nothing is left to put back: #{Tenants::Roots.label(change.root)} is as it should be.")
+      log.console("Nothing is left to put back: #{now} as it should be.")
     end
 
     # A Detach's plan (VOLUME-DELETE-ATTACHED), which is never applied while it changes anything: the VM loses this one disk,
