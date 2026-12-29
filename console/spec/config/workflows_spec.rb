@@ -381,15 +381,78 @@ RSpec.describe "GitHub workflows" do
       end
     end
 
-    it "is told from any other by its files alone, by the same list everywhere, and leaves none without a workflow" do
-      script = 'load ARGV[0]; puts JSON.generate(CiScope::GENERATED)'
-      list = JSON.parse(Open3.capture2(RbConfig.ruby, "-rjson", "-e", script, Rails.root.join("bin/ci-scope").to_s).first)
-      expect(list.grep(/[{}\[\]?+!]/)).to be_empty # which GitHub reads otherwise, or not at all
+    let(:lists) do
+      script = 'load ARGV[0]; puts JSON.generate([ CiScope::STARTS, CiScope::GENERATED ])'
+      JSON.parse(Open3.capture2(RbConfig.ruby, "-rjson", "-e", script, Rails.root.join("bin/ci-scope").to_s).first)
+    end
+
+    # As GitHub matches a file to a workflow's paths.
+    def listed?(globs, file) = globs.any? { File.fnmatch?(_1.sub(%r{/\*\*\z}, "/**/*"), file, File::FNM_PATHNAME | File::FNM_DOTMATCH) }
+
+    # The workflows that GitHub starts for a pull request that changes these files.
+    def started(files)
+      WORKFLOWS.slice(*pairs.to_a.flatten).select do |_, workflow|
+        only, ignored = on(workflow)["pull_request"].values_at("paths", "paths-ignore")
+        only ? files.any? { listed?(only, _1) } : files.any? { !listed?(ignored, _1) }
+      end.keys
+    end
+
+    it "is told from any other by its files alone, by the same lists everywhere, and leaves none without a workflow" do
+      starts, generated = lists
+      expect(starts.map { _1.delete_suffix("/**") } + generated).to all(match(/\A[^{}\[\]?+!]+\z/)) # which GitHub reads otherwise, or not at all
+      expect(generated.reject { listed?(starts, _1.gsub("*", "x")) }).to be_empty
       pairs.each do |file, full|
-        expect(on(WORKFLOWS[file])).to eq("pull_request" => { "paths" => list })
-        expect(on(WORKFLOWS[full])).to eq("pull_request" => { "paths-ignore" => list }, "push" => { "branches" => [ "main" ] })
+        expect(on(WORKFLOWS[file])).to eq("pull_request" => { "paths" => starts })
+        expect(on(WORKFLOWS[full])).to eq("pull_request" => { "paths-ignore" => generated }, "push" => { "branches" => [ "main" ] })
         expect(job(file)["steps"].find { _1["id"] == "scope" }["run"]).to end_with("ruby console/bin/ci-scope #{file}\n").or(eq("ruby console/bin/ci-scope #{file}"))
       end
+    end
+
+    # What each kind of change has in its files, all it can. A change writes some of its kind's, and a revert of its pull request
+    # changes the same ones, so each file has to start them by itself. nil: a kind that opens no pull request.
+    FILES = lambda do |own, from|
+      path = ->(root, file) { { "delete" => "#{Tenants::Roots.path(root)}/#{file}" } }
+      write, services, tunnel, volumes, access, key, old = %w[write services tunnel volumes access_control deploy_key old_keys].map { |type| { type => { "name" => "web-1", "tenant" => own } } }
+      variables = { "tenant_root" => { "tenant" => own, "file" => "variables.tf" } }
+      rules = [ { "access" => { "name" => "web-1" } }, { "tenant_access" => { "tenant" => own } } ]
+      root_files = Generated::TenantRoot::FILES.map { { "tenant_root" => { "tenant" => own, "file" => _1 } } }
+      protected = path.(own, "access_control_web-1.tf")
+      moved = [ write, services, key, old, path.(from, "instance_web-1.tf"), path.(from, "instance_web-1.services.yml"), path.(from, "instance_web-1.deploy.pub"), path.(from, "instance_web-1.deploy.old"), rules.first ]
+      { "request" => [ write, services, volumes, key ], "resize" => [ write ], "services" => [ services, tunnel ],
+        "retire" => [ *%w[tf deploy.pub deploy.old services.yml tunnel.tf].map { path.(own, "instance_web-1.#{_1}") }, protected, variables, volumes ],
+        "access" => rules, "access_migrate" => rules.reverse, "tenant" => [ { "tenants" => {} }, rules.last, *root_files ], "tenant_root" => [ { "tenant_root" => { "tenant" => own, "step" => "delete" } } ],
+        "move" => [ *moved, { "import" => { "name" => "web-1" } }, { "removed" => { "name" => "web-1" } } ],
+        "tidy" => [ path.(own, "import_web-1.tf"), path.(from, "removed_web-1.tf") ], "revert" => [ *moved, path.(own, "import_web-1.tf"), path.(from, "removed_web-1.tf") ],
+        "access_control" => [ access, protected, variables ], "access_list" => nil, "put_back" => nil,
+        "volume_add" => [ write ], "volume_attach" => [ write, volumes ], "volume_grow" => [ write, volumes ], "volume_delete" => [ write, volumes ], "volume_detach" => [ write, volumes ],
+        "rebuild" => [ write, key ], "rename" => [ write, services, tunnel, volumes, access, key, old, *rules, *%w[tf services.yml tunnel.tf deploy.pub deploy.old].map { path.(own, "instance_web-1.#{_1}") } ],
+        "rail_move" => [ write, rules.last ], "deploy_key" => [ key, old ], "ssh_key" => [ { "personal_keys" => {} }, { "removed_keys" => {} } ] }
+        .transform_values { |entries| Tenants::Roots.legacy?(own) ? entries&.-([ access, protected, variables, rules.last, *root_files ]) : entries } # only a new tenant has these
+    end
+
+    # The console merges a change only once both have a run on it, and gives up when none starts (Integrations::Github::REQUIRED).
+    it "starts for every kind of change that the console opens a pull request for, and with the full workflows for a legacy tenant's deletion alone" do
+      [ %w[shop legacy/lab], %w[legacy/lab shop] ].each do |own, from|
+        files = FILES.(own, from)
+        expect(files.keys).to match_array(ChangeRequest::KINDS)
+        files.each do |kind, entries|
+          change = ChangeRequest.new(kind:, root: own, source_root: from, files: entries || [ { kind => {} } ])
+          next expect([ change.of_main?, change.recorded_paths ]).to eq([ true, [] ]), kind if entries.nil?
+
+          expect(change.of_main?).to be(false), kind
+          paths = change.recorded_paths
+          expect(paths).to all(start_with("tf-config/")), kind
+          next expect(paths).to eq([ Tenants::Roots.path(own) ]) if kind == "tenant_root" # a folder, whose files are below
+
+          paths.each { |path| expect(started([ path ])).to eq(pairs.keys), "#{kind}: #{path}" }
+        end
+      end
+      # Its folder's files are the first ones, written by hand, and what is left of the console's.
+      hand = %w[backend.tf providers.tf variables.tf .terraform.lock.hcl README.md].map { "#{Tenants::Roots.path('legacy/lab')}/#{_1}" }
+      hand.each { |path| expect(started([ path ])).to match_array(pairs.to_a.flatten), path }
+      expect(started([ *hand, "tf-config/projects/lab/removed_web-1.tf" ])).to match_array(pairs.to_a.flatten)
+      # And no other pull request has a job that only waits.
+      %w[console/app/models/tenant.rb ansible/site.yml tf-config/modules/vm/main.tf docs/a.md].each { expect(started([ _1 ])).to eq(pairs.values), _1 }
     end
 
     it "has every check that the full workflows have for such a change, by the same steps" do
@@ -435,7 +498,7 @@ RSpec.describe "GitHub workflows" do
       pairs.each do |file, full|
         wait = job(file)["steps"].find { _1["id"] == "full" }
         expect(wait).to include("if" => "steps.scope.outputs.generated == 'false'", "run" => %(ruby console/bin/ci-full-result #{full} "#{Integrations::Github::REQUIRED.key(file)}"))
-        expect(wait.dig("env", "HEAD_SHA")).to eq("${{ github.event.pull_request.head.sha }}")
+        expect(wait["env"].except("GH_TOKEN")).to eq("HEAD_SHA" => "${{ github.event.pull_request.head.sha }}", "HEAD_BRANCH" => "${{ github.head_ref }}", "HEAD_REPO" => "${{ github.event.pull_request.head.repo.full_name }}")
         checks = job(file)["steps"].select { _1["id"] && %w[scope full].exclude?(_1["id"]) }
         expect(checks.map { _1["if"] }).to all(start_with("steps.scope.outputs.generated == 'true'"))
       end

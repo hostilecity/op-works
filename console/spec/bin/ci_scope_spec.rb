@@ -325,7 +325,8 @@ RSpec.describe "bin/ci-scope" do
     end
   end
 
-  # Each file the writer may write or delete, but a legacy tenant's whole root, is one that the one job checks.
+  # Each file the writer may write or delete is one that the one job checks, but for those of a legacy tenant's root, which goes
+  # whole: those have the full workflows too (spec/config/workflows_spec.rb has every kind of change).
   it "lists what the console generates, as its writer knows it" do
     script = 'load ARGV[0]; puts JSON.generate(CiScope::GENERATED)'
     patterns = JSON.parse(Open3.capture2(RbConfig.ruby, "-rjson", "-e", script, Rails.root.join("bin/ci-scope").to_s).first)

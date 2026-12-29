@@ -3,12 +3,16 @@
 # request that changes what the console generates and other files too: GitHub then starts both workflows, both have a job with
 # the required check's name, and so neither may say more than the other. With Ruby's standard library and curl alone.
 #
-#   GH_TOKEN=... HEAD_SHA=... console/bin/ci-full-result console-ci-full.yml "Console CI"
+#   GH_TOKEN=... HEAD_SHA=... HEAD_BRANCH=... HEAD_REPO=... console/bin/ci-full-result console-ci-full.yml "Console CI"
+#
+# Only a run of the pull request's own branch counts, as the console reads them (Integrations::Github#ours?): another branch, or
+# a fork's, can have the same commit.
 #
 # Fails when that run failed, was cancelled, skipped the job, or hasn't started within STARTS seconds, as when GitHub found no other
 # file, though console/bin/ci-scope did.
 require "json"
 require "open3"
+require "uri"
 
 STARTS = Integer(ENV.fetch("CI_FULL_STARTS", "600"))
 EVERY = Float(ENV.fetch("CI_FULL_EVERY", "20"))
@@ -26,8 +30,10 @@ rescue JSON::ParserError
 end
 
 workflow, job = ARGV
-sha = ENV["HEAD_SHA"].to_s
-abort "usage: GH_TOKEN=... HEAD_SHA=... console/bin/ci-full-result WORKFLOW JOB" unless job && sha.match?(/\A\h{40}\z/)
+sha, branch, repository = ENV.values_at("HEAD_SHA", "HEAD_BRANCH", "HEAD_REPO").map(&:to_s)
+abort "usage: GH_TOKEN=... HEAD_SHA=... HEAD_BRANCH=... HEAD_REPO=... console/bin/ci-full-result WORKFLOW JOB" unless job && sha.match?(/\A\h{40}\z/) && [ branch, repository ].none?(&:empty?)
+
+ours = ->(run) { run.values_at("head_sha", "event", "head_branch") == [ sha, "pull_request", branch ] && run.dig("head_repository", "full_name").to_s.casecmp?(repository) }
 
 $stdout.sync = true
 began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -35,7 +41,7 @@ waited = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - began }
 said = nil
 loop do
   # The newest, as when the pull request was closed and opened again.
-  run = api("actions/workflows/#{workflow}/runs?head_sha=#{sha}&event=pull_request&per_page=100")&.fetch("workflow_runs", nil)&.max_by { |found| found["id"] }
+  run = api("actions/workflows/#{workflow}/runs?#{URI.encode_www_form(head_sha: sha, branch:, event: 'pull_request', per_page: 100)}")&.fetch("workflow_runs", nil)&.select(&ours)&.max_by { |found| found["id"] }
   if run && run["status"] == "completed"
     jobs = run["conclusion"] == "success" ? api("actions/runs/#{run['id']}/jobs?per_page=100")&.fetch("jobs", nil) : []
     if jobs

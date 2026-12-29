@@ -58,8 +58,8 @@ module CiScope
   AREAS.each { |workflow, areas| areas.each_value { |area| area.paths.push(".github/workflows/#{workflow}", ".github/workflows/#{workflow.sub('-full', '')}", ".github/actions/**/*", "console/bin/ci-scope", "console/bin/ci-full-result").uniq! } }
 
   # What the console generates for instances and tenants (app/services/generated, ADR 0004). A pull request that changes nothing
-  # else has all its checks in one job of each of these workflows (CI-ONE-JOB). The workflows' own lists, which GitHub starts
-  # them by, are the same. Decided by the changed files alone, whoever made them.
+  # else has all its checks in one job of each of these workflows (CI-ONE-JOB), and the full ones don't start, whose own list is
+  # the same. Decided by the changed files alone, whoever made them.
   ONE_JOB = { "console-ci.yml" => "console-ci-full.yml", "infra-ci.yml" => "infra-ci-full.yml" }.freeze
   GENERATED = %w[
     tf-config/projects/*/instance_*
@@ -80,6 +80,10 @@ module CiScope
     tf-config/generated/ssh_keys/*.tfvars
     tf-config/generated/ssh_keys_removed.yml
   ].freeze
+  # The folders that the console writes or deletes in, which start the one-job workflows. The console waits for their runs
+  # before it merges, so they start for every change of its own: a legacy tenant's deletion takes hand-written files, and has
+  # none of those above. With any other file the full workflows start too, and the one job says what they said.
+  STARTS = %w[tf-config/projects/** tf-config/tenants/** tf-config/generated/**].freeze
   # The areas that the one job checks. If such a file ever needs another, the full workflow has it.
   IN_ONE_JOB = %w[terraform inventory].freeze
 

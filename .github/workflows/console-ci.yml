@@ -5,32 +5,19 @@
 #
 # The console reads this file's runs for its own changes (Integrations::Github::REQUIRED), so it keeps its name.
 #
-# GitHub starts this when any file of the list changed, and the full workflow when any other did. A pull request with both kinds
-# starts both, and then this job waits for the full one and says what it said, since two checks have the name. Which it
-# is, console/bin/ci-scope decides from the changed files themselves. Its list and the two here are the same
-# (spec/config/workflows_spec.rb).
+# GitHub starts this when any file changed in the folders that the console writes, and the full workflow when any did that isn't
+# one it generates. The console needs both files' runs, so this starts for each of its own changes, a legacy tenant's
+# deletion too, whose files are hand-written. A pull request that starts both has this job wait for the full one and say
+# what it said, since two checks have the name. Which it is, console/bin/ci-scope decides from the changed files
+# themselves: its STARTS is the list here, its GENERATED the full workflow's (spec/config/workflows_spec.rb).
 name: Console CI, generated files
 
 on:
   pull_request:
     paths:
-      - "tf-config/projects/*/instance_*"
-      - "tf-config/tenants/*/instance_*"
-      - "tf-config/projects/*/volumes_*.tf"
-      - "tf-config/tenants/*/volumes_*.tf"
-      - "tf-config/projects/*/import_*.tf"
-      - "tf-config/tenants/*/import_*.tf"
-      - "tf-config/projects/*/removed_*.tf"
-      - "tf-config/tenants/*/removed_*.tf"
-      - "tf-config/tenants/*/access_control_*.tf"
-      - "tf-config/tenants/*/backend.tf"
-      - "tf-config/tenants/*/providers.tf"
-      - "tf-config/tenants/*/variables.tf"
-      - "tf-config/tenants/*/.terraform.lock.hcl"
-      - "tf-config/projects/network/access_*.tf"
-      - "tf-config/generated/*.tfvars"
-      - "tf-config/generated/ssh_keys/*.tfvars"
-      - "tf-config/generated/ssh_keys_removed.yml"
+      - "tf-config/projects/**"
+      - "tf-config/tenants/**"
+      - "tf-config/generated/**"
 
 permissions:
   contents: read
@@ -91,6 +78,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: ruby console/bin/ci-full-result console-ci-full.yml "Console CI"
 
       # A step that was skipped isn't one that passed.

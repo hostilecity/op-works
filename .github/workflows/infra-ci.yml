@@ -6,23 +6,9 @@ name: Infra CI, generated files
 on:
   pull_request:
     paths:
-      - "tf-config/projects/*/instance_*"
-      - "tf-config/tenants/*/instance_*"
-      - "tf-config/projects/*/volumes_*.tf"
-      - "tf-config/tenants/*/volumes_*.tf"
-      - "tf-config/projects/*/import_*.tf"
-      - "tf-config/tenants/*/import_*.tf"
-      - "tf-config/projects/*/removed_*.tf"
-      - "tf-config/tenants/*/removed_*.tf"
-      - "tf-config/tenants/*/access_control_*.tf"
-      - "tf-config/tenants/*/backend.tf"
-      - "tf-config/tenants/*/providers.tf"
-      - "tf-config/tenants/*/variables.tf"
-      - "tf-config/tenants/*/.terraform.lock.hcl"
-      - "tf-config/projects/network/access_*.tf"
-      - "tf-config/generated/*.tfvars"
-      - "tf-config/generated/ssh_keys/*.tfvars"
-      - "tf-config/generated/ssh_keys_removed.yml"
+      - "tf-config/projects/**"
+      - "tf-config/tenants/**"
+      - "tf-config/generated/**"
 
 permissions:
   contents: read
@@ -80,6 +66,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: ruby console/bin/ci-full-result infra-ci-full.yml "Infra CI"
 
       # A step that was skipped isn't one that passed.
