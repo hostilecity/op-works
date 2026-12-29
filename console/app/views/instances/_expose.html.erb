@@ -31,7 +31,7 @@
         <div class="row2 custom-only">
           <%# required and the name's pattern are the script's to set, for Custom: a hidden field that lacks something would keep the form from being sent. %>
           <div class="fld-label"><%= f.label :name, "Name" %><%= f.text_field :name, value: value.("name"), maxlength: 31, class: "fld w-36", data: { expose_target: "field", pattern: "[a-z][a-z0-9\\-]{0,30}", ask: "Enter a name", rule: "Use lowercase letters, digits and hyphens, starting with a letter" } %></div>
-          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: value.("ports"), class: "fld w-44 font-mono", placeholder: "5432 or 8000-8010", data: { expose_target: "field", ask: "Enter a port" } %></div>
+          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: value.("ports"), class: "fld w-48 font-mono", placeholder: "5432 or 8000-8010", data: { expose_target: "field", ask: "Enter a port" } %></div>
           <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: value.("protocol", "TCP") }, class: "fld", data: { expose_target: "protocol" } %></div>
         </div>
       </fieldset>
