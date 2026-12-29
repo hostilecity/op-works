@@ -33,7 +33,7 @@ module ChangePlans
   def volume_file(path, size) = { "size" => size, "vmdk_path" => path, "datastore" => "datastore1", "datacenter" => "dc-01", "type" => "thin", "adapter_type" => "lsiLogic", "create_directories" => true }
 
   def record(name, content: "192.0.2.10", type: "A", **over)
-    { "name" => name, "type" => type, "content" => content, "value" => content, "ttl" => 3600, "zone_id" => ZONE, "proxied" => nil, "priority" => nil, "allow_overwrite" => false, "tags" => nil, "data" => [] }.merge(over.transform_keys(&:to_s))
+    { "name" => name, "type" => type, "content" => content, "value" => content, "ttl" => 300, "zone_id" => ZONE, "proxied" => nil, "priority" => nil, "allow_overwrite" => false, "tags" => nil, "data" => [] }.merge(over.transform_keys(&:to_s))
   end
 
   def firewall_rule(source: "any", to: "any", port: "", protocol: "TCP", on: "opt5", action: "pass", description: "opw rule", **over)
