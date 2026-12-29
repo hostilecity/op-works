@@ -97,10 +97,13 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
     page.driver.browser.evaluate_on_new_document("crypto.subtle.generateKey = async () => { throw new Error() }")
     visit vm_request_step_path(@draft, "review")
     expect(page).to have_no_button("Make and download")
-    fill_in "Public key", with: VmAccessSupport.pair(:first).first
-    click_on "Save"
-    expect(page).to have_css("[role=alert]", text: "That's a private key. It wasn't kept.")
-    expect(find_field("Public key").value).to eq("")
+    # A one-line field takes a file's lines as one. PuTTY's form says "Private-Lines", not "PRIVATE KEY".
+    [ VmAccessSupport.pair(:first).first, "PuTTY-User-Key-File-3: ssh-ed25519 Private-Lines: 1 AAAA" ].each do |private_key|
+      fill_in "Public key", with: private_key
+      click_on "Save"
+      expect(page).to have_css("[role=alert]", text: "That's a private key. It wasn't kept.")
+      expect(find_field("Public key").value).to eq("")
+    end
     fill_in "Public key", with: public_key
     click_on "Save"
     expect(page).to have_text("Saved shop's deploy key")

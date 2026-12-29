@@ -80,8 +80,9 @@ RSpec.describe Runs::PlanJob do
     expect(init["args"]).to eq(%w[init -input=false -no-color])
     expect(init["dir"]).to end_with("/repo/tf-config/projects/fleet")
     # Where the credentials go is the worker's to say, after every var file, with the certificate checked (R76-1, R76-2).
-    expect(terraform_plan["args"]).to eq(%w[plan -input=false -no-color -lock=false -detailed-exitcode -out=plan.tfplan
-                                            -var=vsphere_server=esxi.lan -var=vsphere_user=svc-console -var=vsphere_allow_unverified_ssl=false])
+    expect(terraform_plan["args"]).to eq(%w[plan -input=false -no-color -lock=false -detailed-exitcode -out=plan.tfplan] + [ terraform_plan["args"].grep(/\A-var-file=/).sole ] +
+                                         %w[-var=vsphere_server=esxi.lan -var=vsphere_user=svc-console -var=vsphere_allow_unverified_ssl=false])
+    expect(terraform_plan["args"].grep(/\A-var-file=/)).to all(end_with("/repo/tf-config/generated/ssh_keys.tfvars"))
     expect(terraform_plan["env"]).to include("TF_VAR_vsphere_password" => vsphere_password, "TF_VAR_cloudflare_api_token" => cloudflare_token,
                                              "GOOGLE_CREDENTIALS" => key, "TF_IN_AUTOMATION" => "1")
     # No home, CLI configuration or system git configuration from the repository or the worker (R76-7).

@@ -24,6 +24,7 @@ RSpec.describe "A deploy key's change" do
   def plans(keys)
     json = fleet_plan_with("web-1", "create")
     vm = json["resource_changes"].find { _1["address"] == "module.web-1.vsphere_virtual_machine.this" }
+    vm.merge!("mode" => "managed", "type" => "vsphere_virtual_machine")
     boot = "#cloud-config\n#{{ 'users' => [ { 'name' => 'engineer', 'ssh_authorized_keys' => keys } ] }.to_yaml}"
     vm["change"]["after"] = vm["change"]["after"].to_h.merge("extra_config" => { "guestinfo.userdata" => [ boot ].pack("m0") })
     plan_json(json)

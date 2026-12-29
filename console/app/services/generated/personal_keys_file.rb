@@ -13,7 +13,7 @@ module Generated
     def self.read(repo)
       path = Pathname(repo).join(PATH)
       text = path.read if path.file? && !path.symlink?
-      lines = Runs::ConsoleKey.listed([ path ]) if Header.state(text) == :intact
+      lines = listed(path) if Header.state(text) == :intact
       return lines if lines.present? && lines.all? { LINE.match?(_1) } && Header.wraps?(text, body_of(lines))
 
       raise Refused.new(:edited, PATH, "#{PATH} #{text ? "isn't as the console wrote it" : 'is missing'}, so nobody knows which keys belong on the instances. Put it back as it was in a pull request.")
@@ -29,6 +29,14 @@ module Generated
 
       raise Refused.new(:edited, SHARED, "#{SHARED} and #{PATH} list different SSH keys. Make them the same in a pull request.")
     end
+
+    # A list with anything but plain keys isn't the console's.
+    def self.listed(path)
+      Runs::ConsoleKey.listed([ path ])
+    rescue Runs::Failure
+      nil
+    end
+    private_class_method :listed
 
     # The list in shared.tfvars, or nil once it is gone from there.
     def self.shared_lines(repo)
