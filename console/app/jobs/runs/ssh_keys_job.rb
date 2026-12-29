@@ -41,14 +41,14 @@ module Runs
 
     private
 
-    # The instance's deploy key, asked again right before it goes on: the run may be long. On main it is in its own file, or was its
-    # tenant's.
+    # The instance's deploy key, asked again right before it goes on: the run may be long. On main it is in its own file, or in that of the
+    # tenant it was made for, which the instance may have left since.
     def approved_key!(instance, workspace)
       key = Instance.current.find_by(id: instance.id)&.deploy_key
       raise Runs::Failure.new("refused", "#{instance.name}'s deploy key was changed while it was being added") unless key && key["fingerprint"] == instance.deploy_key["fingerprint"] && !key["stranger"]
 
       repo = workspace.join("repo")
-      main = Generated::InstanceKeyFile.read(repo, instance.tenant, instance.name) || (Generated::DeployKeyFile.read(repo, instance.tenant) if Tenants::Roots::NAME.match?(instance.tenant))
+      main = Generated::InstanceKeyFile.read(repo, instance.tenant, instance.name) || SshKey.where(kind: "deploy", fingerprint: key["fingerprint"]).pick(:tenant)&.then { Generated::DeployKeyFile.read(repo, _1) }
       raise Runs::Failure.new("refused", "main has #{main ? 'another' : 'no'} deploy key for #{instance.name}") unless main == key["public_key"]
 
       key

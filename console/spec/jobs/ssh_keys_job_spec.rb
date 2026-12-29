@@ -55,7 +55,7 @@ RSpec.describe Runs::SshKeysJob do
           mkdir -p "$8/ansible" "$8/tf-config/tenants/shop" "$8/tf-config/generated/ssh_keys"
           cp "#{fake}/shared.tfvars" "$8/tf-config/"
           cp "#{fake}"/instance_*.deploy.pub "$8/tf-config/tenants/shop/" 2>/dev/null
-          [ -f "#{fake}/shop.tfvars" ] && cp "#{fake}/shop.tfvars" "$8/tf-config/generated/ssh_keys/" ;;
+          for list in shop old; do [ -f "#{fake}/$list.tfvars" ] && cp "#{fake}/$list.tfvars" "$8/tf-config/generated/ssh_keys/"; done ;;
         rev-parse) echo "#{'a' * 40}" ;;
       esac
       true
@@ -171,6 +171,17 @@ RSpec.describe Runs::SshKeysJob do
     expect(web.reload.ssh_keys_note).to eq("The keys weren't added to web-1: read the log")
   end
 
+  it "puts a key that was its old tenant's on an instance that moved before it was there" do
+    new_tenant!("old", root_written: true)
+    SshKey.create!(kind: "deploy", tenant: "old", name: "old", public_key: public_key(:second), fingerprint: console_key(:second), made_by_label: "jane@example.com", made_at: Time.current)
+    fake.join("instance_web-1.deploy.pub").delete
+    fake.join("old.tfvars").write(Generated::DeployKeyFile.new(tenant: "old", public_key: public_key(:second)).content)
+    web = instance!("web-1", deploy_key: key.except("main_at"))
+    good("web-1")
+    expect(run!.state).to eq("succeeded")
+    expect(web.reload.deploy_key_owed?).to be(false)
+  end
+
   it "touches nothing with a key that nobody made here, or that isn't the one on main" do
     web = instance!("web-1", deploy_key: key.merge("stranger" => true))
     expect(run!.summary).to eq("Every instance had the deploy key already.")
@@ -187,6 +198,7 @@ RSpec.describe Runs::SshKeysJob do
     expect(plays).to be_empty
     # One that was the tenant's before, which main has in the tenant's file.
     fake.join("shop.tfvars").write(Generated::DeployKeyFile.new(tenant: "shop", public_key: public_key(:second)).content)
+    SshKey.create!(kind: "deploy", tenant: "shop", name: "shop", public_key: public_key(:second), fingerprint: console_key(:second), made_by_label: "jane@example.com", made_at: Time.current)
     good("web-1")
     expect(run!.state).to eq("succeeded")
   end

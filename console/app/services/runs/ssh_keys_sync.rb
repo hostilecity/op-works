@@ -3,12 +3,13 @@ module Runs
   # admin_ssh_public_keys, and each of the tenant's instances' own deploy key. Main is the list: a key on it that isn't the one
   # made here takes its place, as one nobody made here.
   class SshKeysSync
-    # now: when the plan that read main began.
-    def initialize(repo:, tenant:, log:, now: Time.current)
+    # now: when the plan that read main began. names: the instances it saw.
+    def initialize(repo:, tenant:, log:, now: Time.current, names: [])
       @repo = Pathname(repo)
       @tenant = tenant
       @log = log
       @now = now
+      @names = names
     end
 
     def call
@@ -33,10 +34,12 @@ module Runs
       end
     end
 
-    # Each instance's own (InstanceKey). A plan that read main before a change put a key there says nothing of it.
+    # Each instance's own (InstanceKey). A plan that read main before a change put a key there says nothing of it, and none says anything of
+    # an instance that is being moved or renamed, whose file has the other name or tenant already (as Runs::InstanceSync).
     def deploy
       InstanceKey.carry_over!(@tenant)
-      Instance.current.where(tenant: @tenant, in_git: true).order(:name).each do |instance|
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
+      Instance.current.where(tenant: @tenant, in_git: true).where.not(name: moving).order(:name).each do |instance|
         next if (since = instance.deploy_key&.fetch("main_at", nil)) && Time.zone.parse(since) >= @now
 
         found = Generated::InstanceKeyFile.read(@repo, @tenant, instance.name)
@@ -45,6 +48,9 @@ module Runs
 
         fingerprint = Integrations::InstanceAccess.fingerprint(found)
         next (instance.update!(deploy_key: kept.merge("main_at" => @now.utc.iso8601(6))) if kept["main_at"].nil?) if kept&.fetch("fingerprint") == fingerprint
+
+        merged = InstanceKey.merged(@tenant, instance.name)
+        next instance.update!(deploy_key: InstanceKey.record(merged)) if merged&.fetch("public_key") == found
 
         instance.update!(deploy_key: { "public_key" => found, "fingerprint" => fingerprint, "main_at" => @now.utc.iso8601(6), "stranger" => true })
       end

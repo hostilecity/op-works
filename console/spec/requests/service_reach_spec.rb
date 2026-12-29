@@ -202,11 +202,11 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       open_step("services")
       expect(rows.map { _1.split(" Without").first }).to eq([ "Docker's packages To install Docker", "Docker Hub To find PostgreSQL's image", "Docker Hub's downloads Also opens other sites on CloudFront" ])
       expect(ticks).to eq([ true, true, false ])
-      draft.update_columns(form: draft.form.merge("deploy_key" => "none"))
+      draft.update_columns(form: draft.form.merge("deploy_key" => { "public_key" => public_key, "by" => operator.email, "at" => "2026-12-28T15:30:00Z" }))
       open_step("review")
-      send_request
+      press("review", button: { seen: page.at_css("input[name=seen]")["value"], deploy_key: page.at_css("#deploy_key_seen")["value"] })
       change = ChangeRequest.order(:id).last
-      expect(change.recorded_paths).to eq(%w[tf-config/tenants/payments/instance_web-1.tf tf-config/tenants/payments/instance_web-1.services.yml tf-config/projects/network/access_tenant_payments.tf])
+      expect(change.recorded_paths).to eq(%w[tf-config/tenants/payments/instance_web-1.tf tf-config/tenants/payments/instance_web-1.services.yml tf-config/projects/network/access_tenant_payments.tf tf-config/tenants/payments/instance_web-1.deploy.pub])
       expect(change.reach_rules.map { _1["alias"] }).to eq(%w[Docker_apt Docker_Hub])
     end
 

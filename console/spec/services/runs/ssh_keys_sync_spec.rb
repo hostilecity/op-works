@@ -61,6 +61,30 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(web.reload.deploy_key).to be_nil
     end
 
+    it "leaves an instance alone that is being moved or renamed, whose key's file has the other name or tenant already" do
+      new_tenant!("shop")
+      shared
+      own = { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com", "main_at" => "2026-12-28T09:00:00Z" }
+      web, db = %w[web-1 db-1].map { |name| Instance.create!(tenant: "shop", name:, address: "module.#{name}", in_git: true, in_state: true, deploy_key: own) }
+      allow(ChangeRequest).to receive(:moving_names).with("shop").and_return(%w[web-1])
+      allow(ChangeRequest).to receive(:renames_unsettled).and_return(%w[db-1])
+      now = Time.current
+      sync(now:, names: %w[app-1])
+      expect([ web, db ].map { _1.reload.deploy_key }).to eq([ own, own ])
+      expect(ChangeRequest).to have_received(:renames_unsettled).with("shop", seen: %w[app-1], since: now)
+    end
+
+    it "knows a key that a merged change put on main, though its apply failed" do
+      new_tenant!("shop", root_written: true)
+      shared
+      web = Instance.create!(tenant: "shop", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
+      key = { "public_key" => public_key, "by" => "jane@example.com", "at" => "2026-12-28T09:00:00Z" }
+      ChangeRequest.create!(root: "shop", kind: "deploy_key", title: "x", state: "failed", failure: "x", merge_sha: "a" * 40, merged_at: Time.current, files: [ InstanceKey.file(tenant: "shop", name: "web-1", key:) ], **ChangeRequest.requested_by(create(:operator)))
+      on_main("#{public_key} web-1-deploy-key\n")
+      sync
+      expect(web.reload.deploy_key).to include("by" => "jane@example.com", "main_at" => be_present).and(satisfy { !_1.key?("stranger") })
+    end
+
     it "keeps a tenant's key from before as each instance's own, where it is on one" do
       new_tenant!("shop")
       shared
@@ -69,6 +93,10 @@ RSpec.describe "SSH keys from main and from plans" do
       web.update!(ssh_keys: [ { "fingerprint" => console_key } ])
       sync
       expect([ web, db ].map { _1.reload.deploy_key }).to eq([ { "public_key" => public_key, "fingerprint" => console_key, "by" => "jane@example.com", "at" => "2026-12-28T09:00:00Z" }, nil ])
+      new_tenant!("blog")
+      moved = Instance.create!(tenant: "blog", name: "app-1", address: "module.app-1", in_git: true, in_state: true, ssh_keys: [ { "fingerprint" => console_key } ])
+      sync("blog") # it kept shop's when it moved
+      expect(moved.reload.deploy_key).to include("fingerprint" => console_key)
     end
   end
 

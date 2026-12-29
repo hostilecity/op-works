@@ -1575,6 +1575,7 @@
   .chg-line .btn, .chg-line .btn-danger, .chg-line .btn-outline { @apply h-10 rounded-md; }
   /* An instance's deploy key (DEPLOY-KEY-INSTANCE), on Review and in the instance's Settings. */
   .dk-acts { @apply mt-2 mb-1.5 flex flex-wrap gap-2; }
+  .dk-acts .chg-quiet { @apply max-md:w-full max-md:px-0 max-md:text-left; }
   .dk-done { @apply flex items-start gap-1.5; }
   .dk-done svg { @apply mt-0.5 flex-none text-ok; }
   .dk-paste { @apply mt-2; }

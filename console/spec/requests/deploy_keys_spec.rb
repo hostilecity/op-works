@@ -48,6 +48,18 @@ RSpec.describe "An instance's deploy key", :request_steps, :signed_in, type: :re
       expect(keys).to include("Deploy key None yet")
     end
 
+    it "isn't asked for where only a tunnel or a runner is requested" do
+      ask(review: true, deploy_key: nil)
+      draft.update_columns(form: draft.form.merge("services" => { "selected" => %w[docker cloudflare_tunnel] }))
+      allow_any_instance_of(VmRequest).to receive(:services).and_return("docker" => {}, "cloudflare_tunnel" => {})
+      open_step("review")
+      expect(keys).not_to include("Deploy key")
+      expect(page.at_css("#continue")["disabled"]).to be_nil
+      paste(public_key) # one that was made before the services were chosen goes along, so it is shown
+      open_step("review")
+      expect(keys).to include("Deploy key")
+    end
+
     it "goes in the request's change, under its name, and a page that showed another or none is shown again" do
       ask(review: true, deploy_key: nil)
       paste("#{public_key} jane@laptop")
@@ -148,8 +160,10 @@ RSpec.describe "An instance's deploy key", :request_steps, :signed_in, type: :re
     it "has no line for a runner or a tunnel, unless one has a key" do
       service = InstanceService.create!(tenant: "shop", name: "web-1", state: "generated", services: { "github_runner" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
       expect(settings).to be_nil
-      service.update!(services: { "cloudflare_tunnel" => {} })
+      service.update!(services: { "docker" => {}, "cloudflare_tunnel" => {} })
       expect(settings).to be_nil
+      service.update!(services: { "docker" => {}, "postgres" => {}, "cloudflare_tunnel" => {} })
+      expect(settings).to be_present
       web.update!(deploy_key: own)
       expect(settings).to be_present
     end
