@@ -1,0 +1,38 @@
+<%# Several tenants put back under one approval (PutBackSeveralRequest). What differs besides the DNS records' time comes first and
+    stands apart; then the tenants left out, each with why; then the records, by tenant. %>
+<%# locals: (change:, facts:) %>
+<% times, others = facts["rows"].partition { _1["dns_time"] } %>
+<% found = others.group_by { _1["tenant"] } %>
+<% also = facts["also"].group_by { _1["root"] } %>
+<% if (tenants = found.keys | also.keys).any? %>
+  <div class="chg-also" id="other_differences">
+    <h2><%= pluralize(others.size + facts["also"].size, "other difference") %></h2>
+    <% tenants.each do |tenant| %>
+      <h3><%= tenant %></h3>
+      <ul>
+        <% found.fetch(tenant, []).each do |row| %>
+          <li><%= row["label"] %>: <% if row["was"] %><%= row["was"] %> <span aria-hidden="true">→</span><span class="sr-only"> becomes </span> <% end %><strong><%= row["value"] %></strong><%= ", #{row['note']}" if row["note"] %></li>
+        <% end %>
+        <% also.fetch(tenant, []).each do |one| %>
+          <li><span class="font-mono"><%= one["address"] %></span><br><%= one["action"] %><% if one["changes"].any? %>: <span class="font-mono"><%= one["changes"].map { also_setting(_1) }.join(", ") %></span><% end %></li>
+        <% end %>
+      </ul>
+    <% end %>
+  </div>
+<% end %>
+<% if (left_out = change.put_back_left_out).any? %>
+  <div class="chg-also" id="left_out">
+    <h2>Left out</h2>
+    <ul><% left_out.each do |key, why| %><li><strong><%= Tenants::Roots.label(key) %></strong>: <%= with_local_times(why) %></li><% end %></ul>
+  </div>
+<% end %>
+<% times.group_by { _1.values_at("was", "value") }.each do |(was, value), rows| %>
+  <section class="chg-times" aria-label="DNS records">
+    <h2>DNS records remembered for <span class="was"><%= was %></span> <span aria-hidden="true">→</span><span class="sr-only"> becomes </span> <%= value %></h2>
+    <dl class="chg-rows">
+      <% rows.group_by { _1["tenant"] }.each do |tenant, own| %>
+        <div><dt><%= tenant %></dt><dd><% own.each do |row| %><span><%= row["dns_time"] %></span><% end %></dd></div>
+      <% end %>
+    </dl>
+  </section>
+<% end %>

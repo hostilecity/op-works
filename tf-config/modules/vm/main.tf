@@ -159,7 +159,7 @@ resource "cloudflare_record" "this" {
   name    = coalesce(var.dns_name, "${var.name}-vm")
   content = local.ipv4
   type    = "A"
-  ttl     = 3600
+  ttl     = 300 # OPNsense follows an instance by its name (DNS-TTL)
 
   lifecycle {
     # Never a record without the VM's own address (VM-GUEST-ADDRESS): a guest reporting only Docker bridges, or none,

@@ -102,6 +102,16 @@ variable "baseline" {
   }
 }
 
+variable "private_networks" {
+  description = "The alias of the private networks, which a public tenant never reaches (the network project's tenants.tf)."
+  type        = string
+}
+
+variable "tenant_networks" {
+  description = "The alias of every tenant's network and the old private one, where the time rule doesn't lead (the network project's tenants.tf)."
+  type        = string
+}
+
 variable "sequence" {
   description = "Where the tenant's rules start, before the console's grants (5000)."
   type        = number

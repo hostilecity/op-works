@@ -25,7 +25,7 @@ RSpec.describe Runs::MoveCheck do
     it "allows the two imports with their IDs, the card's move and the record's content and allow_overwrite" do
       expect(refusals("ci", move_target_plan)).to be_empty
       expect(refusals("ci", move_target_plan(card: false))).to be_empty # already on the target's port group (a mapped tenant's VM)
-      expect(refusals("ci", move_target_plan(record_after: { "name" => "sandbox-vm", "type" => "A", "ttl" => 3600, "zone_id" => MovePlans::RECORD_ID.split("/").first, "content" => nil, "allow_overwrite" => false }))).to be_empty
+      expect(refusals("ci", move_target_plan(record_after: { "name" => "sandbox-vm", "type" => "A", "ttl" => 300, "zone_id" => MovePlans::RECORD_ID.split("/").first, "content" => nil, "allow_overwrite" => false }))).to be_empty
     end
 
     # A move imports the VM and its record only, so the target's plan creates the rebuild marker beside them: a create
@@ -55,7 +55,7 @@ RSpec.describe Runs::MoveCheck do
       expect(refusals("ci", move_target_plan(record_id: "#{'1' * 32}/#{'2' * 32}")).first).to start_with("import module.sandbox.cloudflare_record.this[0] as 11111111")
       sized = move_vm_values.except("default_ip_address").merge("num_cpus" => 2, "network_interface" => [ move_vm_values["network_interface"].first.merge("network_id" => "net-ci") ])
       expect(refusals("ci", move_target_plan(vm_after: sized))).to eq([ "change module.sandbox.vsphere_virtual_machine.this's num_cpus" ])
-      renamed = { "name" => "other-vm", "type" => "A", "ttl" => 3600, "zone_id" => MovePlans::RECORD_ID.split("/").first, "content" => "10.28.0.22", "allow_overwrite" => false }
+      renamed = { "name" => "other-vm", "type" => "A", "ttl" => 300, "zone_id" => MovePlans::RECORD_ID.split("/").first, "content" => "10.28.0.22", "allow_overwrite" => false }
       expect(refusals("ci", move_target_plan(record_after: renamed))).to eq([ "change module.sandbox.cloudflare_record.this[0]'s name" ])
       created = move_target_plan.tap { _1["resource_changes"][1]["change"]["actions"] = %w[create] }
       expect(refusals("ci", created)).to eq([ "import and create module.sandbox.cloudflare_record.this[0]" ])
