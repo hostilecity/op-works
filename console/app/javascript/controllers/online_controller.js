@@ -4,7 +4,14 @@ import { Controller } from "@hotwired/stimulus"
 // changes the server is asked for that part of the form again, which reach_controller.js then keeps as it was ticked. Nothing else
 // of the form is sent for it. The server checks everything once more when the form is sent.
 export default class extends Controller {
+  static targets = ["named"]
   static values = { url: String }
+
+  // Whose certificate the app must have: the hostname as it is typed.
+  name() {
+    const [label, zone] = ["hostname", "zone"].map((field) => this.element.querySelector(`[name="online[${field}]"]`)?.value.trim().toLowerCase())
+    this.namedTarget.textContent = label ? `${label}.${zone}` : "this hostname"
+  }
 
   changed(event) {
     if (!("onlineAsks" in event.target.dataset)) return

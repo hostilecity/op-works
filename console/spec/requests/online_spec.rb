@@ -161,6 +161,63 @@ RSpec.describe "Putting an app online", :signed_in, type: :request do
     expect(row).to eq([ [ "docs.example.net", "No sign-in, through edge-1" ], [ "shop.example.net", "Sign-in by email, through edge-1" ] ])
   end
 
+  describe "a hostname that main has, whose change isn't done" do
+    let(:change) do
+      put(tunnel: "edge/edge-1", allow: "owner-only")
+      ChangeRequest.order(:id).last.tap do |change|
+        change.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: 1.minute.ago, failure: "x")
+        InstanceService.find_by!(name: "edge-1").update!(services: change.files.first["services"]["services"]) # as a plan of main records it
+      end
+    end
+
+    it "isn't online yet, in every state of the change, and says which change" do
+      { "failed" => false, "waiting_for_approval" => false, "applying" => true, "proposing" => true }.each do |state, signed|
+        change.update_columns(state:, approved_plan_hash: "h", approved_head_sha: "b" * 40, approved_by_label: "jane@example.com", approved_at: Time.current)
+        change.signed_in! if signed
+        expect(row).to eq([ [ "shop.example.net", "Not online yet", "In change ##{change.id}" ] ]), state
+      end
+      change.update_columns(state: "applied")
+      expect(row).to eq([ [ "shop.example.net", "Sign-in by email, through edge-1" ] ])
+    end
+
+    it "never says that it signs in while that was never applied, whatever became of the change" do
+      %w[rejected superseded].each do |state|
+        change.update_columns(state:)
+        expect(row).to eq([ [ "shop.example.net", "Its sign-in isn't in place" ] ])
+      end
+      other = ChangeRequest.create!(root: "payments", kind: "put_back", title: "Put payments back", state: "applied", files: [ { "put_back" => { "name" => nil } } ], **ChangeRequest.requested_by(operator))
+      expect(row.sole.last).to eq("Sign-in by email, through edge-1") # that applied what main had
+      other.update_columns(updated_at: 1.day.ago)
+      expect(row.sole.last).to eq("Its sign-in isn't in place")
+      cloudflare_for_apps!(apps: [ "shop.example.net" ])
+      expect(row.sole.last).to eq("Sign-in by email, through edge-1") # as its last test found
+    end
+
+    it "says of a sign-in that was applied before the rest was given up that it is there" do
+      change.signed_in!
+      change.update_columns(state: "rejected")
+      expect(row.sole.last).to eq("Sign-in by email, through edge-1")
+      expect(AccessControl.new(web).in_place?("other.example.net")).to be(false)
+    end
+  end
+
+  it "says whose certificate an HTTPS app must have" do
+    dialog(hostname: "docs")
+    expect(page.at_css("#online_certificate").text).to eq("Its certificate must be for docs.example.net")
+    dialog
+    expect(page.at_css("#online_certificate").text).to eq("Its certificate must be for this hostname")
+  end
+
+  it "names the app's own rail in front too, where the port opens to it with another tenant's" do
+    shop = railed_tenant!("shop", "public", "protected")
+    app = on_rail!(shop, "shop-web", "protected", family: "debian13")
+    get instance_path(app, dialog: "online", online: { tunnel: "edge/edge-1" })
+    expect(rows.sole).to include("In shop, which then takes traffic from edge and from its own public rail")
+    app.port_exposures.create!(name: "https", ports: [ "443" ], protocol: "TCP")
+    get instance_path(app, dialog: "online", online: { tunnel: "edge/edge-1" })
+    expect(rows.sole).to include("In shop, which then takes traffic from edge shop-web")
+  end
+
   it "comes back to the form after a sync of the aliases" do
     Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
     post sync_aliases_path, params: { instance_id: web.id, online: "new/web-1" }

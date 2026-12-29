@@ -53,6 +53,8 @@ module Runs
           @read_log = true
           return effect("warn", "The check didn't finish. Read the log before approving.")
         end
+        return if @change.online? # its rows say what goes on the tunnel's instance
+
         found = @services.recaps.sum(&:changed) # a removal's own checks count too
         effect("note", found.zero? ? "The check found nothing to change on #{name}" : "#{found} #{found == 1 ? 'thing' : 'things'} to change on #{name}")
       end

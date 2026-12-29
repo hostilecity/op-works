@@ -38,7 +38,10 @@ RSpec.describe "Putting an app online", type: :system do
     within("#online_dialog") do
       fill_in "Hostname", with: "shop"
       expect(page).to have_css("#reach_part h3", text: "What edge can't reach yet").and have_text("Where shop.example.net leads").or have_text("Where the hostname leads")
-      expect(page).to have_no_field("Name of the new list")
+      expect(page).to have_no_field("Name of the new list").and have_text("Its certificate must be for shop.example.net")
+      select "HTTP", from: "Origin"
+      expect(page).to have_no_text("Its certificate must be for")
+      select "HTTPS, verifying the origin's certificate", from: "Origin"
     end
     picture("existing")
     expect(accessibility_problems).to be_empty

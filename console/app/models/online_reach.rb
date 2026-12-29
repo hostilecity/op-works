@@ -41,7 +41,8 @@ class OnlineReach < ServiceReach
   def without(row) = row.key == APP ? "Without it the hostname leads nowhere." : super
 
   def lets_in(row)
-    return super unless row.key == APP && row.target["tenant"] == tenant.key
+    return super unless row.key == APP
+    return [ super, ("from its own #{front.posture} rail" if app_exposure.new_record? && front) ].compact.join(" and ") unless row.target["tenant"] == tenant.key
 
     "On the #{@app_rail.posture} rail, which then takes traffic from the #{rail.posture} one"
   end
@@ -101,14 +102,16 @@ class OnlineReach < ServiceReach
     end
   end
 
+  # The rail in front of the app's, which reaches what it exposes.
+  def front = RailOpenings.new(Tenant.by_key(app.tenant)).front_of(@app_rail)
+
   # What leads to the app, in its tenant's file.
   def lead(row, asked)
     there, port = Tenant.by_key(row.target["tenant"]), app_exposure
     wanted = asked[there.key]
-    openings = RailOpenings.new(there)
-    opens = there.key == tenant.key ? rail : (openings.front_of(@app_rail) if port.new_record?)
+    opens = there.key == tenant.key ? rail : (front if port.new_record?)
     wanted[:targets][{ "from" => rail.key, "vm" => app.name, "port" => port.name }] = row unless there.key == tenant.key
-    wanted[:openings][openings.opening(opens, @app_rail, app, port)] = row if opens
+    wanted[:openings][RailOpenings.new(there).opening(opens, @app_rail, app, port)] = row if opens
     return unless port.new_record?
 
     @exposes = port.slice("name", "ports", "protocol")

@@ -12,7 +12,7 @@
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="online_dialog" class="svc-dialog" open aria-labelledby="online_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>" data-drawer-opener-value="put_online" data-action="cancel->drawer#cancel">
   <%= form_with url: put_online_instance_path(instance), method: :post, scope: :online, class: "on-form", data: { turbo: false, controller: "reach online route-takeover", reach_services_value: [ ServiceCatalog::TUNNEL, OnlineReach::APP ].to_json,
-                online_url_value: instance_path(instance, dialog: "online"), route_takeover_elsewhere_value: form.elsewhere.to_json, action: "input->route-takeover#show change->route-takeover#show change->online#changed" } do %>
+                online_url_value: instance_path(instance, dialog: "online"), route_takeover_elsewhere_value: form.elsewhere.to_json, action: "input->route-takeover#show change->route-takeover#show input->online#name change->online#name change->online#changed" } do %>
     <div class="svc-dh">
       <h2 id="online_dialog_title">Put <%= instance.name %> online</h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
@@ -27,9 +27,10 @@
         </div>
         <%= said.(:hostname) %><%= said.(:zone) %></div>
       <p class="svc-callout" id="online_elsewhere" role="status" data-route-takeover-target="words" hidden>Goes through another tunnel today. This change moves it.</p>
-      <div class="svc-grid2">
+      <div class="svc-grid2 on-origin">
         <div class="svc-f"><label for="online_port">Port on <%= instance.name %></label><%= text_field_tag "online[port]", form.port, id: "online_port", class: "fld font-mono", inputmode: "numeric", autocomplete: "off", required: true, data: { ask: "Enter a port", online_asks: "" }, **told.(:port) %><%= said.(:port) %></div>
-        <div class="svc-f"><label for="online_scheme">Origin</label><%= select_tag "online[scheme]", options_for_select([ [ "HTTPS, verifying the origin's certificate", "https" ], [ "HTTP", "http" ] ], form.scheme), id: "online_scheme", class: "fld" %></div>
+        <div class="svc-f"><label for="online_scheme">Origin</label><%= select_tag "online[scheme]", options_for_select([ [ "HTTPS, verifying the origin's certificate", "https" ], [ "HTTP", "http" ] ], form.scheme), id: "online_scheme", class: "fld", aria: { describedby: "online_certificate" } %>
+          <span class="on-https" id="online_certificate">Its certificate must be for <b data-online-target="named"><%= form.label.present? ? form.hostname : "this hostname" %></b></span></div>
       </div>
       <div class="svc-f"><label for="online_tunnel">Tunnel</label><%= select_tag "online[tunnel]", online_tunnel_options(form), id: "online_tunnel", class: "fld", data: { online_asks: "" } %>
         <% if form.new_elsewhere %><span id="online_new_elsewhere"><%= form.new_elsewhere %></span><% end %></div>

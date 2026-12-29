@@ -1,13 +1,22 @@
 # An instance on the internet, on its Overview, and the form that puts it there (ONLINE-ONE-CHANGE; mockups online-*.html).
 module OnlineHelper
-  # A public hostname that leads to the instance: through which instance's tunnel, and who signs in.
-  Online = Data.define(:hostname, :through, :by_email)
+  # A public hostname that main leads to the instance: through which instance's tunnel, and who signs in. change: the one that brings it
+  # online and isn't done yet, or nil.
+  Online = Data.define(:hostname, :words, :change)
 
   def online_hostnames(instance)
-    signed = AccessControl.new(instance).hosts.map(&:hostname)
+    access, coming = AccessControl.new(instance), ChangeRequest.putting_online(instance).index_by { _1.online["hostname"] }
     InstanceService.where(state: "generated").where("jsonb_exists(services, ?)", ServiceCatalog::TUNNEL).flat_map do |row|
-      Array(row.services.dig(ServiceCatalog::TUNNEL, "routes")).select { _1["vm"] == instance.name }.map { Online.new(hostname: _1["hostname"], through: row.name, by_email: signed.include?(_1["hostname"])) }
+      Array(row.services.dig(ServiceCatalog::TUNNEL, "routes")).select { _1["vm"] == instance.name }.map { |route| Online.new(hostname: route["hostname"], words: online_words(access, route["hostname"], row.name, coming[route["hostname"]]), change: coming[route["hostname"]]) }
     end.sort_by(&:hostname)
+  end
+
+  # Main's files say what is to be: a sign-in that wasn't applied isn't one.
+  def online_words(access, hostname, through, change)
+    return "Not online yet" if change
+    return "No sign-in, through #{through}" unless access.host(hostname)
+
+    access.in_place?(hostname) ? "Sign-in by email, through #{through}" : "Its sign-in isn't in place"
   end
 
   # Why it can't be put online, in the button's place: a few words, linked to where it is put right.
