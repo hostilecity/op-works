@@ -1,0 +1,40 @@
+module Runs
+  # What ssh_keys.yml says of an instance (SSH-KEYS): every key its admin user can be signed in to with, as it was read there. For
+  # the run that adds keys (Runs::SshKeysJob) and the one that only reads them (Runs::SshKeysReadJob).
+  module SshKeysReport
+    extend ActiveSupport::Concern
+    include AnsibleWork
+
+    MARKER = "OP_WORKS_SSH_KEYS ".freeze
+
+    private
+
+    # One play on the instance, and its report. failed: what to say when it didn't finish.
+    def play!(name, host, log, workspace, failed:, **vars)
+      after = @run.log_lines.maximum(:position) || 0
+      recap = playbook(log, workspace, host, {}, check: false, file: "ssh_keys.yml", extra_vars: vars)
+      refuse_unreached!(name)
+      raise Runs::Failure.new("check_failed", failed) unless recap&.finished?
+
+      report(after) or raise Runs::Failure.new("error", "The play's report isn't the shape ssh_keys.yml prints")
+    end
+
+    # This play's own report, never an earlier one's: every part of it, or nil. The log cuts a long line, so many keys come in several.
+    def report(after)
+      parts = play_messages(@run, MARKER, after:).map { JSON.parse(_1.delete_prefix(MARKER)) }
+      return unless parts.any? && parts.all? { |part| part.is_a?(Hash) && part["keys"].is_a?(Array) && part["keys"].all? { _1.is_a?(Hash) && _1["fingerprint"].is_a?(String) } }
+
+      parts.first.merge("keys" => parts.flat_map { _1["keys"] }) if parts.map { _1["part"] } == [ *1..parts.first["parts"].to_i ]
+    rescue JSON::ParserError
+      nil
+    end
+
+    # As Instance#ssh_keys keeps them. console: the console's own key's fingerprint; deploy: its own deploy key (Instance#deploy_key), or nil.
+    def named(found, console:, deploy:)
+      found.map do |one|
+        kind = { console => "console", deploy&.fetch("fingerprint") => "deploy" }.fetch(one["fingerprint"], "personal")
+        { "name" => { "console" => "Console", "deploy" => InstanceKeys::OWN }.fetch(kind) { one["comment"].to_s.first(255).presence || "Unnamed" }, "fingerprint" => one["fingerprint"].first(64), "kind" => kind, "limited" => (true if one["limited"] == true) }.compact
+      end
+    end
+  end
+end

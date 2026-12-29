@@ -75,6 +75,26 @@ RSpec.describe "Docker runs" do # rubocop:disable RSpec/DescribeClass
       expect(DockerRead.for(web).state).to eq("down")
     end
 
+    # Kamal keeps an app's old containers after each deploy.
+    def many = (1..40).map { |n| container("shop-web-#{format('%040x', n)}", image: "ghcr.io/example/shop:#{format('%040x', n)}", state: n == 1 ? "running" : "exited") }
+
+    it "reads forty containers, which it prints in one line, and keeps that line no longer than it needs it" do
+      answer("OP_WORKS_DOCKER", report(many))
+      expect(fake.join("out").read.lines.map(&:length).max).to be > 4 * RunLog::MAX_LINE
+      run = perform("docker_read")
+      expect(run).to have_attributes(state: "succeeded", summary: "1 of 40 containers running.")
+      expect(DockerRead.for(web).containers.map(&:name)).to eq(many.map { _1["name"] })
+      expect(run.log_lines.map { _1.text.length }.max).to eq(RunLog::MAX_LINE + 1)
+    end
+
+    it "says that a report is too long where it is" do
+      stub_const("RunLog::MAX_REPORT", 10_000)
+      answer("OP_WORKS_DOCKER", report(many))
+      run = perform("docker_read")
+      expect(run).to have_attributes(state: "failed", failed_because: "web-1's Docker report is too long to read.")
+      expect(DockerRead.for(web).state).to eq("failed")
+    end
+
     it "takes a report it can't read for a failed one, and a cancelled run for no finding" do
       fake.join("out").write("ok: [#{host}] => {\n    \"msg\": \"OP_WORKS_DOCKER [\"\n}\nPLAY RECAP ****\n#{host} : ok=2 changed=0 unreachable=0 failed=0\n")
       expect(perform("docker_read").log_lines.last.text).to eq("Failed: The play reported nothing the console can read.")

@@ -83,7 +83,8 @@ module Runs
       "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob,
       "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob,
       "docker_read" => Runs::DockerReadJob, "docker_prune" => Runs::DockerPruneJob, "container_logs" => Runs::ContainerLogsJob,
-      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob
+      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob, "ssh_keys" => Runs::SshKeysJob,
+      "ssh_keys_read" => Runs::SshKeysReadJob
     }
   end
 
@@ -232,6 +233,34 @@ module Runs
   def upgrade_postgres!(tenant:, name:, actor:) = start_once!("postgres_upgrade", tenant:, name:, actor:)
 
   def replace_database!(tenant:, name:, actor:, **parameters) = start_once!("restore", tenant:, name:, actor:, **parameters)
+
+  # Puts the deploy keys of a tenant's instances on those that aren't known to have theirs (InstanceKey), unless a run is at it. change: the one
+  # that approved it, whose step it is. Returns the run, or nil.
+  def put_keys!(tenant:, actor:, change: nil)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.ssh_keys:#{tenant}" ]))
+      busy = Run.where(job_type: "ssh_keys", state: %w[queued running], root: tenant).exists?
+      busy ? nil : start!(job_type: "ssh_keys", parameters: { tenant:, change_request: change&.id }.compact, actor:)
+    end
+  end
+
+  # Reads which keys open a tenant's instances (SSH-KEYS), unless a run is at it. Returns the run, or nil.
+  def read_ssh_keys!(tenant:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.ssh_keys_read:#{tenant}" ]))
+      busy = Run.where(job_type: "ssh_keys_read", state: %w[queued running], root: tenant).exists?
+      busy ? nil : start!(job_type: "ssh_keys_read", parameters: { tenant: }, actor:)
+    end
+  end
+
+  # The same as put_keys! for what they still wait for: only where one of them is on. change: the last one that put a key on one of them.
+  def put_owed_keys!(tenant, actor: Audit::SYSTEM)
+    owed = InstanceKey.owed(tenant).reject { _1.power_state == "off" }
+    return if owed.empty?
+
+    change = ChangeRequest.where(root: tenant, state: "applied").where("jsonb_exists_any(plan_summary -> 'puts_key_on', ARRAY[?])", owed.map(&:name)).order(:id).last
+    put_keys!(tenant:, actor:, change:)
+  end
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
   def start_once!(job_type, tenant:, name:, actor:, **extra)

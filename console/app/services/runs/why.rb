@@ -14,6 +14,7 @@ module Runs
     SAYS = {
       "unreachable" => [ "%{who} can't reach %{what}.", "%{Again} in a few minutes." ],
       "blocked" => [ "%{who} can't reach %{what}.", "[[Check that %{tenant} allows it]], then %{again}." ],
+      "absent" => [ "%{what} doesn't have what %{who} asked for.", "Check %{who_s} package sources, then %{again}." ],
       "dns" => [ "%{who} can't find %{what}.", "Check DNS, then %{again}." ],
       "disk" => [ "%{who_s} disk is full.", "[[Grow its disk]], then %{again}." ],
       "console_disk" => [ "The console's disk is full.", "Free some space on it, then %{again}." ],

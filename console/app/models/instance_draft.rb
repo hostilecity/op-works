@@ -12,6 +12,7 @@
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
 #   gone: the names of volumes a request made again had and that are no more, until Volumes is saved
 #   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at", "zone" }
+#   deploy_key: its deploy key's public half and who made it (InstanceKey), or "none" once it was said that it needs none
 #   reach: { what the tenant can't reach yet => { "on" => "1", "alias" => name } }, once Services was saved (ServiceReach)
 #   disks: { role => { input => { "on" => "system" } or { "on" => "row", "row" => id } or { "on" => "gone", "name" => name } } }
 #
@@ -135,11 +136,22 @@ class InstanceDraft < ApplicationRecord
   # other row may ever get them. Nothing else is saved, and the revision stays.
   def burn_row_ids! = update_columns(next_row:)
 
+  # Its deploy key, made or pasted on Review, or "none". replaces: the fingerprint of the one the page showed, nil for none. The page
+  # that asked goes on, so the revision stays: what it sends says which key it shows (VmRequest#submit!).
+  def give_key!(key, replaces: nil)
+    with_lock do
+      raise SshKey::Refused, "This request was sent already. Reload the page" if change_request
+      raise SshKey::Refused, "The deploy key is another by now. Reload the page" unless request.deploy_key_fingerprint == replaces
+
+      update_columns(form: form.merge("deploy_key" => key), updated_at: Time.current)
+    end
+  end
+
   def rows = Array(form["rows"])
 
   # The form as the checks read it.
   def request
-    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "volumes_accepted_for", "rows", "disks", "not_names").symbolize_keys, reach_form: form["reach"],
+    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "volumes_accepted_for", "rows", "disks", "not_names").symbolize_keys, reach_form: form["reach"], given_key: form["deploy_key"],
                   services: { "selected" => Array(form["selected"]).index_with { "1" }, "inputs" => form["inputs"], "backups" => form["backups"] })
   end
 

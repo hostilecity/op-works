@@ -113,7 +113,9 @@ class RenameRequest
 
   # Whether the change writes what this would now: not when a rule, a route or the instance's own file changed since.
   def same_as?(change)
-    bare = ->(list) { list.map { |file| file.key?("services") ? { "services" => file["services"].except("content") } : file } }
+    # Its deploy key's file is the worker's to take along, from main's own (Runs::ProposeJob#carry_key_file!).
+    keys = [ change.root, change.renamed_from ].then { Generated::InstanceKeyFile.path_for(*_1) }
+    bare = ->(list) { list.reject { _1.key?("deploy_key") || _1["delete"] == keys }.map { |file| file.key?("services") ? { "services" => file["services"].except("content") } : file } }
     bare.(change.files) == bare.(files.as_json) && change.rename_facts.slice(*facts.keys) == facts
   end
 

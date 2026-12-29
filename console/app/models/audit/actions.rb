@@ -52,7 +52,9 @@ module Audit
     # SSH-KEYS: a tenant's deploy key. Its public half's fingerprint; the console never has the other half.
     DEPLOY_KEY_MADE = "tenant.deploy_key_made"
     DEPLOY_KEY_REPLACED = "tenant.deploy_key_replaced"
+    DEPLOY_KEY_PUT = "tenant.deploy_key_put"
     DEPLOY_KEY_NOT_NEEDED = "tenant.deploy_key_not_needed"
+    INSTANCE_KEY_KEPT = "instance.deploy_key_kept"
     TENANT_DELETING = "tenant.deleting"
     TENANT_DELETED = "tenant.deleted"
     # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
@@ -121,7 +123,9 @@ module Audit
       CHANGE_JOINED => "Change extended",
       DEPLOY_KEY_MADE => "Deploy key made",
       DEPLOY_KEY_REPLACED => "Deploy key replaced",
+      DEPLOY_KEY_PUT => "Deploy key added to instances",
       DEPLOY_KEY_NOT_NEEDED => "Deploy key not needed",
+      INSTANCE_KEY_KEPT => "Deploy key kept",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",
       TENANTS_RENAMED => "Projects became tenants",

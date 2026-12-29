@@ -74,7 +74,8 @@ module ChangeReach
   # Its network plan is refused for a rule it doesn't list, or for any new one.
   def adds_no_rules? = kind == "access_migrate" || (kind == "tenant" && %w[drop remove].include?(tenant_step)) || (kind == "rename" && roots.include?(Tenants::Roots::NETWORK))
 
-  # Every rule it says is in a file that it writes, and no file is written for anything else.
+  # Every rule it says is in a file that it writes, and no file is written for anything else. Its rules' files come last, but for its
+  # instance's deploy key (InstanceKey).
   def reach_matches_files
     return errors.add(:reach, "is for a service's change or a request") unless KINDS.include?(kind)
 
@@ -84,6 +85,6 @@ module ChangeReach
       ids = Array(written[tenant]["egress"]).map { _1["id"] } + Array(written[tenant]["rules"]).flat_map { |rule| Array(rule["targets"]).map { _1["id"] } }
       (rules.map { _1["id"] } - ids).empty?
     end
-    errors.add(:reach, "must be the rules its files add") unless fits && files.last(written.size) == reach_files
+    errors.add(:reach, "must be the rules its files add") unless fits && (files - key_files).last(written.size) == reach_files
   end
 end
