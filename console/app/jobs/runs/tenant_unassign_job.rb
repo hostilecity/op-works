@@ -38,16 +38,22 @@ module Runs
       raise Runs::Failure.new("refused", "#{Tenants::Roots.label(run.root)} has no tenant waiting for its interface to be unassigned") unless tenant&.state == "deleting" && tenant.deletion_step == :unassign
 
       @client = Integrations::Opnsense.new(settings: @integration.settings, credential: @credential, beat: -> { run.beat! })
-      name = tenant.interface_name
-      case run.parameters.fetch("step")
-      when "verify" then verify(tenant, name, log)
-      when "confirm" then confirm(tenant, name, log)
-      else unassign(tenant, name, log)
+      step, gone = run.parameters.fetch("step"), []
+      # The hand step was one rail's, the first that is left; the worker tries the others.
+      while (rail = tenant.all_rails.find { _1.unassigned_at.nil? })
+        name = rail.interface_name
+        case step
+        when "verify" then verify(tenant, rail, name, log)
+        when "confirm" then confirm(tenant, name, log)
+        else unassign(tenant, name, log)
+        end
+        tenant.unassigned!(rail)
+        gone << name
+        step = "unassign"
       end
       Tenant.transaction do
-        tenant.unassigned!
         change = tenant.advance_deletion!(actor: run.starter)
-        summary = "#{name} is unassigned; change ##{change.id} removes its VLAN device and port group."
+        summary = "#{gone.to_sentence} #{gone.one? ? 'is' : 'are'} unassigned; change ##{change.id} removes #{gone.one? ? 'its VLAN device and port group' : 'their VLAN devices and port groups'}."
         run.update_columns(summary:)
         log.console(summary)
       end
@@ -62,13 +68,13 @@ module Runs
       log.console(@client.unassign!(name:) ? "Unassigned #{name} and applied it." : "#{name} wasn't assigned: nothing to unassign.")
     rescue Integrations::Opnsense::Refused => e
       message = log.mask(e.message)
-      tenant.update!(note: "#{message}. Unassign #{name} by hand: in OPNsense, take it out of Services, Kea DHCPv4's interfaces, then in Interfaces, " \
+      tenant.write_rail!(tenant.rail_to_unassign, note: "#{message}. Unassign #{name} by hand: in OPNsense, take it out of Services, Kea DHCPv4's interfaces, then in Interfaces, " \
                            "Assignments, clear its lock and delete it. Then confirm it on the tenant's page.")
       raise Runs::Failure.new("refused", "#{message}: unassign #{name} by hand as the tenant's page shows, then confirm it there")
     end
 
     # The owner's hand step, checked with reads. What can't be read leaves the tenant waiting for a second confirmation.
-    def verify(tenant, name, log)
+    def verify(tenant, rail, name, log)
       unread = []
       begin
         found = @client.assignment(name)
@@ -84,16 +90,16 @@ module Runs
           unread << "its assignments or interfaces"
         end
       end
-      kea(tenant, name, log, unread)
+      kea(rail, name, log, unread)
       return if unread.empty?
 
-      tenant.update!(note: "#{UNCHECKED} OPNsense's key can't read #{unread.to_sentence}, so the console couldn't check that #{name} is unassigned and out of Kea's interfaces. " \
+      tenant.write_rail!(rail, note: "#{UNCHECKED} OPNsense's key can't read #{unread.to_sentence}, so the console couldn't check that #{name} is unassigned and out of Kea's interfaces. " \
                            "Check it in OPNsense, then confirm again.")
       raise Runs::Failure.new("refused", "the key can't read #{unread.to_sentence}: check #{name} in OPNsense, then confirm again on the tenant's page")
     end
 
-    def kea(tenant, name, log, unread)
-      identifier = tenant.interface_identifier or return log.console("No identifier was recorded for #{name}: nothing to look for in Kea's interfaces.")
+    def kea(rail, name, log, unread)
+      identifier = rail.interface_identifier or return log.console("No identifier was recorded for #{name}: nothing to look for in Kea's interfaces.")
       raise Runs::Failure.new("refused", "Kea still serves #{identifier}: take it out of Services, Kea DHCPv4's interfaces first") if @client.kea_serves?(identifier)
 
       log.console("Kea's interfaces don't include #{identifier}.")

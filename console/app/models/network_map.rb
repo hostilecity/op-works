@@ -5,14 +5,17 @@
 class NetworkMap
   # key: a tenant's, or "legacy:<network>". tenant: its key; Legacy's when all of it is one legacy tenant's, else nil.
   # places: as TenantsList has them.
-  Card = Data.define(:key, :name, :posture, :tenant, :places) do
+  # room: how many places it has in all. postures: of a tenant with several rails, theirs; it is one card, in one lane.
+  Card = Data.define(:key, :name, :posture, :tenant, :places, :room, :postures) do
+    def initialize(room: Tenants::VM_ADDRESSES, postures: [], **rest) = super
+
     def legacy? = key.start_with?("legacy:")
 
     def names = places.map(&:name)
 
     def count(state) = places.count { _1.state == state }
 
-    def free = legacy? ? 0 : Tenants::VM_ADDRESSES - places.size
+    def free = legacy? ? 0 : room - places.size
   end
   # One tenant that reaches another: from and to are cards' keys; ports as a rule's file has them, each "443" or "53/udp".
   Reach = Data.define(:from, :to, :ports)
@@ -26,7 +29,7 @@ class NetworkMap
 
   def cards
     @cards ||= begin
-      tenants = @list.rows.reject(&:legacy?).map { |row| Card.new(key: row.key, name: row.name, posture: row.posture, tenant: row.tenant, places: row.places) }
+      tenants = @list.rows.reject(&:legacy?).map { |row| Card.new(key: row.key, name: row.name, posture: lane_of(row.tenant), tenant: row.tenant, places: row.places, room: row.room, postures: row.tenant.postures) }
       legacy = @list.legacy_places
       # A network's card stays while a rule lets it in somewhere, or while a rule on one of its instances does.
       networks = Tenants::POSTURES.select { |network| legacy.key?(network) || allowed.any? { |from, to, _| [ from, to ].include?(legacy_key(network)) } }
@@ -72,6 +75,9 @@ class NetworkMap
 
   private
 
+  # Of a tenant with several rails, the protected one's, where its apps are.
+  def lane_of(tenant) = tenant.postures.include?("protected") ? "protected" : tenant.posture
+
   # A tenant's [ inbound, outbound ] rules on main: its file's, and those of its instances that still have their own.
   def rules_of(key)
     own = @instance_files.values.select { _1["network"] == Generated::InstanceFile::TENANT && _1["tenant"] == key }
@@ -105,7 +111,7 @@ class NetworkMap
   # The card a rule lets in, or nil for the internet.
   def source(rule)
     case rule["from"]
-    when "tenant" then rule["source"]
+    when "tenant" then TenantRail.tenant_of(rule["source"])
     when "network" then legacy_key(rule["source"])
     when "instance" then legacy_key(rule["source_network"])
     end

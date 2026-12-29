@@ -81,7 +81,7 @@ module Runs
       before = egress_ids(@change.move_restore.to_h["access"])
       after = egress_ids(@change.files.find { _1.key?("access") }&.dig("access", "state"))
       rule = /\Amodule\.access_#{Regexp.escape(@name)}\.opnsense_firewall_filter\.egress\["(?<id>[^"]+)"\]\z/
-      interface = @change.target_tenant&.interface_identifier
+      interface = @change.target_rail&.interface_identifier
       changes.filter_map do |change|
         id = rule.match(change["address"])&.[](:id)
         actions = change.dig("change", "actions")

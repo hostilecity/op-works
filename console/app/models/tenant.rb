@@ -43,8 +43,9 @@ class Tenant < ApplicationRecord
   # The network columns a legacy tenant never has.
   NETWORK_COLUMNS = %w[posture vlan_id subnet state vlan_device interface_identifier].freeze
 
-  # Its networks' rows (TenantRail), which follow its own columns: nothing reads them yet.
-  has_many :rails, class_name: "TenantRail", dependent: nil # the database deletes them with it
+  # Its networks' rows (TenantRail). Those of a tenant with rails of its own (railed) are what counts; the one of any other
+  # follows the tenant's columns.
+  has_many :rails, class_name: "TenantRail", dependent: nil, inverse_of: false # the database deletes them with it
   belongs_to :change_request, optional: true
   belongs_to :assign_change_request, class_name: "ChangeRequest", optional: true
   # The change its deletion is on now (TenantDeletion): step drop, then remove.
@@ -59,7 +60,7 @@ class Tenant < ApplicationRecord
   validate :shaped_by_its_kind
   validate(on: :create) { errors.add(:name, "is reserved: it ends as a tenant's network does") if !legacy? && self.class.like_a_rail?(name) }
 
-  after_save { TenantRail.fill_in!(only: id) if !legacy? && saved_changes.keys.intersect?(TenantRail::COLUMNS) }
+  after_save { TenantRail.fill_in!(only: id) if !legacy? && !railed? && saved_changes.keys.intersect?(TenantRail::COLUMNS) }
 
   # A tenant made later under its name never gets its deploy key (SSH-KEYS).
   after_destroy { SshKey.where(kind: "deploy", tenant: key).delete_all }
@@ -125,11 +126,25 @@ class Tenant < ApplicationRecord
       RequestLock.take
       raise ArgumentError, "tenant #{name} already exists" if exists?(key: name)
 
-      settings = Tenants.posture_for(posture)
-      vlan, subnet = free_in(settings)
-      vlan or raise ArgumentError, "every #{posture} VLAN ID (#{settings.vlans.first}-#{settings.vlans.last}) is taken"
-      subnet or raise ArgumentError, "#{settings.pool}/#{settings.pool.prefix} has no free /28"
+      vlan, subnet = take!(posture)
       new_tenant(name:, posture:, vlan_id: vlan, subnet: Tenants.cidr(subnet), state: "creating").tap(&:save!)
+    end
+  end
+
+  # The same for a tenant with a rail of each of these postures, each its own (ADR 0026): all or none.
+  def self.allocate_rails!(name:, postures:)
+    transaction do
+      RequestLock.take
+      raise ArgumentError, "tenant #{name} already exists" if exists?(key: name)
+
+      found = postures.sort_by { Tenants::POSTURES.index(_1) }.map do |posture|
+        vlan, subnet = take!(posture)
+        { key: "#{name}/#{posture}", posture:, vlan_id: vlan, subnet: Tenants.cidr(subnet), state: "creating" }
+      end
+      new_tenant(name:, railed: true, **found.first.except(:key)).tap do |tenant|
+        tenant.save!
+        found.each { tenant.rails.create!(_1) }
+      end
     end
   end
 
@@ -140,9 +155,18 @@ class Tenant < ApplicationRecord
     [ vlan, subnet ] if vlan && subnet
   end
 
+  def self.take!(posture)
+    settings = Tenants.posture_for(posture)
+    vlan, subnet = free_in(settings)
+    vlan or raise ArgumentError, "every #{posture} VLAN ID (#{settings.vlans.first}-#{settings.vlans.last}) is taken"
+    subnet or raise ArgumentError, "#{settings.pool}/#{settings.pool.prefix} has no free /28"
+    [ vlan, subnet ]
+  end
+  private_class_method :take!
+
   def self.free_in(settings)
-    vlan = (settings.vlans.to_a - where(vlan_id: settings.vlans).pluck(:vlan_id)).first
-    taken = where.not(subnet: nil).pluck(:subnet).to_set { Tenants.cidr(_1, _1.prefix) }
+    vlan = (settings.vlans.to_a - where(vlan_id: settings.vlans).pluck(:vlan_id) - TenantRail.where(vlan_id: settings.vlans).pluck(:vlan_id)).first
+    taken = (where.not(subnet: nil).pluck(:subnet) + TenantRail.pluck(:subnet)).to_set { Tenants.cidr(_1, _1.prefix) }
     [ vlan, settings.subnets.find { !taken.include?(Tenants.cidr(_1)) } ]
   end
   private_class_method :free_in
@@ -151,8 +175,17 @@ class Tenant < ApplicationRecord
   def self.vlan_free?(settings) = free_in(settings).first.present?
 
   # The tenants file's entries for every tenant held now: the ones on main, and the one being created. Only one tenant is
-  # created at a time (TenantRequest), so no other change's tenant is in them.
-  def self.file_entries = Generated::TenantsFile.for(networked).entries.map(&:stringify_keys)
+  # created at a time (TenantRequest), so no other change's tenant is in them. A rail that isn't ready beside others that are
+  # has no interface in them, whatever OPNsense gave it, but in the change that adds its rules (with: its tenant).
+  def self.file_entries(with: nil, of: networked)
+    Generated::TenantsFile.of(of.includes(:rails).flat_map(&:all_rails)).entries.map do |entry|
+      entry[:interface] = nil if entry[:key] && entry[:tenant] != with&.key && !rails_on_main.include?(entry[:key])
+      entry.stringify_keys
+    end
+  end
+
+  # The keys of the rails whose rules are on main.
+  def self.rails_on_main = TenantRail.where(state: "ready").pluck(:key)
 
   # A tenant change closed unmerged (rejected, or failed for good): a tenant it was creating holds nothing on main, so
   # its row goes and its VLAN ID and /28 are free again. A tenant whose interface was assigned stays: OPNsense has it.
@@ -178,11 +211,6 @@ class Tenant < ApplicationRecord
     instances.select { placed?(_1, last: last[_1.instance_file]) }
   end
 
-  # Free VLAN IDs left in each posture's range.
-  def self.room
-    Tenants.postures.transform_values { |s| s.vlans.count - where(vlan_id: s.vlans).count }
-  end
-
   # The name, with (Legacy) for a legacy tenant: how it shows in words wherever a tag can't (titles, the audit log).
   def label = Tenants::Roots.label(key)
 
@@ -192,9 +220,42 @@ class Tenant < ApplicationRecord
   # ADR 0021 tenant became (TENANT-RENAME). Its own self for a new tenant.
   def network_tenant = legacy? ? self.class.current.networked.find_by(key: name) : self
 
-  # Its one network, as its own columns say (ADR 0026): they are what counts until a later release, not the rail's row,
-  # which the version before this one doesn't write. A legacy tenant's is the new tenant's of its name.
-  def rail = TenantRail.new(tenant_id: id, key: name, **attributes.slice(*NETWORK_COLUMNS))
+  # Its rails (ADR 0026), Public, Protected, then Private: its own, or the one that its columns say. A legacy tenant's is the
+  # new tenant's of its name.
+  def all_rails
+    return [ TenantRail.new(tenant_id: id, key: name, **attributes.slice(*NETWORK_COLUMNS, *TenantRail::PROGRESS)) ] unless railed?
+
+    rails.sort_by { Tenants::POSTURES.index(_1.posture) }
+  end
+
+  # The first, which is all there is of a tenant with one.
+  def rail = all_rails.first
+
+  def several_rails? = railed? && rails.size > 1
+
+  # The rail an instance of its is on, by the posture that its file names; the first of a tenant with one.
+  def rail_of(instance) = rail_for(instance.rail)
+
+  def rail_for(posture) = several_rails? ? all_rails.find { _1.posture == posture.to_s } : rail
+
+  def ready_rails = all_rails.select(&:ready?)
+
+  # Its postures in words: Public, protected and private.
+  def postures = all_rails.map(&:posture)
+
+  # Changes how far a rail is (TenantRail::PROGRESS): its row and what the tenant's own columns say with it, or of a tenant
+  # without rails of its own, those alone. It is as ready as its readiest rail, so one that is stuck stops nothing.
+  def write_rail!(rail, **changes)
+    return update!(changes) unless railed?
+
+    transaction do
+      rails.find { _1.id == rail.id }.update!(changes)
+      first = self.rail
+      states = all_rails.map(&:state)
+      now = %w[ready awaiting_assignment creating deleting].find { states.include?(_1) }
+      update!(state: now, note: all_rails.filter_map { _1.note.presence }.first, **first.attributes.slice("vlan_device", "interface_identifier").symbolize_keys)
+    end
+  end
 
   # The subnet, with its prefix (the cidr column's IPAddr).
   def network = subnet
@@ -220,12 +281,22 @@ class Tenant < ApplicationRecord
   # Its VMs, as main has them, and those on their way: requests and moves not applied yet, each VM counted once (a
   # change merged but not applied is already on main). At most Tenants::VM_ADDRESSES, the /28's addresses left for VMs.
   # A mapped tenant counts the VMs its legacy namesake still holds on its port group.
-  def vm_count
-    placed = self.class.placed_among(Instance.current.where(tenant: placement_keys)).map(&:name)
-    (placed | ChangeRequest.pending.where(root: placement_keys, kind: %w[request move]).map(&:instance_name)).size
+  def vm_count = held_by.values.sum(&:size)
+
+  # The names of each rail's, by posture.
+  def held_by
+    placed = self.class.placed_among(Instance.current.where(tenant: placement_keys)).to_h { [ _1.name, rail_of(_1)&.posture ] }
+    coming = ChangeRequest.pending.where(root: placement_keys, kind: %w[request move]).to_h { [ _1.instance_name, rail_for(_1.rail)&.posture ] }
+    coming.merge(placed).group_by(&:last).transform_values { |all| all.map(&:first) }
   end
 
-  def full? = vm_count >= Tenants::VM_ADDRESSES
+  # Whether nothing more fits: on this rail, or on any that is ready.
+  def full?(rail = nil)
+    return vm_count >= Tenants::VM_ADDRESSES unless several_rails?
+
+    held = held_by
+    (rail ? [ rail ] : ready_rails).all? { held.fetch(_1.posture, []).size >= Tenants::VM_ADDRESSES }
+  end
 
   # Whether its root's files are on main: written by a change applied (root_written), or by one merged whose apply
   # stopped, or was superseded by this deletion, before it finished. Its deletion's last change deletes them then.
@@ -238,25 +309,40 @@ class Tenant < ApplicationRecord
     update!(root_written: true)
   end
 
-  # The assignment run, its first try or another (Try again: after an error, or once the owner has granted the key's
+  # The assignment run of the rails that have no interface yet, one after another, its first try or another (Try again: after an error, or once the owner has granted the key's
   # privilege), or its check of an assignment the owner made by hand (verify, with the optN OPNsense gave it). Only
   # after change 1 is applied, for a tenant not ready, and one at a time. Returns the run, or nil when it can't start now.
   # Raises Runs::Refused for an interface that isn't an optN.
-  def start_assignment!(actor:, step: "assign", interface: nil)
+  def start_assignment!(actor:, step: "assign", interface: nil, rail: nil)
     raise ArgumentError, "#{step} isn't an assignment step" unless ASSIGN_STEPS.include?(step)
 
     self.class.transaction do
       lock!
-      next nil unless assignable?(step)
+      next nil unless assignable?(step, rail)
 
-      Runs.start!(job_type: "tenant_assign", parameters: { tenant: key, step:, interface: (interface if step == "verify") }.compact, actor:)
+      Runs.start!(job_type: "tenant_assign", parameters: { tenant: key, step:, interface: (interface if step == "verify"), rail: rail&.posture }.compact, actor:)
     end
   end
 
-  def assignable?(step = "assign")
+  # rail: the one to assign, or nil for each that waits.
+  def assignable?(step = "assign", rail = nil)
     return false unless change_request&.applied? && !assigning?
+    return step == "verify" ? state == "awaiting_assignment" : %w[creating awaiting_assignment].include?(state) unless several_rails?
 
-    step == "verify" ? state == "awaiting_assignment" : %w[creating awaiting_assignment].include?(state)
+    waiting = rail ? [ rail ] : waiting_rails
+    (step == "verify" ? waiting.one? && waiting.first.state == "awaiting_assignment" : waiting.any? { %w[creating awaiting_assignment].include?(_1.state) }) && rules_refusal.nil?
+  end
+
+  # The rails that aren't ready and that no open change makes so.
+  def waiting_rails = state == "deleting" ? [] : all_rails.select { |rail| !rail.ready? && !assigning? && !rail.assign_change_request&.pending? }
+
+  # Those beside others that are ready: the tenant goes on without them (rails-half.html).
+  def stuck_rails = several_rails? && ready? ? all_rails.reject(&:ready?) : []
+
+  # What a rail's rules wait for, once others are ready: the change of the tenants file, or of its own rules, that is open.
+  def rules_refusal
+    open = ChangeRequest.pending.find_by(target_path: Generated::TenantsFile::PATH) || (ChangeRequest.pending_tenant_access(key) if ready_rails.any?)
+    "Change ##{open.id} comes first." if open
   end
 
   def assigning? = Run.where(job_type: "tenant_assign", root: key, state: %w[queued running]).exists?
@@ -282,12 +368,15 @@ class Tenant < ApplicationRecord
 
   def last_run_failed?(job_type) = Run.where(job_type:, root: key).order(:id).last&.failed? || false
 
-  # Deleting (ACCESS-SEGMENTS part 5; TenantDeletion starts it). Its entry in the tenants file as main has it: the last
-  # merged tenant change's, or nil when main never held it.
-  def main_entry
+  # Deleting (ACCESS-SEGMENTS part 5; TenantDeletion starts it). Its entries in the tenants file as main has it, one for each
+  # rail: the last merged tenant change's, or none when main never held it.
+  def main_entries
     files = ChangeRequest.merged_newest_first.where(kind: "tenant").first&.files
-    files&.first&.dig("tenants", "entries")&.find { Generated::TenantsFile.key_of(_1) == rail.key }
+    files&.first&.dig("tenants", "entries").to_a.select { _1["tenant"] == key }
   end
+
+  # The interfaces that main has rules on.
+  def main_interfaces = main_entries.sort_by { Tenants::POSTURES.index(_1["posture"]).to_i }.filter_map { _1["interface"] }
 
   # The next step its deletion takes, by what main and OPNsense still hold: :drop while main sets its interface,
   # :unassign while OPNsense may still have it assigned, :remove while main holds it, then :clear. :retry while its own
@@ -296,11 +385,11 @@ class Tenant < ApplicationRecord
   def deletion_step
     return :retry if delete_change_request&.then { _1.failed? && _1.merged? }
 
-    entry = main_entry
-    return :clear unless entry
-    return :drop if entry["interface"]
+    entries = main_entries
+    return :clear if entries.empty?
+    return :drop if entries.any? { _1["interface"] }
 
-    unassigned_at ? :remove : :unassign
+    all_rails.all?(&:unassigned_at) ? :remove : :unassign
   end
 
   # Takes the next step of its deletion, in the caller's transaction: proposes the drop or remove change, starts the
@@ -310,23 +399,37 @@ class Tenant < ApplicationRecord
     raise ArgumentError, "#{key} isn't being deleted" unless state == "deleting"
 
     case deletion_step
-    when :drop then propose_deletion!(actor:, step: "drop", title: "Tenant #{name}: remove its rules from #{main_entry['interface']}")
+    when :drop then propose_deletion!(actor:, step: "drop", title: "Tenant #{name}: remove its rules from #{main_interfaces.to_sentence}")
     when :unassign then Runs.start!(job_type: "tenant_unassign", parameters: { tenant: key, step: "unassign" }, actor:)
-    when :remove then propose_deletion!(actor:, step: "remove", title: "Delete tenant #{name}: its VLAN device and port group#{' and its root' if root_on_main?}")
+    when :remove then propose_deletion!(actor:, step: "remove", title: "Delete tenant #{name}: its #{several_rails? ? 'VLAN devices and port groups' : 'VLAN device and port group'}#{' and its root' if root_on_main?}")
     when :clear then clear!(actor:)
     else raise ArgumentError, "change ##{delete_change_request_id} is merged but not applied: Plan again it"
     end
   end
 
+  # From here on it takes nothing, on any rail.
+  def delete_rails!
+    rails.each { _1.update!(state: "deleting", note: nil) } if railed?
+    update!(state: "deleting", note: nil)
+  end
+
+  # The rail whose interface OPNsense still has, first: they are unassigned one after another.
+  def rail_to_unassign = all_rails.find { _1.unassigned_at.nil? } || rail
+
   # Its interface is gone from OPNsense (the unassignment run, or the owner's hand step it checked).
-  def unassigned! = update!(unassigned_at: Time.current, interface_identifier: nil, note: nil)
+  def unassigned!(rail = self.rail) = write_rail!(rail, unassigned_at: Time.current, interface_identifier: nil, note: nil)
 
   # OPNsense refused the assignment: the owner makes it by hand, as the tenant's page shows, and the worker verifies it.
-  def await_assignment!(note) = update!(state: "awaiting_assignment", note: note.to_s.first(1000))
+  def await_assignment!(note, rail: self.rail) = write_rail!(rail, state: "awaiting_assignment", note: note.to_s.first(1000))
 
   # The worker assigned the interface, or verified the owner's: what OPNsense named it. note: what the worker couldn't
   # check, kept once the tenant is ready.
-  def assigned!(device:, identifier:, note: nil) = update!(state: "creating", vlan_device: device, interface_identifier: identifier, note:)
+  def assigned!(device:, identifier:, note: nil, rail: self.rail) = write_rail!(rail, state: "creating", vlan_device: device, interface_identifier: identifier, note:)
+
+  # Its change that adds their rules is applied (Runs::ApplyJob). Returns those it made ready.
+  def rails_ready!(change)
+    all_rails.select { _1.assign_change_request_id == change.id && _1.interface_identifier.present? && !_1.ready? }.each { write_rail!(_1, state: "ready") }
+  end
 
   # The files of a deletion step: the tenants file, with every other tenant as it is, and this one without its interface
   # (drop) or left out (remove); and for remove, the deletion of its root's four files, when they're on main.
@@ -339,24 +442,32 @@ class Tenant < ApplicationRecord
   # The tenants file for a deletion step: every other tenant as it is, and this one without its interface (drop) or
   # left out (remove).
   def deletion_entries(step)
-    others = Generated::TenantsFile.for(self.class.networked.where.not(id:)).entries
-    own = Generated::TenantsFile.for([ self ]).entries.first.merge(interface: nil)
-    (step == "drop" ? (others + [ own ]).sort_by { Generated::TenantsFile.key_of(_1) } : others).map(&:stringify_keys)
+    others = self.class.file_entries(of: self.class.networked.where.not(id:))
+    own = Generated::TenantsFile.for([ self ]).entries.map { _1.merge(interface: nil).stringify_keys }
+    step == "drop" ? (others + own).sort_by { Generated::TenantsFile.key_of(_1) } : others
   end
 
   # Change 2 (ADR 0021 section 5): the tenants file with this tenant's interface set, which adds its Kea subnet, alias
   # and rules. Proposed once: again only when the last one was closed unmerged. Returns the change.
+  #
+  # Of a tenant with rails of its own, one change for each rail that has an interface and no rules yet. One that comes after
+  # others are ready also opens the exposed ports between them, which its approval lists (RailOpenings).
   def propose_assigned!(actor:)
-    raise ArgumentError, "#{key}'s interface isn't assigned yet" if interface_identifier.blank?
-
     self.class.transaction do
       lock!
-      next assign_change_request if assign_change_request&.then { _1.pending? || _1.applied? }
+      made = all_rails.select { _1.interface_identifier.present? && (!railed? || !_1.ready?) }
+      raise ArgumentError, "#{key}'s interface isn't assigned yet" if made.empty?
 
-      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Tenant #{name}: rules on #{interface_identifier}", actor:,
-                                      files: [ { "tenants" => { "tenant" => key, "step" => "assign", "entries" => self.class.file_entries } } ],
-                                      audit: { "tenant" => key, "interface" => interface_identifier })
-      update!(assign_change_request: change)
+      adding = made.reject { |rail| rail.assign_change_request&.then { _1.pending? || _1.applied? } }
+      next made.last.assign_change_request if adding.empty?
+
+      opened = RailOpenings.new(self).for_rails(adding)
+      interfaces = adding.map(&:interface_identifier).to_sentence
+      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Tenant #{name}: rules on #{interfaces}", actor:,
+                                      files: [ { "tenants" => { "tenant" => key, "step" => "assign", "entries" => self.class.file_entries(with: self) } }, *opened ],
+                                      audit: { "tenant" => key, "interface" => interfaces })
+      adding.each { write_rail!(_1, assign_change_request_id: change.id) }
+      update!(assign_change_request: change) if railed?
       change
     end
   end
@@ -372,7 +483,7 @@ class Tenant < ApplicationRecord
   # Nothing of it left on main: its changes' pull requests still open on GitHub are closed, and the row goes.
   def clear!(actor:)
     [ change_request, assign_change_request, delete_change_request, root_change_request ].compact.uniq.each { _1.close_pull!(actor:) }
-    Audit.record(actor:, action: Audit::Actions::TENANT_DELETED, target: self, changes: { "vlan" => vlan_id, "subnet" => cidr })
+    Audit.record(actor:, action: Audit::Actions::TENANT_DELETED, target: self, changes: { "vlan" => all_rails.map(&:vlan_id).then { _1.one? ? _1.first : _1.to_sentence }, "subnet" => all_rails.map(&:cidr).to_sentence })
     destroy!
     :cleared
   end
@@ -387,6 +498,7 @@ class Tenant < ApplicationRecord
     errors.add(:root, "must be #{Tenants::Roots.path(expected)}") unless root == Tenants::Roots.path(expected)
     errors.add(:state_prefix, "must be #{Tenants::Roots.state_prefix(expected)}") unless state_prefix == Tenants::Roots.state_prefix(expected)
     if legacy?
+      errors.add(:railed, "isn't a legacy tenant's") if railed?
       NETWORK_COLUMNS.each { errors.add(_1, "isn't a legacy tenant's: legacy tenants are never converted") unless self[_1].nil? }
     else
       errors.add(:name, "is reserved") if self.class.reserved?(name)

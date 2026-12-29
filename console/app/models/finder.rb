@@ -62,8 +62,8 @@ class Finder
   # A tenant by its network too: one of its addresses that no instance has leads to it.
   def tenants
     all = Tenant.current.to_a
-    found = all.select { holds?(_1.name) || (!_1.legacy? && holds?(_1.cidr)) }
-    found = all.select { !_1.legacy? && IPAddr.new(_1.cidr).include?(address) } if found.empty? && address && instances.empty?
+    found = all.select { holds?(_1.name) || (!_1.legacy? && _1.all_rails.any? { |rail| holds?(rail.cidr) }) }
+    found = all.select { !_1.legacy? && _1.all_rails.any? { |rail| IPAddr.new(rail.cidr).include?(address) } } if found.empty? && address && instances.empty?
     best(found)
   end
 

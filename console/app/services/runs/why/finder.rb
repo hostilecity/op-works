@@ -324,7 +324,7 @@ module Runs
         host = host_near(text, found, url) or return
         return { "kind" => "dns", "what" => host, "instance" => on } if dns
 
-        blocked = on && !text.match?(/connection refused/i) && Tenant.find_by(key: run.root)&.then { !_1.legacy? && !AccessPosture.web_egress?(_1.posture) }
+        blocked = on && !text.match?(/connection refused/i) && Tenant.find_by(key: run.root)&.then { |tenant| !tenant.legacy? && !AccessPosture.web_egress?((Instance.current.find_by(tenant: tenant.key, name: on)&.then { tenant.rail_of(_1) } || tenant.rail).posture) }
         { "kind" => blocked ? "blocked" : "unreachable", "what" => host, "instance" => on }
       end
 

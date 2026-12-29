@@ -48,6 +48,19 @@ variable "tenant_port_group" {
   default     = null
 }
 
+variable "rail_port_groups" {
+  description = "The port group of each of the tenant's rails (ADR 0026) by its posture, null until its interface is assigned; none for a tenant without rails of its own."
+  type        = map(string)
+  default     = {}
+}
+
+data "vsphere_network" "rails" {
+  for_each = { for posture, name in var.rail_port_groups : posture => name if name != null }
+
+  name          = each.value
+  datacenter_id = data.vsphere_datacenter.datacenter.id
+}
+
 data "vsphere_network" "tenant" {
   count = var.tenant_port_group == null ? 0 : 1
 
@@ -80,6 +93,11 @@ output "network_ids" {
 output "tenant_network_id" {
   description = "The tenant's port group, for VMs in the tenant; null until its interface is assigned, and in a legacy root."
   value       = one(data.vsphere_network.tenant[*].id)
+}
+
+output "rail_network_ids" {
+  description = "Each rail's port group by its posture, for an instance on it; null for one that isn't ready."
+  value       = { for posture in ["public", "protected", "private"] : posture => try(data.vsphere_network.rails[posture].id, null) }
 }
 
 # Where a volume's own disk file lives (ADR 0017): vsphere_virtual_disk takes the datacenter and datastore by name.

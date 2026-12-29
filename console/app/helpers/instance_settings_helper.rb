@@ -212,6 +212,7 @@ module InstanceSettingsHelper
   def blocked_path(instance, target)
     case target
     when :disks then instance_path(instance, tab: "disks")
+    when :network then instance_path(instance, anchor: "network_heading")
     when :images then images_path
     when :services then instance_path(instance, tab: "services")
     when :runner then instance_path(instance, tab: ServiceCatalog::RUNNER)

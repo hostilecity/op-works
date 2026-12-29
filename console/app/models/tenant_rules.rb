@@ -9,7 +9,10 @@
 # migration would write them, read-only; so does a legacy tenant, whose VMs keep their files.
 class TenantRules
   # A target: a VM's port, its ports as words, its WAN port (from the internet), and :add or :rm while a change edits it.
-  Target = Data.define(:vm, :port, :ports, :wan_port, :mark) do
+  # rail: of a tenant with several, the one its VM is on, where it is picked from.
+  Target = Data.define(:vm, :port, :ports, :wan_port, :mark, :rail) do
+    def initialize(rail: nil, **rest) = super
+
     def key = "#{vm}/#{port}"
   end
   # An inbound row. kind: tenant, network, instance or internet (the icon). change: the open change for a row it touches.
@@ -36,7 +39,11 @@ class TenantRules
 
   def legacy? = tenant.legacy?
 
+  # Of a tenant with several rails, its public one's when it has one: what is built in for the web is that rail's.
   def posture = (@posture ||= AccessPosture.new(tenant: legacy? ? nil : tenant))
+
+  # Why no rule can be from a source, on any of its rails, or nil. source_tenant: a tenant, or one of its rails.
+  def source_refusal(kind, source_tenant: nil) = AccessPosture.refusal(tenant, kind, source_tenant:)
 
   def form = (@form ||= TenantAccessRequest.new(tenant:))
 
@@ -98,7 +105,7 @@ class TenantRules
   # Every port the tenant's VMs expose, for a rule's targets: [Target], by VM then port.
   def exposed
     @exposed ||= PortExposure.where(instance: vms).includes(:instance).sort_by { [ _1.instance.name, _1.name ] }.map do |e|
-      Target.new(vm: e.instance.name, port: e.name, ports: e.label, wan_port: nil, mark: nil)
+      Target.new(vm: e.instance.name, port: e.name, ports: e.label, wan_port: nil, mark: nil, rail: (tenant.rail_of(e.instance)&.label if tenant.several_rails?))
     end
   end
 
@@ -151,8 +158,8 @@ class TenantRules
   def source_of(rule)
     case rule["from"]
     when "tenant"
-      source = Tenant.current.networked.find_by(key: rule["source"].to_s)
-      [ :tenant, "Tenant #{rule['source']}", source ? "#{source.posture} · #{source.subnet}/28" : "tenant" ]
+      source = TenantRail.by_key(rule["source"])
+      [ :tenant, "Tenant #{TenantRail.label(rule['source'])}", source ? "#{source.posture} · #{source.subnet}/28" : "tenant" ]
     when "network" then [ :network, "Legacy #{rule['source']} /24", Tenants.legacy_subnet(rule["source"]) || "every instance on it" ]
     when "instance" then [ :instance, rule["source"].to_s, "legacy instance · #{rule['source_network'] || 'unknown'} /24" ]
     else [ :internet, "Internet", "port forwards from WAN" ]
@@ -164,7 +171,7 @@ class TenantRules
     by_id(main["egress"], after["egress"]).map do |e, was, is|
       status = status_of(was, is)
       warning = "Not in OPNsense at the last sync: recreate it, or remove this rule." if status != :removing && !aliases.key?(e["alias"])
-      Outbound.new(id: e["id"], kind: :alias, label: e["alias"], detail: nil, ports: "#{e['ports'].to_s.tr(':', '-')}/#{e['protocol'].to_s.downcase}", service: self.class.service(e["ports"]),
+      Outbound.new(id: e["id"], kind: :alias, label: e["alias"], detail: ("From #{e["rail"].to_s.split("/").last}" if tenant.several_rails?), ports: "#{e['ports'].to_s.tr(':', '-')}/#{e['protocol'].to_s.downcase}", service: self.class.service(e["ports"]),
                    note: e["reason"], status:, change: status == :active ? nil : held.change,
                    remove: [ tenant, { "operation" => "unegress", "id" => e["id"] } ], rule: nil, tenant: nil, warning:, note_change: note_change(was, is))
     end
@@ -177,11 +184,11 @@ class TenantRules
     Tenant.current.networked.where.not(key: tenant.key).order(:key).flat_map do |other|
       held = TenantAccessRequest.held(other.key)
       main, after = held.main.to_h, (held.after || {}).to_h
-      by_id(main["rules"], after["rules"]).select { |rule, _, _| rule["from"] == "tenant" && rule["source"] == tenant.key }.flat_map do |rule, was, is|
+      by_id(main["rules"], after["rules"]).select { |rule, _, _| rule["from"] == "tenant" && TenantRail.tenant_of(rule["source"]) == tenant.key }.flat_map do |rule, was, is|
         targets_of(was, is, status_of(was, is), main, after).map do |t|
           status = t.mark == :add || !was ? :pending : (t.mark == :rm || !is ? :removing : :active)
           left = Array(is&.dig("targets")).reject { "#{_1['vm']}/#{_1['port']}" == t.key }.map { "#{_1['vm']}/#{_1['port']}" }
-          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "instance in tenant #{other.name}", ports: t.ports, service: t.port,
+          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "instance in tenant #{other.name}#{", from #{rule["source"].split("/").last}" if tenant.several_rails?}", ports: t.ports, service: t.port,
                        note: rule["reason"], status:, change: status == :active ? nil : held.change,
                        remove: [ other, { "operation" => "edit_rule", "id" => rule["id"], "targets" => left } ], rule:, tenant: other, warning: nil, note_change: nil)
         end

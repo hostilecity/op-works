@@ -7,7 +7,7 @@ RSpec.describe TenantRequest do
 
   before { state_bucket!(actor: operator) }
 
-  def submit(name: "web", posture: "protected") = (form = described_class.new(name:, posture:)).submit!(actor: operator).then { [ _1, form ] }
+  def submit(name: "web", postures: %w[protected]) = (form = described_class.new(name:, postures:)).submit!(actor: operator).then { [ _1, form ] }
 
   def name_error(name) = submit(name:).last.errors[:name]
 
@@ -19,11 +19,11 @@ RSpec.describe TenantRequest do
                                       roots: %w[web host network], target_path: "tf-config/generated/tenants.tfvars",
                                       paths: %w[tf-config/generated/tenants.tfvars tf-config/tenants/web/backend.tf tf-config/tenants/web/providers.tf tf-config/tenants/web/variables.tf
                                                tf-config/tenants/web/.terraform.lock.hcl])
-    expect(change.files.first.dig("tenants", "entries")).to eq([ { "tenant" => "web", "name" => "t_web", "posture" => "protected", "vlan" => 2701, "subnet" => "10.27.192.0/28",
+    expect(change.files.first.dig("tenants", "entries")).to eq([ { "key" => "web/protected", "tenant" => "web", "name" => "t_web_protected", "alias" => tenant.rail.alias_name, "posture" => "protected", "vlan" => 2701, "subnet" => "10.27.192.0/28",
                                                                     "gateway" => "10.27.192.1", "pool" => %w[10.27.192.2 10.27.192.14], "parent" => "igb1", "vswitch" => "vSwitch0", "interface" => nil } ])
-    expect(change.files.drop(1)).to eq(%w[backend.tf providers.tf variables.tf .terraform.lock.hcl].map { { "tenant_root" => { "tenant" => "web", "file" => _1, "bucket" => "tf-state-example" } } })
+    expect(change.files.drop(1)).to eq(%w[backend.tf providers.tf variables.tf .terraform.lock.hcl].map { { "tenant_root" => { "tenant" => "web", "file" => _1, "bucket" => "tf-state-example", **(_1 == "providers.tf" ? { "rails" => %w[protected] } : {}) } } })
     tenants, backend = change.file_operations.first(2).map(&:last)
-    expect(tenants.content).to include(%(tenants = {\n  "web" = {\n    name    = "t_web"))
+    expect(tenants.content).to include(%(tenants = {\n  "web/protected" = {\n    tenant  = "web"\n    name    = "t_web_protected"))
     expect(backend.content).to include(%(bucket = "tf-state-example"\n    prefix = "tenants/web"))
     expect(Run.find_by!(job_type: "propose").parameters).to eq("root" => "network", "change_request" => change.id)
     expect(AuditEvent.find_by!(action: Audit::Actions::CHANGE_PROPOSED).changeset).to include("tenant" => "web", "posture" => "protected", "vlan" => 2701, "subnet" => "10.27.192.0/28",
@@ -31,7 +31,7 @@ RSpec.describe TenantRequest do
   end
 
   it "creates a new fleet beside the legacy fleet: two tenants, and only the new one has a network" do
-    form = described_class.new(name: "fleet", posture: "protected")
+    form = described_class.new(name: "fleet", postures: %w[protected])
     expect(form.legacy_namesake).to eq(Tenant.find_by!(key: "legacy/fleet"))
     expect(described_class.new(name: "web").legacy_namesake).to be_nil
     expect(described_class.new.legacy_namesake).to be_nil
@@ -63,7 +63,7 @@ RSpec.describe TenantRequest do
     expect(name_error("legacy-fleet")).to eq([ "legacy-fleet is reserved: names starting legacy- are kept apart from legacy tenants (Ansible's group for legacy/<name> is tenant_legacy_<name>). " \
                                                "legacy, network, host and new are reserved too." ])
     expect(name_error("shop-private")).to eq([ "shop-private is reserved: names ending in -public, -protected or -private are kept for tenants' networks." ])
-    expect(submit(name: "ci", posture: "secret").last.errors[:posture]).to eq([ "Choose a posture: public, protected, or private." ])
+    expect(submit(name: "ci", postures: %w[secret]).last.errors[:postures]).to eq([ "Choose what will run here." ])
     expect(Tenant.networked.count).to eq(1)
   end
 
@@ -85,13 +85,13 @@ RSpec.describe TenantRequest do
     allow(Tenants).to receive(:posture_for).and_call_original
     allow(Tenants).to receive(:posture_for).with("public").and_return(Tenants.posture_for("public").with(vlans: 2801..2801))
     new_tenant!("ci", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28")
-    change, form = submit(posture: "public")
+    change, form = submit(postures: %w[public])
     expect(change).to be_nil
-    expect(form.errors[:posture]).to eq([ "Public is full: every VLAN ID in 2801–2801 is taken. Delete a public tenant first, or choose protected or private." ])
+    expect(form.errors[:postures]).to eq([ "Public is full: every VLAN ID in 2801–2801 is taken. Delete a tenant first, or choose protected or private." ])
     expect(described_class.full("protected")).to be_nil
     allow(Tenants).to receive(:posture_for).with("private").and_return(Tenants.posture_for("private").with(pool: IPAddr.new("10.29.192.0/28")))
     new_tenant!("db", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28")
-    expect(described_class.full("private")).to eq("Private is full: every /28 in 10.29.192.0/28 is taken. Delete a private tenant first, or choose public or protected.")
+    expect(described_class.full("private")).to eq("Private is full: every /28 in 10.29.192.0/28 is taken. Delete a tenant first, or choose public or protected.")
     expect(Tenant.exists?(key: "web")).to be(false)
     expect(ChangeRequest.count).to eq(0)
   end
@@ -101,7 +101,7 @@ RSpec.describe TenantRequest do
     allow(Tenants).to receive(:posture_for).and_call_original
     allow(Tenants).to receive(:posture_for).with("public").and_return(Tenants.posture_for("public").with(vlans: 2801..2801))
     new_tenant!("ci", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28")
-    change, form = submit(posture: "public")
+    change, form = submit(postures: %w[public])
     expect(change).to be_nil
     expect(form.errors[:base]).to eq([ "Every public VLAN ID (2801-2801) is taken." ])
   end
