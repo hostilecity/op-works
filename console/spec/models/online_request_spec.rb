@@ -217,6 +217,9 @@ RSpec.describe OnlineRequest do
       expect(request.refusal).to start_with("Cloudflare's last test didn't look for tunnels")
       expect(submitted(request)).to eq([ request.refusal ])
       cloudflare_for_apps!
+      allow(StoredCatalog).to receive(:catalog).and_raise(ServiceCatalog::Invalid, "x")
+      expect(request.refusal).to eq("Main's services aren't known yet: refresh first.")
+      allow(StoredCatalog).to receive(:catalog).and_call_original
       change = submitted(request)
       expect([ request.refusal, request.open_change ]).to eq([ "Change ##{change.id} puts web-1 online: finish it first.", change ])
       expect([ ChangeRequest.for_tenant("payments", []), ChangeRequest.open_on("payments") ]).to all(include(change))

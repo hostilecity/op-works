@@ -65,7 +65,9 @@ class OnlineRequest
     return Integrations::Cloudflare.tunnel_refusal if Integrations::Cloudflare.tunnel_refusal
     return "Change ##{open_change.id} puts #{instance.name} online: finish it first." if open_change
 
-    "A tunnel needs a Debian instance." if tunnels.empty?
+    return if tunnels.any?
+
+    entry ? "A tunnel needs a Debian instance." : "Main's services aren't known yet: refresh first."
   end
 
   # The change that is putting it online now, or nil.
