@@ -708,8 +708,8 @@
   .tl .new-tenant { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "fields what" "go what"; grid-template-rows: auto 1fr; gap: 20px; align-items: start; }
   .tl .new-tenant .fields { grid-area: fields; }
   .tl .new-tenant .what { grid-area: what; }
-  .tl .new-tenant .go { grid-area: go; display: flex; gap: 10px; }
-  .tl .new-tenant .go > *, .tl .rs-foot .btn, .tl .rs-foot .btn-outline { height: 40px; border-radius: 8px; }
+  .tl .new-tenant .go { grid-area: go; display: flex; align-items: center; gap: 10px; }
+  .tl .new-tenant .go :is(.btn, .btn-outline), .tl .rs-foot .btn, .tl .rs-foot .btn-outline { height: 40px; border-radius: 8px; }
   .tl .what .kv { grid-template-columns: 110px minmax(0, 1fr); }
   .tl .how { margin-top: 16px; }
   .tl .how p { margin-bottom: 12px; }
@@ -720,6 +720,34 @@
   .tl .pick:has(:focus-visible) { outline: 2px solid #1967d2; outline-offset: 2px; }
   .tl .pick.off { cursor: not-allowed; opacity: .6; }
   .tl .pick strong { font-weight: 500; }
+  .tl .pick input[type=checkbox] { width: 16px; height: 16px; accent-color: #1967d2; }
+  /* A tenant with several rails (mockups rails-*.html). */
+  .tl .rails { display: flex; align-items: flex-start; justify-content: center; gap: 14px; padding: 6px 0 14px; }
+  .tl .rails .rl { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 84px; font-size: 13.5px; }
+  .tl .rails .ar { color: #80868b; margin-top: 20px; }
+  .tl :is(.opens, .rooms, .rail-set) { list-style: none; margin: 0; padding: 0; }
+  .tl .opens li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid #eceff2; font-size: 13.5px; }
+  .tl .opens li > span:first-child { color: #5f6368; }
+  .tl .opens li > span:last-child { text-align: right; overflow-wrap: anywhere; }
+  .tl .opens code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .tl .opens-out { padding-top: 7px; border-top: 1px solid #eceff2; font-size: 13.5px; color: #5f6368; }
+  .tl .rooms { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 12px; }
+  .tl .rooms li { display: grid; grid-template-columns: 68px minmax(0, 1fr) 62px; gap: 10px; align-items: center; font-size: 13px; }
+  .tl .rooms li > span:last-child { color: #5f6368; text-align: right; }
+  .tl .rooms .slots { margin: 0; }
+  .tl .rail-h { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; font-size: 14px; font-weight: 500; }
+  .tl .rail-h .ico { width: 28px; height: 28px; border-radius: 8px; }
+  .tl .rail-h .ico svg { width: 16px; height: 16px; }
+  .tl .rail-h small { color: #5f6368; font-weight: 400; font-size: 12px; }
+  .tl .rail-set li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid #eceff2; }
+  .tl .rail-set li:first-child { border-top: 0; }
+  .tl .rail-set small { display: block; color: #5f6368; font-size: 12.5px; }
+  .tl .stuck-rail { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .tl details.stuck-rail { display: block; }
+  .tl details.stuck-rail > summary { list-style: none; cursor: pointer; }
+  .tl details.stuck-rail > summary::-webkit-details-marker { display: none; }
+  .tl details.stuck-rail > summary .end { font-weight: 500; color: #1967d2; }
+  .tl details.stuck-rail > summary ~ * { margin: 10px 16px 0; }
   .tl .rs-panel { border-color: #dde2e8; border-radius: 12px; }
   .tl .rs-sec h2 { font-size: 15.5px; font-weight: 500; }
   @media (max-width: 1160px) {

@@ -1,6 +1,6 @@
 # ADR 0026: A tenant has one to three rails, each its own VLAN, /28 and posture
 
-- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". Step 1 (TENANT-RAILS) is built: every tenant has the one rail it had.
+- Status: Accepted. The owner approved it with its mockups on 2026-12-28 (pull request #668), after the design review whose points are written in here. What he decided himself is under "Decided by the owner". TENANT-RAILS (every tenant has the one rail it had) and RAILS-CREATE (a tenant with several, and what is open between them) are built.
 - Decision issue: DEC-26 (TENANT-RAILS)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`
 - Amends:
@@ -116,7 +116,7 @@ It stays as today on a rail with none in front: Public always, and any tenant wi
 
 **A port shows as exposed only once its change is applied.** While that waits it shows as pending, and after a reject it isn't there. The row is made by the apply, not by the form.
 
-**Closing a rule doesn't end what is connected.** OPNsense keeps an open connection until it ends. So after a change that closes something, the worker clears the states between the two sides. If OPNsense's API or the key can't do that, the approval says that open connections last until they end. The homelab test decides which.
+**Closing a rule doesn't end what is connected.** OPNsense keeps an open connection until it ends. So after a change that closes something, the worker clears the states between the two sides. The key needs one more privilege for that (Diagnostics: Show States), which is looked for before the approval is shown. Without it, the approval says that open connections last until they end. If clearing fails after the apply, the change says that they may still be open.
 
 ### 6. Other tenants, and what a rail reaches
 

@@ -74,7 +74,7 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
     change = failed!("tenant", root: "network", title: "Create tenant media (private)", files: [ { "tenants" => { "tenant" => "media", "step" => "create", "entries" => [] } } ])
     get way(change)
     expect(page.at_css("#tenant_request_name")["value"]).to eq("media")
-    expect(page.at_css("input[name='tenant_request[posture]'][checked]")["value"]).to eq("private")
+    expect(page.at_css("input[name='tenant_request[postures][]'][checked]")["value"]).to eq("private")
   end
 
   it "fills in Request instance as it was, on Review, and requests nothing" do

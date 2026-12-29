@@ -14,7 +14,7 @@ module Generated
 
     # entries: [{ tenant:, name:, posture:, vlan:, subnet:, gateway:, pool: [first, last], parent:, vswitch:, interface: }],
     # with key: and alias: for a rail whose key isn't its tenant's name.
-    def self.for(tenants) = of(tenants.reject(&:legacy?).map(&:rail))
+    def self.for(tenants) = of(tenants.reject(&:legacy?).flat_map(&:all_rails))
 
     def self.of(rails)
       new(entries: rails.sort_by(&:key).map do |r|

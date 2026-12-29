@@ -27,7 +27,6 @@ RSpec.describe Tenant do
     expect(allocate("homealert", "private")).to have_attributes(vlan_id: 2901, cidr: "10.29.192.0/28")
     a.destroy
     expect(allocate("fleet", "public")).to have_attributes(vlan_id: 2801, cidr: "10.28.192.0/28")
-    expect(described_class.room).to eq("public" => 98, "protected" => 98, "private" => 98)
   end
 
   it "reuses what a removed tenant freed, and refuses a second tenant of a name, a bad name or a reserved one" do

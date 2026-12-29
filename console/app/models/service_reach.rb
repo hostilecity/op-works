@@ -18,8 +18,10 @@ class ServiceReach
 
   attr_reader :tenant, :services, :family
 
-  def initialize(tenant:, catalog:, family: nil, services: {}, candidates: services.keys, form: nil, unseen: nil)
+  # rail: the tenant's that the instance is on (ADR 0026), or nil while a request hasn't chosen one of several.
+  def initialize(tenant:, catalog:, rail: nil, family: nil, services: {}, candidates: services.keys, form: nil, unseen: nil)
     @tenant = tenant
+    @rail = rail || tenant&.rail
     @catalog = catalog
     @family = family
     @services = services
@@ -87,7 +89,7 @@ class ServiceReach
   def busy = open.select { _1.state == :missing && required?(_1) }.lazy.filter_map { busy_for(_1) }.first
 
   # What to know of these services where only rules let anything out.
-  def notes = AccessPosture.web_egress?(tenant&.posture) || tenant.nil? || tenant.legacy? ? [] : services.keys.filter_map { catalog.entries[_1]&.reach_note }
+  def notes = AccessPosture.web_egress?(rail&.posture) || tenant.nil? || tenant.legacy? ? [] : services.keys.filter_map { catalog.entries[_1]&.reach_note }
 
   # Aliases to choose from, for a row without one: all that the last sync found.
   def aliases = (@aliases ||= present.values.map(&:name).sort)
@@ -98,10 +100,10 @@ class ServiceReach
     return [ [], nil ] if adding.empty?
 
     outward, inward = adding.partition { _1.target.nil? }
-    wanted = outward.to_h { |row| [ row, { "alias" => checked_alias(row), "ports" => row.port, "protocol" => row.protocol } ] }.reject { |_, rule| allowed?(rule) }
+    wanted = outward.to_h { |row| [ row, { "alias" => checked_alias(row), "ports" => row.port, "protocol" => row.protocol, **({ "rail" => rail.posture } if tenant.several_rails?).to_h } ] }.reject { |_, rule| allowed?(rule) }
     parts = wanted.any? ? [ part(tenant, wanted.values, egress: wanted.values) { |rule| outbound(wanted.key(rule), rule) } ] : []
     inward.group_by { _1.target["tenant"] }.each do |key, list|
-      targets = list.map { |row| { "from" => tenant.key, "vm" => row.target["vm"], "port" => row.target["port"] } }
+      targets = list.map { |row| { "from" => rail.key, "vm" => row.target["vm"], "port" => row.target["port"] } }
       parts << part(Tenant.by_key(key), targets, targets:) { |target| inbound(list[targets.index(target)]) }
     end
     return [ [], nil ] if parts.empty?
@@ -111,7 +113,7 @@ class ServiceReach
 
   private
 
-  attr_reader :catalog
+  attr_reader :catalog, :rail
 
   def found
     @candidates.filter_map { catalog.entries[_1] }.flat_map { |entry| entry.reach.map { [ entry.name, _1 ] } }
@@ -135,9 +137,10 @@ class ServiceReach
   def present = (@present ||= OpnsenseAlias.present.to_a.index_by { _1.name.downcase })
 
   # A public tenant has HTTP and HTTPS out built in (AccessPosture), but not to another tenant.
-  def web?(port, protocol) = AccessPosture.web_egress?(tenant.posture) && %w[80 443].include?(port) && protocol == "TCP"
+  def web?(port, protocol) = AccessPosture.web_egress?(rail.posture) && %w[80 443].include?(port) && protocol == "TCP"
 
-  def egress = (@egress ||= Array(ChangeRequest.tenant_access_state(tenant.key)&.fetch("egress", nil)))
+  # Its rail's, on main.
+  def egress = (@egress ||= Array(ChangeRequest.tenant_access_state(tenant.key)&.fetch("egress", nil)).select { _1["rail"] == (rail.key if rail.long_key?) })
 
   def in_place_by(names, port, protocol) = names.find { |name| protocol.split("/").all? { |one| egress.any? { |rule| rule["alias"].to_s.casecmp?(name) && covers?([ rule["ports"] ], port) && rule["protocol"].split("/").include?(one) } } }
 
@@ -156,7 +159,7 @@ class ServiceReach
     return { state: :by_hand, note: "Its address isn't an instance's here. Allow it on the Access tab." } unless instance
 
     port = url.port.to_s
-    return { state: :in_place, alias_name: instance.name } if instance.tenant == tenant.key
+    return own_service(instance, port) if instance.tenant == tenant.key
 
     other = Tenant.by_key(instance.tenant)
     return { state: :by_hand, note: "#{instance.name} is in a legacy tenant. Allow it in OPNsense." } if other.nil? || other.legacy?
@@ -165,7 +168,7 @@ class ServiceReach
     return { state: :in_place, alias_name: instance.name } if reached?(other, instance, port)
     return { state: :by_hand, note: "#{instance.name} doesn't expose port #{port}. Expose it first." } unless exposed
 
-    refused = AccessPosture.new(tenant: other).source_refusal("tenant", source_tenant: tenant)
+    refused = AccessPosture.new(tenant: other, rail: other.rail_of(instance)).source_refusal("tenant", source_tenant: rail)
     return { state: :by_hand, note: refused } if refused
 
     { state: :missing, target: { "tenant" => other.key, "vm" => instance.name, "port" => exposed.name, "ports" => exposed.ports, "protocol" => exposed.protocol } }
@@ -173,9 +176,20 @@ class ServiceReach
     { state: :by_hand, note: "Its address isn't known. Save it in Settings." }
   end
 
+  # In its own tenant: on its rail everything is reached, and on the one behind it what is exposed.
+  def own_service(instance, port)
+    behind = tenant.rail_of(instance)
+    return { state: :in_place, alias_name: instance.name } if behind&.key == rail.key
+    return { state: :by_hand, note: "#{instance.name} is on the #{behind&.posture} rail, which #{rail.posture} never reaches." } unless behind && TenantRail::FRONT[behind.posture] == rail.posture
+
+    state = ChangeRequest.tenant_access_state(tenant.key).to_h
+    open = Array(state["openings"]).any? { |opening| opening.values_at("from", "vm") == [ rail.key, instance.name ] && covers?(Array(state.dig("vms", instance.name, "ports", opening["port"], "ports")), port) }
+    open ? { state: :in_place, alias_name: instance.name } : { state: :by_hand, note: "#{instance.name} doesn't expose port #{port}. Expose it first." }
+  end
+
   def reached?(other, instance, port)
     state = ChangeRequest.tenant_access_state(other.key).to_h
-    Array(state["rules"]).select { _1["from"] == "tenant" && _1["source"] == tenant.key }.flat_map { _1["targets"] }
+    Array(state["rules"]).select { _1["from"] == "tenant" && _1["source"] == rail.key }.flat_map { _1["targets"] }
                          .any? { |target| target["vm"] == instance.name && covers?(Array(state.dig("vms", instance.name, "ports", target["port"], "ports")), port) }
   end
 
@@ -202,5 +216,5 @@ class ServiceReach
 
   def outbound(row, rule) = { "to" => row.to, **rule }
 
-  def inbound(row) = { "to" => row.to, "from" => tenant.key, **row.target.except("tenant") }
+  def inbound(row) = { "to" => row.to, "from" => rail.key, **row.target.except("tenant") }
 end

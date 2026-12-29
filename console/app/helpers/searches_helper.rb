@@ -14,7 +14,7 @@ module SearchesHelper
     [ instance.name, [ Tenants::Roots.label(instance.tenant), finder.hostname_of(instance) || instance.ipv4 ].compact.join(", "), instance_path(instance) ]
   end
 
-  def found_tenants(tenant, _finder) = [ tenant.label, tenant.legacy? ? nil : "#{tenant.posture.capitalize}, #{tenant.cidr}", tenant_page_path(tenant) ]
+  def found_tenants(tenant, _finder) = [ tenant.label, tenant.legacy? ? nil : "#{TenantRail.words(tenant.postures).capitalize}#{", #{tenant.cidr}" unless tenant.several_rails?}", tenant_page_path(tenant) ]
 
   # A system disk is its instance's; a volume says which instance has it.
   def found_disks(disk, _finder)

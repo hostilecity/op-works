@@ -305,7 +305,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/services/generated/instance_file_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/example")' => "tf-config/test-instance-file/example/**/*" },
     "spec/services/generated/moved_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/renamed")' => "tf-config/test-instance-file/renamed/**/*" },
     "spec/services/generated/services_file_spec.rb" => { 'repo.join(path.sub(".services.yml", ".tf"))' => "tf-config/{projects,tenants}/*/instance_*.tf" },
-    "spec/services/generated/tenant_root_spec.rb" => { 'Rails.root.join("../tf-config/test-tenant-root/example")' => "tf-config/test-tenant-root/example/**/*" },
+    "spec/services/generated/tenant_root_spec.rb" => { 'Rails.root.join("../tf-config/test-tenant-root/example")' => "tf-config/test-tenant-root/example/**/*", 'Rails.root.join("../tf-config/test-tenant-root/rails")' => "tf-config/test-tenant-root/rails/**/*" },
     "spec/services/runs/services_sync_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG },
     "spec/support/rename_runs.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/tasks/services_tasks_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG }

@@ -1,7 +1,6 @@
 <%# locals: (page:, tenant:, name:) %>
-<% css, picture = TenantsHelper::TENANT_TILES.fetch(tenant.posture, %i[old lines]) %>
 <% refused = tenant.legacy? ? tenant_move_refusal(page) : page.refusal %>
-<%= render layout: "shared/page_top", locals: { title: name, facts: tenant_place(page), back: [ "Tenants", tenants_path ], tile: page_tile(picture, css) } do %>
+<%= render layout: "shared/page_top", locals: { title: name, facts: tenant_place(page), back: [ "Tenants", tenants_path ], tile: tenant_tile(tenant) } do %>
   <% if refused %>
     <%# Shown, but refused: it stays focusable, so its reason is read with it. %>
     <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="<%= tenant.legacy? ? "move_refused" : "request_refused" %>"><% if tenant.legacy? %>Move instances out<% else %><%= icon(:plus, size: 18) %>Request instance<% end %></button>

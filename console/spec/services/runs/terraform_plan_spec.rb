@@ -8,14 +8,21 @@ RSpec.describe Runs::TerraformPlan do
     expect(plan.instances.map(&:to_h)).to eq([
       { name: "fleet", address: "module.fleet", in_git: true, in_state: true, planned_action: "no-op", power_state: "on", num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [], ovf_path: nil, network: nil, declared: nil,
-        disk_label: "disk0", disk_count: 1, mac_address: nil },
+        disk_label: "disk0", disk_count: 1, mac_address: nil, rail: nil },
       { name: "newbox", address: "module.newbox", in_git: true, in_state: false, planned_action: "create", power_state: nil, num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: nil, dns_name: nil, guest_id: "otherLinux64Guest", drift: [], ovf_path: nil, network: nil, declared: nil,
-        disk_label: nil, disk_count: 1, mac_address: nil },
+        disk_label: nil, disk_count: 1, mac_address: nil, rail: nil },
       { name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, planned_action: "update", power_state: "off", num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [], ovf_path: nil, network: nil, declared: nil,
-        disk_label: "disk0", disk_count: 1, mac_address: nil }
+        disk_label: "disk0", disk_count: 1, mac_address: nil, rail: nil }
     ])
+  end
+
+  it "reads the rail an instance's file puts it on (RAILS-CREATE)" do
+    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    call = json.dig("configuration", "root_module", "module_calls", "fleet")
+    (call["expressions"] ||= {})["network_id"] = { "references" => %w[module.placement.rail_network_ids.private module.placement.rail_network_ids module.placement] }
+    expect(described_class.new(json).instances.find { _1.name == "fleet" }).to have_attributes(rail: "private", network: Generated::InstanceFile::TENANT)
   end
 
   it "records a VM's MAC address as state holds it, which a rebuild pins (VOLUME-REBUILD)" do

@@ -24,10 +24,11 @@
   <% if changing.any? %><div class="under-way"><%= render "shared/changes_under_way", changes: changing, all: activity_path(tenant: tenant.key, status: "in_progress") %></div><% end %>
   <% if (banner = tenant_banner) %><%= render "shared/banner", id: "needs_you_banner", **banner %><% end %>
   <% if setup %><%= render "tenants/setup", tenant:, name:, change: page.current_change, page: %><% end %>
+  <% tenant.stuck_rails.each do |rail| %><%= render "tenants/stuck_rail", tenant:, rail: %><% end %>
   <% if page.made? %>
     <%# On a phone the other tabs open with their content in sight, unless this says why the header's button is off. %>
     <div class="sum<%= " first" if tab != "vms" && !(tenant.legacy? ? tenant_move_refusal(page) : page.only_full?) %>">
-      <%= render tenant.legacy? ? "tenants/legacy_why" : "tenants/connections", page:, tenant:, name: %>
+      <%= render tenant.legacy? ? "tenants/legacy_why" : tenant.several_rails? ? "tenants/rails" : "tenants/connections", page:, tenant:, name: %>
       <%= render "tenants/room", page:, row: tenant_row %>
     </div>
   <% end %>

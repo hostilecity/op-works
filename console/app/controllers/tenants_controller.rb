@@ -15,8 +15,8 @@ class TenantsController < ApplicationController
     @list = TenantsList.new(tenants:, instance_rows: helpers.instance_rows(instances, sources:), services: sources.services.values)
     @filters = { q: params[:q].to_s.strip.first(100).presence, posture: params[:posture].presence_in(Tenants::POSTURES), show: ("attention" if params[:show] == "attention") }
     found = @filters[:q] ? @list.rows.select { _1.matches?(@filters[:q]) } : @list.rows
-    @counts = { nil => found.size, **Tenants::POSTURES.index_with { |posture| found.count { _1.posture == posture } } }
-    found = found.select { _1.posture == @filters[:posture] } if @filters[:posture]
+    @counts = { nil => found.size, **Tenants::POSTURES.index_with { |posture| found.count { _1.postures.include?(posture) } } }
+    found = found.select { _1.postures.include?(@filters[:posture]) } if @filters[:posture]
     @needing_attention = found.count { _1.status.needs_you? }
     @rows = @filters[:show] ? found.select { _1.status.needs_you? } : found
     @deleted_count = Tenant.deleted.count

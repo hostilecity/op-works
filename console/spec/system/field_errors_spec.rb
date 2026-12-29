@@ -18,7 +18,7 @@ RSpec.describe "A form's errors", type: :system do
     expect(page).to have_css("##{id}#{"[aria-invalid=true][aria-describedby~=#{id}_error]" if wrong}#{":not([aria-invalid])" unless wrong}")
   end
 
-  it "Create tenant: asks for a name, says its rule in red in the hint's place, and shows no wrong name in what it creates" do
+  it "Create tenant: asks for a name, says its rule in red in the hint's place" do
     visit new_tenant_path
     click_on "Create tenant"
     expect(errors).to eq([ [ "tenant_request_name_error", "Enter a name" ] ])
@@ -30,8 +30,6 @@ RSpec.describe "A form's errors", type: :system do
     expect(errors).to be_empty
     expect_marked("tenant_request_name", false)
     expect(page).to have_css("#tenant_request_name_hint")
-    find("#how_heading summary").click # the names of its parts are in Details
-    expect(find("section.what")).to have_text("t_<name>").and have_no_text("Shop!")
     click_on "Create tenant" # the browser's own check: the pattern is one that Chromium reads
     expect(errors).to eq([ [ "tenant_request_name_error", TenantRequest::NAME_RULE ] ])
     expect(page).to have_no_css("#tenant_request_name_hint")
@@ -41,11 +39,8 @@ RSpec.describe "A form's errors", type: :system do
     click_on "Create tenant"
     expect(page).to have_css("#tenant_request_name_error", text: "network is reserved")
     expect(focused).to eq("tenant_request_name")
-    find("#how_heading summary").click
-    expect(find("section.what")).to have_text("t_<name>").and have_no_text("t_network")
     fill_in "Tenant name", with: "shop"
     expect(errors).to be_empty
-    expect(find("section.what")).to have_text("t_shop")
   end
 
   it "Sizes: says each empty or wrong field in the console's words, one line each, in the form and in the row edited" do

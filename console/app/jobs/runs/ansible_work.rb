@@ -351,8 +351,9 @@ module Runs
       return nil unless tenant
 
       unless tenant.legacy?
-        first, last = tenant.pool_range
-        return [ "tenant #{tenant.name}'s #{tenant.cidr}", first.to_i..last.to_i ]
+        rail = tenant.rail_for(change.rail)
+        first, last = rail.pool_range
+        return [ "tenant #{tenant.name}'s #{rail.cidr}", first.to_i..last.to_i ]
       end
       network = change.files.first.dig("write", "network") || "public" # as Generated::InstanceFile takes a file without one
       subnet = (Tenants.legacy_subnet(network) if Tenants::POSTURES.include?(network)) or return nil
