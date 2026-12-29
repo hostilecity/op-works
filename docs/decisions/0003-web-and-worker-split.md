@@ -146,7 +146,7 @@ Installing PostgreSQL, from an instance's Services tab or with a new instance, c
 
 One job type:
 
-> `ssh_keys` (tenant, change_request): Ansible limited to one of the tenant's instances after another. Adds the public keys that main lists, the console's own and the instance's own deploy key to the admin user's `authorized_keys`, on each instance that isn't known to have its deploy key. In the same write it takes off the deploy keys that main says were taken off that instance, and nothing else. `change_request` is the change that approved it.
+> `ssh_keys` (tenant, change_request): Ansible limited to one of the tenant's instances after another. Adds the public keys that main lists, the console's own and the instance's own deploy key to the admin user's `authorized_keys`, on each instance that isn't known to have its deploy key. In the same write it takes off the deploy keys that main says were taken off that instance, the keys that main says were taken off every instance, one whose removal was asked for with a code, and nothing else. `change_request` is the change that approved it.
 
 - **Only a key approved for the instances that exist,** by the approval that names them or with a code in the instance's Settings, and only while main has that very key.
 - **It undoes itself.** Each instance first sets an undo, for 2 minutes and for its next start. Only a sign-in by a new connection, with the console's key alone, calls that off. From a file that someone edited meanwhile, the undo only takes out what the console added.

@@ -72,7 +72,8 @@ class ChangeRequest < ApplicationRecord
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
   KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back deploy_key ssh_key].freeze
-  # An ssh_key change (SSH-KEYS) adds a key to the ones on every instance ([{ "personal_keys" => { "add", "roots", "lines" } }]). Its
+  # An ssh_key change (SSH-KEYS) adds a key to the ones on every instance ([{ "personal_keys" => { "add", "roots", "lines" } }]), or takes
+  # one off them ("remove" => { "fingerprint", "name" }), and then writes the list of removed ones ({ "removed_keys" => { "keys" } }). Its
   # plans are every instance root's, as each takes the list; its own root, for the pull request's place in the queue, is the network.
   # A deploy_key change (DEPLOY-KEY-INSTANCE) adds the deploy key of an instance that is there ([InstanceKey.file]): Terraform has nothing
   # to do for it, and Runs::SshKeysJob puts it on the instance after the merge. One from before a key was one instance's has no name
@@ -173,6 +174,13 @@ class ChangeRequest < ApplicationRecord
   # with those that were taken off.
   def removes_key? = kind == "deploy_key" && files_shaped? && files.none? { _1.key?("deploy_key") }
 
+  # Whether it takes a key off every instance (SshKey#remove!), and that key's fingerprint, or nil.
+  def removes_common_key? = removes_common.present?
+
+  def removes_common = (files.first["personal_keys"]&.dig("remove", "fingerprint") if kind == "ssh_key" && files_shaped?)
+
+  after_update(if: -> { saved_change_to_state?(to: "rejected") && removes_common_key? }) { merged? ? SshKey.removed!(self) : SshKey.kept!(self) }
+
   # The fingerprint of the key it takes off, once its run read main, or nil.
   def removes = (old_keys&.last if removes_key?)
 
@@ -228,6 +236,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::OldKeysFile.new(**file.fetch("old_keys").slice("tenant", "name", "keys").symbolize_keys) ]
       elsif file.key?("personal_keys")
         [ :write, Generated::PersonalKeysFile.new(lines: file.fetch("personal_keys").fetch("lines")) ]
+      elsif file.key?("removed_keys")
+        [ :write, Generated::RemovedKeysFile.new(keys: file.fetch("removed_keys").fetch("keys")) ]
       elsif file.key?("tenant_root")
         [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access", "rails").symbolize_keys) ]
       elsif file.key?("access_control")
@@ -273,7 +283,7 @@ class ChangeRequest < ApplicationRecord
   def stranger_refusal
     return unless %w[request rebuild].include?(kind) && !merged?
 
-    SshKey.personal.find_by(stranger: true)&.then { "Main lists the SSH key #{_1.name}, which nobody added here, and a new instance would get it. Look at it in Settings, SSH keys." }
+    SshKey.staying.find_by(stranger: true)&.then { "Main lists the SSH key #{_1.name}, which nobody added here, and a new instance would get it. Look at it in Settings, SSH keys." }
   end
 
   # Why a request can't be approved for its operating system, or nil (UBI-REQUEST): it was switched off, or its support
@@ -1343,6 +1353,7 @@ class ChangeRequest < ApplicationRecord
     end
     reopen_taken_back! if failed
     InstanceKey.kept!(self) if failed && !merged? && removes_key?
+    SshKey.kept!(self) if failed && !merged? && removes_common_key?
     failed
   end
 
@@ -1362,6 +1373,7 @@ class ChangeRequest < ApplicationRecord
     when "deploy_key" then name ? Generated::InstanceKeyFile.path_for(tenant, name) : Generated::DeployKeyFile.path_for(tenant)
     when "old_keys" then Generated::OldKeysFile.path_for(tenant, name)
     when "personal_keys" then Generated::PersonalKeysFile::PATH
+    when "removed_keys" then Generated::RemovedKeysFile::PATH
     when "tenant_root" then [ Tenants::Roots.path(tenant), values["file"] ].compact.join("/") # none: the whole folder
     when "access_control" then Generated::AccessControlFile.path_for(tenant, name)
     when "access" then Generated::AccessFile.path_for(name)
@@ -1435,11 +1447,7 @@ class ChangeRequest < ApplicationRecord
     return unless files_shaped? && errors[:files].none?
 
     return deploy_key_files_match if kind == "deploy_key"
-    if kind == "ssh_key"
-      return if files.map(&:keys) == [ [ "personal_keys" ] ] && files.first["personal_keys"]["add"].is_a?(Hash) && files.first["personal_keys"]["roots"].present?
-
-      return errors.add(:files, "must add one key to the list of those on every instance")
-    end
+    return common_key_files_match if kind == "ssh_key"
     return errors.add(:files, "can only give the instance it makes its deploy key, once") unless key_files_match?
 
     shape = (own_files - key_files).map(&:keys)
@@ -1466,6 +1474,16 @@ class ChangeRequest < ApplicationRecord
 
     errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
+  end
+
+  # The list of the keys on every instance with one more or one less, then that of the removed ones where it changes.
+  def common_key_files_match
+    values = files.first["personal_keys"].to_h
+    changes = values.values_at("add", "remove").compact
+    shape = files.map(&:keys)
+    return if [ [ [ "personal_keys" ] ], [ [ "personal_keys" ], [ "removed_keys" ] ] ].include?(shape) && changes.one? && changes.first.is_a?(Hash) && changes.first.present? && values["roots"].present? && (values["add"] || shape.size == 2)
+
+    errors.add(:files, "must add one key to the list of those on every instance, or take one off it")
   end
 
   # Its key, or its file's deletion, then those that are taken off (the worker adds that file from main, Runs::ProposeJob#list_old_keys!), all one instance's.

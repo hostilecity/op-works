@@ -505,6 +505,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
     t.check_constraint "jsonb_typeof(data) = 'object'::text", name: "postgres_reads_data_is_object"
   end
 
+  create_table "removed_ssh_keys", force: :cascade do |t|
+    t.string "fingerprint", limit: 64, null: false
+    t.string "name", limit: 255, null: false
+    t.date "removed_on", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["fingerprint"], name: "index_removed_ssh_keys_on_fingerprint", unique: true
+  end
+
   create_table "root_holds", force: :cascade do |t|
     t.string "root", limit: 255, null: false
     t.bigint "change_request_id", null: false
@@ -671,6 +680,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_010000) do
     t.datetime "updated_at", null: false
     t.datetime "everywhere_at"
     t.boolean "stranger", default: false, null: false
+    t.jsonb "removing"
+    t.datetime "off_since"
     t.index ["fingerprint"], name: "index_ssh_keys_personal", unique: true, where: "((kind)::text = 'personal'::text)"
     t.index ["tenant"], name: "index_ssh_keys_one_deploy_key", unique: true, where: "((kind)::text = 'deploy'::text)"
     t.check_constraint "(kind::text = ANY (ARRAY['personal'::character varying, 'deploy'::character varying]::text[])) AND (kind::text = 'deploy'::text) = (tenant IS NOT NULL)", name: "ssh_keys_kind"

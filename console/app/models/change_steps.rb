@@ -413,6 +413,7 @@ class ChangeSteps
   def kind_plan
     case @change.kind
     when "deploy_key" then @change.removes_key? ? %w[drop_key take_key_off] : PLANS.fetch("deploy_key")
+    when "ssh_key" then @change.removes_common_key? ? %w[drop_key] : PLANS.fetch("ssh_key")
     when "request" then [ "create_instance", ("install_services" if @change.services_file), ("check_volumes" if Array(@change.files.first.dig("write", "volumes")).any?), ("put_key" if @change.puts_key_on.any?) ].compact
     when "rebuild" then [ "shut_down", "replace_instance", "check_volumes", ("install_services" if services?), ("put_key" if @change.puts_key_on.any?) ].compact
     when "resize" then [ "resize_instance", ("grow_root" if @change.grows_system_disk?) ].compact

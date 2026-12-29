@@ -29,8 +29,14 @@ class SshKeysPage
 
   def addable? = SshKey.addable?
 
-  # The open change that adds one to them, or nil.
-  def adding = @adding ||= SshKey.adding_change
+  # The open change of their list, or nil: none is added or removed meanwhile.
+  def changing = @changing ||= SshKey.list_change
+
+  # The one that adds a key, or nil.
+  def adding = (changing unless changing&.removes_common_key?)
+
+  # Those that were taken off every instance, while one is known to have it still.
+  def removed = @removed ||= RemovedSshKey.order(:name).select { _1.on.any? }
 
   # One that was taken off is there until it is known to be off.
   def deploy
@@ -63,5 +69,5 @@ class SshKeysPage
 
   def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
 
-  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint)
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint) || removed.any? { _1.fingerprint == fingerprint }
 end

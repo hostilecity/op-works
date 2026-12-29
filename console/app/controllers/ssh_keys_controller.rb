@@ -2,11 +2,15 @@
 class SshKeysController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
-  before_action :load_key, only: %i[keep try_again]
+  before_action :load_key, only: %i[keep try_again remove]
   require_second_factor "add_ssh_key", only: :keep, words: -> { "keep the SSH key #{@key.name}" }, button: "Keep it", back: -> { ssh_keys_path }
+  require_second_factor "remove_ssh_key", only: :remove, words: -> { "remove the SSH key #{@key.name}" }, button: "Remove", back: -> { ssh_keys_path }, carry: %i[seen]
 
-  # ?dialog=add: the page with that dialog.
-  def index = @page = SshKeysPage.new
+  # ?dialog=add: the page with that dialog. ?remove=<id>: with the one that asks before a key is removed.
+  def index
+    @page = SshKeysPage.new
+    @removing = SshKey.staying.find_by(id: params[:remove].to_s)&.then { _1 if _1.removable? } if params[:remove]
+  end
 
   # A key for every instance (mockup keys-refused's field): a change to approve. What was typed is never drawn again.
   def create
@@ -19,9 +23,10 @@ class SshKeysController < ApplicationController
     render :index, status: :unprocessable_content
   end
 
-  # A key that main lists and nobody added here is the owner's: with a code.
+  # A key that main lists and nobody added here is the owner's: with a code. So is one that goes back on the instances it is missing on, as
+  # after a removal that didn't go through.
   def keep
-    return redirect_to(ssh_keys_path) if !@key.stranger || @key.earlier_console? # a page from before
+    return redirect_to(ssh_keys_path) if (!@key.stranger && @key.everywhere_at) || @key.removing || @key.earlier_console? # a page from before
 
     @key.known!(actor: Current.operator)
     @key.put!
@@ -31,6 +36,20 @@ class SshKeysController < ApplicationController
   # Once more on the instances that it was approved for and that haven't got it.
   def try_again
     @key.put!
+    redirect_to ssh_keys_path
+  end
+
+  # Off every instance and off main, with a new code, which approves the change (SshKey.removal_allows).
+  def remove
+    @key.remove!(actor: Current.operator, seen: params[:seen].to_s)
+    redirect_to ssh_keys_path
+  rescue SshKey::Refused => e
+    redirect_to ssh_keys_path, alert: e.message
+  end
+
+  # Once more those that were taken off, from the instances that still have one.
+  def take_off_again
+    SshKey.take_off!
     redirect_to ssh_keys_path
   end
 

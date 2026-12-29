@@ -452,8 +452,8 @@
   .tl .c-st { grid-template-columns: minmax(240px,1.5fr) minmax(150px,1fr) minmax(120px,.6fr) minmax(105px,.6fr) minmax(170px,1fr) 18px; }
   .tl .c-sz { grid-template-columns: minmax(180px,1.4fr) repeat(3, minmax(90px,.7fr)) 160px; }
   .tl .c-sc { grid-template-columns: minmax(220px,1.4fr) minmax(150px,1fr) minmax(220px,1.3fr) 84px; }
-  .tl .c-key { grid-template-columns: minmax(200px,1fr) minmax(220px,1.2fr) 96px; }
-  .tl .c-key .act { white-space: nowrap; }
+  .tl .c-key { grid-template-columns: minmax(200px,1fr) minmax(220px,1.2fr) 200px; }
+  .tl .c-key .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; white-space: nowrap; }
   .tl .c-key .act, .tl .c-key .chev { justify-self: end; }
   .tl .keys-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .tl .keys-h { margin: 26px 0 10px; font-size: 16px; font-weight: 500; }

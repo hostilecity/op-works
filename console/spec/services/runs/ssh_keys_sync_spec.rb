@@ -29,6 +29,23 @@ RSpec.describe "SSH keys from main and from plans" do
       expect(log).to have_received(:console).with(/weren't recorded: .*ssh_keys\.tfvars is missing/)
     end
 
+    it "takes main's list of removed keys, and believes no plan that read main before one was" do
+      shared("#{laptop} laptop")
+      file = repo.join("tf-config/generated/ssh_keys_removed.yml").tap { _1.dirname.mkpath }
+      entry = { "fingerprint" => console_key(:third), "name" => "old", "on" => "2026-12-28" }
+      file.write(Generated::RemovedKeysFile.new(keys: [ entry, entry.merge("fingerprint" => Integrations::InstanceAccess.fingerprint(laptop)) ]).content)
+      sync
+      expect(RemovedSshKey.pluck(:name)).to eq(%w[old]) # the other is on main's list of keys, which counts
+      before = 1.minute.ago
+      file.delete
+      RemovedSshKey.create!(fingerprint: Integrations::InstanceAccess.fingerprint(laptop), name: "laptop", removed_on: Date.current)
+      SshKey.personal.delete_all
+      sync(now: before)
+      expect([ SshKey.personal.count, RemovedSshKey.count ]).to eq([ 0, 2 ])
+      sync(now: 1.minute.from_now)
+      expect([ SshKey.personal.pluck(:name), RemovedSshKey.count ]).to eq([ %w[laptop], 0 ])
+    end
+
     it "leaves what it had when main's list can't be read, and says why" do
       shared("#{laptop} laptop")
       sync

@@ -57,6 +57,7 @@ RSpec.describe Runs::SshKeysJob do
           mkdir -p "$8/ansible" "$8/tf-config/tenants/shop" "$8/tf-config/generated/ssh_keys"
           cp "#{fake}/shared.tfvars" "$8/tf-config/"
           cp "#{fake}"/instance_*.deploy.* "$8/tf-config/tenants/shop/" 2>/dev/null
+          [ -f "#{fake}/ssh_keys_removed.yml" ] && cp "#{fake}/ssh_keys_removed.yml" "$8/tf-config/generated/"
           for list in shop old; do [ -f "#{fake}/$list.tfvars" ] && cp "#{fake}/$list.tfvars" "$8/tf-config/generated/ssh_keys/"; done ;;
         rev-parse) echo "#{'a' * 40}" ;;
       esac
@@ -149,6 +150,64 @@ RSpec.describe Runs::SshKeysJob do
       fake.join("instance_web-1.deploy.old").write("#{console_key}\n")
       expect(run!.state).to eq("failed")
       expect([ web.reload.ssh_keys_note, fake.join("calls").read.include?("ansible-playbook") ]).to match([ /instance_web-1.deploy.old isn't as the console wrote it/, false ])
+    end
+  end
+
+  describe "for a key that was taken off every instance" do
+    let(:old) { console_key(:third) }
+    let!(:web) { instance!("web-1", ssh_keys: [ { "fingerprint" => console_key(:second) }, { "fingerprint" => old } ]) }
+
+    def removed_on_main(*keys) = fake.join("ssh_keys_removed.yml").write(Generated::RemovedKeysFile.new(keys: keys.map { { "fingerprint" => _1, "name" => "old laptop", "on" => "2026-12-28" } }).content)
+
+    it "takes it off as main's list has it, and never one that belongs there" do
+      removed_on_main(old, console_key)
+      RemovedSshKey.create!(fingerprint: old, name: "old laptop", removed_on: "2026-12-28")
+      good("web-1")
+      expect(run!).to have_attributes(state: "succeeded", summary: "What was removed is off web-1 now.")
+      expect(JSON.parse(plays.first[4])["ssh_keys_removed"]).to eq([ old ])
+      expect(SshKey.owed("shop")).to eq([])
+    end
+
+    it "leaves the instance's own deploy key, whatever else was taken off" do
+      web.update!(old_deploy_keys: [ console_key(:first) ], ssh_keys: [ { "fingerprint" => console_key(:second) }, { "fingerprint" => old } ])
+      removed_on_main(old, console_key(:second))
+      [ old, console_key(:second) ].each { RemovedSshKey.create!(fingerprint: _1, name: "old", removed_on: "2026-12-28") }
+      good("web-1")
+      2.times { run! }
+      expect([ plays.size, JSON.parse(plays.first[4])["ssh_keys_removed"], web.reload.opened_by?(console_key(:second)) ]).to eq([ 2, [ old ], true ])
+    end
+
+    it "gives no instance one whose removal didn't go through, though main lists it, until it is put back" do
+      line = "#{public_key(:third)} laptop-2"
+      row = SshKey.create!(kind: "personal", name: "laptop-2", public_key: public_key(:third), fingerprint: old, removing: { "change" => 1, "started" => true })
+      SshKey.kept!(instance_double(ChangeRequest, id: 1))
+      fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{line}\",\n]\n")
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+      web.update!(ssh_keys: [])
+      good("web-1")
+      expect(run!.state).to eq("succeeded")
+      expect(JSON.parse(plays.first[4])["ssh_keys_wanted"]).not_to include(line)
+      expect(SshKey.without_earlier([ line ])).to eq([]) # nor a new one
+      row.reload.known!(actor: operator)
+      expect(SshKey.without_earlier([ line ])).to eq([ line ])
+    end
+
+    it "takes one off whose removal is under way, before main has it, and says so when it is still there" do
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+      row = SshKey.create!(kind: "personal", name: "laptop-2", public_key: public_key(:third), fingerprint: old, removing: { "change" => 1, "started" => true }, everywhere_at: Time.current)
+      fake.join("shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{public_key(:third)} laptop-2\",\n]\n")
+      answer("web-1", "put", { changed: false, token: nil, keys: listed("#{public_key(:second)} x", "#{public_key(:third)} y") })
+      expect(run!.state).to eq("failed")
+      asked = JSON.parse(plays.first[4])
+      expect([ asked["ssh_keys_removed"], asked["ssh_keys_wanted"].join.include?(row.public_key) ]).to eq([ [ old ], false ])
+      expect(web.reload.ssh_keys_note).to eq("web-1 still reports laptop-2 that was taken off")
+    end
+
+    it "changes nothing while main's list of them isn't as the console wrote it" do
+      RemovedSshKey.create!(fingerprint: old, name: "old laptop", removed_on: "2026-12-28")
+      fake.join("ssh_keys_removed.yml").write("removed: []\n")
+      expect(run!).to have_attributes(state: "failed")
+      expect(fake.join("calls").read).not_to include("ansible-playbook")
     end
   end
 
