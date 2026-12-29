@@ -36,9 +36,9 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 
 If main lists the old key, Settings, SSH keys says "The console's earlier key. Take it off main". The console gives it to no instance meanwhile; `tf-config/bin/tf` still does. Delete its line in a pull request, as below.
 
-**Editing main's list of keys.** It is in `tf-config/generated/ssh_keys.tfvars`, and for now in `tf-config/shared.tfvars` too. The console and `bin/tf` plan nothing while the two differ, or while the first isn't as the console wrote it. If a run says so:
+**Editing main's list of keys.** It is in `tf-config/generated/ssh_keys.tfvars`. The console and `bin/tf` plan nothing while that isn't as the console wrote it. If a run says so:
 
-1. Make the lines of `admin_ssh_public_keys` the same in both files, in the same order: those who should be able to sign in, and nobody you don't know.
+1. Put its lines right: those who should be able to sign in, and nobody you don't know.
 2. Put the output of `sed 1,4d tf-config/generated/ssh_keys.tfvars | shasum -a 256` after `sha256:` on that file's line 3.
 3. Merge it by a pull request, then **Refresh** on Instances.
 
