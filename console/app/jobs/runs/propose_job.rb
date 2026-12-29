@@ -50,6 +50,7 @@ module Runs
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
           drop_deploy_key!(change, repo)
+          list_personal_key!(change, repo)
           carry_key_file!(change, repo)
           refuse_another_key!(change, repo)
           list_old_keys!(change, repo)
@@ -671,6 +672,25 @@ module Runs
       change.update!(files: [ *change.files, delete ]) if repo.join(delete["delete"]).exist? && change.files.exclude?(delete)
     end
 
+    # A key for every instance (SSH-KEYS) goes to main's own list, as it is then.
+    def list_personal_key!(change, repo)
+      return unless change.kind == "ssh_key"
+
+      # The console never edits shared.tfvars, and the two lists must stay the same while both are there.
+      if Generated::PersonalKeysFile.shared_lines(repo)
+        raise Runs::Failure.new("refused", "#{Generated::PersonalKeysFile::SHARED} still lists the keys too, for the console's last release: take the list out there first. Nothing was pushed")
+      end
+
+      values = change.files.first["personal_keys"]
+      lines = Generated::PersonalKeysFile.read(repo)
+      key = values["add"]["public_key"]
+      raise Runs::Failure.new("refused", "main has that key already: nothing was pushed") if lines.any? { _1.start_with?("#{key} ") }
+
+      change.update!(files: [ { "personal_keys" => values.merge("lines" => [ *lines, "#{key} #{values['add']['name']}" ]) } ])
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without
     # them, or deleted with its last. Main's file must hold every volume the request takes from it (attaches), and nothing
     # the console doesn't know of; each attached volume's size is main's.
@@ -728,7 +748,7 @@ module Runs
       operations.each_with_index.map do |(operation, target), i|
         later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
         result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || key_file_expected?(change, operation, target, result) || root_file_expected?(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless joined || target.is_a?(Generated::DeployKeyFile) || key_file_expected?(change, operation, target, result) || change.kind == "ssh_key" || root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
         result
       end

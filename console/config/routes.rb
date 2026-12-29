@@ -244,6 +244,9 @@ Rails.application.routes.draw do
     resources :service_secrets, path: "service-secrets", only: %i[index create destroy], param: :name, constraints: { name: /[A-Z][A-Z0-9_]{0,62}/ }
     # Settings → SSH keys (SSH-KEYS): who can sign in to the instances.
     get "ssh-keys" => "ssh_keys#index", as: :ssh_keys
+    post "ssh-keys" => "ssh_keys#create"
+    post "ssh-keys/:id/keep" => "ssh_keys#keep", as: :keep_ssh_key, constraints: { id: /\d+/ }
+    post "ssh-keys/:id/try-again" => "ssh_keys#try_again", as: :try_ssh_key_again, constraints: { id: /\d+/ }
     post "ssh-keys/read" => "ssh_keys#read", as: :read_ssh_keys
   end
 end

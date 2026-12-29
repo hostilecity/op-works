@@ -18,11 +18,14 @@ RSpec.describe "A deploy key's change" do
     main.mkpath
     main.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
     fake.join("files/tf-config/generated").mkpath
-    fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n]\n")
+    fake.join("files/tf-config/generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines: [ laptop ]).content)
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
     plans([ *lists, "#{public_key(:second)} web-1-deploy-key" ])
   end
+
+  # Asked for after main's list was in one file.
+  def add!(**) = SshKey.transaction { SshKey.addable! && SshKey.add!(**) }
 
   def plans(keys, action = "create")
     json = fleet_plan_with("web-1", action)
@@ -66,6 +69,43 @@ RSpec.describe "A deploy key's change" do
     change.update_columns(state: "rejected")
     unread = proposed(request!(InstanceKey.file(tenant: "fleet", name: "web-1", key: key.merge("pasted" => true))))
     expect(rows(unread)).to eq([ { "label" => "Console's SSH key", "value" => console_key }, { "label" => "New deploy key", "value" => "Opens web-1", "note" => "Pasted by #{operator.email}, 28 Dec 15:28 UTC", "lines" => [ "It couldn't be read from the plan", console_key(:second) ] } ])
+  end
+
+  # A first boot gives an instance every key that main lists.
+  describe "while main lists a key that nobody added here" do
+    let(:other) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "n" * 32 ].pack("Na*Na*") ].pack('m0')}" }
+    let!(:known) { SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop)) }
+
+    def listed!(*lines) = fake.join("files/tf-config/generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines:).content)
+
+    it "makes no instance, and does again once the key is kept" do
+      listed!(laptop, "#{other} who")
+      expect(proposed(request!)).to have_attributes(state: "failed", plan_again?: true, failure: "the plan would make module.web-1.vsphere_virtual_machine.this, and main lists a key that nobody added in this console (who): look at it in Settings, SSH keys. Nothing was changed")
+      row = SshKey.create!(kind: "personal", name: "who", public_key: other, fingerprint: Integrations::InstanceAccess.fingerprint(other), stranger: true)
+      row.known!(actor: operator)
+      expect(proposed(request!).failure).to be_nil
+    end
+
+    it "can't be approved, nor merged when it was before the key came" do
+      change = proposed(request!)
+      expect(change.state).to eq("waiting_for_approval")
+      row = SshKey.create!(kind: "personal", name: "who", public_key: other, fingerprint: Integrations::InstanceAccess.fingerprint(other), stranger: true)
+      said = "Main lists the SSH key who, which nobody added here, and a new instance would get it. Look at it in Settings, SSH keys."
+      expect([ change.stranger_refusal, ChangePage.new(change).blocked, change.approve!(actor: operator, plan_hash: change.plan_hash) ]).to eq([ said, said, false ])
+      row.update!(stranger: false)
+      stub_ci(ci_passed, branch: change.branch)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      row.update!(stranger: true)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "#{said} Nothing was merged")
+    end
+
+    it "lets the change that adds a key be planned while another's instance isn't made yet" do
+      listed!(laptop)
+      SshKey.taken!([])
+      Tenants::Roots.vm.each { fake.join("files", Tenants::Roots.path(_1)).mkpath }
+      expect(proposed(add!(name: "laptop-2", public_key: other, actor: operator))).to have_attributes(state: "waiting_for_approval", failure: nil)
+    end
   end
 
   it "tells two keys of one name apart, so none passes for the owner's" do
@@ -437,6 +477,75 @@ RSpec.describe "A deploy key's change" do
       expect(change.plan_summary["rows"].map { _1["label"] }).to eq([ "New deploy key", "Goes on" ])
       applied(change)
       expect(Instance.find_by!(name: "web-1").deploy_key).to include("fingerprint" => console_key(:second))
+    end
+  end
+
+  describe "a key for every instance" do
+    let(:added) { "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "n" * 32 ].pack("Na*Na*") ].pack('m0')}" }
+    let(:list) { fake.join("files/tf-config/generated/ssh_keys.tfvars") }
+
+    before do
+      Instance.create!(tenant: "fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, power_state: "on")
+      Instance.create!(tenant: "fleet", name: "off-1", address: "module.off-1", in_git: true, in_state: true, power_state: "off")
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
+      Tenants::Roots.vm.each { fake.join("files", Tenants::Roots.path(_1)).mkpath }
+      list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{public_key} homelab-console-worker" ]).content)
+      plan_json(JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}))
+    end
+
+    it "joins main's own list, planned in every instance root, waits for an approval, then goes on the instances", :records_steps do
+      change = proposed(add!(name: "laptop-2", public_key: "#{added} jane@home", actor: operator))
+      expect(change.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+      expect(change.roots).to eq(Tenants::Roots.vm)
+      expect(tool_calls("terraform", "plan").size).to eq(change.roots.size)
+      expect(tool_calls("terraform", "plan").first["args"].join(" ")).to include("generated/ssh_keys.tfvars")
+      expect(change.files.first["personal_keys"]["lines"]).to eq([ laptop, "#{public_key} homelab-console-worker", "#{added} laptop-2" ])
+      expect(change.plan_summary["rows"]).to eq([ { "label" => "New SSH key", "value" => "laptop-2", "lines" => [ Integrations::InstanceAccess.fingerprint(added) ] },
+                                                  { "label" => "Goes on", "value" => "off-1 and web-1", "note" => "off-1 is off: it goes on once it's back" } ])
+      expect(change.plan_summary).to include("nothing" => false, "effects" => [ { "level" => "note", "text" => "Whoever has it can do anything on every instance" } ])
+      applied(change)
+      expect(SshKey.personal.last).to have_attributes(name: "laptop-2", public_key: added, everywhere_at: be_present, stranger: false, made_by_label: operator.email)
+      expect(Run.where(job_type: "ssh_keys").pluck(:root)).to eq(%w[fleet])
+      expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Save the key", :done ] ])
+    end
+
+    it "stands though its runs can't be started" do
+      change = add!(name: "laptop-2", public_key: added, actor: operator)
+      change.update_columns(state: "applied")
+      allow(Runs).to receive(:put_owed_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      log = instance_double(RunLog, console: nil)
+      Runs::ApplyJob.new.send(:put_personal_key, change, log)
+      expect(log).to have_received(:console).with("Couldn't start adding the key to the instances (ConnectionTimeoutError): the daily run does.")
+      expect(SshKey.personal.last.everywhere_at).to be_present
+    end
+
+    it "is refused when main has it, or a list that isn't the console's" do
+      list.write(Generated::PersonalKeysFile.new(lines: [ laptop, "#{added} other" ]).content)
+      change = proposed(add!(name: "laptop-2", public_key: added, actor: operator))
+      expect(change.failure).to include("main has that key already: nothing was pushed")
+      list.write("admin_ssh_public_keys = []\n")
+      change.update_columns(state: "rejected")
+      expect(proposed(add!(name: "laptop-2", public_key: added, actor: operator)).failure).to include("isn't as the console wrote it, so nobody knows which keys belong on the instances").and include("Nothing was pushed")
+    end
+
+    it "waits until shared.tfvars has no list of its own, which the console can't write" do
+      fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{laptop}\",\n  \"#{public_key} homelab-console-worker\",\n]\n")
+      change = proposed(add!(name: "laptop-2", public_key: added, actor: operator))
+      expect(change.failure).to eq("tf-config/shared.tfvars still lists the keys too, for the console's last release: take the list out there first. Nothing was pushed")
+      expect(change.pr_number).to be_nil
+    end
+
+    it "plans nothing with a list that isn't the console's" do
+      list.write("admin_ssh_public_keys = []\n")
+      change = proposed(ChangeRequest.propose!(root: "fleet", kind: "deploy_key", title: "Add web-1's deploy key", files: [ own ], actor: operator))
+      expect(change.failure).to eq("tf-config/generated/ssh_keys.tfvars isn't as the console wrote it, so nobody knows which keys belong on the instances. Put it back as it was in a pull request. Nothing was planned")
+      expect(tool_calls("terraform", "plan")).to be_empty
+    end
+
+    it "takes no other shape" do
+      [ [ { "personal_keys" => { "add" => nil, "roots" => [ "fleet" ], "lines" => [ laptop ] } } ], [ { "personal_keys" => { "add" => {}, "roots" => [], "lines" => [ laptop ] } } ] ].each do |files|
+        expect(ChangeRequest.new(root: "network", kind: "ssh_key", title: "x", files:, **ChangeRequest.requested_by(operator)).tap(&:valid?).errors[:files]).to include("must add one key to the list of those on every instance")
+      end
     end
   end
 

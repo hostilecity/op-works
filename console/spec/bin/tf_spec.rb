@@ -11,12 +11,16 @@ RSpec.describe "tf-config/bin/tf" do
       FileUtils.cp_r(Rails.root.join("../tf-config/bin"), @dir.join("bin"))
       %w[projects/fleet projects/network projects/kept tenants/web generated fake].each { FileUtils.mkdir_p(@dir.join(_1)) }
       @dir.join("generated/tenants.tfvars").write("tenants = {}\n")
+      everyone!("#{public_key(:second)} laptop")
       @dir.join("projects/kept/variables.tf").write(%(variable "tenants" {\n  default = {}\n}\n))
       @dir.join("fake/terraform").write(%(#!/bin/sh\necho "$@"\n))
       FileUtils.chmod(0o755, @dir.join("fake/terraform"))
       example.run
     end
   end
+
+  # The keys on every instance, as the console writes them: nothing is planned without.
+  def everyone!(*lines) = @dir.join("generated/ssh_keys.tfvars").write(Generated::PersonalKeysFile.new(lines:).content)
 
   def tf(*args)
     out, err, status = Open3.capture3({ "PATH" => "#{@dir.join('fake')}:/usr/bin:/bin" }, "sh", @dir.join("bin/tf").to_s, *args)
@@ -74,6 +78,33 @@ RSpec.describe "tf-config/bin/tf" do
     linked.delete
     expect(tf("tenants/web", "apply").last).to eq(0)
     expect(good.map { Generated::InstanceKeyFile.key(_1) }).to all(eq(public_key))
+  end
+
+  it "passes the keys on every instance after the shared values (SSH-KEYS)" do
+    @dir.join("shared.tfvars").write("a = 1\n")
+    expect(tf("fleet", "plan").first).to include("-var-file=./shared.tfvars -var-file=./generated/ssh_keys.tfvars")
+  end
+
+  it "plans nothing without the keys on every instance, as the console wrote them, or while shared.tfvars has others (SSH-KEYS)" do
+    file, shared = @dir.join("generated/ssh_keys.tfvars"), @dir.join("shared.tfvars")
+    refused = [ "", "./generated/ssh_keys.tfvars is missing, empty or not as the console wrote it: put it back as it was first\n", 2 ]
+    whole = file.read
+    [ whole.sub("laptop", "lapdog"), "admin_ssh_public_keys = []\n", "", Generated::Header.wrap("admin_ssh_public_keys = []\n") ].each do |text|
+      file.write(text)
+      expect(tf("fleet", "plan")).to eq(refused), text
+    end
+    file.delete
+    expect(tf("fleet", "apply")).to eq(refused)
+    expect(tf("fleet", "init").last).to eq(0)
+    shared.write("admin_ssh_public_keys = []\n")
+    expect(tf("fleet", "plan")).to eq(refused)
+    list = ->(*keys) { shared.write("admin_ssh_public_keys = [\n#{keys.map { "  \"#{_1}\",\n  # x\n" }.join}]\n") }
+    list.("#{public_key(:second)} laptop")
+    expect(tf("fleet", "plan").first).to include("shared.tfvars").and(satisfy { !_1.include?("ssh_keys.tfvars") }) # a commit from before the file
+    file.write(whole)
+    expect(tf("fleet", "plan").last).to eq(0)
+    list.("#{public_key(:second)} laptop", "#{public_key} other")
+    expect(tf("fleet", "plan")).to eq([ "", "./shared.tfvars and ./generated/ssh_keys.tfvars list different SSH keys: make them the same first\n", 2 ])
   end
 
   # Infra CI's validate and test of every folder, four at a time.

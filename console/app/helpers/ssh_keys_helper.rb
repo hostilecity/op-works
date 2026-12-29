@@ -4,12 +4,16 @@ module SshKeysHelper
   def ssh_key_status(row)
     all = row.instances.size
     count = "On #{row.on.size} of #{all}"
+    limited = "Limited on #{few_instances(row.limited)}" if row.limited.any?
     return instance_key_status(row.instance) if row.instance
 
-    if all.zero? then [ :idle, "No instances", nil ]
-    elsif row.missing.any? then [ :warn, "Not on #{few_instances(row.missing)}", count ]
-    elsif row.unread.any? then [ :idle, count, "Not known for #{few_instances(row.unread)}" ]
-    else [ :ok, all == 1 ? "On #{row.on.first.name}" : "On all #{all}", ("Limited on #{few_instances(row.limited)}" if row.limited.any?) ]
+    if row.key&.earlier_console? then [ :warn, "The console's earlier key", "Take it off main" ]
+    elsif row.key&.stranger then [ :warn, "Nobody added it here", "Until you keep it, no instance is made and no key goes on one" ]
+    elsif all.zero? then [ :idle, "No instances", nil ]
+    elsif row.missing.any? && row.key&.everywhere_at && (run = Run.where(job_type: "ssh_keys", root: row.missing.map(&:tenant), state: %w[queued running]).last) then [ :run, "Being added to #{few_instances(row.missing)}", count, run_path(run) ]
+    elsif row.missing.any? then [ :warn, "Not on #{few_instances(row.missing)}", [ (row.missing.first.ssh_keys_note if row.missing.one? && row.key&.everywhere_at) || count, limited ].compact.join(". ") ]
+    elsif row.unread.any? then [ :idle, count, [ "Not known for #{few_instances(row.unread)}", limited ].compact.join(". ") ]
+    else [ :ok, all == 1 ? "On #{row.on.first.name}" : "On all #{all}", limited ]
     end
   end
 

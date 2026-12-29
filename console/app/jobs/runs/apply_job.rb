@@ -72,6 +72,7 @@ module Runs
         recheck_removable!(change, run, log)
         refuse_taken_names!(change, log)
         change.put_back_refusal&.then { refuse_unmerged!(change, "#{_1.delete_suffix('.')}. Nothing was done") }
+        change.stranger_refusal&.then { refuse_unmerged!(change, "#{_1} Nothing was merged") }
         change.rebuild_system_refusal&.then { refuse_unmerged!(change, "#{_1} Nothing was merged") }
         refuse_stuck_request!(change) unless change.merged?
         refuse_stuck_disk!(change, run, log) unless change.merged?
@@ -121,6 +122,7 @@ module Runs
       grow_system_disk(change, log)
       measure_disks(change, log)
       put_deploy_key(change, log)
+      put_personal_key(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
@@ -134,7 +136,7 @@ module Runs
     # rebuild have theirs in Runs::VolumeSequence, a move in Runs::MoveWork, and a kind whose roots are each a step in
     # roots_applied.
     APPLY_STEP = { "request" => :create_instance, "resize" => :resize_instance, "retire" => :delete_instance, "volume_add" => :attach_volume, "volume_attach" => :attach_volume, "access" => :update_firewall,
-                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back, "put_back" => :put_back, "deploy_key" => :save_key }.freeze
+                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back, "put_back" => :put_back, "deploy_key" => :save_key, "ssh_key" => :save_key }.freeze
     # One that is the console's own record, after the apply.
     LAST_STEP = { "revert" => :release_hold, "access_list" => :save_list }.freeze
 
@@ -488,6 +490,16 @@ module Runs
       log.console("#{change.removes_key? ? 'Taking the deploy key off' : 'Adding the deploy key to'} #{names.to_sentence}, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start changing the deploy key on #{names.to_sentence} (#{e.class.name.demodulize}): Try again in the instance's Settings starts it.")
+    end
+
+    # A key for every instance goes on them, in a run for each tenant.
+    def put_personal_key(change, log)
+      return unless change.applied? && change.kind == "ssh_key"
+
+      SshKey.added_by(change).put!
+      log.console("Adding the key to the instances, in a run for each tenant.")
+    rescue StandardError => e
+      log.console("Couldn't start adding the key to the instances (#{e.class.name.demodulize}): the daily run does.")
     end
 
     # What the volumes run is for, as a step of each kind's change.

@@ -254,13 +254,13 @@ module Runs
     end
   end
 
-  # The same as put_keys! for what they still wait for: only where one of them is on. change: the last one that put a key on one of them.
-  def put_owed_keys!(tenant, actor: Audit::SYSTEM)
-    owed = InstanceKey.owed(tenant).reject { _1.power_state == "off" }
+  # The same as put_keys! for what they still wait for: only where one of them is on. change: the last one that put a deploy key on one of them.
+  def put_owed_keys!(tenant, actor: Audit::SYSTEM, behind: false)
+    owed = SshKey.owed(tenant).reject { _1.power_state == "off" }
     return if owed.empty?
 
-    change = ChangeRequest.where(root: tenant, state: "applied").where("jsonb_exists_any(plan_summary -> 'puts_key_on', ARRAY[?])", owed.map(&:name)).order(:id).last
-    put_keys!(tenant:, actor:, change:)
+    change = ChangeRequest.where(root: tenant, state: "applied").where("jsonb_exists_any(plan_summary -> 'puts_key_on', ARRAY[?])", owed.select(&:deploy_key_owed?).map(&:name)).order(:id).last
+    put_keys!(tenant:, actor:, change:, behind:)
   end
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.

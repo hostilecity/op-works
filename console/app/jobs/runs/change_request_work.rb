@@ -77,6 +77,17 @@ module Runs
       end
     end
 
+    # A first boot gives an instance every key that main lists, so none is made while one of those is nobody's (SSH-KEYS).
+    def refuse_strangers_key!(change, plans)
+      adds = change.files.first.to_h.dig("personal_keys", "add", "public_key") if change.kind == "ssh_key" # what its own approval names
+      plans.each do |key, plan|
+        made = plan.managed_changes.find { _1["type"] == "vsphere_virtual_machine" && Array(_1.dig("change", "actions")).include?("create") } or next
+        lines = listed_keys(@root_workspaces.fetch(key), root_dir(@root_workspaces.fetch(key), key))
+        why = stranger_among(lines.reject { adds && _1.start_with?("#{adds} ") }) or next
+        raise Runs::Failure.new("refused", "the plan would make #{made['address']}, and #{why}. Nothing was changed", plan_again: true)
+      end
+    end
+
     # Which key the change's instance gets, kept with the plan that has it, for the approval and the instance's record. One
     # that isn't the approved one asks again even when git lists both, which leaves the plan the same: the page said another.
     # A plan that no longer makes it (Plan again, once it exists) says nothing: it has the key it was made with.
@@ -195,6 +206,7 @@ module Runs
       refuse_outside_access_apps!(plans, change)
       refuse_key_files!(plans, change)
       refuse_keyless!(log, plan)
+      refuse_strangers_key!(change, plans)
       record_console_key(change, plan)
       plan
     end
@@ -345,7 +357,7 @@ module Runs
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
-      return if change.kind == "deploy_key" # no resource is its own: what the plan does comes from main, and the page lists it
+      return if %w[deploy_key ssh_key].include?(change.kind) # no resource is its own: what the plan does comes from main, and the page lists it
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
       return refuse_rebuild_plan!(plan, change) if change.kind == "rebuild"
