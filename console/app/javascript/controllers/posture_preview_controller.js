@@ -1,11 +1,10 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Create tenant (mockup tenant-new.html): "What this creates" follows the chosen posture and the name typed. The server
-// renders every posture's next free VLAN and /28; this shows the chosen one's, names the tenant's port group, interface
-// and root folder, and shows the note for a legacy tenant of the name typed. Without script, the posture and name the
-// page opened with stay shown, and the server checks the choice again.
+// Create tenant (mockups rails-create*.html): "What this creates" follows what is chosen to run in it. The server renders
+// every choice with its next free networks; this shows the one made, says so when there is none, and shows the note for a
+// legacy tenant of the name typed. Without script, what the page opened with stays shown, and the server checks it again.
 export default class extends Controller {
-  static targets = ["posture", "preview", "nameInput", "name", "root", "legacy"]
+  static targets = ["posture", "preview", "nameInput", "legacy", "chosen", "none"]
 
   connect() {
     this.refused = this.hasNameInputTarget && this.nameInputTarget.getAttribute("aria-invalid") === "true" ? this.typed() : null
@@ -13,13 +12,12 @@ export default class extends Controller {
   }
 
   update() {
-    const chosen = this.postureTargets.find((input) => input.checked)?.value
-    this.previewTargets.forEach((preview) => { preview.hidden = preview.dataset.posture !== chosen })
-    // A name that can't be one is not shown in what it would create.
+    const chosen = this.postureTargets.filter((input) => input.checked).map((input) => input.value).join(" ")
+    this.previewTargets.forEach((preview) => { preview.hidden = preview.dataset.postures !== chosen })
+    this.chosenTargets.forEach((part) => { part.hidden = chosen === "" })
+    this.noneTargets.forEach((part) => { part.hidden = chosen !== "" })
     const typed = this.hasNameInputTarget ? this.typed() : ""
     const name = typed !== this.refused && this.nameInputTarget.validity.valid ? typed : ""
-    this.nameTargets.forEach((target) => { target.textContent = `t_${name === "" ? "<name>" : name.replaceAll("-", "_")}` })
-    this.rootTargets.forEach((target) => { target.textContent = name === "" ? "<name>" : name })
     this.legacyTargets.forEach((note) => { note.hidden = note.dataset.name !== name })
   }
 

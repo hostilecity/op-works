@@ -1,5 +1,5 @@
 <%# Expose a port (ACCESS-PORTS; mockup access-v4-expose.html): HTTPS, SSH or Custom, a preset the VM exposes off and
-    tagged; saved at once, with no change. %>
+    tagged; saved at once, with no change, but where another rail is in front (rails-expose.html): that opens the port to it. %>
 <%# locals: (instance:, card:) %>
 <% close_url = instance_path(instance) %>
 <% attempt = @expose_attempt %>
@@ -33,8 +33,12 @@
           <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: value.("protocol", preset[3] || "TCP") }, class: "fld", data: { expose_target: "protocol" } %></div>
         </div>
       </fieldset>
+      <% if (front = card.form.front) %>
+        <div class="svc-callout mt-4"><strong>What it opens</strong><ul><li>Every instance on <%= card.tenant.name %>'s <%= front.posture %> rail can reach it.</li></ul></div>
+      <% end %>
     </div>
     <div class="drawer-foot">
+      <% if front %><span class="mr-auto self-center"><%= needs_approval %></span><% end %>
       <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
       <button type="submit" class="btn">Expose</button>
     </div>

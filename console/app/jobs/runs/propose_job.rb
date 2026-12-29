@@ -44,6 +44,7 @@ module Runs
           repo = workspace.join("repo")
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
+          refuse_unwalled!(change, workspace)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_lost_aliases!(change, log, nothing: "nothing was pushed")
           prepare_rename!(change, workspace, log)
@@ -827,7 +828,7 @@ module Runs
       return if operation == :write && target.is_a?(Generated::Moved::Dropped) # read from main just now
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
-      return refuse_unexpected_rules!(target, result) if operation == :write && target.is_a?(Generated::TenantAccessFile) && change.reach_rules.any?
+      return refuse_unexpected_rules!(target, result) if operation == :write && target.is_a?(Generated::TenantAccessFile) && (change.reach_rules.any? || change.kind == "tenant") # its first rules too
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.

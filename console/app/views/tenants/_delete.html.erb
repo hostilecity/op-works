@@ -3,8 +3,8 @@
 <%# locals: (tenant:, deletion:) %>
 <% verb = { "ready" => "Delete", "awaiting_assignment" => "Cancel", "creating" => "Clear", "deleting" => "Continue deleting" }.fetch(tenant.state) %>
 <% step = deletion.next_step %>
-<% steps = { drop: "A change of the network project removes its rules, Kea subnet and alias from #{tenant.main_entry&.fetch('interface', nil) || 'its interface'}.",
-             unassign: "The worker unassigns #{tenant.interface_name} in OPNsense and takes it out of Kea's interfaces.",
+<% steps = { drop: "A change of the network project removes its rules, Kea subnet and alias from #{tenant.main_interfaces.to_sentence.presence || 'its interface'}.",
+             unassign: "The worker unassigns #{tenant.all_rails.map(&:interface_name).to_sentence} in OPNsense and takes #{tenant.several_rails? ? "them" : "it"} out of Kea's interfaces.",
              remove: tenant.root_on_main? ? "A change removes its VLAN device (network project), then its port group (host root), and deletes its root's files in #{tenant.root}/, under one approval. The worker first checks that the root's state holds no resource." :
                                             "A change removes its VLAN device (network project), then its port group (host root), under one approval.",
              retry: "Its change ##{tenant.delete_change_request_id} is merged, but it stopped part way: press Try again on its page, then approve it.",
@@ -17,10 +17,10 @@
     <% if (dropping = tenant.delete_change_request) || step == :retry %><p>Deleting<% if dropping %>: <%= link_to "change ##{dropping.id}", change_request_path(dropping), class: "lk" %> (<%= dropping.state.humanize(capitalize: false) %>)<% end %>.<%= " Next: #{steps.fetch(step)}" if step == :retry %></p><% end %>
   <% else %>
     <p>
-      <%= { "ready" => "Removes its network and its rules.",
+      <%= { "ready" => tenant.several_rails? ? "Removes its rails and their rules." : "Removes its network and its rules.",
             "awaiting_assignment" => "Gives up on creating it: what was made so far goes again.",
             "creating" => "Clears a tenant whose creation stopped: what was made so far goes again." }.fetch(tenant.state) %>
-      Its VLAN <%= tenant.vlan_id %> and <span class="mono"><%= tenant.cidr %></span> are free again once it's done.
+      <% if tenant.several_rails? %>Their networks are free again once it's done.<% else %>Its VLAN <%= tenant.vlan_id %> and <span class="mono"><%= tenant.cidr %></span> are free again once it's done.<% end %>
     </p>
   <% end %>
   <% unless step == :retry %>
@@ -33,7 +33,7 @@
   <% if tenant.note.present? && tenant.state == "deleting" %>
     <div class="notice-alert" role="note"><p><%= tenant.note %></p></div>
     <% if tenant.unassign_by_hand? %>
-      <%= button_to unchecked_hand_step?(tenant) ? "Confirm again: #{tenant.interface_name} is unassigned" : "I've unassigned #{tenant.interface_name}", unassigned_tenant_path(tenant.name),
+      <%= button_to unchecked_hand_step?(tenant) ? "Confirm again: #{tenant.rail_to_unassign.interface_name} is unassigned" : "I've unassigned #{tenant.rail_to_unassign.interface_name}", unassigned_tenant_path(tenant.name),
                     class: "btn btn-outline self-start", form: { data: { turbo: false } } %>
       <p class="hint">Or, once OPNsense's key has Interfaces: Assignments, Continue deleting below: the worker tries the unassignment itself again.</p>
     <% end %>

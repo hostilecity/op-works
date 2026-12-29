@@ -17,7 +17,7 @@
   <% parts << link_to(*about) if about %>
   <% parts << safe_join([ "from tenant ", tenant_label(change.source_root, link: true), " to ", tenant_label(change.root, link: true) ]) %>
 <% elsif (tenant = page.tenant) && !change.legacy? %>
-  <% parts << (about && change.kind != "tenant" && change.kind != "access" ? safe_join([ link_to(*about), " in ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ]) : safe_join([ "tenant ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ])) %>
+  <% parts << (about && change.kind != "tenant" && (change.kind != "access" || about.first != tenant && change.exposure) ? safe_join([ link_to(*about), " in ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ]) : safe_join([ "tenant ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ])) %>
 <% end %>
 <p class="chg-meta"><%= safe_join(parts, " · ") %></p>
 <% if (move = change.move_change_request) %>

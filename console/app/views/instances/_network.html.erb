@@ -22,7 +22,10 @@
         <li class="po" id="port-<%= port.name %>">
           <span class="pt2"><%= port.ports.delete_suffix("/tcp") %></span>
           <div><strong><%= port.name %></strong>
-            <% if port.sources.empty? %><small>Nobody outside <%= card.scope %></small>
+            <% if port.change %><small><%= link_to port.exposed ? "Closing" : "Pending", change_request_path(port.change), class: "lk", "aria-label": "#{port.exposed ? "Closing" : "Pending"}, change ##{port.change.id}" %></small><% end %>
+            <% if port.rail %><small><%= port.change && !port.exposed ? "For the" : "The" %> <%= port.rail %> rail</small><% end %>
+            <% if port.rail && port.sources.empty? %>
+            <% elsif port.sources.empty? %><small>Nobody outside <%= card.scope %></small>
             <% else %>
               <ul class="np-sources">
                 <% port.sources.each do |source| %>
@@ -32,7 +35,7 @@
               </ul>
             <% end %>
           </div>
-          <% if port.exposed && !refusal %><%= row_menu(port.name, id: "port_menu_#{port.name}") do %><li><%= link_to "Remove", instance_path(instance, dialog: "unexpose", exposure: port.name), class: "bad" %></li><% end %><% end %>
+          <% if port.exposed && !refusal && !port.change %><%= row_menu(port.name, id: "port_menu_#{port.name}") do %><li><%= link_to "Remove", instance_path(instance, dialog: "unexpose", exposure: port.name), class: "bad" %></li><% end %><% end %>
         </li>
       <% end %>
       <% if card.management.any? %>

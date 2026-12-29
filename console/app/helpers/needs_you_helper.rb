@@ -79,10 +79,20 @@ module NeedsYouHelper
   def needs_you_tenants
     needs_you_by_hand.map do |tenant, (step, target, why)|
       assign = target == :assign
-      Item.new(level: :warn, title: "Tenant #{tenant.name}: #{assign ? "assign #{tenant.interface_name} by hand" : step.downcase_first}", tenant: tenant.key,
+      Item.new(level: :warn, title: "Tenant #{tenant.name}: #{assign ? "assign #{(tenant.all_rails.find { _1.state == "awaiting_assignment" } || tenant.rail).interface_name} by hand" : step.downcase_first}", tenant: tenant.key,
                detail: assign ? "OPNsense refused the assignment" : why, href: assign ? tenant_path(tenant.name, anchor: "assign") : tenant_path(tenant.name, tab: "settings", anchor: "delete"), action: assign ? "Assign" : "Open",
                brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ why ? "Tenant #{tenant.name}: #{step.downcase_first}" : "Tenant #{tenant.name} waits for you", why || step, "Open" ])
-    end + needs_you_unprepared
+    end + needs_you_unprepared + needs_you_rails
+  end
+
+  # A rail that isn't ready beside others, and that nothing goes on with (rails-half.html).
+  def needs_you_rails
+    Tenant.networked.where(state: "ready", railed: true).includes(:rails).order(:key).flat_map do |tenant|
+      (tenant.stuck_rails.map(&:posture) & tenant.waiting_rails.map(&:posture)).map do |posture|
+        Item.new(level: :warn, title: "Tenant #{tenant.name}: its #{posture} rail isn't ready", tenant: tenant.key, href: tenant_path(tenant.name, anchor: "rail_#{posture}"), action: "Open",
+                 brief: [ "Finish setting up #{tenant.name}", "Its #{posture} rail isn't ready", "Open" ])
+      end
+    end
   end
 
   # A rotation of the console's key that doesn't go on by itself (SSH-KEYS).

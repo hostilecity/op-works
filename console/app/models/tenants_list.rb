@@ -3,27 +3,37 @@
 # the console has recorded: nothing is asked of anything else, and the number of queries doesn't grow with the tenants.
 class TenantsList
   # A place in a tenant's /28. state: :on, :off, :unread (its power isn't known) or :coming (requested, or moving here).
-  Place = Data.define(:name, :state)
+  # rail: of a tenant with several (ADR 0026), the posture of the one it is on, or nil while that isn't known.
+  Place = Data.define(:name, :state, :rail) do
+    def initialize(rail: nil, **rest) = super
+  end
   # status: a RowStatus. Its target may be :changes, :assign, :delete or :root, of the tenant's own page.
   # volumes_gb: what its volumes take, or nil without one. networks: a legacy tenant's instances' legacy /24s. addresses: public hostnames, by name.
   Row = Data.define(:tenant, :instances, :volumes_gb, :places, :networks, :addresses, :status) do
-    delegate :name, :key, :legacy?, to: :tenant
+    delegate :name, :key, :legacy?, :postures, to: :tenant
 
+    # The first of its rails', of a tenant with several.
     def posture = tenant.posture
+
+    # The places of each rail that is ready, each its own.
+    def by_rail = tenant.all_rails.to_h { |rail| [ rail, tenant.several_rails? ? places.select { _1.rail == rail.posture } : places ] }
+
+    # How many there are in all.
+    def room = Tenants::VM_ADDRESSES * (tenant.several_rails? ? tenant.all_rails.size : 1)
 
     # Those that show a name: its places', or a legacy tenant's instances.
     def names = places.map(&:name)
 
     def count(state) = places.count { _1.state == state }
 
-    def free = Tenants::VM_ADDRESSES - places.size
+    def free = room - places.size
 
     # The sum of what is known, nil when nothing is.
     def reserved(column) = [ *instances.filter_map(&column), *(volumes_gb if column == :disk_gb) ].then { _1.sum if _1.any? }
 
     # Whether q is part of the tenant's name, an instance's name or address, or an address of the tenant's.
     def matches?(q)
-      own = [ tenant.label, (tenant.cidr unless legacy?), *networks.map { Tenants.legacy_subnet(_1) }, *names, *addresses ]
+      own = [ tenant.label, *(tenant.all_rails.map(&:cidr) unless legacy?), *networks.map { Tenants.legacy_subnet(_1) }, *names, *addresses ]
       (own + instances.flat_map { [ _1.ipv4, _1.dns_name ] }).compact.any? { _1.downcase.include?(q.downcase) }
     end
   end
@@ -91,10 +101,10 @@ class TenantsList
     here = tenant.placement_keys.flat_map { @by_tenant.fetch(_1, []) }.map(&:instance).select { placed.include?(_1.id) }
     here += @by_tenant.fetch(tenant.key, []).map(&:instance) - here # in its root, its network not read yet
     coming = arrivals.values_at(*tenant.placement_keys).compact.flatten.uniq - here.map(&:name)
-    here.map { place(_1) } + coming.map { Place.new(name: _1, state: :coming) }
+    here.map { place(_1, tenant) } + coming.map { Place.new(name: _1, state: :coming, rail: arriving_on[[ tenant.key, _1 ]]) }
   end
 
-  def place(instance) = Place.new(name: instance.name, state: { "on" => :on, "off" => :off, "suspended" => :off }.fetch(instance.power_state, :unread))
+  def place(instance, tenant = nil) = Place.new(rail: (tenant.rail_of(instance)&.posture if tenant), name: instance.name, state: { "on" => :on, "off" => :off, "suspended" => :off }.fetch(instance.power_state, :unread))
 
   def last_merged = (@last_merged ||= ChangeRequest.merged_newest_first.where(target_path: @instances.filter_map(&:instance_file)).to_a.uniq(&:target_path).index_by(&:target_path))
 
@@ -107,6 +117,9 @@ class TenantsList
   end
 
   def arrivals = (@arrivals ||= ChangeRequest.pending.where(kind: %w[request move]).order(:id).group_by(&:root).transform_values { |changes| changes.map(&:instance_name) })
+
+  # The rail that each on its way is for.
+  def arriving_on = (@arriving_on ||= ChangeRequest.pending.where(kind: %w[request move]).to_h { [ [ _1.root, _1.instance_name ], _1.rail ] })
 
   # Each tenant's public hostnames: a tunnel's go to the tenant of the instance they lead to.
   def addresses
@@ -152,10 +165,25 @@ class TenantsList
     return RowStatus.new(kind: :warn, label: "Not ready yet", detail: "Prepare it for instances", target: :root) if tenant.unprepared?
 
     found = of_instances(rows, :warn, :warn) || stale(rows) and return found
+    return rail_warned(tenant, places) if tenant.several_rails?
+
     left = Tenants::VM_ADDRESSES - places.size
     return if tenant.legacy? || left > NEARLY_FULL
 
     left.positive? ? RowStatus.new(kind: :warn, label: "Nearly full", detail: "#{left} #{'place'.pluralize(left)} left") : RowStatus.new(kind: :warn, label: "Full", detail: "No places left")
+  end
+
+  # A rail that isn't ready beside others, whose step is the owner's, or one that has little room.
+  def rail_warned(tenant, places)
+    if (stuck = tenant.stuck_rails.first)
+      return RowStatus.new(kind: :run, label: "Making a rail ready", detail: stuck.label) if tenant.waiting_rails.exclude?(stuck)
+
+      return RowStatus.new(kind: :warn, label: "A rail isn't ready", detail: stuck.label, target: :assign)
+    end
+    rail, left = tenant.all_rails.map { |one| [ one, Tenants::VM_ADDRESSES - places.count { _1.rail == one.posture } ] }.min_by(&:last)
+    return if left > NEARLY_FULL
+
+    RowStatus.new(kind: :warn, label: left.positive? ? "Nearly full" : "Full", detail: "#{rail.label}, #{left.positive? ? "#{left} #{'place'.pluralize(left)}" : 'no places'} left")
   end
 
   # Its plans no longer read it, so nothing above is known to be so now.

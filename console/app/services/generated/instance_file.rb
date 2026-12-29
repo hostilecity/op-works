@@ -14,6 +14,8 @@ module Generated
     # A VM on a tenant's port group (ACCESS-SEGMENTS, ADR 0021): modules/placement's tenant_network_id. Every VM requested
     # now goes there; the legacy networks stay for VMs made before.
     TENANT = "tenant".freeze
+    # Of a tenant with rails of its own (ADR 0026), the rail by its posture: modules/placement's rail_network_ids.
+    RAILS = Tenants::POSTURES
     # Without console.yml's networks (#50), the two the console has always offered.
     DEFAULT_NETWORKS = { "public" => "Public", "protected" => "Protected" }.freeze
     GUEST_ID = /\A[A-Za-z0-9_]{1,64}\z/
@@ -44,6 +46,7 @@ module Generated
 
     # tenant: the key of the tenant whose root holds the file. num_cpus, memory_mb and disk_gb: the size. network: which
     # of the root's port groups (modules/placement): its tenant's, or a legacy one.
+    # rail: its tenant's rail, by posture; nil, for a tenant without rails of its own.
     # guest_id: as vSphere knows the OS. dns_zone: the Cloudflare zone of its record, by name, which modules/vm looks up
     # (VM-DNS-ZONE, ADR 0023 point 6); nil only to read a change recorded before it again (its file had
     # zone_id = var.cloudflare_zone_id), and such a file is never written (writable?, Writer). dns_name: the record's name
@@ -68,11 +71,12 @@ module Generated
     # moved_from: the name a rename takes it from (INSTANCE-RENAME), which its file says in a moved block; nil for every
     # other file, so the file's next write leaves the block out.
     def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: nil, image_ovf: nil,
-                   disk_label: nil, disk_uuid: nil, volumes: nil, rebuild: nil, mac_address: nil, moved_from: nil)
+                   disk_label: nil, disk_uuid: nil, volumes: nil, rebuild: nil, mac_address: nil, moved_from: nil, rail: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
       raise ArgumentError, "unknown network #{network.inspect}" unless [ *PLACEMENT_NETWORKS, TENANT ].include?(network)
+      raise ArgumentError, "rail must be #{RAILS.join(', ')}, on the tenant's network" unless rail.nil? || (network == TENANT && RAILS.include?(rail))
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
       raise ArgumentError, "dns_zone must be a DNS zone name, as hostilecity.net" unless dns_zone.nil? || Integrations::Catalog::DOMAIN.match?(dns_zone)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
@@ -99,7 +103,7 @@ module Generated
       @arguments = {
         "name" => quoted(name),
         "placement" => "module.placement.placement",
-        "network_id" => network == TENANT ? "module.placement.tenant_network_id" : "module.placement.network_ids.#{network}",
+        "network_id" => if rail then "module.placement.rail_network_ids.#{rail}" else network == TENANT ? "module.placement.tenant_network_id" : "module.placement.network_ids.#{network}" end,
         "num_cpus" => whole(num_cpus, 1..256),
         "memory" => whole(memory_mb, 256..4_194_304),
         "disk_gb" => whole(disk_gb, 1..65_536),
