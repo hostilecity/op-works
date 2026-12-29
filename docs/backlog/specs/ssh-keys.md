@@ -1,10 +1,10 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2a and 2b are built.
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2a and 2b are built. **Since then the owner decided that a deploy key belongs to one instance:** [below](#a-deploy-key-belongs-to-one-instance).
 
 ## Decided by the owner, 2026-12-28
 
-- Three kinds of key: his laptop's, the console's, and **one deploy key per app**, on that app's tenant only.
+- Three kinds of key: his laptop's, the console's, and **one deploy key per app**, on that app's tenant only. Later that day: on one instance only.
 - **A new instance comes with all three.** The deploy key's pair can be downloaded right then, and is never stored.
 - **A rebuild puts all three back** by itself.
 - **SSH keys is a page in Settings,** where the laptop's and the console's key can be rotated.
@@ -12,7 +12,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-0.2,
 He approved the drawings with these answers:
 
 1. **A tenant's first deploy key is downloaded before Request,** or Not needed is pressed.
-2. **The old laptop or deploy key goes when he says that the new one works.**
+2. **The old laptop or deploy key goes when he says that the new one works.** Later that day, for a deploy key: it goes in the same change ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)).
 3. **Removing a key needs his code in the dialog, and no approval page.** It is still a pull request.
 
 ## Drawn
@@ -29,6 +29,10 @@ He approved the drawings with these answers:
 | [`keys-review-has.html`](../../mockups/console/keys-review-has.html) | The same in a tenant that has one |
 | [`keys-approve.html`](../../mockups/console/keys-approve.html) | Approving that instance with its new key |
 | [`keys-tenant.html`](../../mockups/console/keys-tenant.html), [`keys-tenant-replace.html`](../../mockups/console/keys-tenant-replace.html) | A tenant's deploy key, and replacing it |
+
+## A deploy key belongs to one instance
+
+The owner decided this on 2026-12-28, after steps 1, 2a and 2b were built for a tenant's key. Where this page speaks of a tenant's deploy key, it says what is live today. [DEPLOY-KEY-INSTANCE](deploy-key-instance.md) takes its place once it is built. He approved its drawings that day (#710). His laptop's and the console's key are as below.
 
 ## Which key goes where
 
@@ -128,14 +132,14 @@ If any of it fails, the instance has its old keys back and is named. If someone 
 
 - **The console's key is always on the list.** The last personal key can't be removed, only rotated: without it nobody gets in when the console is down.
 - **One instance at a time.** One that fails doesn't stop the others. The change says which are left.
-- **An instance that is off or can't be reached** gets it when the console next signs in there: after a start from the console, or at the daily check. No second approval. Until then the page names it. **For a removed key that matters:** it still works there.
+- **An instance that is off or can't be reached** gets it when the console next signs in there: after a start from the console, or at the daily check. No second approval. Until then the page names it. **For a removed key that matters:** it still works on one that runs and can't be reached, and on one that is off once it is back, until the run has been.
 - **Drift:** the daily check reads the files. A key of ours that is missing, or a removed one that is back, is shown on the page with Put it back. It isn't changed by itself.
 
 **The instance's page** gets one line in its closed Details: "SSH keys: 3, and 1 added by hand", with a link.
 
 ## Rotating and replacing
 
-The laptop's and the console's key have **Rotate**. A deploy key has **Replace and download**, since there is a new file to take. Both work the same: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
+The laptop's and the console's key have **Rotate**. A deploy key has **Replace and download**, since there is a new file to take. A deploy key is swapped in one change ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)). For the other two: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
 
 **The second half is a second pull request,** which the console opens and merges within that approval, and which the approval page names. It says "take this fingerprint off", and is made from main's list as it is then.
 
@@ -143,7 +147,7 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 
 **The laptop's.** He pastes the new public key. The console can't try his private one, so the old key stays until he presses Remove old key. If the laptop was lost or stolen, he presses it as soon as the new one is on. The Overview shows it as waiting for him.
 
-**A deploy key.** Replace and download saves the new public half, starts the download and opens the change. The dialog stays, with Download again, Copy and a link to the approval. He can paste a public key instead. The old key keeps working until he presses Remove old key, so he saves the new one in GitHub in between and no deploy fails. One that was never used is on no instance, so there the old one is simply gone.
+**A deploy key** is one instance's, and Replace and download swaps it: [DEPLOY-KEY-INSTANCE](deploy-key-instance.md).
 
 **The console's own.** Nothing is pasted.
 

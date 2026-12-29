@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Approving an instance with its deploy key</title><link rel="stylesheet" href="instance-keys.css"></head>
+<body class="bg-white font-sans text-sm text-ink">
+<a href="#main" class="skip">Skip to content</a>
+<div class="flex min-h-screen flex-col">
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" href="#">
+<svg aria-hidden="true" class="shrink-0" height="32" viewBox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect></svg>
+Homelab Cloud
+</a>
+<form class="find-any" role="search" accept-charset="UTF-8" method="get">
+<label><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input type="search" name="q" id="find_q" placeholder="Search" autocomplete="off" maxlength="100" aria-label="Search the console"></label>
+<div class="find-pop" hidden=""></div>
+<div class="sr-only" role="status"></div>
+</form>  <div class="ml-auto flex items-center gap-1">
+<a class="find-open" aria-label="Search" href="#"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+<details class="bell">
+<summary aria-label="Needs you: nothing">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary>
+<div class="bell-panel" role="region" aria-labelledby="bell_heading">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">Nothing</span>
+</div>
+<div class="bell-empty">
+<svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="var(--color-ok)"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<h3>Nothing needs you</h3>
+<p>No change waits for approval or needs attention, no failed run is waiting to be run again, no backup has a problem and no instance needs attention.</p>
+</div>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+<a href="#">All activity</a>
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white" aria-label="Account: jane@example.com">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2" aria-label="Main">
+<a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>Overview
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"></rect><rect x="3" y="13" width="18" height="7" rx="1.5"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"></rect><rect x="3" y="15" width="7" height="6" rx="1.5"></rect><rect x="14" y="15" width="7" height="6" rx="1.5"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a>    <a class="nav-link" aria-current="page" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a>    <a class="nav-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main id="main" tabindex="-1" class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div hidden=""></div>
+<div class="chg">
+<nav class="chg-crumb" aria-label="Breadcrumb"><a href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>Activity</a><span aria-hidden="true">/</span><span>Change #7</span></nav>
+<header class="chg-head">
+<div class="chg-title">
+<h1>Create web-2 in shop</h1>
+<span role="status" id="change_status"><span class="chg-pill">Needs you</span></span>
+</div>
+<p class="chg-meta">Requested by jane@example.com, 28 Dec 15:30 UTC · <a href="#">web-2</a> in <a href="#">shop</a></p>
+</header><section class="chg-card" aria-label="What changes"><div class="chg-story"><dl class="chg-rows"><div><dt>Instance</dt><dd>web-2.example.net<small>Small, 40 GB, Debian 13</small></dd></div><div><dt>SSH keys</dt><dd>laptop, Console and its deploy key</dd></div><div><dt>New deploy key</dt><dd>Opens web-2<small>Made by jane@example.com, 28 Dec 15:28 UTC<br><span class="k-fp">SHA256:e5PkWm9TzYc3LvQx7RnBs1JdGf8HuAa6VoKi4XtNq2Z</span></small></dd></div><div><dt>Restarts</dt><dd>Nothing</dd></div></dl></div><div class="chg-act"><div class="chg-line"><button type="button" class="btn">Approve</button><button type="button" class="chg-quiet">Reject</button></div></div></section>
+</div>
+</main>
+</div>
+</div>
+<dialog id="second_factor_dialog" class="svc-dialog code-dialog" aria-labelledby="second_factor_dialog_title">
+<form autocomplete="off">
+<div class="svc-dh">
+<h2 id="second_factor_dialog_title"></h2>
+<button type="button" class="x cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+<div class="svc-db">
+<div class="svc-f">
+<label for="second_factor_dialog_code">Authenticator code</label>
+<input type="text" id="second_factor_dialog_code" class="code-field" inputmode="numeric" autocomplete="one-time-code" maxlength="16" spellcheck="false" aria-describedby="second_factor_dialog_hint second_factor_dialog_problem">
+<span class="sr-only" id="second_factor_dialog_hint">Six digits. Sent as soon as the sixth is typed.</span>
+</div>
+<div class="svc-f" hidden="">
+<label for="second_factor_dialog_recovery">Recovery code</label>
+<input type="text" id="second_factor_dialog_recovery" class="code-field recovery" autocomplete="off" autocapitalize="characters" maxlength="16" spellcheck="false" aria-describedby="second_factor_dialog_problem">
+</div>
+<p class="code-problem" id="second_factor_dialog_problem" role="alert" hidden=""><span class="inline-flex items-start gap-1.5"><svg width="16" height="16" viewBox="0 0 24 24" class="mt-0.5 flex-none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="var(--color-fail)"></circle><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"></path></svg></span><span></span></p>
+<p class="code-status" role="status"><span class="code-checking" hidden="">Checking</span></p>
+<p role="alert" hidden=""></p>
+</div>
+<div class="svc-df">
+<button type="button" class="code-switch">Use a recovery code</button>
+<button type="button" class="btn-outline">Cancel</button>
+<button type="submit" class="btn" hidden="">Continue</button>
+<a class="btn" target="_blank" rel="noopener" hidden="hidden" href="#">Set one up</a>
+<button type="button" class="btn" hidden="">Reload</button>
+</div>
+</form>
+</dialog>
+</body></html>
