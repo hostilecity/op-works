@@ -30,15 +30,15 @@ module Generated
       nil
     end
 
-    attr_reader :tenant, :name, :public_key
+    attr_reader :tenant, :name, :public_key, :replaces
 
-    # public_key: "type body", without a comment.
-    def initialize(tenant:, name:, public_key:)
+    # public_key: "type body", without a comment. replaces: the fingerprint of the key whose place it takes, or nil.
+    def initialize(tenant:, name:, public_key:, replaces: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless InstanceFile::NAME.match?(name.to_s)
       raise ArgumentError, "a deploy key is a public key, without its comment" unless SshKey.read(public_key) == public_key
 
-      @tenant, @name, @public_key = tenant, name, public_key
+      @tenant, @name, @public_key, @replaces = tenant, name, public_key, replaces
     rescue SshKey::Refused => e
       raise ArgumentError, e.message
     end

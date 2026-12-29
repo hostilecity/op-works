@@ -74,8 +74,8 @@ class Instance:
             said = {**parts[0], "keys": [key for part in parts for key in part["keys"]]}
         return code, said, err.getvalue().strip()
 
-    def put(self, *names, user="engineer"):
-        return self.call("put", asked={"user": user, "keys": [KEY.get(name, name) for name in names]})
+    def put(self, *names, user="engineer", removed=()):
+        return self.call("put", asked={"user": user, "keys": [KEY.get(name, name) for name in names], "removed": [opw.fingerprint(KEY[name]) for name in removed]})
 
     def waits(self):
         return self.enabled, self.timer, (self.state / "pending.json").exists()
@@ -131,7 +131,7 @@ class SshKeys(unittest.TestCase):
         self.one.has(KEY["friend"])
         token = self.one.put("laptop")[1]["token"]
         self.one.has(KEY["friend"], KEY["deploy"])
-        self.assertEqual(self.one.call("keep", token), (1, "", "authorized_keys was changed since, so what was added is taken out again"))
+        self.assertEqual(self.one.call("keep", token), (1, "", "authorized_keys was changed since, so the console's change is taken out again"))
         self.assertEqual(self.one.waits(), (True, True, True))
 
     def test_the_undo_keeps_what_someone_added_since(self):
@@ -203,6 +203,29 @@ class SshKeys(unittest.TestCase):
         self.one.file.parent.write_text("")
         self.assertEqual(self.one.put("laptop")[0], 1)
         self.assertEqual(self.one.waits(), (False, False, False))
+
+    def test_takes_a_key_off_wherever_sshd_reads_it_and_nothing_else(self):
+        kept = ["# mine", KEY["friend"], KEY["console"]]
+        self.one.has(kept[0], 'from="10.0.0.1" ' + KEY["deploy"], kept[1], KEY["deploy"].replace(" deploy", " by hand"), kept[2])
+        self.one.has(KEY["deploy"], "# second", KEY["laptop"], name="authorized_keys2")
+        second = self.one.file.parent / "authorized_keys2"
+        before = self.one.file.read_text(), second.read_text()
+        code, said, _ = self.one.put("console", removed=["deploy"])
+        self.assertEqual((code, said["changed"], self.one.lines(), second.read_text()), (0, True, kept, f"# second\n{KEY['laptop']}\n"))
+        self.assertEqual([key["comment"] for key in said["keys"]], ["friend", "console", "laptop"])
+        self.one.call("undo") # nobody signed in: both files are as they were
+        self.assertEqual((self.one.file.read_text(), second.read_text(), self.one.waits()), (*before, (False, False, False)))
+        token = self.one.put("console", removed=["deploy"])[1]["token"]
+        self.assertEqual((self.one.call("keep", token)[0], self.one.lines(), second.stat().st_mode & 0o777), (0, kept, 0o644))
+        self.assertFalse(self.one.put("console", removed=["deploy"])[1]["changed"])
+        self.one.has(*kept) # only in the second file
+        self.one.has(KEY["deploy"], name="authorized_keys2")
+        token = self.one.put("console", removed=["deploy"])[1]["token"]
+        second.write_text("# added since\n")
+        self.assertEqual(self.one.call("keep", token)[0], 1)
+        self.one.call("undo")
+        self.assertEqual(second.read_text(), f"# added since\n{KEY['deploy']}\n")
+        self.assertEqual(self.one.put("console", removed=["console"]), (1, "", "a key can't be both added and taken off"))
 
     def test_reading_changes_nothing_and_leaves_nothing(self):
         self.one.has(KEY["friend"])

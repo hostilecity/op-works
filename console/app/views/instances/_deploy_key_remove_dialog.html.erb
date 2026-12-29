@@ -1,0 +1,19 @@
+<%# Remove a deploy key (DEPLOY-KEY-INSTANCE; mockup deploy-key-remove.html): asks for a new code, which approves it. %>
+<%# locals: (instance:) %>
+<% back = setting_card_path(instance, :deploy_key) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="deploy_key_remove_dialog" class="svc-dialog" open aria-labelledby="deploy_key_remove_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="deploy_key_remove_open" data-action="cancel->drawer#cancel">
+  <%= form_with url: remove_deploy_key_instance_path(instance), method: :post, data: { turbo: false, second_factor: true } do %>
+    <%= hidden_field_tag :seen, instance.deploy_key["fingerprint"], id: nil %>
+    <div class="svc-dh">
+      <h2 id="deploy_key_remove_title">Remove <%= instance.name %>'s deploy key?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db"><p>GitHub can't deploy to <%= instance.name %> after that. Sessions that are open stay open.</p></div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn-danger">Remove</button>
+    </div>
+  <% end %>
+</dialog>

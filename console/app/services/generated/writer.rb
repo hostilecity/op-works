@@ -7,7 +7,7 @@ module Generated
   # VOLUME-DISKS), in a current tenant's root
   # whose root is written (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>),
   # tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016) and access_tenant_<name>.tf (TenantAccessFile,
-  # ACCESS-PORTS), the tenants file (TenantsFile), an instance's deploy key (InstanceKeyFile), a tenant's from before those (DeployKeyFile, SSH-KEYS), whose folder it makes too, the keys on every instance (PersonalKeysFile), and a current new tenant's four root files, backend.tf, providers.tf,
+  # ACCESS-PORTS), the tenants file (TenantsFile), an instance's deploy key (InstanceKeyFile) and those taken off it (OldKeysFile), a tenant's from before those (DeployKeyFile, SSH-KEYS), whose folder it makes too, the keys on every instance (PersonalKeysFile), and a current new tenant's four root files, backend.tf, providers.tf,
   # variables.tf and .terraform.lock.hcl in tf-config/tenants/<name>/ (TenantRoot, TENANT-CREATE), whose folder it makes when it isn't there.
   # Never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
@@ -46,7 +46,7 @@ module Generated
       end
       return :unchanged if existing == content
 
-      refuse_unless_ours(path, existing, content)
+      refuse_unless_ours(path, existing, content, replaces: (file.replaces if file.is_a?(InstanceKeyFile)))
       refuse_conflicts(file, absolute, leaving.map { File.join(@root, _1.to_s) })
       atomic_write(absolute, content) { still(path, absolute, folder, existing, content) }
       existing.nil? ? :created : :updated
@@ -123,12 +123,12 @@ module Generated
     def checked(path, make: false)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path) || ServicesFile::PATH.match(path) || TunnelFile::PATH.match(path) || MoveFiles::ImportFile::PATH.match(path) || MoveFiles::RemovedFile::PATH.match(path) ||
-              AccessControlFile::PATH.match(path) || VolumesFile::PATH.match(path) || InstanceKeyFile::PATH.match(path)
+              AccessControlFile::PATH.match(path) || VolumesFile::PATH.match(path) || InstanceKeyFile::PATH.match(path) || OldKeysFile::PATH.match(path)
       root_file = TenantRoot::PATH.match(path)
       key_file = DeployKeyFile::PATH.match(path)
       unless path == TenantsFile::PATH || path == PersonalKeysFile::PATH || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (key_file && Tenant.networked.exists?(key: key_file[:tenant])) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
              (root_file && Tenant.current.networked.exists?(key: root_file[:name]))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, instance_<name>.deploy.pub, a move's import_<name>.tf and removed_<name>.tf, " \
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, instance_<name>.deploy.pub, instance_<name>.deploy.old, a move's import_<name>.tf and removed_<name>.tf, " \
                                           "access_control_<name>.tf and volumes_<name>.tf files in a tenant's root, access_<name>.tf and access_tenant_<name>.tf in the network project's, " \
                                           "#{TenantsFile::PATH}, a new tenant's deploy key in #{DeployKeyFile::FOLDER}, #{PersonalKeysFile::PATH} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
       end
@@ -198,12 +198,12 @@ module Generated
 
     def read(absolute) = File.file?(absolute) ? File.binread(absolute).force_encoding(Encoding::UTF_8) : nil
 
-    # An instance's deploy key has no header: a file that is one public key can go, or be written as it is, but another key never takes
-    # its place here.
-    def refuse_unless_ours(path, existing, content)
+    # An instance's deploy key has no header: a file that is one public key can go, or be written as it is, but another key takes
+    # its place only for a change that names it (replaces: its fingerprint).
+    def refuse_unless_ours(path, existing, content, replaces: nil)
       if InstanceKeyFile::PATH.match?(path)
         key = InstanceKeyFile.key(existing)
-        return if existing.nil? || (key && (content.nil? || key == InstanceKeyFile.key(content)))
+        return if existing.nil? || (key && (content.nil? || key == InstanceKeyFile.key(content) || Integrations::InstanceAccess.fingerprint(key) == replaces))
 
         raise Refused.new(:edited, path, "#{path} #{key ? 'has another key than the one that was approved' : "isn't one public key"}, so the console won't change it.")
       end

@@ -148,8 +148,9 @@ class SshKey < ApplicationRecord
   # The instances that aren't known to have it. It belongs on all of them.
   def missing = Instance.current.where(in_git: true, in_state: true).order(:name).reject { _1.opened_by?(fingerprint) }
 
-  # Puts it on those, once it is approved for them: a run for each tenant that has one which is on. Returns the first.
-  def put! = everywhere_at && missing.map(&:tenant).uniq.filter_map { Runs.put_owed_keys!(_1) }.first
+  # Puts it on those, once it is approved for them: a run for each tenant that has one which is on, after one that is under
+  # way, which may have begun before the approval. Returns the first.
+  def put! = everywhere_at && missing.map(&:tenant).uniq.filter_map { Runs.put_owed_keys!(_1, behind: true) }.first
 
   # A key that main lists and nobody added here is one of the owner's after all: he gave a code for it. It goes on the instances that
   # are there too, as one added here does.

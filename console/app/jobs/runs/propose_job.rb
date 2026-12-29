@@ -53,6 +53,7 @@ module Runs
           list_personal_key!(change, repo)
           carry_key_file!(change, repo)
           refuse_another_key!(change, repo)
+          list_old_keys!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
@@ -69,6 +70,8 @@ module Runs
           plan = replannable(change, head) { plan_change(log, workspace, change) }
           run.update_columns(summary: plan.summary)
           waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:)
+          next if approve_removal!(change, plan, log)
+
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
         end
       end
@@ -578,13 +581,13 @@ module Runs
     def retire_services_file!(change, repo)
       return unless change.kind == "retire"
 
-      deletes = [ Generated::InstanceKeyFile, Generated::ServicesFile ].map { { "delete" => _1.path_for(change.root, change.instance_name) } }
+      deletes = [ Generated::InstanceKeyFile, Generated::OldKeysFile, Generated::ServicesFile ].map { { "delete" => _1.path_for(change.root, change.instance_name) } }
       there = deletes.select { |delete| repo.join(delete["delete"]).then { _1.exist? || _1.symlink? } }
       files = [ change.files.first, *there, *(change.files.drop(1) - deletes) ]
       change.update!(files:) unless files == change.files
     end
 
-    # An instance's deploy key goes where the instance does (InstanceKey), as main has it: under its new name, into its new tenant, or
+    # An instance's deploy key, and the list of those taken off it, go where the instance does (InstanceKey), as main has them: under its new name, into its new tenant, or
     # back to the one it came from.
     def carry_key_file!(change, repo)
       from, to = case change.kind
@@ -595,12 +598,58 @@ module Runs
       return unless from
 
       key = Generated::InstanceKeyFile.read(repo, *from)
-      gone = { "delete" => Generated::InstanceKeyFile.path_for(*from) }
-      files = change.files.reject { _1.key?("deploy_key") || _1 == gone }
+      old = Generated::OldKeysFile.read(repo, *from)
+      gone, old_gone = [ Generated::InstanceKeyFile, Generated::OldKeysFile ].map { { "delete" => _1.path_for(*from) } }
+      files = change.files.reject { _1.key?("deploy_key") || _1.key?("old_keys") || [ gone, old_gone ].include?(_1) }
       files += [ { "deploy_key" => { "tenant" => to.first, "name" => to.last, "public_key" => key } }, gone ] if key
+      files += [ { "old_keys" => { "tenant" => to.first, "name" => to.last, "keys" => old } }, old_gone ] if repo.join(old_gone["delete"]).exist?
       change.update!(files:) unless files == change.files
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
+    # The deploy keys that are taken off the instance, as main lists them, with the one whose place this change's key takes, and those that
+    # one took the place of by hand (InstanceKey.going). Its own key is none of them, though it was taken off before.
+    def list_old_keys!(change, repo)
+      return list_removed_key!(change, repo) if change.removes_key?
+      return unless change.kind == "deploy_key" && (key = change.instance_key)
+
+      was = Generated::OldKeysFile.read(repo, change.root, key["name"])
+      now = was + change.replaced_keys.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } }
+      now = now.uniq { _1["fingerprint"] }.reject { _1["fingerprint"] == Integrations::InstanceAccess.fingerprint(key["public_key"]) }
+      list = { "old_keys" => { "tenant" => change.root, "name" => key["name"], "keys" => now } }
+      change.update!(files: [ change.files.first, (list unless now == was) ].compact)
+    rescue Generated::Refused => e
+      raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
+    end
+
+    # A removal takes the very key off that its instance has, as whoever asked for it saw it, and those it took the place of by hand
+    # (InstanceKey.going). One that was a tenant's has no file of its own
+    # yet, so it is only listed.
+    def list_removed_key!(change, repo)
+      name = change.instance_name
+      kept = Instance.current.find_by(tenant: change.root, name:)&.deploy_key or raise Runs::Failure.new("refused", "#{name} has no deploy key any more: nothing was pushed")
+      key = Generated::InstanceKeyFile.read(repo, change.root, name)
+      raise Runs::Failure.new("refused", "main has another deploy key for #{name} than the one that was removed: nothing was pushed") if key ? key != kept["public_key"] : kept["main_at"]
+
+      going = [ *kept["instead_of"], kept["fingerprint"] ]
+      others = Generated::OldKeysFile.read(repo, change.root, name).reject { going.include?(_1["fingerprint"]) }
+      list = { "old_keys" => { "tenant" => change.root, "name" => name, "keys" => [ *others, *going.map { { "fingerprint" => _1, "on" => Date.current.iso8601 } } ] } }
+      change.update!(files: [ ({ "delete" => Generated::InstanceKeyFile.path_for(change.root, name) } if key), list ].compact)
+    end
+
+    # Whoever removed the key gave a new code for it: a change that does nothing but take that key out of git has that code for its approval
+    # (ADR 0001's exception; InstanceKey.removal_allows). Any other waits for an approval, as ever.
+    def approve_removal!(change, plan, log)
+      return false unless change.removes_key? && change.files.first.key?("delete") && change.unmoved_files.empty? && plan.does_nothing?
+
+      approved = change.with_lock do
+        by = InstanceKey.removal_allows(change) and change.approve!(actor: by, plan_hash: change.plan_hash)
+      end
+      return false unless approved
+
+      log.console("It only takes the key out of git: the code that was given for it approves it.")
+      true
     end
 
     # Main has another deploy key for the instance than the console has: someone put it there. No first boot gets it before it was looked at.
@@ -722,10 +771,12 @@ module Runs
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
-    # An instance's deploy key (InstanceKey): written new, or as main has it already, and deleted where it is.
+    # An instance's deploy key (InstanceKey): written new, in the place of the one it replaces, or as main has it already, and deleted
+    # where it is. The list of those that were taken off it is main's, with this change's (list_old_keys!, carry_key_file!).
     def key_file_expected?(change, operation, target, result)
+      return true if target.is_a?(Generated::OldKeysFile) || Generated::OldKeysFile::PATH.match?(target.to_s)
       return false unless target.is_a?(Generated::InstanceKeyFile) || Generated::InstanceKeyFile::PATH.match?(target.to_s)
-      return true if result == :deleted || (result == :created && operation == :write) || (result == :unchanged && change.kind != "deploy_key")
+      return true if result == :deleted || (result == :created && operation == :write) || (result == :unchanged && change.kind != "deploy_key") || (result == :updated && change.replaces_key)
 
       path = operation == :write ? target.path : target
       raise Runs::Failure.new("refused", "#{path} #{result == :unchanged ? 'is on main already: nothing to add' : "isn't on main"}")
