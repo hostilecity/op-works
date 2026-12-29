@@ -1,2 +1,2 @@
 <%# at: the line the log was opened at, or nil. %>
-<li role="presentation" id="<%= local_assigns[:at] == line.position ? "log_line_#{line.position}" : dom_id(line) %>" class="whitespace-pre-wrap break-all<%= " log-at" if local_assigns[:at] == line.position %><%= ' text-[#8ab4f8]' if line.stream == 'console' %>"><%= line.text %></li>
+<li role="presentation" id="<%= local_assigns[:at] == line.position ? "log_line_#{line.position}" : dom_id(line) %>" class="whitespace-pre-wrap break-all<%= " log-at" if local_assigns[:at] == line.position %><%= ' text-[#8ab4f8]' if line.stream == 'console' %>"><%= line.shown %></li>

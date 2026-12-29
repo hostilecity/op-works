@@ -18,7 +18,7 @@ module Runs
   module MainMoved
     READS = [ "tf-config/modules", "tf-config/shared.tfvars", "ansible/roles/volumes/files/opw-volume.sh" ].freeze
     PLAYS = "ansible".freeze
-    NO_PLAYS = %w[rail_move access access_control access_list access_migrate tenant tidy revert retire put_back].freeze
+    NO_PLAYS = %w[rail_move access access_control access_list access_migrate tenant tidy revert retire put_back deploy_key].freeze
     SERVICES = "tf-config/**/*.services.yml".freeze
     INSTANCES = %w[tf-config/projects/*/instance_*.tf tf-config/tenants/*/instance_*.tf].freeze
     # One entry of the tenants file, as Generated::TenantsFile writes it: a rail's, under its key (TenantRail), which starts
@@ -62,8 +62,8 @@ module Runs
       changed
     end
 
-    # Its tenants' deploy keys (SSH-KEYS), which the first boot of an instance that isn't made yet is given.
-    def key_files(change) = change.planned_roots.grep(Tenants::Roots::NAME).map { Generated::DeployKeyFile.path_for(_1) }
+    # Its tenants' deploy keys, for a change that still gives its instance one. An instance's own is in its root.
+    def key_files(change) = !change.gives_tenant_key? ? [] : change.planned_roots.grep(Tenants::Roots::NAME).map { Generated::DeployKeyFile.path_for(_1) }
 
     # Whether Ansible may write a tunnel's routes after the change. A services file that can't be read counts.
     def routes_play?(change, workspace)

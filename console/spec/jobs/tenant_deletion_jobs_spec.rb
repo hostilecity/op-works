@@ -93,10 +93,10 @@ RSpec.describe "Tenant deletion jobs" do
     expect(tenant).to have_attributes(interface_identifier: nil, unassigned_at: be_present)
     expect(remove).to have_attributes(tenant_step: "remove", roots: %w[network host], files: [ include("tenants" => include("entries" => [])) ])
 
-    # Its deploy key goes with it (SSH-KEYS).
+    # Its deploy key, from before a key was one instance's, goes with it.
     key = fake.join("files/#{Generated::DeployKeyFile.path_for('fleet')}").tap { _1.dirname.mkpath }
     key.write(Generated::DeployKeyFile.new(tenant: "fleet", public_key:).content)
-    SshKey.make!(tenant: tenant.reload, public_key: public_key(:second), actor: operator)
+    SshKey.create!(kind: "deploy", tenant: "fleet", name: "fleet", public_key: public_key(:second), fingerprint: console_key(:second))
     remove = propose(remove)
     expect(remove.paths).to eq([ Generated::TenantsFile::PATH, Generated::DeployKeyFile.path_for("fleet") ])
     expect(SshKey.count).to eq(1)

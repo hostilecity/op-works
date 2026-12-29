@@ -15,6 +15,7 @@
     <%= render "instances/reboot", instance: %>
     <%= render "instances/system", instance: %>
     <%= render "instances/rebuild", instance:, rebuild: @rebuild %>
+    <% if deploy_key_line?(instance) %><%= render "instances/deploy_key", instance: %><% end %>
   </section>
   <section class="card gone" aria-labelledby="settings_remove">
     <h2 id="settings_remove" class="sr-only">Remove</h2>

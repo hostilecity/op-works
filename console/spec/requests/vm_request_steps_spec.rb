@@ -174,6 +174,8 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
       open_step(at)
       expect(response).to have_http_status(:ok)
     end
+    post request_deploy_key_not_needed_path(request_id)
+    follow
     send_request
     expect(ChangeRequest.count).to eq(1)
   end

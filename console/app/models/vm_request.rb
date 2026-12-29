@@ -62,6 +62,7 @@ class VmRequest
   attribute :memory_gb, :integer
   attribute :disk_gb, :integer
   attribute :accepted_for, :string # the size (size_key) that may go past 80% of a host's total
+  attribute :given_key # the deploy key that was made or pasted for it (InstanceKey), or "none"
   attribute :volumes_accepted_for, :string # the same for its disk with its volumes (volumes_key)
   attribute :rows, default: -> { [] } # the volumes, new and attached, as InstanceDraft keeps them
   attribute :disks, default: -> { {} } # each placeable path's disk, as InstanceDraft keeps it
@@ -342,11 +343,18 @@ class VmRequest
 
   def accept_volumes = volumes_accepted_for.present? && volumes_accepted_for == volumes_key
 
-  # The tenant's deploy key, which the instance gets, or nil (SSH-KEYS).
-  def deploy_key = (@deploy_key ||= SshKey.deploy_of(tenant))
+  # Its deploy key (InstanceKey), or nil.
+  def deploy_key = (given_key if given_key.is_a?(Hash) && given_key["public_key"].present?)
 
-  # The tenant has no deploy key, and nobody said that it needs none.
-  def needs_deploy_key? = tenant_record.present? && deploy_key.nil? && !tenant_record.deploy_key_not_needed
+  def deploy_key_fingerprint = deploy_key && Integrations::InstanceAccess.fingerprint(deploy_key["public_key"])
+
+  def no_deploy_key? = given_key == "none"
+
+  # Whether Review has a line for it: not where nothing is deployed to, unless one was made before its services were chosen.
+  def deploy_key_line? = deploy_key.present? || InstanceKey.for_services?(services.keys)
+
+  # It has none, and nobody said that it needs none.
+  def needs_deploy_key? = tenant_record.present? && deploy_key.nil? && !no_deploy_key? && deploy_key_line?
 
   # What Review shows, and its fingerprint.
   def review = RequestReview.new(self)
@@ -366,7 +374,7 @@ class VmRequest
     RequestLock.hold(self, already: -> { draft.lock!.change_request }) do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       raise Changed unless review.fingerprint == seen && draft.request.review.fingerprint == seen
-      raise Changed unless deploy_key_seen.nil? || deploy_key_seen == deploy_key&.fingerprint.to_s
+      raise Changed unless deploy_key_seen.nil? || deploy_key_seen == deploy_key_fingerprint.to_s && draft.request.given_key == given_key
 
       @made_password = MadePassword.make!(services, actor:) if makes_password?
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
@@ -382,7 +390,7 @@ class VmRequest
       files.concat(left_volumes_files)
       rules, opens = reach.change_parts
       files.concat(rules)
-      files.concat(SshKey.files_for(tenant)) # the tenant's deploy key, until main has it (SSH-KEYS)
+      files << InstanceKey.file(tenant:, name:, key: deploy_key) if deploy_key
       title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}#{" and volumes #{volume_values.map { _1['name'] }.join(', ')}" if volume_values.any?}"
       ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:, reach: opens).tap { draft.update!(change_request: _1) }
     end
@@ -487,7 +495,6 @@ class VmRequest
   def reset_checks
     super if defined?(super)
     @tenant_record = nil
-    @deploy_key = nil
     @image = nil
     @name_holder = nil
     @zones = nil

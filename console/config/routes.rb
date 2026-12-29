@@ -41,6 +41,11 @@ Rails.application.routes.draw do
   # read as an id. Each request has its address, and each step a page. The first post is a page's from before the steps.
   get "instances/request" => "vm_requests#new", as: :new_vm_request
   post "instances/request" => "vm_requests#create", as: :vm_request
+  # Its deploy key (DEPLOY-KEY-INSTANCE): the public half, made in the browser or pasted, or that it needs none.
+  scope "instances/request/:id", controller: "deploy_keys", constraints: { id: /\h{8}-\h{4}-\h{4}-\h{4}-\h{12}/ } do
+    post "deploy-key", action: :request_key, as: :request_deploy_key
+    post "deploy-key/not-needed", action: :not_needed, as: :request_deploy_key_not_needed
+  end
   scope "instances/request/:id/:step", controller: "vm_requests", constraints: { id: /\h{8}-\h{4}-\h{4}-\h{4}-\h{12}/, step: Regexp.union(%w[instance volumes services review]) } do
     get "", action: :show, as: :vm_request_step
     post "", action: :update
@@ -57,6 +62,12 @@ Rails.application.routes.draw do
     post :refresh, on: :collection
     # Its name and DNS name (INSTANCE-RENAME): opens a change request.
     post :rename, on: :member
+    # Its deploy key (DEPLOY-KEY-INSTANCE): one for an instance that is there opens a change request.
+    member do
+      post "deploy-key" => "deploy_keys#create", as: :deploy_key
+      post "deploy-key/keep" => "deploy_keys#keep", as: :keep_deploy_key
+      post "deploy-key/try-again" => "deploy_keys#try_again", as: :try_deploy_key_again
+    end
     # The Disks tab (INSTANCE-DISKS-TAB): each opens a change request.
     member do
       post "disks/grow" => "instance_disks#grow", as: :grow_disk
@@ -158,9 +169,6 @@ Rails.application.routes.draw do
   # Put it back (APPLY-MAIN), for a whole tenant.
   post "tenants/legacy/:name/put-back" => "put_back#tenant", as: :put_back_legacy_tenant, defaults: { legacy: "1" }, constraints: { name: /#{tenant_name}/ }
   post "tenants/:name/put-back" => "put_back#tenant", as: :put_back_tenant, constraints: { name: /#{tenant_name}/ }
-  # Its deploy key (SSH-KEYS): the public half, made in the browser or pasted.
-  post "tenants/:name/deploy-key" => "deploy_keys#create", as: :tenant_deploy_key, constraints: { name: /#{tenant_name}/ }
-  post "tenants/:name/deploy-key/not-needed" => "deploy_keys#not_needed", as: :tenant_deploy_key_not_needed, constraints: { name: /#{tenant_name}/ }
   get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
   # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section
   # 5's fallback: the owner's identifier checked, or Try again), and its deletion (Delete, Cancel, Clear or Continue).
@@ -238,5 +246,8 @@ Rails.application.routes.draw do
     resources :instance_types, path: "sizes/types", only: %i[create update destroy]
     # Settings → Service secrets (P4-INSTALL, AC-4.3): values a service's secret inputs name, sealed to the worker.
     resources :service_secrets, path: "service-secrets", only: %i[index create destroy], param: :name, constraints: { name: /[A-Z][A-Z0-9_]{0,62}/ }
+    # Settings → SSH keys (SSH-KEYS): who can sign in to the instances.
+    get "ssh-keys" => "ssh_keys#index", as: :ssh_keys
+    post "ssh-keys/read" => "ssh_keys#read", as: :read_ssh_keys
   end
 end

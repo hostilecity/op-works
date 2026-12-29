@@ -1,11 +1,11 @@
 import { Controller } from "@hotwired/stimulus"
 import { makePair } from "ssh_key"
 
-// A tenant's deploy key (SSH-KEYS), made here: only its public half is sent. The private half is in this object alone, until the
+// An instance's deploy key (DEPLOY-KEY-INSTANCE), made here: only its public half is sent. The private half is in this object alone, until the
 // page is left: never in the page, an address, storage or a request. The public half is saved first, so a file that was
 // downloaded always belongs to a key the console knows. Without Ed25519 in the browser, a public key is pasted instead.
 export default class extends Controller {
-  static targets = ["before", "after", "make", "paste", "typed", "fingerprint", "copy", "error"]
+  static targets = ["before", "after", "make", "paste", "typed", "fingerprint", "copy", "error", "cancel", "change"]
   static values = { url: String, replaces: String, file: String }
 
   async connect() {
@@ -16,7 +16,6 @@ export default class extends Controller {
     if (!this.hasMakeTarget) return
     if (!(await this.able())) return this.pasteInstead()
     this.makeTarget.hidden = false
-    if (this.pasteTarget.hasAttribute("data-only-without")) this.pasteTarget.hidden = true
   }
 
   disconnect() {
@@ -42,7 +41,6 @@ export default class extends Controller {
 
   pasteInstead() {
     this.makeTarget.hidden = true
-    this.pasteTarget.hidden = false
     this.pasteTarget.open = true
   }
 
@@ -60,9 +58,10 @@ export default class extends Controller {
         headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": document.querySelector("meta[name=csrf-token]")?.content || "" },
         body: JSON.stringify({ public_key: pair.publicKey, fingerprint: pair.fingerprint, replaces: this.replacesValue })
       })
-      if (response.status !== 201) return this.say((await response.json().catch(() => ({}))).error || "It wasn't saved. Reload the page and try again")
+      const answer = await response.json().catch(() => ({}))
+      if (response.status !== 201) return this.say(answer.error || "It wasn't saved. Reload the page and try again")
       this.pair = pair
-      this.made()
+      this.made(answer.change)
     } catch {
       this.say("Couldn't reach the console. Try again")
     } finally {
@@ -70,14 +69,24 @@ export default class extends Controller {
     }
   }
 
-  made() {
+  // change: the address of the change that gives it to an instance that is there.
+  made(change) {
     this.fingerprintTarget.textContent = `${this.pair.fingerprint.slice(0, 15)}…`
     this.copyTarget.hidden = !navigator.clipboard
     this.beforeTarget.hidden = true
     this.afterTarget.hidden = false
     this.afterTarget.focus()
+    if (change) this.waits(change)
     this.ready()
     this.download()
+  }
+
+  // Its dialog goes on to the approval.
+  waits(change) {
+    this.makeTarget.hidden = true
+    this.cancelTarget.hidden = true
+    this.changeTarget.href = change
+    this.changeTarget.hidden = false
   }
 
   // The request around it can be sent now, with this key.
