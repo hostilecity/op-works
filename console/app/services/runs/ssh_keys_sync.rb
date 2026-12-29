@@ -38,7 +38,7 @@ module Runs
     # an instance that is being moved or renamed, whose file has the other name or tenant already (as Runs::InstanceSync).
     def deploy
       InstanceKey.carry_over!(@tenant)
-      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.moved_since(@tenant, @now) | ChangeRequest.renames_unsettled(@tenant, seen: @names, since: @now)
       Instance.current.where(tenant: @tenant, in_git: true).where.not(name: moving).order(:name).each do |instance|
         next if (since = instance.deploy_key&.fetch("main_at", nil)) && Time.zone.parse(since) >= @now
 

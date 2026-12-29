@@ -90,7 +90,7 @@ RSpec.describe "A deploy key's change" do
 
   it "makes no instance with a key on main that nobody approved, whatever the change is for" do
     file = main.join("instance_web-1.deploy.pub").tap { _1.write("#{public_key(:third)} x\n") }
-    refused = "main has a deploy key for web-1 that nobody approved in this console. Nothing was changed"
+    refused = "web-1 would get a deploy key that nobody approved in this console. Take instance_web-1.deploy.pub out in a pull request. Nothing was changed"
     change = proposed(request!)
     expect(change.failure).to include(refused)
     change.update_columns(state: "rejected")
