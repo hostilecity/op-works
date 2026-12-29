@@ -54,6 +54,7 @@ RSpec.describe "After a tenant is deleted", :signed_in, type: :request do
       "access_migrate" => [ { root: "network" }, [ { "tenant_access" => { "tenant" => key, "state" => rules(key) } }, { "delete" => "tf-config/projects/network/access_web-1.tf" } ], [ access, "tf-config/projects/network/access_web-1.tf" ] ],
       "tenant" => [ { root: "network" }, [ { "tenants" => { "tenant" => key, "step" => "create", "entries" => [] } }, { "tenant_root" => { "tenant" => key, "file" => "backend.tf", "bucket" => "homelab-state" } } ],
                     [ "tf-config/generated/tenants.tfvars", "#{folder(key)}/backend.tf" ] ],
+      "deploy_key" => [ {}, [ { "deploy_key" => { "tenant" => key, "public_key" => public_key } } ], [ "tf-config/generated/ssh_keys/#{key}.tfvars" ] ],
       "tenant_root" => [ {}, [ { "tenant_root" => { "tenant" => key, "step" => "delete" } } ], [ folder(key) ] ]
     }
   end
@@ -76,7 +77,7 @@ RSpec.describe "After a tenant is deleted", :signed_in, type: :request do
   end
 
   # Those about the tenant's own kind: a legacy one has no network of its own, and only its root is deleted by a change.
-  def kinds_of(tenant) = kinds(tenant.key).reject { |kind, _| tenant.legacy? ? kind.in?(%w[access access_migrate tenant access_control]) : kind == "tenant_root" }
+  def kinds_of(tenant) = kinds(tenant.key).reject { |kind, _| tenant.legacy? ? kind.in?(%w[access access_migrate tenant access_control deploy_key]) : kind == "tenant_root" }
 
   def delete!(tenant) = tenant.legacy? ? tenant.update!(deleted_at: Time.current) : tenant.destroy!
 

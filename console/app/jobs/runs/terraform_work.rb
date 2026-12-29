@@ -237,13 +237,14 @@ module Runs
       return [] if Tenants::Roots.network?(key) || Tenants::Roots.host?(key) # which have no instances, though they declare it
       return [] unless root.glob("*.tf").any? { _1.file? && _1.read.match?(/^variable "#{Runs::ConsoleKey::VARIABLE}"/) }
 
-      deploy = deploy_key(workspace, key)
+      deploy = tenant_key(workspace, key)
       console_key(log)&.arguments(var_files(workspace, root).map { _1.delete_prefix("-var-file=") }, deploy: deploy && "#{deploy} #{key}-deploy-key").to_a
     end
 
-    # The tenant's deploy key in the checkout (SSH-KEYS), or nil: a legacy tenant and an image's test boot have none.
-    def deploy_key(workspace, key)
-      Generated::DeployKeyFile.read(workspace.join("repo"), key) if Tenants::Roots::NAME.match?(key.to_s)
+    # The tenant's deploy key in the checkout, for a change that was made while a key was a tenant's and still gives it to its instance
+    # (ChangeRequest#gives_tenant_key?), or nil for every other: an instance's own is in a file its instance file reads (InstanceKey).
+    def tenant_key(workspace, key)
+      Generated::DeployKeyFile.read(workspace.join("repo"), key) if @gives_tenant_key && Tenants::Roots::NAME.match?(key.to_s)
     rescue Generated::Refused => e
       raise Runs::Failure.new("refused", "#{e.message} Nothing was planned")
     end

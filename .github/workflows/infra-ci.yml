@@ -323,6 +323,12 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: PATH="/tmp/ansible/bin:$PATH" /tmp/ansible/bin/python -u ansible/tests/real_first_check.py "$IMAGE"
+      # SSH keys put on an instance that exists, and undone unless the worker signs in anew (SSH-KEYS), by OpenSSH and systemd.
+      - name: SSH keys, for real
+        if: ${{ !cancelled() }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_ssh_keys.py "$IMAGE"
 
   # PostgreSQL's data moved to a volume and back for real (MOUNT-MOVE): Docker, systemd and a loop device, on the runner itself.
   postgres:

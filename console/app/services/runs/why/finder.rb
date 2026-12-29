@@ -21,6 +21,8 @@ module Runs
       SLOW = /timeout (?:while )?waiting for|timed out waiting for|context deadline exceeded|async task did not complete within|command timed out/i
       DNS = /could not resolve host(?:name)?|could not resolve|temporary failure (?:in name resolution|resolving)|name or service not known|no address associated with hostname|no such host|\blookup \S+ on \S+: |server misbehaving/i
       NETWORK = %r{could ?n[o']t connect|failed to connect|unable to connect|cannot initiate the connection|dial tcp|i/o timeout|client\.timeout|tls handshake timeout|connection (?:timed out|refused|reset)|no route to host|network is unreachable|context deadline exceeded|<urlopen error|connection failure|request canceled while waiting}i
+      # A mirror that apt reached and that has no such suite or package.
+      ABSENT = /failed to fetch \S+(?: \S+){0,4}\s+404\b/i
       # Whose sign-in was refused: only of what an integration is for. A 403 from anywhere else says nothing of a sign-in.
       REFUSED = {
         "cloudflare" => [ /Authentication error \(10000\)|Invalid API Token|Unauthorized to access requested resource|cloudflare.{0,300}\b(?:HTTP status|status code) 40[13]\b/im, "Cloudflare" ],
@@ -29,7 +31,7 @@ module Runs
         "state_bucket" => [ /invalid_grant|oauth2: cannot fetch token|googleapi: Error 40[13]/i, "Google" ],
         "github_app" => [ %r{Authentication failed for 'https://github\.com|could not read Username for 'https://github\.com|unable to access 'https://github\.com/[^']*': The requested URL returned error: 40[13]}i, "GitHub" ]
       }.freeze
-      PATTERNS = { "unreachable" => NETWORK, "blocked" => NETWORK, "dns" => DNS, "disk" => DISK, "console_disk" => DISK, "datastore" => DATASTORE, "locked" => LOCKED, "held" => LOCKED,
+      PATTERNS = { "unreachable" => NETWORK, "blocked" => NETWORK, "dns" => DNS, "absent" => ABSENT, "disk" => DISK, "console_disk" => DISK, "datastore" => DATASTORE, "locked" => LOCKED, "held" => LOCKED,
                    "updating" => UPDATING, "record_taken" => RECORD, "a_record_taken" => RECORD, "name_taken" => TAKEN, "slow" => SLOW, "slow_step" => SLOW }.freeze
 
       # Where a long line is cut to: from the address that was asked, when it is right before.
@@ -46,12 +48,12 @@ module Runs
       GOES_ON = /\bretr(?:y|ies|ying)\b|\btrying again\b|\bwill (?:re)?try\b|\battempt \d+|\bfalling back\b|\busing \S+ instead\b/i
       WARNS = /\AW: |\bwarn(?:ing)?\b/i
       # What apt and dpkg end with, whatever was wrong: the line before says it.
-      SUMMARY = /unable to fetch some archives|some index files failed to download|returned an error code|errors were encountered while processing|no apport report written|killed by signal|\A\S+\.deb\z/i
+      SUMMARY = /unable to fetch some archives|unable to lock directory|some index files failed to download|returned an error code|errors were encountered while processing|no apport report written|killed by signal|\A\S+\.deb\z/i
       # What makes a line an error's.
       WRONG = /error|fail|denied|cannot|can't|could ?n[o']t|unable|time(?:d )?-?out|refused|no space|not enough|already|invalid|not found|no such|unreachable/i
       LAST = 5
       # The causes that name what the lines themselves do.
-      FROM_TEXT = %w[unreachable blocked dns name_taken].freeze
+      FROM_TEXT = %w[unreachable blocked dns absent name_taken].freeze
       # Of a task whose result is hidden (no_log), Ansible still prints the module's message, which could hold a value. Only these are
       # ever taken from one: a path and the system's own words.
       SAFE = %r{Destination directory /[\w./-]+ does not exist|No space left on device}
@@ -290,7 +292,7 @@ module Runs
         when DISK then on ? { "kind" => "disk", "instance" => on } : { "kind" => "console_disk" }
         when RECORD then record(address)
         when TAKEN then { "kind" => "name_taken", "what" => $1 } if NAME.match?($1)
-        else refused(text, on) || unreached(text, on, url) || slow(text, address, step)
+        else refused(text, on) || absent(text, on) || unreached(text, on, url) || slow(text, address, step)
         end
       end
 
@@ -307,6 +309,12 @@ module Runs
         key, (_, label) = REFUSED.find { |_, (pattern, _)| pattern.match?(text) }
         key = "vsphere_network" if key == "vsphere" && run.root == Tenants::Roots::HOST
         { "kind" => "refused", "integration" => key, "what" => label } if key
+      end
+
+      def absent(text, on)
+        text = bare(text)
+        found = ABSENT.match(text) or return
+        hosts(found[0]).first&.then { { "kind" => "absent", "what" => _1.downcase, "instance" => on } }
       end
 
       def unreached(text, on, url)

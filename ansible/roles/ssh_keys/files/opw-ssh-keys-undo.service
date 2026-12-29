@@ -1,0 +1,12 @@
+# SSH-KEYS: puts authorized_keys back when the console changed it and didn't sign in again. Enabled only while a change waits.
+[Unit]
+Description=Undo a change of the SSH keys that nobody confirmed
+ConditionPathExists=/var/lib/op-works/ssh-keys/pending.json
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/op-works/opw-ssh-keys.py undo
+
+[Install]
+WantedBy=multi-user.target

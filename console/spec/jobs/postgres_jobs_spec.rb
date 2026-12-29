@@ -104,6 +104,21 @@ RSpec.describe "PostgreSQL jobs" do
       expect(read.data.to_json).not_to include(secret)
     end
 
+    it "reads five databases, each with more to say than a line of the log holds" do
+      host
+      names = %w[shadetree_production shadetree_production_cache shadetree_production_queue shadetree_production_cable reports]
+      unused = (1..60).map { [ "public", "index_invoices_on_a_column_that_nothing_asks_for_#{_1}", "invoices", 280_000_000 ] }
+      messages = report(server: server.merge("databases" => names.map { [ _1, 1_000_000 ] }), databases: names.map { production.merge("database" => _1, "unused" => unused) })
+      expect(messages[1..5].map { _1.to_json.length }).to all(be > RunLog::MAX_LINE)
+      play(*messages)
+      run = perform("postgres_read")
+      expect([ run.state, run.summary ]).to match([ "succeeded", start_with("PostgreSQL 17.6: 5 databases, ") ])
+      expect(PostgresRead.sole.databases.size).to eq(5)
+
+      stub_const("RunLog::MAX_REPORT", 5_000)
+      expect(lines(perform("postgres_read")).last).to eq("Failed: shadetree's PostgreSQL report is too long to read.")
+    end
+
     it "keeps one row per instance, notes a database it couldn't read, and says when the registry couldn't be asked" do
       host
       play(*report)

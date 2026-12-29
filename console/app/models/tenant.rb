@@ -62,7 +62,7 @@ class Tenant < ApplicationRecord
   after_save { TenantRail.fill_in!(only: id) if !legacy? && saved_changes.keys.intersect?(TenantRail::COLUMNS) }
 
   # A tenant made later under its name never gets its deploy key (SSH-KEYS).
-  after_destroy { SshKey.deploy.where(tenant: key).delete_all }
+  after_destroy { SshKey.where(kind: "deploy", tenant: key).delete_all }
 
   # Not deleted: every new tenant, and the legacy tenants not yet emptied and deleted.
   scope :current, -> { where(deleted_at: nil) }

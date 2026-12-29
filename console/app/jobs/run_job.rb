@@ -28,6 +28,9 @@ class RunJob < ApplicationJob
     # A check across parameters, once each is valid: the block returns { "name" => "message" } or nothing.
     def validate_parameters(&block) = parameter_schema.cross_check = block
 
+    # Whether it reads its plays' reports from its log (Runs::AnsibleWork::READS_REPORTS).
+    def reads_reports? = const_defined?(:READS_REPORTS) && self::READS_REPORTS
+
     def parameter_schema = (@parameter_schema ||= Runs::Parameters.new)
   end
 
@@ -48,10 +51,11 @@ class RunJob < ApplicationJob
     log = nil
     begin
       Runs::DetachBlock.refuse!(@run)
-      log = RunLog.new(@run, secrets: secrets_for(@run))
+      log = RunLog.new(@run, secrets: secrets_for(@run), reports: self.class.reads_reports?)
       @run_log = log # a token minted while the run goes on is masked in it (log.add_secret) before it is used
       execute(@run, log)
       @run.finish!("succeeded")
+      log.cut_reports
     rescue Runs::Ended
       nil # ended elsewhere (recovered or cancelled); that is already recorded
     rescue Runs::Parked => e
