@@ -66,7 +66,7 @@ RSpec.describe Runs::ConsoleKey do
       Rails.root.join("../tf-config").glob("{tenants,projects}/*/instance_*.tf").each do |path|
         text = path.read
         uses = text.scan(/^.*var\.admin_ssh_public_keys.*$/).map(&:squish)
-        expect(uses).to all(eq("ssh_keys = var.admin_ssh_public_keys")), path.to_s
+        expect(uses).to all(eq("ssh_keys = var.admin_ssh_public_keys").or(match(/\Assh_keys = concat\(var\.admin_ssh_public_keys, \[for key in fileset\(path\.module, "instance_[a-z0-9-]+\.deploy\.pub"\) : /))), path.to_s
         expect(text.scan(/source\s*=\s*"\.\.\/\.\.\/modules\/cloud-init"/).size).to eq(uses.size), path.to_s
         expect(text.scan(/^.*_cloud_init(?:\[each\.key\])?\.\w+.*$/).map(&:squish)).to all(match(/\Aguestinfo = module\.\S+\.guestinfo\z/)), path.to_s
       end

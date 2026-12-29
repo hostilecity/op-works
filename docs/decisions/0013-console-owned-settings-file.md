@@ -1,6 +1,6 @@
 # ADR 0013: The console may write one generated settings file: the fleet agent version
 
-- Status: Proposed; amended by FLEET-AGENT-SERVICE (2026-12-17, for the owner's approval): the version is the one the fleet_agent role installs; superseded by the owner (2026-12-17, below): no version file, the release is chosen at install; amended by SSH-KEYS (2026-12-28, below): a tenant's deploy key
+- Status: Proposed; amended by FLEET-AGENT-SERVICE (2026-12-17, for the owner's approval): the version is the one the fleet_agent role installs; superseded by the owner (2026-12-17, below): no version file, the release is chosen at install; amended by SSH-KEYS (2026-12-28, below): a tenant's deploy key; amended by DEPLOY-KEY-INSTANCE (2026-12-28, below): a deploy key belongs to one instance
 - Decision issue: #104 (FR-1.5)
 - Requirements: `FR-1.5`, `FR-S.1`
 - Amends: ADR 0004 and the AGENTS.md rule "The console writes only files it generated, named `instance_*`"
@@ -47,3 +47,11 @@ The owner decided: "Version for new instances could just be configurable by the 
 - **The list is never missing, empty or edited by hand:** the worker and `bin/tf` refuse to plan then.
 - **A key on that list that nobody added in this console** stops the run that puts keys on instances, and every plan that would make one, until he keeps it with a code. A new console takes the list as it finds it, once; the audit log says when.
 - **The rule.** Under `tf-config/generated/` the console writes `tenants.tfvars` (ADR 0021), the files in `ssh_keys/` and `ssh_keys.tfvars`.
+
+## Amendment: an instance's deploy key (DEPLOY-KEY-INSTANCE; approved by the owner with #710, 2026-12-28)
+
+The owner decided on 2026-12-28 that a deploy key belongs to one instance. It isn't built yet. Once it is, it takes the place of what is said above of a tenant's deploy key.
+
+- **One file per instance that has a deploy key,** `instance_<name>.deploy.pub`, beside the instance's file: the key's public half, one line. It is one of the instance's generated files, so it is renamed, moved and retired with them.
+- **A new or rebuilt instance's file reads it, only if it is there.** The file has no checksum: the console knows an edit by the key's recorded fingerprint. An instance file that exists stays as it is until its next rebuild.
+- **`tf-config/generated/ssh_keys/` goes,** with what the worker and `tf-config/bin/tf` do for it.

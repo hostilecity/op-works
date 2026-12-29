@@ -392,7 +392,20 @@ module Runs
       lines = run.log_lines.where(stream: "out").where("position > ?", after).where("text LIKE ?", "%\"msg\": \"#{marker}%").order(:position).pluck(:text)
       lines.map { JSON.parse("{#{_1.strip.delete_suffix(',')}}").fetch("msg") }.select { _1.start_with?(marker) }
     rescue JSON::ParserError, KeyError, TypeError
+      refuse_cut!(run, marker, lines)
       raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
+    end
+
+    # What a report is about, by its marker's first word, where that needs saying.
+    REPORTS = { "DOCKER" => "Docker", "POSTGRES" => "PostgreSQL", "PG" => "PostgreSQL", "BACKUPS" => "backup", "BACKUP" => "backup", "RESTORE" => "restore", "RUNNER" => "runner", "SIZE" => "disk",
+                "DISK" => "disk", "SERVICES" => "restart", "MAINTENANCE" => "maintenance", "SSH" => "SSH key" }.freeze
+
+    # A report that can't be read because the log couldn't keep it whole says that.
+    def refuse_cut!(run, marker, lines)
+      return if lines.none? { RunLog.cut?(_1) }
+
+      name = run.parameters["instance"] || run.change_request&.instance_name.presence || "The play"
+      raise Runs::Failure.new("error", "#{[ "#{name}'s", REPORTS[marker[/\AOP_WORKS_([A-Z]+)/, 1]], 'report' ].compact.join(' ')} is too long to read.")
     end
 
     # A play's refusal for disk room ("Not enough free disk ..."), its assertion's own words, which say what to free:
