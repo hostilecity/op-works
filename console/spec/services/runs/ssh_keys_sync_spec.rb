@@ -124,6 +124,7 @@ RSpec.describe "SSH keys from main and from plans" do
       sync
       expect(keys).to eq([ [ "laptop", false ] ])
       allow(Integrations::InstanceAccess).to receive(:current).and_return(console_key(:second))
+      expect(SshKey.unknown(lines)).to be_nil # before main is read again too
       sync
       expect(keys).to eq([ [ "homelab-console-worker", false ], [ "laptop", false ] ])
       expect(SshKey.personal.first).to have_attributes(earlier_console?: true, everywhere_at: nil)
