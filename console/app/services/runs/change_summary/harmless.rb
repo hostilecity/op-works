@@ -47,7 +47,7 @@ module Runs
         "vsphere_host_port_group" => { "host_system_id" => [ "the one host", place ] },
         "cloudflare_record" => {
           "type" => [ "an address is an A record, a tunnel's hostname a CNAME", ->(action, leaf) { action.create? && leaf.after == (route?(action) ? "CNAME" : "A") } ],
-          "ttl" => [ "how long resolvers keep it, as every record of its kind", ->(action, leaf) { leaf.after == (route?(action) ? 1 : 3600) && (action.create? || (route?(action) && action.after("proxied") == true)) } ],
+          "ttl" => [ "how long resolvers keep it, as every record of its kind", ->(action, leaf) { leaf.after == (route?(action) ? 1 : 300) && (action.create? || (route?(action) && action.after("proxied") == true)) } ],
           "proxied" => [ "a tunnel's hostname is, an instance's address isn't", ->(action, leaf) { action.create? && leaf.after == route?(action) } ],
           "allow_overwrite" => [ "off, as when nobody sets it", ->(_, leaf) { leaf.after == false } ],
           "content" => [ "the new instance's address or the new tunnel's, known once there is one; or in a move, the one the instance has until it gets its new one, as the record's row says",

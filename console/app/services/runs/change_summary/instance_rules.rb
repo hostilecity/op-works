@@ -194,7 +194,17 @@ module Runs
         return false unless action.update?
 
         both(action, fqdn(action, :after), "content") if action.changed.any? { _1.key == "content" }
+        kept_for(action)
         true
+      end
+
+      # From an hour to 5 minutes (DNS-TTL); any other time is left to be listed.
+      LIVES = { 3600 => "1 hour", 300 => "5 minutes" }.freeze
+
+      def kept_for(action)
+        return unless action.changed.any? { _1.key == "ttl" } && [ :before, :after ].all? { LIVES.key?(action.public_send(_1, "ttl")) }
+
+        both(action, "#{fqdn(action, :after)}'s DNS record is remembered for", "ttl") { LIVES[_1] }
       end
 
       def retire?(action)
