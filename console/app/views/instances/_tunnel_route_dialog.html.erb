@@ -34,6 +34,8 @@
       <% if operation == "remove" %>
         <% if form.stopped %>
           <p id="route_stopped">Takes the place of <%= link_to "change ##{form.stopped.id}", change_request_path(form.stopped), class: "underline" %>, which stopped. If its DNS record still points to another tunnel, it is left as it is.</p>
+        <% elsif (lost = form.lost_zone) %>
+          <p id="route_lost_zone">The hostname stops working. Its DNS record stays, as the Cloudflare token can't edit <%= lost %>.</p>
         <% elsif form.pointed_to %>
           <p>Its DNS record is deleted, so the hostname stops working. It pointed to another tunnel before.</p>
           <p class="svc-callout" id="route_pointed_to">To send it back instead, first set its target in Cloudflare to <span class="font-mono text-xs break-all"><%= form.pointed_to %></span>. Its record is then left as it is.</p>

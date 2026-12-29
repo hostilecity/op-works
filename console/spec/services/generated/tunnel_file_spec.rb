@@ -86,6 +86,66 @@ RSpec.describe Generated::TunnelFile do
     expect(fixture.read).to eq(taken.content), "render it again: File.write(fixture, taken.content)"
   end
 
+  # TUNNEL-ZONES.
+  describe "a route in another zone" do
+    let(:zone) { { "name" => "example.org", "id" => "a" * 32 } }
+
+    def edge(**changes) = described_class.new(tenant: "apps", name: "edge", tunnel_name: "edge", account_id: "fedcba9876543210fedcba9876543210", dns_zone: "example.net", routes: %w[app.example.org shop.example.net], zones: { "app.example.org" => zone }, **changes)
+
+    it "has a record of the root's own, in its zone by ID, and leaves the module what it was" do
+      expect(edge.body).to include('  dns_zone   = "example.net"', '  routes     = ["shop.example.net"]').and end_with(<<~HCL)
+        }
+
+        # app.example.org's DNS record, in the zone example.org.
+        resource "cloudflare_record" "route_app_example_org" {
+          zone_id = "#{'a' * 32}"
+          name    = "app"
+          content = "${module.tunnel_edge.tunnel_id}.cfargotunnel.com"
+          type    = "CNAME"
+          proxied = true
+          ttl     = 1
+        }
+      HCL
+      expect(edge.declarations.last).to eq([ "resource", 'cloudflare_record" "route_app_example_org' ])
+      expect(edge(routes: [ "shop.example.net" ], zones: {}).body).to eq(edge(routes: [ "shop.example.net" ]).body) # a zone no route is in says nothing
+      fixture = Rails.root.join("../tf-config/test-tunnel/zones/instance_edge.tunnel.tf")
+      expect(fixture.read).to eq(edge.content), "render it again: File.write(fixture, edge.content)"
+    end
+
+    it "keeps the name in its own zone where one zone is in another, taken over too, and lets it go" do
+      nested = { "app.dev.example.net" => { "name" => "dev.example.net", "id" => "b" * 32 } }
+      expect(edge(routes: [ "app.dev.example.net" ], zones: nested).body).to include("zone_id = \"#{'b' * 32}\"\n  name    = \"app\"")
+      taken = edge(routes: [ "app.dev.example.net" ], zones: nested, takeovers: { "app.dev.example.net" => "#{'b' * 32}/#{'c' * 32}" }).body
+      expect(taken).to include("import {", 'name    = "app"').and(satisfy { _1.scan('resource "cloudflare_record"').one? })
+      expect(edge(routes: [ "app.dev.example.net" ], zones: {}).body).to include('routes     = ["app.dev.example.net"]') # as one from before is
+      gone = edge(routes: [], let_go: [ "app.example.org" ]).body
+      expect(gone).to include("app.example.org's DNS record in example.org isn't this tunnel's to delete", "removed {\n  from = cloudflare_record.route_app_example_org").and(satisfy { !_1.include?("resource") })
+    end
+
+    it "refuses a zone it can't be in" do
+      expect { edge(zones: { "app.example.org" => zone.merge("name" => "example.com") }) }.to raise_error(ArgumentError, "app.example.org isn't a hostname in example.com")
+      expect { edge(zones: {}) }.to raise_error(ArgumentError, "app.example.org isn't a hostname in example.net")
+      [ zone.merge("id" => "x"), zone.merge("name" => "example.net"), zone.merge("name" => "a\"b"), {} ].each do |bad|
+        expect { edge(zones: { "app.example.org" => bad }) }.to raise_error(ArgumentError, "another zone needs a zone's name and Cloudflare's ID"), bad.inspect
+      end
+    end
+
+    it "renders main's own tunnel files as they are" do
+      files = Rails.root.join("..").glob("tf-config/{projects,tenants}/*/instance_*.tunnel.tf")
+      files.each do |path|
+        text = path.read
+        value = ->(key) { text[/^  #{key} += "([^"]+)"$/, 1] }
+        tenant = path.dirname.basename.to_s.then { path.to_s.include?("/projects/") ? "legacy/#{_1}" : _1 }
+        new_tenant!(tenant, root_written: true) unless Tenants::Roots.vm.include?(tenant)
+        next if text.include?("cloudflare_record")
+
+        name = described_class::PATH.match(path.relative_path_from(Rails.root.join("..").expand_path).to_s)[:name]
+        again = described_class.new(tenant:, name:, tunnel_name: value.("name"), account_id: value.("account_id"), dns_zone: value.("dns_zone"), routes: text[/^  routes += \[(.*)\]$/, 1].scan(/"([^"]+)"/).flatten)
+        expect(again.content).to eq(text), path.to_s
+      end
+    end
+  end
+
   it "refuses a record taken over with no route or no ID, and one let go that still has a route" do
     expect { file(takeovers: { "x.hostilecity.net" => "#{'a' * 32}/#{'b' * 32}" }) }.to raise_error(ArgumentError, /needs a route/)
     expect { file(takeovers: { "fleet.hostilecity.net" => "r1" }) }.to raise_error(ArgumentError, /Cloudflare's IDs/)

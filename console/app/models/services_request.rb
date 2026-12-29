@@ -350,10 +350,19 @@ class ServicesRequest
     return [] if before && hostnames == self.class.route_hostnames(before)
 
     values = before ? tunnel_on_main : new_tunnel
-    # The records taken over before (TUNNEL-ROUTE-TAKEOVER) stay with their routes; one whose route goes is looked at by the
-    # worker, which deletes it only while it points here.
+    # The records taken over before (TUNNEL-ROUTE-TAKEOVER), and those in another zone (TUNNEL-ZONES), stay with their routes; one
+    # whose route goes is looked at by the worker, which deletes it only while it points here.
     taken, leaving = values["takeovers"].to_h.partition { |host, _| hostnames.include?(host) }.map(&:to_h)
-    [ { "tunnel" => values.except("takeovers").merge("routes" => hostnames, **{ "takeovers" => taken, "leaving" => leaving }.compact_blank) } ]
+    had = values["zones"].to_h
+    zones = had.merge((hostnames - self.class.route_hostnames(before)).index_with { self.class.other_zone(_1, values["dns_zone"]) }.compact)
+    leaving = (had.keys - hostnames).index_with { {} }.merge(leaving)
+    [ { "tunnel" => values.except("takeovers", "zones").merge("routes" => hostnames, **{ "takeovers" => taken, "leaving" => leaving, "zones" => zones.slice(*hostnames, *leaving.keys) }.compact_blank) } ]
+  end
+
+  # The zone a new route's record goes in, when that isn't the tunnel's own (dns_zone): { "name", "id" }, or nil.
+  def self.other_zone(hostname, dns_zone)
+    zone = Integrations::Cloudflare.zone_of(hostname)
+    { "name" => zone.name, "id" => zone.id } if zone && zone.name != dns_zone
   end
 
   def self.route_hostnames(inputs) = Array(inputs.to_h["routes"]).map { _1["hostname"] }.sort
@@ -362,7 +371,11 @@ class ServicesRequest
   # or its rename, which wrote it under the new name.
   def tunnel_on_main = self.class.tunnel_on_main(instance.tenant, instance.name)
 
-  def self.tunnel_on_main(tenant, name) = tunnel_change_on_main(tenant, name)&.tunnel_values&.except("routes", "install", "taking", "leaving", "settled")
+  def self.tunnel_on_main(tenant, name)
+    values = tunnel_change_on_main(tenant, name)&.tunnel_values or return
+    zones = values["zones"].to_h.slice(*values["routes"]) # but one of a record it let go
+    values.except("routes", "install", "taking", "leaving", "settled", "zones").merge({ "zones" => zones }.compact_blank)
+  end
 
   def self.tunnel_change_on_main(tenant, name)
     path = Generated::ServicesFile.path_for(tenant, name)
@@ -548,7 +561,7 @@ class ServicesRequest
       return errors.add(:base, no_account) if no_account
 
       zones = Integrations::Cloudflare.zones.to_a.map(&:name)
-      errors.add(:base, "#{instance.name}'s record is in #{tunnel_zone.presence || 'no zone'}, which the Cloudflare token can't edit: its routes go in that zone.") unless zones.include?(tunnel_zone)
+      errors.add(:base, "#{instance.name}'s record is in #{tunnel_zone.presence || 'no zone'}, which the Cloudflare token can't edit: Cloudflare Tunnel needs it.") unless zones.include?(tunnel_zone)
     elsif self.class.route_hostnames(after) != self.class.route_hostnames(before) && tunnel_on_main.nil?
       errors.add(:base, "No merged change wrote #{instance.name}'s tunnel file, so the console can't change its records: install Cloudflare Tunnel again.")
     end

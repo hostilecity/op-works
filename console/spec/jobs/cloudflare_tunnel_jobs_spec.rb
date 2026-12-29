@@ -846,6 +846,116 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
     end
   end
 
+  # TUNNEL-ZONES: a record of the root's own, in the route's own zone.
+  describe "a route in another zone than the tunnel's" do
+    let(:host) { "app.example.org" }
+    let(:address) { "cloudflare_record.route_app_example_org" }
+    let(:ours) { "6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10.cfargotunnel.com" }
+    let(:other) { "11111111-2222-3333-4444-555555555555.cfargotunnel.com" }
+    let(:other_id) { "e" * 32 }
+    let(:zones) { { host => { "name" => "example.org", "id" => other_id } } }
+    let(:app) { route.merge("hostname" => host) }
+    let(:values) { tunnel.merge("routes" => [ host ], "zones" => zones) }
+    let(:leaving) { tunnel.merge("routes" => [], "zones" => zones, "leaving" => { host => {} }) }
+
+    before do
+      catalog.entries
+      allow(ServiceCatalog).to receive(:new).and_return(catalog)
+      checked!("hostilecity.net" => zone_id, "example.org" => other_id)
+      TunnelRead.create!(tenant: "apps", name: "cloudflared", state: "online", read_at: Time.current, vm: { "tunnel_id" => ours[0, 36] })
+      main_has("#{root}/.terraform.lock.hcl", random_lock)
+      main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
+      main_has("#{root}/instance_cloudflared.tunnel.tf", tunnel_file.content)
+      InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: services, commit_sha: main_sha, synced_at: Time.current)
+      looked_up([])
+    end
+
+    def checked!(ids) = cloudflare_checked!(*ids.keys, ids:, account:)
+
+    def looked_up(found) = stub_request(:get, "https://api.cloudflare.com/client/v4/zones/#{other_id}/dns_records?name=#{host}").to_return(status: 200, body: { result: found }.to_json, headers: { "Content-Type" => "application/json" })
+
+    def on_main!
+      main_has("#{root}/instance_cloudflared.services.yml", services_file([ app ]).content)
+      main_has("#{root}/instance_cloudflared.tunnel.tf", Generated::TunnelFile.new(tenant: "apps", **tunnel.symbolize_keys, routes: [ host ], zones:).content)
+    end
+
+    def record_plan(actions, zone: other_id, name: "app", at: address)
+      state = { "name" => name, "type" => "CNAME", "ttl" => 1, "proxied" => true, "zone_id" => zone, "content" => ours }
+      change = { "actions" => actions, "before" => (state unless actions == %w[create]), "after" => (state if (actions & %w[create update]).any?) }
+      made = { "address" => "module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this", "mode" => "managed", "type" => "cloudflare_zero_trust_tunnel_cloudflared", "values" => { "id" => ours[0, 36], "name" => "apps" } }
+      main = { "prior_state" => { "values" => { "root_module" => { "child_modules" => [ { "address" => "module.tunnel_cloudflared", "resources" => [ made ] } ] } } } }
+      plan_json(tunnel_plan(install: false).merge(main, "resource_changes" => [ { "address" => at, "mode" => "managed", "type" => "cloudflare_record", "change" => change } ]))
+    end
+
+    def adding = proposed(propose([ services([ app ]), { "tunnel" => values } ], title: "Route"))
+
+    def removing = proposed(propose([ services, { "tunnel" => leaving } ], title: "Remove route"))
+
+    def texts(change) = change.plan_summary["effects"].map { _1["text"] } - [ "The check found nothing to change on cloudflared" ]
+
+    it "is looked up in its zone, and its record is made there" do
+      record_plan(%w[create])
+      run, change = adding
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil, takes_over: {})
+      expect(lines(run)).to include("No DNS record in Cloudflare for #{host}.")
+      expect(change.plan_summary["rows"]).to include(a_hash_including("label" => host))
+      expect(change.plan_summary["also"]).to be_empty
+      ChangeRequest.update_all(state: "rejected")
+      record_plan(%w[create], zone: zone_id) # what the change doesn't say isn't told as if it did
+      expect(adding.last.plan_summary["also"].sole).to include("address" => address, "changes" => include("name" => "zone_id", "value" => zone_id))
+      ChangeRequest.update_all(state: "rejected")
+      record_plan(%w[create], at: "cloudflare_record.route_x_example_org")
+      expect(adding.last.failure).to include("the plan also changes cloudflare_record.route_x_example_org, outside cloudflared's tunnel")
+      ChangeRequest.update_all(state: "rejected")
+      looked_up([ { id: "r1", type: "A", content: "192.0.2.1", proxied: true } ])
+      expect(adding.last.failure).to eq("#{host} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first.")
+    end
+
+    it "takes over a record there by that zone's ID, but not one that Terraform declares by its short name" do
+      looked_up([ { id: "ab" * 16, type: "CNAME", name: host, content: other, proxied: true } ])
+      record_plan(%w[update])
+      change = adding.last
+      expect(change).to have_attributes(state: "waiting_for_approval", takes_over: { host => { "record" => "#{other_id}/#{'ab' * 16}", "from" => other } })
+      expect(change.file_operations.last.last.body).to include(%(zone_id = "#{other_id}"), 'name    = "app"', "import {")
+      ChangeRequest.update_all(state: "rejected")
+      main_has("tf-config/projects/fleet/hand.tf", %(resource "cloudflare_record" "x" {\n  name = "app"\n}\n))
+      expect(adding.last.failure).to eq("#{host}'s DNS record is managed in tf-config/projects/fleet/hand.tf. Take it out there first.")
+    end
+
+    it "deletes its record with it while that points here, and leaves one that points elsewhere" do
+      on_main!
+      looked_up([ { id: "ab" * 16, type: "CNAME", name: host, content: ours, proxied: true } ])
+      record_plan(%w[delete])
+      change = removing.last
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil, leaves_records: { host => { "kept" => false, "here" => true } })
+      expect(change.plan_summary["rows"].sole).to include("label" => host, "value" => "Deleted")
+      expect([ texts(change), change.plan_summary["also"] ]).to eq([ [ "#{host} stops working" ], [] ])
+      ChangeRequest.update_all(state: "rejected")
+      looked_up([ { id: "ab" * 16, type: "CNAME", name: host, content: other, proxied: true } ])
+      record_plan(%w[forget])
+      expect(removing.last).to have_attributes(state: "waiting_for_approval", leaves_records: { host => { "kept" => true, "now" => other } })
+    end
+
+    it "goes without its zone once the token can't edit that: its record stays, unread" do
+      on_main!
+      checked!("hostilecity.net" => zone_id)
+      record_plan(%w[forget])
+      change = removing.last
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil, leaves_records: { host => { "kept" => true, "unreached" => true } })
+      expect(change.file_operations.last.last.body).to include("removed {\n  from = #{address}")
+      expect(change.plan_summary["rows"]).to include("label" => "#{host}'s DNS record", "value" => "Left as it is", "note" => "The Cloudflare token can't edit example.org")
+      expect(texts(change)).to eq([ "#{host} stops working" ])
+      expect(a_request(:get, /dns_records/)).not_to have_been_made
+      checked!("hostilecity.net" => zone_id, "example.org" => other_id) # reached again since: it stays as it was decided
+      Runs::ServiceApplyJob.new.tap { _1.instance_variable_set(:@run, change.latest_run) }.send(:look_at_leaving!, change, nothing: "nothing was merged")
+      expect(change.reload.leaves_records).to eq(host => { "kept" => true, "unreached" => true })
+      ChangeRequest.update_all(state: "rejected")
+      checked!("hostilecity.net" => zone_id)
+      plan_json(tunnel_plan(install: false)) # Terraform never had it
+      expect(texts(removing.last)).to eq([ "#{host} stops working", "#{host}'s DNS record stays, as the Cloudflare token can't edit example.org" ])
+    end
+  end
+
   describe "a retire (owner, 2026-12-17)" do
     before { stub_const("Runs::ProposeJob::WORKSPACES", -> { workspaces }) }
 
@@ -904,6 +1014,12 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
                                                           "If cloudflared can't be reached, delete the record in Cloudflare and make it again with the target t-9.cfargotunnel.com instead: a new one isn't Terraform's to delete. app.hostilecity.net is down in between. Nothing was changed")
       expect(with.(nil).failure).to include("make it again with the target x instead") # imported, and its target never read back
       expect(with.("t-1.cfargotunnel.com", address: "cloudflare_record.route_other_hostilecity_net").failure).to start_with("the plan would delete cloudflare_record.route_other_hostilecity_net, which this retire never does")
+      expect(fine.plan_summary["rows"]).to include(a_hash_including("label" => "app.hostilecity.net", "note" => "Its DNS record was there before this tunnel, and is deleted")).or include(a_hash_including("label" => "Hostname", "note" => "Its DNS record was there before this tunnel, and is deleted"))
+      # One in another zone (TUNNEL-ZONES) goes as one the console made.
+      ChangeRequest.find_by!(title: "Route").update!(files: [ { "services" => { "name" => "cloudflared", "services" => services } }, { "tunnel" => tunnel.merge("routes" => [ "app.example.org" ], "zones" => { "app.example.org" => { "name" => "example.org", "id" => "e" * 32 } }) } ])
+      elsewhere = with.("t-1.cfargotunnel.com", address: "cloudflare_record.route_app_example_org")
+      expect(elsewhere.failure).to be_nil
+      expect(elsewhere.plan_summary["rows"].find { _1["was"] == "app.example.org" }).to eq("label" => "Hostname", "was" => "app.example.org", "value" => "Deleted", "gone" => true)
     end
   end
 
