@@ -1,9 +1,14 @@
 # A tenant's deploy key (SSH-KEYS; mockups keys-review*.html, keys-tenant.html), on Request instance's Review and on the tenant's
 # Settings. The browser makes the pair and sends the public half (JSON), or it is pasted (a form, for a browser that can't).
 # The private half is never here. No code is asked for: the approval of the first instance it goes on shows it, and asks.
+#
+# Putting it on the instances that are there: put, with a code, for a key main has; propose, a change to approve, for one it
+# hasn't. try_again tries once more what was approved.
 class DeployKeysController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :load_tenant
+  before_action :load_key, only: %i[put propose try_again]
+  require_second_factor "add_ssh_key", only: :put, words: -> { "add #{@tenant.name}'s deploy key to #{@key.missing.map(&:name).to_sentence}" }, button: "Add", back: -> { back }, carry: %i[seen]
 
   def create
     key = SshKey.make!(tenant: @tenant, public_key: params[:public_key], fingerprint: params[:fingerprint].presence&.to_s, replaces: params[:replaces].presence&.to_s, actor: Current.operator)
@@ -23,7 +28,30 @@ class DeployKeysController < ApplicationController
     redirect_to back
   end
 
+  def put
+    @key.everywhere!(actor: Current.operator, seen: params[:seen].to_s)
+    redirect_to back
+  rescue SshKey::Refused => e
+    redirect_to back, alert: e.message
+  end
+
+  def propose
+    change = @key.propose!(actor: Current.operator)
+    redirect_to change_request_path(change), notice: "Adding #{@tenant.name}'s deploy key. It needs your approval once it is ready."
+  rescue SshKey::Refused => e
+    redirect_to back, alert: e.message
+  end
+
+  def try_again
+    Runs.put_keys!(tenant: @tenant.key, actor: Current.operator, change: @key.put_by) if @key.everywhere_at
+    redirect_to back
+  end
+
   private
+
+  def load_key
+    @key = SshKey.deploy_of(@tenant.key) or redirect_to(back, alert: "#{@tenant.name} has no deploy key.")
+  end
 
   def load_tenant
     @tenant = Tenant.current.networked.find_by(key: params[:name]) or raise ActionController::RoutingError, "no new tenant #{params[:name].to_s.first(64)}"

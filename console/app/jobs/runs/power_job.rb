@@ -211,6 +211,14 @@ module Runs
 
       check_services
       read_again
+      put_keys
+    end
+
+    # A deploy key it waited for while it was off (SSH-KEYS).
+    def put_keys
+      SshKey.deploy_of(@run.root)&.then { |key| Runs.put_owed_keys!(key) }
+    rescue StandardError => e
+      say("Couldn't start adding its deploy key (#{e.class.name.demodulize}): the daily run does.")
     end
 
     # Its address may be another now, and a volume that grew while it was off has its filesystem to grow (Runs::PlanJob).

@@ -4,8 +4,9 @@
 <% if key&.used_at %>
   <p><b class="font-semibold"><%= key.name %></b> <span class="hint"><%= short_fingerprint(key.fingerprint) %></span></p>
   <% if instances %>
-    <% on, without = key.spread(instances) %>
-    <p class="hint"><% if on.any? %>On <%= on.map(&:name).to_sentence %>.<% end %><% if without.any? %> Not known to be on <%= without.map(&:name).to_sentence %>; a rebuild adds it.<% end %></p>
+    <% on = key.spread(instances).first %>
+    <% if on.any? %><p>On <%= on.map(&:name).to_sentence %></p><% end %>
+    <%= render "tenants/deploy_key_missing", tenant:, key: %>
     <p class="hint">Whoever has it can do anything on this tenant's instances.</p>
   <% end %>
 <% else %>
@@ -18,9 +19,10 @@
     <% else %>
       <p><%= tenant.deploy_key_not_needed ? "Not needed" : "#{tenant.name} has none yet" %></p>
     <% end %>
+    <% if key && instances && !open %><%= render "tenants/deploy_key_missing", tenant:, key: %><% end %>
     <% if open %>
-      <p class="hint text-[12.5px]"><%= link_to "Change ##{open.id}", change_request_path(open), class: "lk" %> puts it on <%= open.instance_name %></p>
-    <% else %>
+      <p class="hint text-[12.5px]"><%= link_to "Change ##{open.id}", change_request_path(open), class: "lk" %> adds it to <%= open.instance_name.presence || "the instances" %></p>
+    <% elsif !key&.adding %>
       <div class="dk-acts">
         <button type="button" class="btn-outline" data-deploy-key-target="make" data-action="deploy-key#make" hidden><%= key ? "Replace and download" : "Make and download" %></button>
         <% unless key || tenant.deploy_key_not_needed %><button type="submit" form="deploy_key_not_needed" class="chg-quiet">Not needed</button><% end %>
@@ -42,6 +44,9 @@
     </div>
     <p class="hint text-[12.5px]">In GitHub, save it as <span class="font-mono">SSH_PRIVATE_KEY</span> in the app's production environment.</p>
     <p class="hint text-[12.5px]">You can't get it again once you leave this page.</p>
+    <% if instances&.any? %>
+      <div class="dk-acts"><button type="submit" form="propose_deploy_key" class="btn">Add to <%= instances.map(&:name).to_sentence %></button></div>
+    <% end %>
   </div>
   <p class="field-error" role="alert" data-deploy-key-target="error" hidden></p>
 </div>

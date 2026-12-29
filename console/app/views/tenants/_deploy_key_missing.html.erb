@@ -1,0 +1,23 @@
+<%# A deploy key's way onto the tenant's instances that aren't known to have it (SSH-KEYS): being added, why it wasn't, or the
+    button: with a code for a key that main has, in a change to approve for one that it hasn't. %>
+<%# locals: (tenant:, key:) %>
+<% missing = key.missing %>
+<% names = missing.map(&:name).to_sentence %>
+<% if missing.any? %>
+  <% if (run = key.adding) %>
+    <p id="deploy_key_adding"><%= list_status :run, "Adding it to #{names}", path: run_path(run) %></p>
+  <% elsif key.everywhere_at %>
+    <ul id="deploy_key_missing" class="dk-missing">
+      <% missing.each do |instance| %>
+        <% off = instance.power_state == "off" %>
+        <li><%= list_status off ? :off : :warn, "Not added to #{instance.name}", detail: off ? "It's off. It goes on once it's back" : instance.ssh_keys_note || "Not tried yet" %></li>
+      <% end %>
+    </ul>
+    <% if missing.any? { _1.power_state != "off" } %><%= button_to "Try again", try_tenant_deploy_key_again_path(tenant.name), class: "btn-outline", form: { data: { turbo: false } } %><% end %>
+  <% elsif key.main_at %>
+    <p>Not known to be on <%= names %></p>
+    <%= form_with url: put_tenant_deploy_key_path(tenant.name), class: "dk-acts", data: { turbo: false, second_factor: true } do %><%= hidden_field_tag :seen, key.seen_as, id: nil %><button type="submit" class="btn-outline">Add to <%= names %></button><% end %>
+  <% elsif key.used_at.nil? %>
+    <%= button_to "Add to #{names}", propose_tenant_deploy_key_path(tenant.name), class: "btn", form: { class: "dk-acts", data: { turbo: false } } %>
+  <% end %>
+<% end %>

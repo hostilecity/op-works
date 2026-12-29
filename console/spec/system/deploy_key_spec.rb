@@ -137,4 +137,14 @@ RSpec.describe "Making a tenant's deploy key", type: :system do
     expect(page).to have_field("Public key")
     expect(page).to have_no_button("Make and download")
   end
+
+  it "goes on the instances that are there right after it was made, once that is approved" do
+    overview_vm!("web-1", "shop")
+    visit tenant_path("shop", tab: "settings")
+    click_on "Make and download"
+    expect(page).to have_text("Downloaded as shop-deploy-key")
+    click_on "Add to web-1"
+    expect(page).to have_css("h1", text: "Add shop's deploy key")
+    expect(ChangeRequest.sole).to have_attributes(kind: "deploy_key", state: "proposing")
+  end
 end

@@ -62,7 +62,7 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
     # Another request while that one waits: the same key, and nothing to replace.
     another_request!
     ask(review: true, name: "web-2")
-    expect(keys).to include("never used", "Change ##{change.id} puts it on web-1")
+    expect(keys).to include("never used", "Change ##{change.id} adds it to web-1")
     expect(page.at_css("[data-deploy-key-target=make]")).to be_nil
   end
 
@@ -95,10 +95,10 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
     post tenant_deploy_key_path("shop"), params: { public_key: public_key, draft: "nobody's" }
     expect(response).to redirect_to(tenant_path("shop", tab: "settings", anchor: "deploy_key"))
 
-    key.update!(used_at: Time.current)
+    key.update!(used_at: Time.current, main_at: Time.current)
     Instance.create!(tenant: "shop", name: "web-2", address: "module.web-2", in_git: true, in_state: true, ssh_keys: [ { "name" => "shop", "fingerprint" => console_key, "kind" => "deploy" } ])
     get tenant_path("shop", tab: "settings")
-    expect(keys).to eq("Deploy key shop #{console_key.first(15)}… On web-2. Not known to be on web-1; a rebuild adds it. Whoever has it can do anything on this tenant's instances.")
+    expect(keys).to eq("Deploy key shop #{console_key.first(15)}… On web-2 Not known to be on web-1 Add to web-1 Whoever has it can do anything on this tenant's instances.")
     key.update!(used_at: nil, made_at: nil, made_by_label: nil)
     get tenant_path("shop", tab: "settings")
     expect(keys).to include("Nobody made it in this console")
@@ -106,6 +106,99 @@ RSpec.describe "A tenant's deploy key", :request_steps, :signed_in, type: :reque
     key.update!(used_at: Time.current)
     review_again
     expect(keys).to end_with("Deploy key shop #{console_key.first(15)}…")
+  end
+
+  describe "on the instances that are there" do
+    let!(:web) { Instance.create!(tenant: "shop", name: "web-1", address: "module.web-1", in_git: true, in_state: true, power_state: "on") }
+    let!(:db) { Instance.create!(tenant: "shop", name: "db-1", address: "module.db-1", in_git: true, in_state: true, power_state: "off") }
+    let(:key) { SshKey.make!(tenant:, public_key:, actor: operator) }
+
+    def settings = get(tenant_path("shop", tab: "settings")).then { keys }
+
+    def seen = page.at_css("input[name=seen]")["value"]
+
+    def said = follow_redirect!.then { page.at_css("body").text.squish }
+
+    it "asks for approval of a key main hasn't got, in a change of its own" do
+      key
+      expect(settings).to include("Add to db-1 and web-1", "Replace and download")
+      post propose_tenant_deploy_key_path("shop")
+      change = ChangeRequest.sole
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change).to have_attributes(kind: "deploy_key", root: "shop", instance_name: "", paths: [ "tf-config/generated/ssh_keys/shop.tfvars" ])
+      expect(ChangeTitle.new(change).now).to eq("Add shop's deploy key")
+      get change_request_path(change)
+      expect(response).to have_http_status(:ok)
+      expect(settings).to include("Change ##{change.id} adds it to the instances")
+      expect(page.css("[data-deploy-key-target=before] button")).to be_empty
+      post propose_tenant_deploy_key_path("shop")
+      expect(said).to include("Change ##{change.id} has this key. Finish or reject it first")
+      change.update_columns(state: "rejected")
+      allow(ChangeRequest).to receive(:propose!).and_raise(ChangeRequest::Held, "The shop project is held by move #7 (web-1): resume or finish it first.")
+      post propose_tenant_deploy_key_path("shop")
+      expect(said).to include("held by move #7")
+      key.update!(main_at: Time.current)
+      post propose_tenant_deploy_key_path("shop")
+      expect(said).to include("main has shop's deploy key already. Reload the page")
+      key.update!(main_at: nil)
+      Instance.update_all(removed_at: Time.current)
+      post propose_tenant_deploy_key_path("shop")
+      expect(said).to include("shop has no instances to add it to")
+      SshKey.delete_all
+      post propose_tenant_deploy_key_path("shop")
+      expect(said).to include("shop has no deploy key.")
+    end
+
+    it "asks for a code for one that main has, for the key and the instances the page showed" do
+      secret = enrol_second_factor(operator).first
+      key.update!(main_at: Time.current, used_at: Time.current)
+      settings
+      shown = seen
+      post put_tenant_deploy_key_path("shop"), params: { seen: shown }
+      expect(response).to have_http_status(:forbidden)
+      expect(page.text.squish).to include("add shop's deploy key to db-1 and web-1")
+      expect([ key.reload.everywhere_at, Run.where(job_type: "ssh_keys").count ]).to eq([ nil, 0 ])
+      later = Instance.create!(tenant: "shop", name: "web-3", address: "module.web-3", in_git: true, in_state: true)
+      post put_tenant_deploy_key_path("shop"), params: { seen: shown, second_factor_code: totp_code(secret) }
+      expect(said).to include("The key or the instances are others by now. Check them again")
+      later.destroy!
+      post put_tenant_deploy_key_path("shop"), params: { seen: shown }
+      expect(key.reload.everywhere_at).to be_present
+      expect(Run.where(job_type: "ssh_keys").sole.parameters).to eq("tenant" => "shop")
+      expect(AuditEvent.where(action: Audit::Actions::DEPLOY_KEY_PUT).sole.changeset).to include("instances" => %w[db-1 web-1])
+      expect(settings).to include("Adding it to db-1 and web-1")
+      key.update!(main_at: nil)
+      post put_tenant_deploy_key_path("shop"), params: { seen: shown }
+      expect(said).to include("main hasn't got shop's deploy key yet")
+    end
+
+    it "can't be replaced while a run is putting it on them" do
+      another = "ssh-ed25519 #{[ [ 11, "ssh-ed25519", 32, "z" * 32 ].pack("Na*Na*") ].pack('m0')}"
+      key.update!(main_at: Time.current, everywhere_at: Time.current)
+      expect(settings).to include("Replace and download")
+      run = Runs.put_keys!(tenant: "shop", actor: operator)
+      expect(settings).to include("Adding it to db-1 and web-1").and(satisfy { _1.exclude?("Replace and download") })
+      post tenant_deploy_key_path("shop"), params: { public_key: another, replaces: key.fingerprint }
+      expect(said).to include("shop's deploy key is being added to instances now. Wait until that has ended")
+      expect(key.reload.fingerprint).to eq(console_key)
+      run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
+      post tenant_deploy_key_path("shop"), params: { public_key: another, replaces: key.fingerprint }
+      expect(key.reload).to have_attributes(fingerprint: Integrations::InstanceAccess.fingerprint(another), everywhere_at: nil)
+    end
+
+    it "says why it isn't on one, and tries again what was approved, and only that" do
+      key.update!(main_at: Time.current, used_at: Time.current)
+      post try_tenant_deploy_key_again_path("shop")
+      expect(Run.where(job_type: "ssh_keys")).to be_empty
+      key.update!(everywhere_at: Time.current)
+      web.update!(ssh_keys_note: "Can't reach web-1")
+      expect(settings).to include("Not added to db-1 It's off. It goes on once it's back", "Not added to web-1 Can't reach web-1", "Try again")
+      post try_tenant_deploy_key_again_path("shop")
+      expect(Run.where(job_type: "ssh_keys").count).to eq(1)
+      Run.where(job_type: "ssh_keys").delete_all
+      web.update!(ssh_keys: [ { "name" => "shop", "fingerprint" => console_key, "kind" => "deploy" } ])
+      expect(settings).to include("On web-1 Not added to db-1").and(satisfy { _1.exclude?("Try again") })
+    end
   end
 
   it "is a legacy tenant's nowhere" do

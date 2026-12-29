@@ -38,6 +38,7 @@ module Runs
         known = SshKey.deploy_of(@change.root)
         known = nil unless known&.fingerprint == fingerprint
         deploy_key_row(fingerprint, known, read: !deploy.nil?) unless deploy && known&.used_at
+        goes_on(fingerprint, known)
       end
 
       # Two of one name are told apart, so none passes for the owner's.
@@ -49,8 +50,36 @@ module Runs
       def deploy_key_row(fingerprint, known, read:)
         by = known&.made_at ? "Made by #{known.made_by_label}, #{known.made_at.utc.strftime('%-d %b %H:%M')} UTC#{', never used' unless known.used_at}" : "Nobody made it in this console: check whose it is"
         row(known&.used_at ? "Deploy key" : "New deploy key", Tenants::Roots.label(@change.root), note: by, lines: [ ("It couldn't be read from the plan" unless read), fingerprint ].compact)
-        others = Instance.current.where(tenant: @change.root).where.not(name: @name).order(:name).pluck(:name)
-        row("Not added to", others.to_sentence, note: "A rebuild adds it there") if others.any? && !known&.used_at
+      end
+
+      # The instances that are there get it too, once this is approved (Runs::ApplyJob#put_deploy_key).
+      def goes_on(fingerprint, known, label: "Also goes on")
+        return if known.nil? || known.everywhere_at
+
+        others = known.missing.reject { _1.name == @name }
+        return if others.empty?
+
+        off = others.select { _1.power_state == "off" }.map(&:name)
+        later = "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?
+        row(label, others.map(&:name).to_sentence, note: [ later, with_it(others) ].compact.join(". "))
+        @puts_key = { "puts_key_on" => others.map(&:name), "puts_key" => fingerprint }
+      end
+
+      # The run adds every key main lists, so one that is on every instance is said too, unless each is known to have it.
+      def with_it(others)
+        names = SshKey.personal.reject { |key| key.spread(others).last.empty? }.map(&:name)
+        "#{names.to_sentence} #{names.one? ? 'goes' : 'go'} on too, where #{names.one? ? "it's" : "they're"} missing" if names.any?
+      end
+
+      # A change that only adds the tenant's deploy key (SSH-KEYS). Its plan has nothing of its own.
+      def about_deploy_key
+        fingerprint = Integrations::InstanceAccess.fingerprint(@change.files.first["deploy_key"]["public_key"])
+        known = SshKey.deploy_of(@change.root)
+        known = nil unless known&.fingerprint == fingerprint
+        deploy_key_row(fingerprint, known, read: true)
+        goes_on(fingerprint, known, label: "Goes on")
+        effect("note", "Whoever has it can do anything on them")
+        @carries_on = true
       end
 
       # A new instance's size, and the network it joins.

@@ -35,17 +35,21 @@ RSpec.describe "A deploy key's change" do
     change.reload
   end
 
-  def rows = change.plan_summary["rows"].select { [ "SSH keys", "Deploy key", "New deploy key", "Not added to", "Console's SSH key" ].include?(_1["label"]) }
+  def rows = change.plan_summary["rows"].select { [ "SSH keys", "Deploy key", "New deploy key", "Also goes on", "Goes on", "Console's SSH key" ].include?(_1["label"]) }
 
-  it "is written beside the instance's file, given to Terraform, and shown new with who made it and where it isn't" do
-    Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true)
+  it "is written beside the instance's file, given to Terraform, and shown new with who made it and where else it goes" do
+    old = Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true)
+    SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
     expect(proposed.state).to eq("waiting_for_approval"), lines(change.latest_run).last
     expect(tool_calls("git", "add").sole["args"]).to eq(%w[add -- tf-config/tenants/fleet/instance_web-1.tf tf-config/generated/ssh_keys/fleet.tfvars])
     expect(tool_calls("terraform", "plan").sole["args"]).to include("-var=admin_ssh_public_keys=#{given.to_json}")
     expect(change.ssh_keys.map { _1.values_at("name", "kind") }).to eq([ %w[laptop personal], %w[Console console], %w[fleet deploy] ])
     expect(rows).to eq([ { "label" => "SSH keys", "value" => "laptop, Console, and fleet" },
                          { "label" => "New deploy key", "value" => "fleet", "note" => "Made by #{operator.email}, 28 Dec 15:30 UTC, never used", "lines" => [ console_key(:second) ] },
-                         { "label" => "Not added to", "value" => "old-1", "note" => "A rebuild adds it there" } ])
+                         { "label" => "Also goes on", "value" => "old-1", "note" => "laptop goes on too, where it's missing" } ])
+    old.update!(ssh_keys: [ { "fingerprint" => Integrations::InstanceAccess.fingerprint(laptop) } ])
+    summary = Runs::ChangeSummary.new(change, Runs::TerraformPlan.new(fleet_plan_with("web-1", "create"))).to_h
+    expect(summary["rows"].find { _1["label"] == "Also goes on" }.to_h["note"]).to be_nil
   end
 
   it "is just one of the keys once it was on an instance" do
@@ -98,5 +102,63 @@ RSpec.describe "A deploy key's change" do
     expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
     expect(SshKey.deploy_of("fleet").used_at).to be_present
     expect(SshKey.deploy_of("fleet").spread(Instance.where(tenant: "fleet"))).to eq([ [ Instance.find_by!(name: "web-1") ], [] ])
+  end
+
+  describe "for the instances that are there" do
+    let!(:old) { Instance.create!(tenant: "fleet", name: "old-1", address: "module.old-1", in_git: true, in_state: true, power_state: "on") }
+    let!(:off) { Instance.create!(tenant: "fleet", name: "old-2", address: "module.old-2", in_git: true, in_state: true, power_state: "off") }
+
+    def applied!(change)
+      stub_ci(ci_passed, branch: change.branch)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+      answer("head", "c" * 40)
+      fake.join("files/tf-config/generated/ssh_keys").tap(&:mkpath).join("fleet.tfvars").write(Generated::DeployKeyFile.new(tenant: "fleet", public_key: public_key(:second)).content)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload.state).to eq("applied"), lines(change.apply_run).last
+    end
+
+    def nothing_planned = plan_json(JSON.parse(file_fixture("plan_fleet.json").read).merge("resource_changes" => [], "output_changes" => {}))
+
+    it "changes nothing in Terraform, says who made the key and where it goes, and starts putting it there once applied", :records_steps do
+      key = SshKey.make!(tenant:, public_key: public_key(:second), actor: operator)
+      nothing_planned
+      change = key.propose!(actor: operator)
+      Runs::ProposeJob.perform_now(change.latest_run.id)
+      expect(change.reload.state).to eq("waiting_for_approval"), lines(change.latest_run).last
+      expect(tool_calls("git", "add").sole["args"]).to eq(%w[add -- tf-config/generated/ssh_keys/fleet.tfvars])
+      expect(change.plan_summary["rows"]).to eq([ { "label" => "New deploy key", "value" => "fleet", "note" => "Made by #{operator.email}, 28 Dec 15:30 UTC, never used", "lines" => [ console_key(:second) ] },
+                                                  { "label" => "Goes on", "value" => "old-1 and old-2", "note" => "old-2 is off: it goes on once it's back" } ])
+      expect(change.plan_summary).to include("complete" => true, "nothing" => false, "effects" => [ { "level" => "note", "text" => "Whoever has it can do anything on them" } ])
+      applied!(change)
+      run = Run.find_by!(job_type: "ssh_keys")
+      expect(run.parameters).to eq("tenant" => "fleet", "change_request" => change.id)
+      expect(key.reload).to have_attributes(main_at: be_present, everywhere_at: be_present, put_by: change)
+      expect(ChangeSteps.new(change).to_a.map { [ _1.label, _1.state ] }).to eq([ [ "Final checks", :done ], [ "Save the key", :done ], [ "Add the deploy key", :queued ] ])
+      run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
+      again = Runs.put_owed_keys!(key)
+      again.update_columns(state: "succeeded", started_at: Time.current, finished_at: Time.current)
+      expect(ChangeSteps.new(ChangeRequest.find(change.id)).to_a.last.state).to eq(:done)
+    end
+
+    it "goes on them with the approval of a new instance too, but not a key that took its place since, and an apply stands without it" do
+      proposed
+      expect(change.puts_key_on).to eq(%w[old-1 old-2])
+      Instance.create!(tenant: "fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, removed_at: 1.day.ago)
+      allow(Runs).to receive(:put_keys!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      applied!(change)
+      expect(SshKey.deploy_of("fleet").missing).to eq([ old, off ])
+      expect(lines(change.apply_run)).to include("Couldn't start adding fleet's deploy key to its instances (ConnectionTimeoutError): Try again in the tenant's Settings starts it.")
+      SshKey.deploy.update_all(fingerprint: console_key)
+      log = instance_double(RunLog, console: nil)
+      Runs::ApplyJob.new.tap { _1.instance_variable_set(:@run, change.apply_run) }.send(:put_deploy_key, change, log)
+      expect(log).to have_received(:console).with("fleet's deploy key is another by now, so it goes on no other instance.")
+    end
+
+    it "names nothing more once it was approved for them, or for a key the console doesn't know" do
+      SshKey.make!(tenant:, public_key: public_key(:second), actor: operator).update!(everywhere_at: Time.current, used_at: Time.current)
+      expect(proposed && rows.map { _1["label"] }).to eq([ "SSH keys" ])
+      expect(change.puts_key_on).to eq([])
+    end
   end
 end

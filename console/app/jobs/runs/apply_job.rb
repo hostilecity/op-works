@@ -111,6 +111,7 @@ module Runs
           end
           steps.done
           made_with_on_instance(change)
+          SshKey.on_main!(change)
           log.console("Applied #{main[0, 7]}.")
         end
       end
@@ -119,6 +120,7 @@ module Runs
       mount_volumes(change, log)
       grow_system_disk(change, log)
       measure_disks(change, log)
+      put_deploy_key(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
@@ -132,7 +134,7 @@ module Runs
     # rebuild have theirs in Runs::VolumeSequence, a move in Runs::MoveWork, and a kind whose roots are each a step in
     # roots_applied.
     APPLY_STEP = { "request" => :create_instance, "resize" => :resize_instance, "retire" => :delete_instance, "volume_add" => :attach_volume, "volume_attach" => :attach_volume, "access" => :update_firewall,
-                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back, "put_back" => :put_back }.freeze
+                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back, "put_back" => :put_back, "deploy_key" => :save_key }.freeze
     # One that is the console's own record, after the apply.
     LAST_STEP = { "revert" => :release_hold, "access_list" => :save_list }.freeze
 
@@ -467,6 +469,21 @@ module Runs
       log.console("Measuring #{change.instance_name}'s disks, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the measuring of #{change.instance_name}'s disks (#{e.class.name.demodulize}): the daily check does it.")
+    end
+
+    # The tenant's instances that were there already get its deploy key too, where the approval named them (SSH-KEYS).
+    def put_deploy_key(change, log)
+      return unless change.applied? && change.puts_key_on.any?
+
+      steps.follows(:put_key)
+      key = SshKey.deploy_of(change.root)
+      return log.console("#{change.root}'s deploy key is another by now, so it goes on no other instance.") unless key && key.fingerprint == change.plan_facts["puts_key"]
+
+      key.update!(everywhere_at: Time.current) unless key.everywhere_at
+      steps.following(:put_key, Runs.put_keys!(tenant: change.root, actor: Audit::SYSTEM, change:), root: change.root)
+      log.console("Adding #{change.root}'s deploy key to #{change.puts_key_on.to_sentence}, in a run of its own.")
+    rescue StandardError => e
+      log.console("Couldn't start adding #{change.root}'s deploy key to its instances (#{e.class.name.demodulize}): Try again in the tenant's Settings starts it.")
     end
 
     # What the volumes run is for, as a step of each kind's change.

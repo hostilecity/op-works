@@ -1,6 +1,6 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in three steps; step 1 is built.
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1 and 2a are built.
 
 ## Decided by the owner, 2026-12-28
 
@@ -53,7 +53,7 @@ A key opens no network. The runner still needs a way to port 22 (ADR 0026).
 - **The private half is only in the page's memory:** not in the page's text, an address, the browser's storage or Turbo's cache. While the page is open it can be downloaded again, or copied.
 - **Not needed** is for a tenant that gets no deploys. The instance then has two keys, and the tenant's next request doesn't ask again. One can be made later in the tenant's Settings.
 - **In a tenant that has a key in use, there is nothing to download.** Its key goes on.
-- **It goes on the tenant's other instances too,** and the approval lists them. Until step 2 it can't: the approval and the tenant's Settings say which instances don't have it, and that a rebuild puts it there.
+- **It goes on the tenant's other instances too,** and the approval lists them.
 - **The file** is `shop-deploy-key`, after the tenant. Its text goes in GitHub as `SSH_PRIVATE_KEY`, in the app's production environment. Copy keeps the last line break: OpenSSH may refuse a key without it.
 - **On a phone** the file lands in Files or Downloads, and some browsers ask first. Copy is there for that: it is what GitHub's secret needs anyway. A copy may be shared with one's other devices by the phone.
 - **A browser that can't make one** gets the field for a public key, with the `ssh-keygen` line. Never a key made on the server. Chrome can since 137, Safari since 17 and Firefox since 129. Phones are to be tried, the console installed as an app too.
@@ -124,10 +124,10 @@ A file of its own for our keys was the other way. It needs a change of sshd's se
 4. The console signs in with **a fresh connection and only the key that is tested**: `ControlPath=none`, `IdentitiesOnly=yes`, no agent. Ansible keeps a connection open for 60 seconds, and one that is open proves nothing.
 5. Over that connection it stops the undo, checks that it is stopped and hasn't run, and reads the file again. Only when the file is as written is it recorded as done.
 
-If any of it fails, the instance has its old keys back and is named.
+If any of it fails, the instance has its old keys back and is named. If someone edited the file meanwhile, only what the console added is taken out, and theirs stays.
 
 - **The console's key is always on the list.** The last personal key can't be removed, only rotated: without it nobody gets in when the console is down.
-- **One instance at a time, the console's own last.** One that fails doesn't stop the others. The change says which are left.
+- **One instance at a time.** One that fails doesn't stop the others. The change says which are left.
 - **An instance that is off or can't be reached** gets it when the console next signs in there: after a start from the console, or at the daily check. No second approval. Until then the page names it. **For a removed key that matters:** it still works there.
 - **Drift:** the daily check reads the files. A key of ours that is missing, or a removed one that is back, is shown on the page with Put it back. It isn't changed by itself.
 
@@ -209,7 +209,9 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
 ## Order of the work
 
 1. **New and rebuilt instances.** The tenant's deploy key, made on Review or in the tenant's Settings, in git, on the approval, and on each instance that is made or rebuilt from then on. The personal keys stay in `shared.tfvars`, and Review shows them as the worker last read them. In the tenant's Settings a key can be made, pasted, and replaced while it was never used. One that is in use says which instances have it. **Built.**
-2. **Instances that exist.** The run, Settings, SSH keys with Add and Remove, keys added by hand, and the personal keys' own file. The deploy key's Remove.
+2. **Instances that exist,** in two parts:
+   - **2a, on.** The run, which only adds. A deploy key goes on the tenant's instances with the approval of a new instance (**Also goes on**), with a change of its own (kind `deploy_key`, when main hasn't got the key), or from the tenant's Settings with a code (when main has it and it was approved before). Settings says where it is, where it isn't and why, with Try again. An instance that is off gets it after a start from the console, or at the daily run. **Built.**
+   - **2b, off.** Settings, SSH keys with Add and Remove, keys added by hand, the personal keys' own file, and the deploy key's Remove. An instance that moved to another tenant still has its old tenant's deploy key: it is shown, and taken off.
 3. **Rotating** the laptop's and the console's key, and Replace and download for a deploy key in use.
 
 A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.
