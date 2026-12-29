@@ -15,11 +15,12 @@ module Runs
       runs.select { on(_1) == name }
     end
 
-    # Records that the Detach is about to unmount its volume, unless one of them is going. Whether it did.
-    def claim!(change)
+    # Records that the Detach is about to unmount its volume, unless one of them is going. Whether it did. The block: whether one that
+    # is going waits for the Detach, so it doesn't count.
+    def claim!(change, &waits)
       Run.transaction do
         lock(change.root, change.instance_name)
-        next false if going(change.root, change.instance_name).any?
+        next false if going(change.root, change.instance_name).any? { !waits&.call(_1) }
 
         change.detach_step!("unmounting", unmounted: true)
         true

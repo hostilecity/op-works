@@ -70,10 +70,21 @@ module Runs
         any = source.blank? || source == "any"
         from = say(action, side, "filter", "source", "net") { any ? from_anyone(on) : network(source, action, side) }
         arriving = say(action, side, "interface", "interface") { any || own_interface?(source, action, side) ? from : "arriving from #{on}" }
-        line = "#{from} → #{say(action, side, 'filter', 'destination', 'net') { network(_1, action, side) }}"
+        line = "#{from} → #{destination(action, side)}"
         line = "Block #{line}" if action.public_send(side, "filter", "action") == "block"
         say(action, side, "filter", "action") { |found| %w[pass block].include?(found) ? line : nil }
         [ [ line, *(arriving unless arriving == from) ].join(", "), protocol_and_ports(action, side), action.public_send(side, "filter", "action") ]
+      end
+
+      # Where a rule leads, or with the match inverted, where it doesn't. An inverted "anywhere" is left to be listed.
+      def destination(action, side)
+        words = network(action.public_send(side, "filter", "destination", "net"), action, side)
+        inverted = action.public_send(side, "filter", "destination", "invert") == true
+        return say(action, side, "filter", "destination", "net") { words } if inverted && words == "anywhere"
+
+        words = "anywhere but #{words}" if inverted
+        say(action, side, "filter", "destination", "net") { words }
+        tell(action, side, "filter", "destination", "invert", words)
       end
 
       def from_anyone(on) = on == "the internet" ? on : "anything from #{on}"
@@ -123,9 +134,13 @@ module Runs
         case held[:address]
         when /\Amodule\.tenant\["(?<tenant>[^"]+)"\]/ then "tenant #{TenantRail.label(Regexp.last_match[:tenant])} (#{held[:content].join(', ')})"
         when /\.opnsense_firewall_alias\.hosts\["(?<vm>[^"]+)"\]\z/, /\Amodule\.access_(?<vm>[a-z0-9-]+)\.opnsense_firewall_alias\.host\z/ then "#{Regexp.last_match[:vm]} (#{held[:content].join(', ')})"
+        when /\Aopnsense_firewall_alias\.(?<kind>private|tenant)_networks\z/ then "the #{NETWORKS.fetch(Regexp.last_match[:kind])} (#{held[:content].join(', ')})"
         else held[:content].join(", ").presence || value.to_s
         end
       end
+
+      # The network project's own aliases (RAILS-WALL).
+      NETWORKS = { "private" => "private networks", "tenant" => "tenants' networks" }.freeze
 
       # One of OPNsense's interfaces, by what the network project's settings call it.
       def network_on(value, action)

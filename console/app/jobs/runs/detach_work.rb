@@ -76,14 +76,28 @@ module Runs
       raise Runs::Failure.new("error", "GitHub can't be reached. Nothing was done. Try again later")
     end
 
-    # Queued and running ones are waited for, parked, for up to RUNS_WAIT. waited: the wait this run was parked with.
+    # Queued and running ones are waited for, parked, for up to RUNS_WAIT, but not one that waits for this run itself. waited: the wait
+    # this run was parked with.
     def await_instance_runs!(change, run, log, waited)
-      busy = Runs::DetachBlock.going(change.root, change.instance_name).first or return
+      busy = Runs::DetachBlock.going(change.root, change.instance_name).find { !waits_for_this?(_1) } or return
       since = (Time.zone.parse(waited["since"]) if waited["state"] == "runs") || Time.current
       what = "#{change.instance_name}'s #{busy.job_type.humanize(capitalize: false)} run"
       raise Runs::Failure.new("refused", "#{what} didn't end in #{RUNS_WAIT.in_minutes.to_i} minutes: try again once it has") if since <= RUNS_WAIT.ago
 
       ci_wait!(run, log, { "state" => "runs", "since" => since.iso8601, "said" => "Waiting for #{what} to end first." })
+    end
+
+    # Whether an apply is parked behind this run, itself or through the one it waits for: a services change's, approved later and with
+    # its tunnel in the same root, or moving its data once this one has its turn. It writes nothing until this one has ended.
+    def waits_for_this?(other)
+      return false unless %w[apply service_apply].include?(other.job_type) && other.parked?
+
+      change = ChangeRequest.find_by(id: other.parameters["change_request"]) or return false
+      if (earlier = earlier_apply(change, other))
+        return earlier.id == @run.id || waits_for_this?(earlier)
+      end
+
+      DataMoveHold.at_work(change)&.apply_run_id == @run.id
     end
 
     # The final checks. Nothing is touched, whatever they find.
@@ -146,7 +160,7 @@ module Runs
     # The guest's part (opw-volume-unmount --prove), again right before the disk is taken off. Fails with who still uses it.
     def unmount_proven!(change, log, workspace)
       again = change.unmounted?
-      await_instance_runs!(change, @run, log, {}) until Runs::DetachBlock.claim!(change)
+      await_instance_runs!(change, @run, log, {}) until Runs::DetachBlock.claim!(change) { waits_for_this?(_1) }
       steps.start(:unmount_volume)
       first = change.touched_at.nil?
       change.touched!

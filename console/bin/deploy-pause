@@ -43,26 +43,45 @@ token="${DEPLOY_TOKEN:-}"
 revision="${KAMAL_VERSION:-}"
 [[ "$revision" =~ ^[0-9a-f]{7,64}$ ]] || revision=""
 
-dir="$(mktemp -d)"
-trap 'rm -rf "$dir"' EXIT
 # What takes time runs beside the script, so a signal is answered now and not once it is over. What to end is asked of bash, which
 # knows it as soon as it is started: a signal can come before a line of ours has noted its id. And it is killed, since one that has
 # only just started may still miss a signal that can be caught.
+#
+# bash (5.2) can leave a cancel unanswered, SIGINT mostly, until GitHub's next signal seconds later:
+# - Without a trap, one that comes while the script waits for a program is left to that program. So the trap comes before the first.
+# - During a command substitution, "$(...)", one can be lost. So there is none from here to the end of the loop.
+# - As a wait begins, one may be acted on only once what is waited for is over. So it looks every tenth of a second, by a read of what
+#   never says anything, and waits only for what is over.
+# spec/bin/deploy_pause_spec.rb holds all three.
 stop() {
   local job
-  for job in $(jobs -pr); do kill -KILL "$job" 2> /dev/null || true; done
+  { jobs -pr > "$dir/jobs"; } 2> /dev/null || true
+  while read -r job; do kill -KILL "$job" 2> /dev/null || true; done 2> /dev/null < "$dir/jobs" || true
+  { rm -f "$dir/jobs"; rmdir "$dir"; } 2> /dev/null || true # made only now: what is in it is the exit's to remove
   echo "Stopped."
   exit 130
 }
+stoppable() {
+  local ended=0
+  "$@" 3>&- &
+  while compgen -A running > /dev/null; do read -rt 0.1 -u 3 || true; done
+  wait "$!" || ended=$?
+  return "$ended"
+}
+dir="${TMPDIR:-/tmp}/deploy-pause.$$.$RANDOM$RANDOM"
 trap stop INT TERM
-stoppable() { local ended=0; "$@" & wait "$!" || ended=$?; return "$ended"; }
+mkdir -m 700 "$dir" # fails if it is there, whoever made it
+trap 'rm -rf "$dir"' EXIT
 (umask 077 && printf 'Authorization: Bearer %s\n' "$token" > "$dir/headers")
-cat "$(dirname "$0")/../config/tls/"cloudflare-origin-*.pem > "$dir/ca.pem"
+cat "${0%/*}/../config/tls/"cloudflare-origin-*.pem > "$dir/ca.pem"
+mkfifo "$dir/quiet"
+exec 3<> "$dir/quiet"
 
 wait="${DEPLOY_PAUSE_WAIT:-0}"
 [[ "$action" == pause && "$wait" =~ ^[0-9]{1,4}$ ]] || wait=0
 deadline=$((SECONDS + 10#$wait))
 way_out='If it never will (the worker is down), use Run workflow on main with "skip pause", after cancelling any deploy that is waiting.'
+[ "$wait" = 0 ] && waited="" || waited=", after $((10#$wait / 60)) minutes of waiting"
 busy=no # whether the console has said a run is going
 query="${revision:+revision=$revision}"
 
@@ -75,20 +94,29 @@ while true; do
   status=0
   stoppable curl -sS --max-time 30 --proto =https --cacert "$dir/ca.pem" --connect-to "$origin:443:$DEPLOY_HOST:$port" \
     -H @"$dir/headers" -X POST -o "$dir/body" -w '%{http_code}' "https://$origin/deploy/$action${asked:+?$asked}" > "$dir/code" 2> "$dir/error" || status=$?
-  code="$(cat "$dir/code")"
+  code="" text=""
+  read -r code < "$dir/code" || true
+  IFS= read -rd '' text < "$dir/body" || true
   # The console's words, kept from being read as workflow commands (a line starting "::") in the Actions log (R74-16).
-  body="$(head -c 2000 "$dir/body" 2> /dev/null | tr -d '\r' | tr '\n' ' ' | sed 's/::/: :/g' || true)"
+  body="${text:0:2000}"
+  body="${body//$'\r'/}"
+  body="${body//$'\n'/ }"
+  body="${body//::/: :}"
   if [ "$action" = pause ] && [ "$status" -eq 0 ] && [ "$code" = 409 ]; then busy=yes; fi
   if [ "$busy" = no ] || { [ "$status" -eq 0 ] && [[ "$code" =~ ^(200|401)$ ]]; }; then break; fi
 
   if [ "$status" -ne 0 ]; then answer="the console didn't answer (curl exit $status)"
   elif [ "$code" = 409 ]; then
-    types="$(grep -o '"job_type":"[a-z_]*"' "$dir/body" | cut -d'"' -f4 | sort -u | paste -sd, - || true)"
+    types=""
+    while [[ "$text" =~ \"job_type\":\"([a-z_]*)\"(.*) ]]; do
+      text="${BASH_REMATCH[2]}"
+      [[ ",$types," == *",${BASH_REMATCH[1]},"* ]] || types="${types:+$types,}${BASH_REMATCH[1]}"
+    done
     answer="a run that changes infrastructure is running${types:+ ($types)}"
   else answer="the console answered HTTP $code"; fi
   left=$((deadline - SECONDS))
   if [ "$left" -le 0 ]; then
-    fail "the console refused the deploy: $answer$([ "$wait" = 0 ] || echo ", after $((10#$wait / 60)) minutes of waiting"). Run the deploy again once the run has finished. $way_out $body"
+    fail "the console refused the deploy: $answer$waited. Run the deploy again once the run has finished. $way_out $body"
   fi
   echo "Waiting: $answer. Asking again in a minute, for up to $(((left + 59) / 60)) more."
   stoppable sleep "$((left < 60 ? left : 60))"

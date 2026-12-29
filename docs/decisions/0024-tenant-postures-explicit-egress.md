@@ -31,13 +31,13 @@ The owner decided on 2026-12-15, with the ACCESS-V3 mockups (`docs/mockups/conso
 
 ### 2. Egress by posture
 
-- **Public** keeps HTTP and HTTPS out to the internet built in: `modules/tenant`'s `web` rule (sequence 8910, ports 80 and 443), and before it the block of every private range (`private`, 8900: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`).
+- **Public** keeps HTTP and HTTPS out to the internet built in: `modules/tenant`'s `web` rule (sequence 8910, ports 80 and 443), and before it the block of every private range (`private`, 8900: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). Since RAILS-WALL (ADR 0026) the private networks are blocked at 4105 too, before anything else could reach them.
 - **The private-range block goes with the web rule (owner, 2026-12-16).** It exists only so that public's 80/443-to-anywhere rule reaches the internet and never a private network. Grants (5000) come before it, and the final block (9000) already drops everything else, so for a posture whose egress is explicit it does nothing: fewer rules, since all egress is explicit. A protected or private tenant has neither.
 - **Protected and private** have no implicit web rule and no private-range block. Every outbound flow is a grant: to an OPNsense alias the owner made (FR-6.5), or to another VM's exposed port (a grant in that VM's access file, which its posture must take).
 
 ### 3. What every tenant keeps, whatever its posture
 
-- DNS (53) to its gateway, sequence 4100, and time (NTP 123/udp, NTS-KE 4460/tcp) to anywhere, 4110;
+- DNS (53) to its gateway, sequence 4100, and time (NTP 123/udp, NTS-KE 4460/tcp) to its gateway, 4108, and to anywhere but the tenants' networks and the old private one, 4110 (narrowed by RAILS-WALL, ADR 0026);
 - the baseline (`tenant_baseline` in the network project's `networks.auto.tfvars`), 4120;
 - SSH in from each management network (`tenant_management`): the worker's Ansible and the runner's Kamal;
 - the block of the rest (9000).

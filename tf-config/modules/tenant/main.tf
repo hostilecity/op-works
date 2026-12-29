@@ -6,7 +6,9 @@
 #
 # Rules on the tenant's interface (traffic from its VMs), by sequence:
 #   4100  DNS to OPNsense (the tenant's gateway)
-#   4110  time (NTP, and NTS-KE for Ubuntu's chrony)
+#   4105  block the private networks, public tenants only: before anything that could let one in (RAILS-WALL, ADR 0026)
+#   4108  time (NTP, and NTS-KE for Ubuntu's chrony) to the tenant's gateway
+#   4110  time to anywhere but the tenants' networks and the old private one
 #   4120  the baseline's other destinations (var.baseline: the fleet agent's API, mirrors kept inside, ...)
 #   5000  the console's access and egress grants (modules/access), on the source's interface
 #   8900  block every private range (the rest of the homelab, other tenants and the home LAN), public tenants only, so
@@ -35,6 +37,7 @@ locals {
   public  = local.assigned && var.posture == "public"
   private = local.public ? toset(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]) : toset([])
   web     = local.public ? toset(["80", "443"]) : toset([])
+  time    = local.assigned ? { ntp = { protocol = "UDP", port = "123" }, nts = { protocol = "TCP", port = "4460" } } : {}
 }
 
 resource "opnsense_interfaces_vlan" "this" {
@@ -89,8 +92,45 @@ resource "opnsense_firewall_filter" "dns" {
   }
 }
 
+# Before time, the baseline and the console's outbound rules, each of which could reach a private network. Nothing may open
+# it: a private tenant takes no public one.
+resource "opnsense_firewall_filter" "wall" {
+  count = local.public ? 1 : 0
+
+  description = "${local.description} block private networks"
+  sequence    = var.sequence + 5
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "block"
+    direction   = "in"
+    protocol    = "any"
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = var.private_networks }
+  }
+}
+
+resource "opnsense_firewall_filter" "time_gateway" {
+  for_each = local.time
+
+  description = "${local.description} time ${each.key} from its gateway"
+  sequence    = var.sequence + 8
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "pass"
+    direction   = "in"
+    protocol    = each.value.protocol
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = var.gateway, port = each.value.port }
+  }
+}
+
+# Anywhere but var.tenant_networks, one alias of them all: a rule takes one destination, and one inverted rule for each
+# would let the others through. The gateway is in one of them, so its own rule is made first.
 resource "opnsense_firewall_filter" "time" {
-  for_each = local.assigned ? { ntp = { protocol = "UDP", port = "123" }, nts = { protocol = "TCP", port = "4460" } } : {}
+  for_each   = local.time
+  depends_on = [opnsense_firewall_filter.time_gateway]
 
   description = "${local.description} time ${each.key}"
   sequence    = var.sequence + 10
@@ -101,7 +141,7 @@ resource "opnsense_firewall_filter" "time" {
     direction   = "in"
     protocol    = each.value.protocol
     source      = { net = opnsense_firewall_alias.net[0].name }
-    destination = { net = "any", port = each.value.port }
+    destination = { net = var.tenant_networks, port = each.value.port, invert = true }
   }
 }
 

@@ -99,8 +99,8 @@ With no protected rail, Public and Private have nothing between them.
 
 **Those blocks aren't enough today.** What comes before them can reach a private address: time (4110, to anywhere), the baseline (4120) and an outbound rule to an alias of the owner's (5000). So, in a change of its own between steps 1 and 2 (RAILS-WALL), which adds rules to today's tenants:
 
-- **Every public rail gets a block of the private pool** (`10.29.192.0/20`), right after DNS and before time. Nothing may open it: a private rail takes no public one.
-- **Time goes to the gateway, and to anywhere that isn't a tenant's network.** The rule's destination becomes the three pools, inverted, with a rule for the gateway before it. Otherwise UDP 123 and TCP 4460 would be open between all rails, exposed or not. A grant or an opening on those ports still works, as it comes later.
+- **Every public rail gets a block of the private pool** (`10.29.192.0/20`) and the old private /24, right after DNS and before time. Nothing may open it: a private rail takes no public one.
+- **Time goes to the gateway, and to anywhere that isn't a tenant's network.** The rule's destination becomes one alias of the three pools and the old private /24, inverted, with a rule for the gateway before it. One alias, because three inverted rules would each let the other pools through. Otherwise UDP 123 and TCP 4460 would be open between all rails, exposed or not. A grant or an opening on those ports still works, as it comes later.
 
 What the owner puts in the baseline or in an alias can still lead from Protected to Private. That is his to write, and it is said beside those settings.
 
@@ -180,9 +180,9 @@ This is lighter than TENANT-MOVE. There is no import, no `removed` block, no sec
 
 **What else names the old address** is what `MoveRequest::HOLDERS` lists today.
 
-**The old address lingers.** OPNsense follows the instance's DNS name, whose record lives an hour today (`ttl = 3600`).
+**The old address lingers.** OPNsense follows the instance's DNS name, whose record lived an hour (`ttl = 3600`) until DNS-TTL.
 
-- **The record's life becomes 5 minutes,** in a change of its own before RAILS-MOVE (DNS-TTL).
+- **The record's life is 5 minutes,** by a change of its own before RAILS-MOVE (DNS-TTL).
 - **For 10 minutes after a move, nothing new is put on the rail it left,** so its old address isn't given to another instance while a rule may still point there. One time on the rail says until when.
 - **The approval says that connections to the instance may fail for some minutes.**
 

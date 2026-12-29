@@ -222,7 +222,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
 
   # What the page calls the values it doesn't give as they are.
   CALLED = { 4096 => "4 GB", "24h" => "24 hours", "net-1" => "the private network", "opt7" => "tenant shop", "opw_t_shop" => "tenant shop (198.51.100.0/28)",
-             "opw_web" => "web-1 (web-1-vm.example.net)", "wan" => "the internet", "wanip" => "the internet", "p-office" => "Allow list office", "t-1.cfargotunnel.com" => "this tunnel", "pass" => "→" }.freeze
+             "opw_web" => "web-1 (web-1-vm.example.net)", "wan" => "the internet", "wanip" => "the internet", "p-office" => "Allow list office", "t-1.cfargotunnel.com" => "this tunnel", "pass" => "→", true => "anywhere but", false => "→ web-1" }.freeze
 
   def shows?(words, value) = Array(value).all? { |one| words.any? { _1.downcase.include?(CALLED.fetch(one, one).to_s.downcase) } }
 
