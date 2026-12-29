@@ -48,7 +48,7 @@ module Runs
     def moved_inputs(change, main, log, workspace)
       roots = change.planned_roots.map { Tenants::Roots.path(_1) }
       own = change.file_operations.map { |_, file| file.respond_to?(:path) ? file.path : file }
-      watched = [ *roots, *READS, *own, Generated::TenantsFile::PATH, *(PLAYS unless NO_PLAYS.include?(change.kind)), *(SERVICES if change.kind == "rename"), *(INSTANCES if routes_play?(change, workspace)) ].uniq
+      watched = [ *roots, *READS, *own, Generated::TenantsFile::PATH, *key_files(change), *(PLAYS unless NO_PLAYS.include?(change.kind)), *(SERVICES if change.kind == "rename"), *(INSTANCES if routes_play?(change, workspace)) ].uniq
       out = workspace.join("moved")
       status = git(log).run([ "git", "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", change.approved_head_sha, main, "--", *watched.map { _1.include?("*") ? ":(glob)#{_1}" : ":(literal)#{_1}" } ],
                             env: base_env(workspace), chdir: workspace.join("repo").to_s, stdout_to: out.to_s, allow_failure: true)
@@ -58,6 +58,9 @@ module Runs
       changed.delete(Generated::TenantsFile::PATH) if own.exclude?(Generated::TenantsFile::PATH) && same_tenants?(change, main, log, workspace)
       changed
     end
+
+    # Its tenants' deploy keys (SSH-KEYS), which the first boot of an instance that isn't made yet is given.
+    def key_files(change) = change.planned_roots.grep(Tenants::Roots::NAME).map { Generated::DeployKeyFile.path_for(_1) }
 
     # Whether Ansible may write a tunnel's routes after the change. A services file that can't be read counts.
     def routes_play?(change, workspace)

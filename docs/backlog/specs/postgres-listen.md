@@ -1,6 +1,6 @@
 # POSTGRES-LISTEN: PostgreSQL for apps on other instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.2, FR-6.7. Decisions: [ADR 0026](../../decisions/0026-tenant-rails.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). The mockups are for the owner's approval; nothing is built.
+Implementation details for the GitHub issue with this key. Requirements: FR-4.1, FR-6.2, FR-6.7. Decisions: [ADR 0026](../../decisions/0026-tenant-rails.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). The owner approved the mockups and the three picks below on 2026-12-28; nothing is built.
 
 Today only containers on the database's own instance can use it: the role publishes no port, and no setting changes that. A database on a private rail would be of no use to the apps on the protected one, whatever the firewall allows.
 
@@ -56,7 +56,7 @@ The image's nftables lets in only SSH and what a service declares. **A port that
 - **The app's user** connects as it does from a container today. scram never sends the password, so nobody on the way can read it. The data itself is readable on the way.
 - **The superuser may not connect from outside.** Its password is random and stays on the instance, but nothing needs it from there. `pg_hba.conf` gets a line that refuses it, before the image's own.
 - **No list of addresses in `pg_hba.conf`.** It would be a second list of who may connect, and wrong after each move. OPNsense has the one that counts.
-- **TLS:** question 2.
+- **TLS:** not now, decision 2.
 
 ## Never on the console's own
 
@@ -87,8 +87,8 @@ The PostgreSQL tab's Details has the same two.
 3. `nft list ruleset` on the instance shows the image's table unchanged, and the port still answers after a reload of nftables and after a reboot.
 4. How long the restart takes.
 
-## Open, for the owner
+## Decided (owner, 2026-12-28)
 
-1. **What is chosen at first?** Pick: "other instances too" on a private rail that has a protected one in front, else "this instance". On a private rail a database is there for the apps in front of it.
-2. **TLS between the app and the database?** Pick: not now. The password is never sent, the way there is your own network, and TLS needs a certificate that each app has to trust. It can be added later without changing anything here.
-3. **Is the port exposed in a tenant with one rail too?** Pick: yes. It opens nothing by itself, and another tenant can then be allowed to it without a second trip.
+1. **What is chosen at first?** "Other instances too" on a private rail that has a protected one in front, else "this instance". On a private rail a database is there for the apps in front of it.
+2. **TLS between the app and the database?** Not now. The password is never sent, the way there is your own network, and TLS needs a certificate that each app has to trust. It can be added later without changing anything here.
+3. **Is the port exposed in a tenant with one rail too?** Yes. It opens nothing by itself, and another tenant can then be allowed to it without a second trip.

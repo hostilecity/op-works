@@ -21,9 +21,11 @@
     <div class="pk-x">
       <%= request_errors(on.(nil), id: "#{id}_error") %>
       <% required, optional = entry.settings.partition { |_, spec| spec["required"] || spec["type"] == "release" } %>
+      <% password, required = required.partition { |input, _| MadePassword.input?(entry.name, input) } %>
       <% if required.any? %>
         <div class="rs-g2"><% required.each do |input, spec| %><%= render "service_input", entry:, input:, spec:, errors: on.(input) %><% end %></div>
       <% end %>
+      <% if password.any? %><%= render "shared/password_choice", scope: "vm_request[inputs][#{entry.name}]", id: "vm_request_inputs_#{entry.name}_#{MadePassword::INPUT}", value: @request.typed(entry.name, MadePassword::INPUT), errors: on.(MadePassword::INPUT) %><% end %>
       <% asked.each do |input| %>
         <% placed = @request.placed(entry.name, input) %>
         <% errors = on.(input) %>

@@ -51,7 +51,7 @@
 </div>
 <%# Remove asks first (owner, 2026-12-22): drawn open by the server, made modal by the drawer controller. %>
 <% if @removing %>
-  <% users = @named[@removing.name] %>
+  <% users = @named[@removing.name].to_a %>
   <div class="svc-scrim" aria-hidden="true"></div>
   <dialog id="remove_secret_dialog" class="svc-dialog" open aria-labelledby="remove_secret_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= service_secrets_path %>"
           data-drawer-opener-value="remove_secret_<%= @removing.name %>" data-action="cancel->drawer#cancel">

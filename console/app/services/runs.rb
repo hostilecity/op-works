@@ -73,7 +73,7 @@ module Runs
       "service_install" => Runs::ServiceInstallJob,
       "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob, "backup_check" => Runs::BackupCheckJob, "restore" => Runs::RestoreJob,
       "integration_check" => Runs::IntegrationCheckJob,
-      "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
+      "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob, "repository_read" => Runs::RepositoryReadJob,
       "tenant_assign" => Runs::TenantAssignJob, "tenant_unassign" => Runs::TenantUnassignJob, "pull_close" => Runs::PullCloseJob,
       "abandon" => Runs::AbandonJob, "pull_reconcile" => Runs::PullReconcileJob,
       "postgres_read" => Runs::PostgresReadJob, "postgres_maintenance" => Runs::PostgresMaintenanceJob, "postgres_upgrade" => Runs::PostgresUpgradeJob,
@@ -138,6 +138,14 @@ module Runs
     Run.transaction do
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.sync_aliases" ]))
       Run.where(job_type: "alias_sync", state: %w[queued running]).exists? ? nil : start!(job_type: "alias_sync", parameters: {}, actor:)
+    end
+  end
+
+  # Starts a read of the GitHub App's repositories (RUNNER-REGISTRATION-SCOPE), unless one is queued or running. Returns the run, or nil.
+  def read_repositories!(actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.read_repositories" ]))
+      Run.where(job_type: "repository_read", state: %w[queued running]).exists? ? nil : start!(job_type: "repository_read", parameters: {}, actor:)
     end
   end
 

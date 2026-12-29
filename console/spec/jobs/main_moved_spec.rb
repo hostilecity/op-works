@@ -147,7 +147,7 @@ RSpec.describe Runs::MainMoved do
 
   it "asks again when main changed anything the plan is made from, whatever the plan says" do
     { "tf-config/tenants/shop/instance_web.tf" => "its own root", "tf-config/tenants/shop/.terraform.lock.hcl" => "its providers", "tf-config/modules/vm/main.tf" => "a module",
-      "tf-config/shared.tfvars" => "the shared values", "ansible/roles/volumes/files/opw-volume.sh" => "cloud-init's script" }.each_with_index do |(path, what), i|
+      "tf-config/shared.tfvars" => "the shared values", "tf-config/generated/ssh_keys/shop.tfvars" => "its deploy key", "ansible/roles/volumes/files/opw-volume.sh" => "cloud-init's script" }.each_with_index do |(path, what), i|
       change = proposed("shop", i + 1, files: { "tf-config/tenants/shop/instance_old.tf" => "gone #{i}\n" })
       write(path => "changed #{i}\n")
       approve(change)
