@@ -504,6 +504,7 @@ module Runs
       return SshKey.removed!(change) if change.removes_common_key?
 
       SshKey.added_by(change).put!
+      SshKey.take_off! # what it took the place of, also where the new one is already
       log.console("Adding the key to the instances, in a run for each tenant.")
     rescue StandardError => e
       log.console("Couldn't start adding the key to the instances (#{e.class.name.demodulize}): the daily run does.")

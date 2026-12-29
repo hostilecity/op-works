@@ -3,15 +3,19 @@
 # hand.
 class SshKeysPage
   # A key and the instances it should be on. on: has it. missing: hasn't. unread: nobody knows now (Instance#ssh_keys_unknown).
-  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own.
-  Row = Data.define(:name, :fingerprint, :instances, :instance, :key) do
-    def initialize(instance: nil, key: nil, **) = super
+  # instance: whose deploy key it is, nil for one that is on every instance. key: that one's record (SshKey), nil for the console's own. olds:
+  # those it took the place of (Rotate), while an instance is known to have one still (RemovedSshKey).
+  Row = Data.define(:name, :fingerprint, :instances, :instance, :key, :olds) do
+    def initialize(instance: nil, key: nil, olds: [], **) = super
 
     def on = (instances - unread).select { _1.opened_by?(fingerprint) }
 
     def missing = instances - unread - on
 
     def unread = instances.select(&:ssh_keys_unknown)
+
+    # The instances where an old one is still in its place.
+    def swapping = olds.flat_map(&:on).uniq.sort_by(&:name)
 
     # Those where every line with it has options.
     def limited = on.select { |instance| instance.ssh_keys.any? { _1["fingerprint"] == fingerprint && _1["limited"] } }
@@ -23,7 +27,7 @@ class SshKeysPage
   def instances = @instances ||= Instance.current.where(in_git: true, in_state: true).order(:name).to_a
 
   def everywhere
-    [ *SshKey.personal.map { Row.new(name: _1.name, fingerprint: _1.fingerprint, instances:, key: _1) },
+    [ *SshKey.personal.map { |key| Row.new(name: key.name, fingerprint: key.fingerprint, instances:, key:, olds: taken_off.select { _1.name == key.name }) },
       *(Row.new(name: "Console", fingerprint: console, instances:) if console) ]
   end
 
@@ -33,10 +37,12 @@ class SshKeysPage
   def changing = @changing ||= SshKey.list_change
 
   # The one that adds a key, or nil.
-  def adding = (changing unless changing&.removes_common_key?)
+  def adding = (changing unless changing&.removes_common_key? || changing&.rotates_key)
 
-  # Those that were taken off every instance, while one is known to have it still.
-  def removed = @removed ||= RemovedSshKey.order(:name).select { _1.on.any? }
+  # Those that were taken off every instance, while one is known to have it still. One that another took the place of is in that one's row.
+  def removed = @removed ||= SshKey.personal.pluck(:name).then { |names| taken_off.reject { names.include?(_1.name) } }
+
+  def taken_off = @taken_off ||= RemovedSshKey.order(:name).select { _1.on.any? }
 
   # One that was taken off is there until it is known to be off.
   def deploy
@@ -69,5 +75,5 @@ class SshKeysPage
 
   def common = @common ||= [ console, *SshKey.personal.pluck(:fingerprint) ].compact
 
-  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint) || removed.any? { _1.fingerprint == fingerprint }
+  def belongs?(fingerprint, instance) = common.include?(fingerprint) || instance.deploy_key&.fetch("fingerprint") == fingerprint || instance.old_deploy_keys.include?(fingerprint) || taken_off.any? { _1.fingerprint == fingerprint }
 end

@@ -177,6 +177,9 @@ class ChangeRequest < ApplicationRecord
   # Whether it takes a key off every instance (SshKey#remove!), and that key's fingerprint, or nil.
   def removes_common_key? = removes_common.present?
 
+  # The fingerprint of the key that the one it adds to every instance takes the place of (Rotate), or nil.
+  def rotates_key = (files.first["personal_keys"]&.dig("add", "rotates") if kind == "ssh_key" && files_shaped?)
+
   def removes_common = (files.first["personal_keys"]&.dig("remove", "fingerprint") if kind == "ssh_key" && files_shaped?)
 
   after_update(if: -> { saved_change_to_state?(to: "rejected") && removes_common_key? }) { merged? ? SshKey.removed!(self) : SshKey.kept!(self) }

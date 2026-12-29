@@ -693,10 +693,17 @@ module Runs
       raise Runs::Failure.new("refused", "#{e.message} Nothing was pushed")
     end
 
+    # One that rotates another takes its place, and that one goes with those that were taken off.
     def with_key(key, lines, was)
       raise Runs::Failure.new("refused", "main has that key already: nothing was pushed") if lines.any? { _1.start_with?("#{key['public_key']} ") }
 
-      [ [ *lines, "#{key['public_key']} #{key['name']}" ], was.reject { _1["fingerprint"] == Integrations::InstanceAccess.fingerprint(key["public_key"]) } ]
+      line, old = "#{key['public_key']} #{key['name']}", key["rotates"]
+      was = was.reject { [ Integrations::InstanceAccess.fingerprint(key["public_key"]), old ].include?(_1["fingerprint"]) }
+      return [ [ *lines, line ], was ] unless old
+      raise Runs::Failure.new("refused", "main hasn't got the key that it takes the place of: nothing was pushed") if lines.none? { Integrations::InstanceAccess.fingerprint(_1) == old }
+      raise Runs::Failure.new("refused", "that is the console's own key: nothing was pushed") if old == Integrations::InstanceAccess.current
+
+      [ lines.map { Integrations::InstanceAccess.fingerprint(_1) == old ? line : _1 }, [ *was, { "fingerprint" => old, "name" => key["name"], "on" => Date.current.iso8601 } ] ]
     end
 
     # Never the console's own, nor the last one but the console's, whatever the console's database had.

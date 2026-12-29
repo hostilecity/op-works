@@ -103,11 +103,17 @@ module Runs
         return about_removed_common_key if @change.removes_common_key?
 
         key = @change.files.first["personal_keys"]["add"]
-        row("New SSH key", key["name"], lines: [ Integrations::InstanceAccess.fingerprint(key["public_key"]) ])
+        row(key["rotates"] ? "New key" : "New SSH key", key["name"], lines: [ Integrations::InstanceAccess.fingerprint(key["public_key"]) ])
         there = Instance.current.where(in_git: true, in_state: true).order(:name).to_a
         off = there.select { _1.power_state == "off" }.map(&:name)
-        row("Goes on", there.any? ? there.map(&:name).to_sentence : "Every new instance", note: ("#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?))
-        effect("note", "Whoever has it can do anything on every instance")
+        names = there.map(&:name).to_sentence
+        note = [ (names if there.many?), ("#{off.to_sentence} #{off.one? ? 'is' : 'are'} off: it goes on once #{off.one? ? "it's" : "they're"} back" if off.any?) ].compact.join(". ")
+        row("Goes on", there.many? ? "All #{there.size} instances" : names.presence || "Every new instance", note:)
+        if key["rotates"] # mockup keys-rotate-approve.html
+          row("Old key", "Comes off as the new one goes on", lines: [ key["rotates"] ])
+          row("Restarts", "Nothing")
+        end
+        effect("note", key["rotates"] ? "If you can't sign in with the new key, rotate it again or add another in Settings, SSH keys" : "Whoever has it can do anything on every instance")
         @carries_on = true
       end
 

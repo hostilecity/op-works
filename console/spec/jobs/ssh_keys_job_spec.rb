@@ -192,6 +192,16 @@ RSpec.describe Runs::SshKeysJob do
       expect(SshKey.without_earlier([ line ])).to eq([ line ])
     end
 
+    it "puts a new one in an old one's place in one write, with one undo" do
+      SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop), everywhere_at: Time.current)
+      RemovedSshKey.create!(fingerprint: old, name: "laptop", removed_on: "2026-12-28")
+      removed_on_main(old)
+      good("web-1")
+      expect(run!).to have_attributes(state: "succeeded", summary: "laptop is on web-1 now. What was removed is off web-1 now.")
+      asked = JSON.parse(plays.first[4])
+      expect([ plays.size, asked["ssh_keys_wanted"].include?(laptop), asked["ssh_keys_removed"] ]).to eq([ 2, true, [ old ] ])
+    end
+
     it "takes one off whose removal is under way, before main has it, and says so when it is still there" do
       SshKey.create!(kind: "personal", name: "laptop", public_key: laptop.split.first(2).join(" "), fingerprint: Integrations::InstanceAccess.fingerprint(laptop))
       row = SshKey.create!(kind: "personal", name: "laptop-2", public_key: public_key(:third), fingerprint: old, removing: { "change" => 1, "started" => true }, everywhere_at: Time.current)

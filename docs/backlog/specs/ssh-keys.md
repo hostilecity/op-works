@@ -1,6 +1,6 @@
 # SSH-KEYS: who can sign in to the instances
 
-Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1 and 2 are built. **Since then the owner decided that a deploy key belongs to one instance:** [below](#a-deploy-key-belongs-to-one-instance).
+Implementation details for the GitHub issue with this key. Requirements: FR-0.2, FR-2.2, FR-7.2, FR-S.5. Decisions: [ADR 0012](../../decisions/0012-terraform-values-in-git.md), [ADR 0013](../../decisions/0013-console-owned-settings-file.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0026](../../decisions/0026-tenant-rails.md). Approved by the owner on 2026-12-28, with the three picks below. Built in steps: 1, 2 and the laptop's part of 3 are built. **Since then the owner decided that a deploy key belongs to one instance:** [below](#a-deploy-key-belongs-to-one-instance).
 
 ## Decided by the owner, 2026-12-28
 
@@ -21,7 +21,7 @@ He approved the drawings with these answers:
 |---|---|
 | [`keys-settings.html`](../../mockups/console/keys-settings.html) | Settings, SSH keys |
 | [`keys-rotate.html`](../../mockups/console/keys-rotate.html), [`keys-refused.html`](../../mockups/console/keys-refused.html) | Rotating the laptop's key; a private key pasted by mistake |
-| [`keys-both.html`](../../mockups/console/keys-both.html) | Its new key is on, and the old one waits to be removed |
+| [`keys-both.html`](../../mockups/console/keys-both.html) | Its new key is on, and the old one waits to be removed. Not built: he chose to swap at once |
 | [`keys-rotate-approve.html`](../../mockups/console/keys-rotate-approve.html) | Approving a rotation of the console's key |
 | [`keys-rotating.html`](../../mockups/console/keys-rotating.html), [`keys-give-up.html`](../../mockups/console/keys-give-up.html) | One instance left; finishing without it |
 | [`keys-review.html`](../../mockups/console/keys-review.html), [`keys-review-downloaded.html`](../../mockups/console/keys-review-downloaded.html) | Request instance, Review: the tenant's first deploy key |
@@ -139,13 +139,13 @@ If any of it fails, the instance has its old keys back and is named. If someone 
 
 ## Rotating and replacing
 
-The laptop's and the console's key have **Rotate**. A deploy key has **Replace and download**, since there is a new file to take. A deploy key is swapped in one change ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)). For the other two: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
+The laptop's and the console's key have **Rotate**. A deploy key has **Replace and download**, since there is a new file to take. A deploy key is swapped in one change ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)). So is the laptop's: **swapped at once** (the owner, 2026-12-29). For the console's: **the new one goes on, both work, the old one goes.** One change, one approval for all instances. It resumes where it stopped: what each instance has is recorded as it is confirmed.
 
-**The second half is a second pull request,** which the console opens and merges within that approval, and which the approval page names. It says "take this fingerprint off", and is made from main's list as it is then.
+**The second half is a second pull request.** For the console's key, the console opens and merges it within that approval, and the approval page names it. It says "take this fingerprint off", and is made from main's list as it is then.
 
 **A key has one rotation at a time, and it blocks no other key.** An instance can be off for weeks. Meanwhile keys are added, removed and rotated as ever.
 
-**The laptop's.** He pastes the new public key. The console can't try his private one, so the old key stays until he presses Remove old key. If the laptop was lost or stolen, he presses it as soon as the new one is on. The Overview shows it as waiting for him.
+**The laptop's.** He pastes the new public key. One change with one approval puts it in the old one's place on main, and the old one's fingerprint with those that were taken off. Each instance swaps them in one write, with the same undo. One that is off, or can't be reached, is named, and swaps when it is back. The console can't try his private key, so the dialog says to make sure that it works: with a wrong one he can't sign in to any instance that is on. Then he rotates it again, or adds another key, in the console. Both work also while the first swap isn't done everywhere. (The owner on 2026-12-29: "Swap at once". Until then the old key was to stay until he removed it, as `keys-both.html` draws it.)
 
 **A deploy key** is one instance's, and Replace and download swaps it: [DEPLOY-KEY-INSTANCE](deploy-key-instance.md).
 
@@ -219,6 +219,6 @@ The laptop's and the console's key have **Rotate**. A deploy key has **Replace a
    - **2b, seen.** Settings, SSH keys: where each key is, as a daily run reads it on each instance (`ssh_keys_read`), keys added by hand, and a deploy key that an instance kept when it moved to another tenant. It changes nothing on them. **Built.**
    - **2c, off.** Remove: for a deploy key ([DEPLOY-KEY-INSTANCE](deploy-key-instance.md)), and for a personal key. Every root that has instances is planned for the second, and the code stands for the approval only when none of those plans does anything. **Built.**
    - **2e, Add for a key on every instance,** and those keys' own file. The list left `shared.tfvars` in a pull request of its own, once that release was live: only then does Add show. A key on main that nobody added here stops the run and is asked about, but for the console's own earlier key, which only has to go from main. **Built.**
-3. **Rotating** the laptop's and the console's key, and Replace and download for a deploy key in use.
+3. **Rotating** the laptop's key (**built**) and the console's. Replace and download for a deploy key in use is built in [DEPLOY-KEY-INSTANCE](deploy-key-instance.md).
 
 A key that main has and nobody made in this console is said to be that on Review and on the approval. From step 2 it also stops a run.
