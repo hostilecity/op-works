@@ -36,6 +36,7 @@ class ServicesRequest
 
   attr_reader :instance, :services, :operation, :service, :backups
   attr_reader :made_password # the one submit! made (MadePassword), for this request's answer alone
+  attr_accessor :takes_back # whether it takes PostgreSQL back from other instances (PostgresUse), and so may end a change that let them
   attr_writer :online # what else puts an app online in this change (OnlineRequest), or nil
   attr_accessor :reach_form # what was ticked of what the tenant can't reach yet (ServiceReach)
 
@@ -216,7 +217,7 @@ class ServicesRequest
     return {} unless recorded&.state == "generated"
     return @current if defined?(@current)
 
-    unrecorded = ChangeRequest.unfinished_takeovers([ instance.tenant ]).any? { _1.instance_name == instance.name }
+    unrecorded = ChangeRequest.unfinished_takeovers([ instance.tenant ]).any? { _1.instance_name == instance.name } || (open_change&.use && open_change.merged?)
     last = ChangeRequest.where(kind: "services", merged_at: recorded.synced_at..).merged_newest_first.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)) if unrecorded
     @current = last ? last.files.first.dig("services", "services") : recorded.services
   end
@@ -248,7 +249,13 @@ class ServicesRequest
     RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD: its backup holds the instance
   end
 
-  def pending_change = (open_change unless stopped_takeover)
+  def pending_change = (open_change unless replaced_change)
+
+  # The open change whose place this one takes, or nil.
+  def replaced_change = stopped_takeover || stopped_use
+
+  # The one that opens PostgreSQL to other instances, merged and stopped: main says that they use it, until this takes it back.
+  def stopped_use = (open_change if takes_back && open_change&.use_to_take_back?)
 
   # The merged change whose routes these services take out again, when its apply stopped before their DNS records moved: this
   # one takes its place, as Plan again can't finish it once a record was deleted or made again in Cloudflare.
@@ -275,7 +282,8 @@ class ServicesRequest
 
   # title: the pull request's, when another form (BackupPolicy) says better what changes. code_passed: whether this very
   # request's check of a code passed. Without it no password is made, whatever led here, and nothing is opened.
-  def submit!(actor:, title: nil, code_passed: false)
+  # port: who uses PostgreSQL (PostgresUse), whose port and rules are in the same change.
+  def submit!(actor:, title: nil, code_passed: false, port: nil)
     return nil unless valid?
     return refuse_without_code if makes_password? && !code_passed
 
@@ -286,13 +294,15 @@ class ServicesRequest
       make_password!(actor)
       file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence, "runner_before" => runner_before,
                "runner_change" => (true if services[ServiceCatalog::RUNNER] != current[ServiceCatalog::RUNNER]) }.compact
-      replaced = stopped_takeover&.lock!
-      if replaced && !replaced.stopped_takeover?
+      replaced = replaced_change&.lock!
+      if replaced && (replaced.applying? || !(replaced.stopped_takeover? || replaced.use_to_take_back?))
         errors.add(:base, "Change ##{replaced.id} is running again.")
         raise ActiveRecord::Rollback
       end
+      replaced&.update!(state: "superseded") if port # its rules' file is this one's to write
       signs = online ? online.sign_in_parts(actor) : []
-      rules, opens = operation == "install" || online ? reach.change_parts : [ [], nil ]
+      rules, opens = port ? port.change_parts : operation == "install" || online ? reach.change_parts : [ [], nil ]
+      opens = opens.merge("takes_back" => replaced.id) if port && replaced
       files = [ { "services" => file }, *tunnel_files, *signs, *rules ]
       replaced&.update!(state: "superseded") # one open change for each file
       ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, reach: opens, online: online&.facts(reach), audit: { "services" => [ current.keys, names ] })
@@ -536,6 +546,7 @@ class ServicesRequest
     return errors.add(:base, "#{entry.title}'s routes are changed on its Tunnel tab; its name is the tunnel's in Cloudflare.") if operation == "edit" && entry.tunnel?
     return errors.add(:base, "#{entry.title} has no settings to change: its release is chosen at install, and fleet-cmdb upgrades and rolls it back.") if operation == "edit" && entry.agent?
     return errors.add(:base, "#{entry.title} isn't on #{instance.name}.") if operation != "install" && !installed
+    return errors.add(:base, PostgresUse::STOP_FIRST) if operation == "remove" && service == PostgresUse::ROLE && PostgresUse.new(instance:).then { _1.now? || _1.changing }
     return unless operation == "remove" && dependents.any?
 
     errors.add(:base, "#{entry.title} can't be removed: #{dependents.map(&:title).to_sentence} #{dependents.one? ? 'needs' : 'need'} it. Remove #{dependents.one? ? 'it' : 'them'} first.")

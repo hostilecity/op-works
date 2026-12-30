@@ -8,11 +8,13 @@ module Runs
   # whose file is main's already (SERVICES-CHECK-APPROVE).
   #
   # Cloudflare Tunnel's changes also write its tunnel file, and are planned with Terraform beside Ansible's check
-  # (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork).
+  # (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork). A new or changed route whose app has a certificate that cloudflared wouldn't take
+  # refuses the change (TUNNEL-ORIGIN-CERT, Runs::OriginWork).
   class ServiceProposeJob < ProposeJob
     include AnsibleWork
     include TunnelWork
     include DataMove
+    include OriginWork
 
     job_type "service_propose"
     NEEDED = %w[github_app vm_access].freeze
@@ -68,7 +70,7 @@ module Runs
 
     def main_file(change, repo)
       file = repo.join(change.target_path)
-      file.file? ? file.read : ""
+      @main_before = file.file? ? file.read : ""
     end
 
     def plan_head(change, run, log, workspace)
@@ -111,6 +113,7 @@ module Runs
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       refuse_console_restart!(change, YAML.safe_load(content) || {})
+      refuse_off_main!(change, workspace, content)
       refuse_unsigned_routes!(workspace, content, change)
       rules = reach_plan(change, log, workspace)
       @sign_in = sign_in_plan(change, log, workspace)
@@ -122,6 +125,7 @@ module Runs
         return ServicesPlan.for(content, ansible_tree(log, workspace), @move_summary).tap { run.update_columns(summary: _1.summary) }
       end
 
+      origins = check_origins!(change, log, workspace, host, content)
       env = secret_env(log)
       removal = change.removes_agent? ? checked(change, log, workspace, host, env, file: "fleet_agent_remove.yml") : nil
       tunnel_removal = change.removes_tunnel? ? checked(change, log, workspace, host, env, file: "cloudflare_tunnel_remove.yml") : nil
@@ -137,6 +141,7 @@ module Runs
       summary = "#{summary} #{removal_summary(removal)}" if change.removes_agent?
       summary = "#{summary} #{removal_summary(tunnel_removal, tunnel: true)}" if change.removes_tunnel?
       summary = "#{summary} #{removal_summary(runner_removal, runner: true)}" if change.removes_runner?
+      summary = "#{summary} #{origins}" if origins
       services = ServicesPlan.for(content, ansible_tree(log, workspace), summary)
       plan = terraform ? TunnelPlan.for(services, terraform) : services
       plan = BoundPlan.for(@sign_in, plan, name: "Sign-in") if @sign_in

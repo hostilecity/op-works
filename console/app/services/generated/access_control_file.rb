@@ -32,9 +32,13 @@ module Generated
 
     ROW = /^\s*\{ hostname = (".*?"), allow = (".*?"), session = (".*?"), bypass = \[(.*)\] \},$/
 
-    # The hostnames that such a file has, as they were given to it; nil without a file.
+    # The hostnames that such a file has, as they were given to it; nil without a file. One that was written by hand in another form is
+    # there by its name alone, so that no reader takes it for unprotected.
     def self.read(text)
-      text&.scan(ROW)&.map { |host, allow, session, bypass| { "hostname" => JSON.parse(host), "allow" => JSON.parse(allow), "session" => JSON.parse(session), "bypass" => JSON.parse("[#{bypass}]") } }
+      return if text.nil?
+
+      rows = text.scan(ROW).to_h { |host, allow, session, bypass| [ JSON.parse(host), { "hostname" => JSON.parse(host), "allow" => JSON.parse(allow), "session" => JSON.parse(session), "bypass" => JSON.parse("[#{bypass}]") } ] }
+      text.gsub(/^\s*#.*/, "").scan(/\bhostname\s*=\s*"([^"]+)"/).flatten.uniq.map { rows.fetch(_1, { "hostname" => _1 }) }
     end
 
     # moved_from: the instance's name before a rename (INSTANCE-RENAME, Moved).

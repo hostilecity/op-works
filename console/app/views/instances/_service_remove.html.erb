@@ -12,6 +12,7 @@
 <% dependents = form.dependents %>
 <% back = instance_path(instance, tab: entry.tab? ? entry.name : "services") %>
 <% refusal = form.refusal %>
+<% used = entry.name == PostgresUse::ROLE && PostgresUse.new(instance:).then { _1.now? || _1.changing } %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="remove_<%= entry.name %>" data-action="cancel->drawer#cancel">
@@ -37,6 +38,8 @@
       <div class="svc-db">
         <% if refused&.errors&.any? %>
           <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
+        <% elsif used %>
+          <p class="svc-callout" id="used_by_others"><%= PostgresUse::STOP_FIRST %> <%= link_to "Who uses it", instance_path(instance, tab: entry.name, dialog: "who"), class: "underline" %></p>
         <% elsif refusal %>
           <p class="svc-callout"><%= with_settings_link(refusal) %><% if form.pending_change %> <%= link_to "Review change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
         <% end %>
@@ -69,7 +72,7 @@
       <div class="svc-df">
         <%= needs_approval %>
         <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>><%= uninstalls && !entry.tunnel? && !entry.runner? ? "Uninstall and retire" : "Remove" %></button>
+        <button type="submit" class="btn-danger"<%= " disabled" if refusal || used %><% if confirm %> data-confirm-name-target="button"<% end %>><%= uninstalls && !entry.tunnel? && !entry.runner? ? "Uninstall and retire" : "Remove" %></button>
       </div>
     <% end %>
   <% end %>

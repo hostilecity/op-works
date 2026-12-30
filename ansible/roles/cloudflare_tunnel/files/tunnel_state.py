@@ -24,6 +24,12 @@ Nothing else a services run is given adds or removes a name: neither a restored 
 anything. answers: {name: {"code", "body"}} for the names in copy that have one, used as copy is. A body is given in base64: the
 playbook's templates never see it, and nothing here puts it anywhere but in those two files.
 
+plan says too which https routes are new or changed, "check": the role looks at their apps' certificates before apply
+(files/origins.py, TUNNEL-ORIGIN-CERT). One of an instance in maintenance goes to the page, so it isn't looked at: the file keeps
+its hostname, in "unchecked", and look gives it when the instance is turned off. "new", which both may be given: this change installs
+the tunnel. "held", which apply may be given: hostnames whose new route isn't taken. Each keeps the route it had, or has none, so it
+is new again the next time. "had" in check says which.
+
 renamed: the console's renames of instances, oldest first, [{"at", "from", "to"}], or null from a laptop. The names here are
 those of the last run, and one may be another instance's since: the file keeps the time of the last rename it has taken
 in, and every run that writes it takes in those after that, in order, before anything else.
@@ -119,7 +125,7 @@ def load():
     if not (isinstance(found, dict) and found.get("version") in (VERSION, WITH_ANSWERS) and isinstance(found.get("tunnel"), str)
             and isinstance(found.get("routes"), list) and all(isinstance(r, dict) and {"hostname", "vm", "port", "scheme", "origin"} <= set(r) for r in found["routes"])
             and isinstance(found.get("maintenance"), list) and all(isinstance(name, str) for name in found["maintenance"])
-            and isinstance(found.get("renamed"), str)):
+            and isinstance(found.get("renamed"), str) and isinstance(found.get("unchecked", []), list)):
         raise Stop("unreadable", f"{state_path()} isn't as this role writes it: put it right, or remove it and apply the services again")
     try:
         answers = {name: answer_of(answer) for name, answer in found.get("answers", {}).items()}
@@ -178,6 +184,26 @@ def with_renames(state, renamed):
     return {**state, "maintenance": sorted(names), "answers": answers, "routes": [{**route, "vm": vm} for route, vm in zip(state["routes"], vms)], "renamed": last}
 
 
+def fresh(old, config, routes, new=False):
+    """The https routes that are new, or go somewhere else than on the last run: to another instance or port, or from http. old: the
+    file, with the renames in. Without one, what the configuration has; and without that either, none, as on a rebuilt instance: its
+    routes served before. new: this change installs the tunnel, so there every route is new."""
+    if old is not None:
+        known = {r["hostname"]: (r["vm"], r["port"], r["scheme"]) for r in old["routes"]}
+        return [r for r in routes if r["scheme"] == "https" and known.get(r["hostname"]) != (r["vm"], r["port"], r["scheme"])]
+    if config is None and not new:
+        return []
+    lines = (config or "").splitlines()
+    known = {line.split(": ", 1)[1]: after.strip() for line, after in zip(lines, lines[1:]) if line.startswith("  - hostname: ")}
+    return [r for r in routes if r["scheme"] == "https" and known.get(r["hostname"]) not in (f"service: {PAGE_URL}", f"service: https://{r['origin']}:{r['port']}")]
+
+
+def unchecked(names, hostnames, routes):
+    """What the file has of the https routes nobody looked at yet, those of these names: nothing at all when there is none."""
+    left = sorted(r["hostname"] for r in routes if r["hostname"] in hostnames and r["vm"] in names and r["scheme"] == "https")
+    return {"unchecked": left} if left else {}
+
+
 def differs(old, new):
     """Whether the file must be written: not only for a rename of an instance that this tunnel has nothing of."""
     return old is None or {**old, "renamed": "", "version": 0} != {**new, "renamed": "", "version": 0}
@@ -228,6 +254,10 @@ def put_answers(state, until=None):
 def applied(old, given, config):
     """The file as a services run leaves it: main's routes, and the names as they were."""
     routes = [{key: route[key] for key in ("hostname", "vm", "port", "scheme", "origin")} for route in given["routes"]]
+    if given.get("held"):
+        names = {r["vm"]: r["origin"] for r in routes}  # a renamed instance is reached by its new one
+        had = {r["hostname"]: {**r, "origin": names.get(r["vm"], r["origin"])} for r in (with_renames(old, given.get("renamed"))["routes"] if old else [])}
+        routes = [r for r in (had.get(r["hostname"]) if r["hostname"] in given["held"] else r for r in routes) if r]
     copy = set(given.get("copy") or [])
     copied = {name: answer_given(answer) for name, answer in (given.get("answers") or {}).items() if name in copy}
     if old is None:
@@ -245,7 +275,8 @@ def applied(old, given, config):
         first = {r["vm"] for r in routes if r["vm"] not in routed and r["vm"] in copy} - names
         names |= first
         answers = {**old["answers"], **{name: answer for name, answer in copied.items() if name in first}}
-    return {"version": VERSION, "tunnel": given["tunnel"], "routes": routes, "maintenance": sorted(names), "renamed": last,
+    later = {r["hostname"] for r in fresh(old, config, routes, given.get("new"))} | set((old or {}).get("unchecked", []))
+    return {**unchecked(names, later, routes), "version": VERSION, "tunnel": given["tunnel"], "routes": routes, "maintenance": sorted(names), "renamed": last,
             "answers": {name: answer for name, answer in answers.items() if name in names}}
 
 
@@ -387,7 +418,9 @@ def plan(given):
     new = applied(old, given, config)
     # A rename alone isn't drift: the record takes it in at its next write.
     known = old and with_renames(old, given.get("renamed"))
-    return {"changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
+    had = {r["hostname"] for r in (known or {"routes": []})["routes"]}
+    check = [{**route, "had": route["hostname"] in had} for route in fresh(known, config, new["routes"], given.get("new")) if route["vm"] not in new["maintenance"]]
+    return {"check": check, "changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
 
 
 def apply(given):
@@ -413,11 +446,12 @@ def turned(state, app, turn, answer=None):
     names = set(state["maintenance"])
     names = names | {app} if turn == "on" else names - {app}
     answers = {name: found for name, found in state["answers"].items() if name != app}
+    state = {**{key: value for key, value in state.items() if key != "unchecked"}, **unchecked(names, state.get("unchecked", []), state["routes"])}
     return {**state, "maintenance": sorted(names), "answers": {**answers, app: answer} if turn == "on" and answer else answers}
 
 
 def look(given):
-    """Whether a switch can be made, and whether the page must run for what is there after it."""
+    """Whether a switch can be made, whether the page must run for what is there after it, and the routes to look at first ("check")."""
     answer_given(given.get("answer"))
     state = load()
     if state is None:
@@ -427,7 +461,9 @@ def look(given):
     state = with_renames(state, given["renamed"])
     if given["turn"] == "on" and given["app"] not in {r["vm"] for r in state["routes"]}:
         raise Stop("no_route", f"no route on this tunnel goes to {given['app']} yet")
-    return {"page": bool(turned(state, given["app"], given["turn"])["maintenance"])}
+    waiting = state.get("unchecked", []) if given["turn"] == "off" else []
+    return {"page": bool(turned(state, given["app"], given["turn"])["maintenance"]),
+            "check": [r for r in state["routes"] if r["vm"] == given["app"] and r["hostname"] in waiting and r["scheme"] == "https"]}
 
 
 def turn(given):

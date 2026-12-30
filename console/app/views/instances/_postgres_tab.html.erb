@@ -147,7 +147,7 @@
   </div>
 </div>
 <% content_for :dialogs do %>
-<% if !data_moving && (params[:dialog].in?(PostgresHelper::DIALOGS) || params[:run].present? || @backup_policy&.errors&.any? || @restore) %>
+<% if !data_moving && (params[:dialog].in?(PostgresHelper::DIALOGS) || params[:run].present? || @backup_policy&.errors&.any? || @restore || @postgres_use) %>
   <%= render "postgres_dialogs", instance:, inputs:, read: %>
 <% end %>
 <% end %>

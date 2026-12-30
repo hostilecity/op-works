@@ -43,7 +43,7 @@ class AccessControl
   # Those that write one to add or change what it protects.
   WRITES = %w[access_control services].freeze
 
-  # What main has, or had until a later change: not what was changed back on GitHub (ChangeRequest#end_off_main!).
+  # What main has, or had until a later change: not what was changed back on GitHub (ChangeRequest#end_access_off_main!).
   ON_MAIN = "change_requests.merged_at IS NOT NULL AND NOT (change_requests.kind = 'access_control' AND change_requests.state = 'superseded' AND change_requests.superseded_by_id IS NULL)".freeze
 
   # The changes that write or delete name's file in tenant's root.

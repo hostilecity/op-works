@@ -2,7 +2,14 @@
 module PostgresHelper
   # The runs the tab lists under Recent runs: its own and its backups'.
   RECENT_JOB_TYPES = %w[backup_now restore_test restore postgres_maintenance postgres_upgrade].freeze
-  DIALOGS = %w[restore restore_confirm restore_test backup_settings vacuum reindex terminate upgrade].freeze
+  DIALOGS = %w[restore restore_confirm restore_test backup_settings vacuum reindex terminate upgrade who].freeze
+
+  # Who uses it, or what is on its way: until its change is done, neither is so.
+  def postgres_use_state(use)
+    words = ->(others) { others ? "Apps on other instances too" : "Apps on #{use.instance.name}" }
+    change = use.changing or return words.(use.now?)
+    safe_join([ words.(change.use == PostgresUse::OTHERS), ", once ", link_to("change ##{change.id}", change_request_path(change), class: "underline"), " is done" ])
+  end
 
   # "1.24 M", "642 k", "48": a row estimate.
   def pg_rows(count)

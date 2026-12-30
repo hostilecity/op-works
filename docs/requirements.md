@@ -464,6 +464,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - An instance can be put in maintenance only while a console tunnel routes to it: its hostnames show a static page with a 503, served on the tunnel's instance. It is a button, with no pull request, and is audited. Services runs never turn the app back on. (Owner, 2026-12-22)
 - All of the instance's hostnames switch together, to one page kept in the repository. It needs a second factor (FR-S.2) and no approval. (Owner, 2026-12-22) It stays on until it is turned off.
 - In the page's place its hostnames can answer with JSON and an HTTP code, for an API: one choice for the whole instance, set when it is turned on and changed while it is on. The codes are 200 and most of 400 to 599, not those Cloudflare replaces. The last JSON is remembered, and browser apps on other hostnames may read it. It is kept on the tunnel's instance and in the console, never in git ([ADR 0001](decisions/0001-git-is-the-source-of-truth.md)'s exception). (Owner, 2026-12-27; MAINTENANCE-JSON)
+- A new or changed https route is refused while its app's certificate is one that cloudflared wouldn't take for the public hostname, or while the app doesn't answer, before any DNS record or route moves. An http route, and a route that didn't change, are left alone (TUNNEL-ORIGIN-CERT; proposed 2026-12-29).
 
 ### FR-6.9 Cloudflare Access
 
