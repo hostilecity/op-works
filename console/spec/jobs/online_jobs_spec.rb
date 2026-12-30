@@ -366,7 +366,7 @@ RSpec.describe "Changes that put an app online" do
     it "is never passed in one root either, where one plan would make both in no order" do
       change = stopped_before_it(web)
       change.update_columns(state: "rejected")
-      expect(failure_of(put_back("payments"))).to eq("#{unsigned}edit shop.example.net's policy on web-1's Access Control tab first, which sets it up, then try again. Nothing was changed")
+      expect(failure_of(put_back("payments"))).to eq("#{unsigned}save shop.example.net's policy again on web-1's Access Control tab first, which sets it up, then try again. Nothing was changed")
       cloudflare_has("shop.example.net") # as it is once somebody did
       ChangeRequest.last.update_columns(state: "rejected")
       expect(failure_of(put_back("payments"))).to be_nil

@@ -59,16 +59,16 @@ module Runs
       repo = workspace.join("repo")
       repo.glob("tf-config/tenants/*/access_control_*.tf").sort.each_with_object({}) do |file, found|
         match = Generated::AccessControlFile::PATH.match(file.relative_path_from(repo).to_s) or next
-        file.read.scan(/^\s*\{ hostname = "([^"]+)"/).flatten.each { found[_1] = [ Tenants::Roots.key_at(match[:root]), match[:name] ] }
+        Generated::AccessControlFile.read(file.read).each { found[_1["hostname"]] = [ Tenants::Roots.key_at(match[:root]), match[:name] ] }
       end
     end
 
     # The change that is to apply it, where there is one; else what does. Putting a root back that has both would make them in no order,
     # so there it is a change of the sign-in, which applies that alone.
     def sign_in_way(host, tenant, name, together)
-      open = AccessControl.changes_for(tenant, name).pending.where.not(merge_sha: nil).order(:id).first
+      open = AccessControl.changes_for(tenant, name).pending.order(:id).first # of any kind: each plans what main has
       return "finish change ##{open.id} first" if open
-      return "edit #{host}'s policy on #{name}'s Access Control tab first, which sets it up" if together
+      return "save #{host}'s policy again on #{name}'s Access Control tab first, which sets it up" if together
 
       "put #{Tenants::Roots.label(tenant)} back as it should be first"
     end

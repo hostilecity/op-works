@@ -30,6 +30,13 @@ module Generated
       "A path starts with / and has no spaces or quotes." unless BYPASS.match?(path.to_s)
     end
 
+    ROW = /^\s*\{ hostname = (".*?"), allow = (".*?"), session = (".*?"), bypass = \[(.*)\] \},$/
+
+    # The hostnames that such a file has, as they were given to it; nil without a file.
+    def self.read(text)
+      text&.scan(ROW)&.map { |host, allow, session, bypass| { "hostname" => JSON.parse(host), "allow" => JSON.parse(allow), "session" => JSON.parse(session), "bypass" => JSON.parse("[#{bypass}]") } }
+    end
+
     # moved_from: the instance's name before a rename (INSTANCE-RENAME, Moved).
     def initialize(tenant:, name:, hostnames:, moved_from: nil)
       raise ArgumentError, "Cloudflare Access is only in a new tenant's root" unless Tenants::Roots::NAME.match?(tenant.to_s)

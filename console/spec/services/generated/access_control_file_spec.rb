@@ -23,6 +23,12 @@ RSpec.describe Generated::AccessControlFile do
     expect(described_class::PATH.match?("tf-config/projects/fleet/access_control_web.tf")).to be(false)
   end
 
+  it "reads back the hostnames that it was given" do
+    odd = [ hosts.first.merge("bypass" => [ "/a&b/'c'", "/x=1,(y)" ]), hosts.last ]
+    [ hosts, odd, [] ].each { expect(described_class.read(file(_1).content)).to eq(_1) }
+    expect(described_class.read(nil)).to be_nil
+  end
+
   it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-access-control/example)" do
     fixture = Rails.root.join("../tf-config/test-access-control/example")
     expect(fixture.join("access_control_web.tf").read).to eq(file.content)

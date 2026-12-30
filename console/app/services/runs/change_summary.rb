@@ -37,10 +37,12 @@ module Runs
 
     # plan: a TerraformPlan or a CombinedPlan, or nil for a services change with no Terraform. services: what a services
     # change's check found, or the services a request installs (ServiceRules).
-    def self.for(change, plan, services: nil) = new(change, plan, services:).to_h
+    # kept: the hostnames that lose their sign-in in git, and that Cloudflare asks one for all the same (CloudflareRules).
+    def self.for(change, plan, services: nil, kept: []) = new(change, plan, services:, kept:).to_h
 
-    def initialize(change, plan, services: nil)
+    def initialize(change, plan, services: nil, kept: [])
       @change = change
+      @kept = kept
       @plans = if plan.nil? then {}
       elsif plan.respond_to?(:plans) then plan.plans
       else { change.roots.first => plan }

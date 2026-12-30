@@ -20,7 +20,7 @@
     <% list_rows = AccessAllowList.includes(:members).order(:name).to_a %>
     <% waiting = rows.count { _1.state == :pending } %>
     <dl class="figs" id="access_tiles">
-      <div><dt>Protected</dt><dd><%= control.hosts.size %> <small><%= "#{waiting} pending" if waiting.positive? %></small></dd></div>
+      <div><dt>Protected</dt><dd><%= control.hosts.size - rows.count { _1.state == :missing } %> <small><%= "#{waiting} pending" if waiting.positive? %></small></dd></div>
       <div><dt>Configuration</dt><dd><%= control.drift.any? ? service_dot(differences_state(control.drift), "warn") : "As it should be" %></dd></div>
       <div><dt>Allow lists</dt><dd><%= lists.any? ? lists.size : list_rows.size %>
         <small><%= lists.any? ? list_rows.select { lists.include?(_1.name) }.map { "#{_1.name}, #{pluralize(_1.members.size, 'address')}" }.join("; ") : "None used yet" %></small></dd></div>
@@ -41,6 +41,7 @@
                   <% if opens %><%= link_to "", opens, class: "hit", "aria-label": row.state == :pending ? "Review change ##{row.change.id}" : "Open #{row.hostname}" %><% end %>
                   <div class="who"><%= list_tile(:shield, color) %><span><strong><%= row.hostname %></strong><% if row.host %> <small><%= row.host.allow %> · <%= row.host.session_words %> · <%= pluralize(row.host.bypass.size, "bypass path") %></small><% end %></span></div>
                   <% detail = if row.state == :pending then access_change_words(row.change)
+                     elsif row.state == :missing then row.change && link_to("Change ##{row.change.id} didn't finish", change_request_path(row.change), class: "lk")
                      elsif row.state == :drifted then safe_join([ "#{pluralize(row.drift.size, "difference")} · ", link_to("Configuration", instance_path(instance, tab: "overview", anchor: "drift_heading"), class: "lk") ])
                      end %>
                   <div class="sta"><%= list_status(kind, words, detail:) %></div>
@@ -79,9 +80,9 @@
           <p class="note">Shared by every instance with Cloudflare Access.</p>
         </section>
         <section class="card" aria-labelledby="access_about_heading" id="access_about">
-          <%= render layout: "shared/setting", locals: { title: "Remove Cloudflare Access", id: "access_about_heading", state: ("#{access_change_words(control.pending_change)}: wait for it first." if !control.removable? && control.pending_change) } do %>
+          <%= render layout: "shared/setting", locals: { title: "Remove Cloudflare Access", id: "access_about_heading", state: ("#{access_change_words(control.blocking_change)}: wait for it first." if control.blocking_change) } do %>
             <% if control.removable? %><%= link_to "Remove", access_tab_path(instance, dialog: "remove"), id: "remove_access_control", class: "bs bad", "aria-label": "Remove Cloudflare Access" %>
-            <% elsif !control.pending_change %><span class="act-why" id="access_kept">Remove protection from every hostname first</span><% end %>
+            <% elsif !control.blocking_change %><span class="act-why" id="access_kept">Remove protection from every hostname first</span><% end %>
           <% end %>
           <%= render layout: "shared/details", locals: { id: "access_details" } do %>
             <dl class="kvs">

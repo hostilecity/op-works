@@ -50,16 +50,26 @@ class AccessControlRequest
   def submit!(actor:)
     RequestLock.hold(self) do
       make_list!(actor) if operation == "install" && first_list?
-      ChangeRequest.propose!(root: instance.tenant, kind: "access_control", title: title.first(120), files:, actor:,
-                             audit: { "access_control" => operation, "hostname" => hostname, "path" => path }.compact)
+      parts = { root: instance.tenant, kind: "access_control", title: title.first(120), files:, actor:, audit: { "access_control" => operation, "hostname" => hostname, "path" => path }.compact }
+      stopped = stopped_change&.lock!
+      if stopped && !stopped.access_to_take_over?
+        errors.add(:base, "Change ##{stopped.id} is running again.")
+        raise ActiveRecord::Rollback
+      end
+      stopped&.update!(state: "superseded") # one open change for each file
+      ChangeRequest.propose!(**parts).tap { stopped&.superseded!(by: _1, actor:) }
     end
   end
+
+  # The change on main that stopped, whose place this one takes, or nil: this one's plan has all that main has, so it brings what that one
+  # didn't, or takes it away. If this one ends unmerged, that one is open again (ChangeRequest#reopen_taken_back!).
+  def stopped_change = (control.pending_change unless control.blocking_change || operation == "put_online")
 
   # Why the operation can't open a change now, or nil: what the dialogs say before anything is typed.
   def refusal
     return control.refusal if control.refusal
-    if (open = control.pending_change)
-      return "Change ##{open.id} on #{instance.name}'s Cloudflare Access is open: approve or reject it first."
+    if (open = control.pending_change) && open != stopped_change
+      return "Change ##{open.id} on #{instance.name}'s Cloudflare Access is open: #{open.merged? ? 'finish it' : 'approve or reject it'} first."
     end
     renaming = ChangeRequest.pending_for(instance)
     return "Change ##{renaming.id} renames #{instance.name}: finish it first." if renaming&.kind == "rename"
@@ -96,7 +106,12 @@ class AccessControlRequest
     end
   end
 
+  # Main has the policy as it is, and Cloudflare hasn't: the change has nothing to merge, and sets it up (ChangeRequest#of_main?).
+  def sets_up? = operation == "edit" && control.host(hostname.to_s)&.to_file&.slice("allow", "session") == { "allow" => allow, "session" => session } && !control.in_place?(hostname)
+
   def title
+    return "Set up #{hostname}'s sign-in" if sets_up?
+
     name = instance.name
     { "install" => "Install Cloudflare Access on #{name}", "protect" => "Protect #{hostname} on #{name}", "edit" => "Edit #{hostname}'s Access policy",
       "add_bypass" => "Bypass #{path} on #{hostname}", "remove_bypass" => "Remove bypass path #{path} from #{hostname}",
@@ -108,7 +123,7 @@ class AccessControlRequest
   # What it writes: its file, and the root's variables.tf with the first there or without the last.
   def files
     tenant = instance.tenant
-    file = operation == "remove" ? { "delete" => control.path } : { "access_control" => { "tenant" => tenant, "name" => instance.name, "hostnames" => hostnames } }
+    file = operation == "remove" ? { "delete" => control.path } : { "access_control" => { "tenant" => tenant, "name" => instance.name, "hostnames" => hostnames, "main" => (true if sets_up?) }.compact }
     variables = case operation
     when "install", "put_online" then { "access" => true } if !control.installed? && control.others_in_root.empty?
     when "remove" then { "access" => false } if control.others_in_root.empty?
@@ -158,6 +173,8 @@ class AccessControlRequest
   def check_protect
     return errors.add(:base, "Type a hostname, such as app.example.com.") unless Generated::AccessControlFile::HOST.match?(hostname.to_s)
 
+    outside = zone_refusal and return errors.add(:base, outside)
+
     claimed = AccessControl.claims[hostname]
     if claimed.include?(control.path)
       errors.add(:base, "#{hostname} is protected on #{instance.name} already.")
@@ -171,10 +188,18 @@ class AccessControlRequest
 
   def check_put_online = check_protect
 
+  # Cloudflare takes an application only for a hostname in the account's own zones, and says so only when it is applied.
+  def zone_refusal
+    zones = Integrations::Cloudflare.zones
+    return "Whether #{hostname} is in one of your zones can't be told. #{Integrations::Cloudflare.refusal}" if zones.nil?
+
+    "#{hostname} isn't in a zone the Cloudflare token can edit: #{zones.map(&:name).to_sentence}." if zones.none? { hostname == _1.name || hostname.end_with?(".#{_1.name}") }
+  end
+
   def check_edit
     current = known_host or return
     check_policy
-    errors.add(:base, "Nothing changes: pick another list or session.") if errors.none? && current.allow == allow && current.session == session
+    errors.add(:base, "Nothing changes: pick another list or session.") if errors.none? && current.allow == allow && current.session == session && !sets_up?
   end
 
   def check_policy

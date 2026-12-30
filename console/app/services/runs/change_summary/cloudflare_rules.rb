@@ -13,9 +13,11 @@ module Runs
       def about_access_control
         deleted = @actions.select { _1.type == APPLICATION && _1.delete? }.map { _1.before("domain") }
         (AccessControl.taken_out(@change) - deleted).each do |host|
+          @carries_on = true
+          next row(host, "Still asks for a sign-in", note: "By an application in Cloudflare that the console doesn't manage") if @kept.include?(host)
+
           row(host, "No longer protected", note: "Its sign-in isn't in Cloudflare now", gone: true)
           effect("bad", "#{host} is open to anyone who can reach it")
-          @carries_on = true
         end
       end
 

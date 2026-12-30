@@ -523,8 +523,15 @@ class ChangeRequest < ApplicationRecord
   # request and merges nothing: its file is main's already, as a merged change's is.
   def checks_main? = kind == "services" && files.first.to_h.dig("services", "main") == true
 
-  # A change of main as it is, with nothing to merge: Check and approve's, an allow list's save (ADR 0025), or Put it back's.
-  def of_main? = checks_main? || kind == "access_list" || puts_back?
+  # A change of main as it is, with nothing to merge: Check and approve's, an allow list's save (ADR 0025), Put it back's, or a sign-in that
+  # main has and Cloudflare hasn't (AccessControlRequest#sets_up?).
+  def of_main? = checks_main? || kind == "access_list" || puts_back? || sets_up_access?
+
+  def sets_up_access? = kind == "access_control" && files.first.to_h.dig("access_control", "main") == true
+
+  # An instance's Cloudflare Access on main that stopped: another change of it may take its place. One that empties a list, or is of
+  # several instances, only takes sign-ins away, which another wouldn't finish.
+  def access_to_take_over? = kind == "access_control" && merged? && (failed? || waiting_for_approval?) && access_list.nil? && AccessControl.entries(self).one?
 
   # Put it back (APPLY-MAIN).
   def puts_back? = kind == "put_back"
@@ -607,21 +614,47 @@ class ChangeRequest < ApplicationRecord
 
   # Tried again, it is taken again. False when that isn't possible: it is running itself.
   def take_back_again!(actor:)
-    move = takes_back&.lock!
-    return true if move.nil? || merged? || move.superseded? || move.applied?
-    return false unless move.move_to_take_back?
+    taken = (takes_back || stopped_access)&.lock!
+    return true if taken.nil? || merged? || taken.superseded? || taken.applied?
+    return false unless taken.move_to_take_back? || taken.access_to_take_over?
 
-    move.superseded!(by: self, actor:)
+    taken.superseded!(by: self, actor:)
     true
   end
 
-  # The stopped move that this one was to take back is open again once this one failed or ended unmerged, whatever may
-  # still become of this one: main names its disk, and the data may be on the other.
-  def reopen_taken_back!
-    return if merged? || !moves_data? || self.class.pending.exists?(target_path:)
+  # The one on main whose place this one took and gave back, for a change of Cloudflare Access that never got there.
+  def stopped_access = (self.class.pending.where(target_path:).where.not(id:).find(&:access_to_take_over?) if kind == "access_control" && !merged?)
 
-    move = self.class.where(superseded_by_id: id, state: "superseded").where.not(merge_sha: nil).find(&:moves_data?) or return
-    move.update!(state: "failed", superseded_by: nil, failure: move.failure.to_s.delete_suffix("Superseded by change ##{id}.").strip)
+  # What this one was to take back is open again once this one failed or ended unmerged, whatever may still become of this one:
+  # main names a move's disk, and the data may be on the other; or main has a sign-in that Cloudflare hasn't, or the other way round.
+  # In the transaction that ends this one, so that one of the two is always open.
+  def reopen_taken_back!
+    return if merged? || self.class.pending.exists?(target_path:)
+
+    taken_over&.open_again!(self)
+  end
+
+  # The merged change whose place this one took, or nil.
+  def taken_over = (self.class.where(superseded_by_id: id, state: "superseded", kind:).where.not(merge_sha: nil).find { moves_data? ? _1.moves_data? : kind == "access_control" } if moves_data? || kind == "access_control")
+
+  def open_again!(after) = update!(state: "failed", superseded_by: nil, failure: failure.to_s.delete_suffix("Superseded by change ##{after.id}.").strip)
+
+  OFF_MAIN = "Main no longer has it, so it ended. Nothing more was done.".freeze
+
+  # Main has nothing of this merged change any more: it was changed back on GitHub (AccessControl.off_main?). Nothing of it is left to
+  # finish. Where main then has what a change had whose place this one took, that one is open again; one in between has ended too.
+  # now: { path => its hostnames on main }.
+  def end_off_main!(now, actor:)
+    self.class.transaction do
+      lock!
+      before = taken_over
+      was = state
+      update!(state: "superseded", superseded_by: nil, replan_head_sha: nil, failure: OFF_MAIN)
+      Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => [ was, "superseded" ] })
+      next unless before
+
+      AccessControl.off_main?(before, now) ? before.end_off_main!(now, actor:) : before.open_again!(self)
+    end
   end
 
   # An instance's changes that move a service's data, under each name it had: none of an earlier instance's, retired since.
@@ -902,7 +935,7 @@ class ChangeRequest < ApplicationRecord
   # Abandon; a rename is finished, then renamed back), a Detach is finished, moved data is tried again or moved back
   # (MountMoveRequest), rules that aren't applied would be opened by another change, listed nowhere, and a hostname whose
   # sign-in isn't there would come online without it (Runs::SignInFirst). So one of Cloudflare Access is finished too: its own part is
-  # planned alone, so it always can be.
+  # planned alone, and one that Cloudflare never accepts gives way to another of the same instance (access_to_take_over?).
   def merged_reject_refusal
     return unless merged?
 
@@ -1381,14 +1414,13 @@ class ChangeRequest < ApplicationRecord
 
     values = { state: "failed", failure: message.to_s.first(1000), put_back_root:, dismissed_at: nil, dismissed_by_label: nil, updated_at: Time.current }
     values.merge!(APPROVAL_CLEARED) if final && !merged?
-    failed = self.class.where(id:, state: from).update_all(values).positive?
-    if failed && !reload.plan_again?
+    failed = self.class.transaction { self.class.where(id:, state: from).update_all(values).positive?.tap { |ended| reload.reopen_taken_back! if ended } }
+    if failed && !plan_again?
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
       close_pull!(actor: Audit::SYSTEM)
       drop_first_copy!(actor: Audit::SYSTEM)
     end
-    reopen_taken_back! if failed
     InstanceKey.kept!(self) if failed && !merged? && removes_key?
     SshKey.kept!(self) if failed && !merged? && removes_common_key?
     ConsoleKeyRotation.settle!(self) if failed && (rotates_consoles_key? || removes_consoles_key?)
