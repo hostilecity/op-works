@@ -35,7 +35,7 @@ It needs a promoted image (Images). The request opens a change; approving it mer
 
 ## 2. Firewall (OPNsense)
 
-The runner has a VLAN of its own, so everything it reaches crosses OPNsense, the console's instance included. The tenant's **Access** tab makes these rules, not you by hand:
+The runner has a VLAN of its own, so everything it reaches crosses OPNsense, the console's instance included. The tenant's **Network** tab makes these rules, not you by hand:
 
 | It needs | A public tenant | A protected tenant |
 |---|---|---|

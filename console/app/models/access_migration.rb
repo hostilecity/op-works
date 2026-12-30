@@ -10,7 +10,7 @@
 #      only, with no create or destroy of any filter, NAT rule or alias (Runs::ChangeRequestWork#refuse_migration_plan!).
 #
 # Grants on another tenant's VMs whose source is this tenant migrate with that tenant. Legacy VMs' files stay as they
-# are. state, moved and files are what it would propose now, also read by the tenant's Access tab before it's opened.
+# are. state, moved and files are what it would propose now, also read by the tenant's Network tab before it's opened.
 class AccessMigration
   include ActiveModel::Model
 
@@ -59,7 +59,7 @@ class AccessMigration
   def state = (@state ||= self.class.convert(tenant.key, files.map { |vm, s| [ vm.name, s ] }).merge("moved" => moved))
 
   # VMs' own files ([[name, state]]) as one tenant's: every port they declare, their grants as rules (rules), their
-  # egress. Also how a legacy tenant's Access tab reads its VMs' files, read-only.
+  # egress. Also how a legacy tenant's Network tab reads its VMs' files, read-only.
   def self.convert(key, files)
     vms = files.to_h do |name, s|
       [ name, { "host" => s["host"], "ports" => s["exposures"].to_h.transform_values { { "ports" => Array(_1["ports"]), "protocol" => _1["protocol"] } } } ]

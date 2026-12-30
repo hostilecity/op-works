@@ -23,7 +23,7 @@ About two hours, on one throwaway instance and the one that takes over its volum
 
 ### Choose the tenant
 
-Use a **public** tenant that has another instance, where another tenant is allowed to reach that instance on port 443. The tenant's Access tab lists its rules. This runbook calls them:
+Use a **public** tenant that has another instance, where another tenant is allowed to reach that instance on port 443. The tenant's Network tab lists its rules. This runbook calls them:
 
 | Here | What it is |
 |---|---|

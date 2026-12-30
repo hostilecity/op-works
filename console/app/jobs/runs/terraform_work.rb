@@ -272,7 +272,7 @@ module Runs
     # Returns the parsed plan.
     # target: what to plan alone (-target), one address or several: a move's DNS record (Runs::ApplyJob), or sign-ins' modules.
     # record_settings: the checkout is main's head (a plan of main, or of the merged commit), whose network project's
-    # tenant settings the Access tabs show (NetworkSetting, ACCESS-V3); never a pull request's head, which may stand on an
+    # tenant settings the Network tabs show (NetworkSetting, ACCESS-V3); never a pull request's head, which may stand on an
     # older main or hold unmerged values. Also on for every plan inside on_main.
     def terraform_plan(log, workspace, root, lock: false, target: nil, record_settings: @record_settings)
       key = root_key(workspace, root)
@@ -289,7 +289,7 @@ module Runs
       text = json.read
       json.delete # it holds every variable in clear: gone as soon as it is read
       Runs::TerraformPlan.parse(text).tap do |plan|
-        # The network project's tenant settings, for the Access tabs' built-in rows (ACCESS-V3): the web app has no checkout.
+        # The network project's tenant settings, for the Network tabs' built-in rows (ACCESS-V3): the web app has no checkout.
         NetworkSetting.record!(plan, run: @run) if record_settings && key == Tenants::Roots::NETWORK
       end
     rescue JSON::ParserError

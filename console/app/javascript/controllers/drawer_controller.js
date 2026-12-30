@@ -1,6 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
 
-// The Access tabs' add-rule drawer (ACCESS-V3): drawn open by the server, it becomes a modal dialog here, so focus stays
+// The Network tabs' add-rule drawer (ACCESS-V3): drawn open by the server, it becomes a modal dialog here, so focus stays
 // inside it and the page behind is inert. Escape, Close, Cancel or a click on the dimmed page closes it: the address
 // goes back to the tab's, and focus back to the button that opened it. Without script, Close and Cancel are links.
 export default class extends Controller {

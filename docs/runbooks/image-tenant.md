@@ -10,7 +10,7 @@ A build makes up to three throwaway VMs there, one after the other: `check-<vers
 
 ## 2. What it must allow
 
-Built into every tenant: an address (DHCP), DNS, time, and SSH from `tenant_management`. The rest are rules you add on its **Access** tab, all TCP:
+Built into every tenant: an address (DHCP), DNS, time, and SSH from `tenant_management`. The rest are rules you add on its **Network** tab, all TCP:
 
 | The VMs reach | Port | For | Rule |
 |---|---|---|---|

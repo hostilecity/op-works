@@ -3,7 +3,7 @@
 # scheme. Each is one change of the instance's services file (the route) and, when a hostname comes or goes, its tunnel
 # file (the record), through ServicesRequest: planned, approved, then Terraform applies the record and Ansible the
 # configuration. An edit changes the target or the scheme only; a new hostname is a new route. Access rules are never
-# touched: they are managed on the Access tabs as for any instance (owner, 2026-12-17).
+# touched: they are managed on the Network tabs as for any instance (owner, 2026-12-17).
 class TunnelRoute
   include ActiveModel::Model
 

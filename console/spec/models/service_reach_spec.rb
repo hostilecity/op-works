@@ -132,7 +132,7 @@ RSpec.describe ServiceReach do
       fleet.update_columns(tenant: "legacy/fleet")
       expect(row.note).to eq("fleet-1 is in a legacy tenant. Allow it in OPNsense.")
       fleet.update_columns(dns_name: "other.example.net")
-      expect(row.note).to eq("Its address isn't an instance's here. Allow it on the Access tab.")
+      expect(row.note).to eq("Its address isn't an instance's here. Allow it on the Network tab.")
       Integration.for("fleet_cmdb").update_columns(settings: { "url" => "https://a b" })
       expect(row.note).to eq("Its address isn't known. Save it in Settings.")
     end

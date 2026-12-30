@@ -157,7 +157,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#move_refused").text).to include("fleet (Legacy) has no instances left to move.")
     end
 
-    it "shows the legacy tenant's Access tab: ports in, grants out and egress, and its VMs on tenant fleet's network" do
+    it "shows the legacy tenant's Network tab: ports in, grants out and egress, and its VMs on tenant fleet's network" do
       vm("web", tenant: "legacy/shadetree", network: "public")
       tenant("shadetree", posture: "public", vlan: 2801, subnet: "10.28.192.0/28")
       access("sandbox", network: "protected", tenant: nil,
@@ -176,7 +176,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       change(kind: "access", target_path: Generated::AccessFile.path_for("deleted"), files: [ { "access" => { "name" => "deleted", "state" => nil } } ]) # a file the last change deleted
 
       get legacy_tenant_path("fleet", tab: "access")
-      expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Access")
+      expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Network")
       rows = ->(heading) { page.css("section[aria-labelledby=#{heading}] .tn").map { |row| row.css(".who, .ce, .sta, .why").map { _1.text.squish }.reject(&:empty?) } }
       # ACCESS-PORTS: its VMs' own files read as rules, one per source, read-only.
       expect(rows.("inbound_heading")).to eq([ [ "Legacy protected /24 10.27.0.0/24", "to sandbox · postgres 5432/tcp", "Active" ],
@@ -236,7 +236,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(banner).to eq([ "bad", "Services couldn't be checked", "db", instance_path(db, tab: "services") ])
       expect(page.at_css(".cap").text.squish).to include("2 of 13 places used", "4vCPU", "8 GBMemory", "80 GBDisk")
       expect(page.at_css(".cap .slots")["aria-label"]).to eq("2 of 13 places used: 2 running")
-      expect(tabs).to eq([ "Instances, 1 needs you", "Access", "Activity", "Settings" ])
+      expect(tabs).to eq([ "Instances, 1 needs you", "Network", "Activity", "Settings" ])
       expect(names).to eq(%w[db api])
       expect(fourth).to eq([ "Backup agent", "Not read yet" ]) # no catalog read: the role's name; api's file hasn't been read
       StoredCatalog.create!(entries: { "backup_agent" => ": not yaml: [" }, commit_sha: "a" * 40, synced_at: Time.current)
@@ -280,7 +280,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
                             files: [ { "tenant_access" => { "tenant" => "web", "state" => { "tenant" => "web", **state, "rules" => state["rules"] + [ rule.("r000003", "tenant", "api", "reports") ] } } } ])
       get tenant_path("web")
       expect(connections.first.map(&:first)).to eq([ "The internet", "billing" ])
-      expect(tabs).to include("Access, 1 needs you")
+      expect(tabs).to include("Network, 1 needs you")
     end
 
     it "says an instance's backups as its status, and counts it, but not one that is only off" do
@@ -307,7 +307,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       allow_any_instance_of(Tenant).to receive(:vm_count).and_return(Tenants::VM_ADDRESSES)
       get tenant_path("web")
       expect(banner).to eq([ "bad", "Change didn't finish", "Resize db", change_request_path(failed) ])
-      expect(tabs).to eq([ "Instances", "Access", "Activity, 2 need you", "Settings" ])
+      expect(tabs).to eq([ "Instances", "Network", "Activity, 2 need you", "Settings" ])
       expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request instance")
       expect(page.at_css("#request_refused").text).to eq("Full: retire an instance to request another.")
     end

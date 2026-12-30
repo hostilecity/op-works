@@ -4,7 +4,7 @@
 # tf-config/projects/network/networks.auto.tfvars, the values modules/tenant gets. The web app has no checkout, so the
 # worker records them at each plan of main's network project (Runs::TerraformWork#terraform_plan with record_settings:
 # a plan of main, or of the merged commit; never a pull request's head, which may hold older or unmerged values); the
-# Access tabs' built-in rows read them here. One row, replaced each time.
+# Network tabs' built-in rows read them here. One row, replaced each time.
 class NetworkSetting < ApplicationRecord
   def self.latest = order(read_at: :desc, id: :desc).first
 

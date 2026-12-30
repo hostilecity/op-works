@@ -65,7 +65,7 @@
             <% end %>
           </ul>
         <% end %>
-        <p class="note">Any other hostname on this tunnel gets a 404. Routes change no access rule: manage those on the Access tabs.</p>
+        <p class="note">Any other hostname on this tunnel gets a 404. Routes change no access rule: manage those on the Network tabs.</p>
       </section>
       <% lines = Array(vm["journal"]) %>
       <% errors = lines.count { %w[ERR FTL].include?(_1["level"]) } %>

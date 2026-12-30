@@ -1,4 +1,4 @@
-# A tenant's Access tab (ACCESS-PORTS; mockups access-v4-tenant.html, access-v4-tenant-states.html): its inbound rules,
+# A tenant's Network tab (ACCESS-PORTS; mockups access-v4-tenant.html, access-v4-tenant-states.html): its inbound rules,
 # each a source and its targets (VM ports), and its outbound rules, read from its access file as main has it and as its
 # open change would leave it. Read-only: each row's actions are TenantAccessRequest operations.
 #
