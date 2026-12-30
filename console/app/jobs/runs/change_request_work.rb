@@ -221,8 +221,7 @@ module Runs
       left = AccessControl.taken_out(change) - deleted
       return if left.empty?
 
-      domains = access_read { cloudflare_access(@root_workspaces.fetch(change.root)).app_domains }
-      @kept_sign_ins = left.select { |host| domains.include?(host) || domains.include?("*.#{host.split('.', 2).last}") }
+      @kept_sign_ins = access_read { cloudflare_access(@root_workspaces.fetch(change.root)).asking(left) }
     end
 
     # A root's plan. A change of Cloudflare Access plans its own instances' modules alone (-target), as an app put online does its

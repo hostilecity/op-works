@@ -38,7 +38,7 @@ module Generated
       return if text.nil?
 
       rows = text.scan(ROW).to_h { |host, allow, session, bypass| [ JSON.parse(host), { "hostname" => JSON.parse(host), "allow" => JSON.parse(allow), "session" => JSON.parse(session), "bypass" => JSON.parse("[#{bypass}]") } ] }
-      text.gsub(/^\s*#.*/, "").scan(/\bhostname\s*=\s*"([^"]+)"/).flatten.uniq.map { rows.fetch(_1, { "hostname" => _1 }) }
+      text.gsub(/^\s*#.*/, "").scan(/\bhostname"?\s*[=:]\s*"([^"]+)"/).flatten.uniq.map { rows.fetch(_1, { "hostname" => _1 }) }
     end
 
     # moved_from: the instance's name before a rename (INSTANCE-RENAME, Moved).

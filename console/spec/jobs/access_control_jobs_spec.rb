@@ -320,6 +320,8 @@ RSpec.describe "Cloudflare Access runs" do
       Run.where(job_type: "propose").order(:id).last.tap { Runs::ProposeJob.perform_now(_1.id) }.reload.tap { change.reload }
     end
 
+    def app(domain, *decisions) = { domain:, policies: decisions.map { { decision: _1 } } }
+
     def hosts = AccessControl.new(vm).hosts.map(&:hostname)
 
     it "ends once it was changed back on GitHub, planning nothing, and the console no longer has its hostname" do
@@ -370,7 +372,10 @@ RSpec.describe "Cloudflare Access runs" do
                                                                     { "ok" => true, "text" => "Lists identity providers", "access_login" => { "onetimepin" => "yes" } } ], last_checked_at: 1.minute.from_now)
       form = AccessControlRequest.new(instance: vm, operation: "edit", hostname: "shadetree.example.com", allow: "owner-only", session: "24h")
       change = form.submit!(actor: operator) || raise(form.errors.full_messages.to_sentence)
-      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      checked = Run.where(job_type: "propose").order(:id).last
+      Runs::ProposeJob.perform_now(checked.id)
+      expect(checked.reload).to have_attributes(state: "succeeded", failure_said: nil)
+      expect(lines(checked).last).to end_with("Main as it is waits for approval.")
       expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil, pr_number: nil)
       expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
       run = Run.where(job_type: "apply").order(:id).last
@@ -382,13 +387,18 @@ RSpec.describe "Cloudflare Access runs" do
     end
 
     it "says of a hostname that loses its sign-in whether Cloudflare still asks for one, with an application that Terraform doesn't have" do
-      merged!([ "a.example.com", "b.example.com", "c.example.com", "d.other.example.com" ], state: "applied")
+      open = %w[e.example.com f.example.com g.example.com h.example.com i.open.example.com j.mixed.example.com]
+      merged!([ "a.example.com", "b.example.com", "c.example.com", "d.other.example.com", *open ], state: "applied")
       plan_json(access_plan(%w[delete]).tap { |json| json["resource_changes"].first["change"].merge!("before" => { "domain" => "c.example.com" }, "after" => nil) })
-      stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json([ { domain: "a.example.com" }, { domain: "b.example.com/admin" }, { domain: "*.other.example.com" } ]))
+      stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json([
+        app("a.example.com", "allow", "deny"), app("b.example.com/admin", "allow"), app("*.other.example.com", "allow"), app("*.example.com", "bypass"),
+        app("e.example.com", "allow", "bypass"), app("f.example.com"), { domain: "g.example.com" }, app("h.example.com", nil), app("*.open.example.com", "bypass"),
+        app("j.mixed.example.com", "bypass"), app("*.mixed.example.com", "allow")
+      ]))
       change = protect!("shadetree.example.com")
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       facts = change.reload.plan_facts
-      expect(facts["effects"].map { _1["text"] }).to contain_exactly("b.example.com is open to anyone who can reach it", "c.example.com is open to anyone who can reach it")
+      expect(facts["effects"].map { _1["text"] }).to match_array([ "b.example.com", "c.example.com", *open ].map { "#{_1} is open to anyone who can reach it" })
       expect(facts["rows"].select { _1["value"] == "Still asks for a sign-in" }.map { [ _1["label"], _1["note"] ] }).to eq(%w[a.example.com d.other.example.com].map { [ _1, "By an application in Cloudflare that the console doesn't manage" ] })
     end
   end

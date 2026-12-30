@@ -27,7 +27,7 @@ RSpec.describe Generated::AccessControlFile do
     odd = [ hosts.first.merge("bypass" => [ "/a&b/'c'", "/x=1,(y)" ]), hosts.last ]
     [ hosts, odd, [] ].each { expect(described_class.read(file(_1).content)).to eq(_1) }
     expect(described_class.read(nil)).to be_nil
-    by_hand = %(# hostname = "not.example.com"\n  hostnames = [{hostname="tight.example.com", allow = "team"},\n    {\n      hostname = "long.example.com"\n    }]\n)
+    by_hand = %(# hostname = "not.example.com"\n  hostnames = [{hostname="tight.example.com", allow = "team"},\n    {\n      "hostname" : "long.example.com"\n    }]\n)
     expect(described_class.read(by_hand)).to eq([ { "hostname" => "tight.example.com" }, { "hostname" => "long.example.com" } ])
   end
 
