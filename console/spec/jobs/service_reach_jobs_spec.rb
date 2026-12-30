@@ -374,6 +374,43 @@ RSpec.describe "Changes that open what a service must reach" do
       expect(PostgresUse.made!(instance, nil)).to be_nil
     end
 
+    describe "whose PostgreSQL other instances may use" do
+      let(:change) do
+        files, reach = PostgresUse.asked_parts(tenant: Tenant.by_key("shop"), rail: Tenant.by_key("shop").rail_for(nil), name: "web-1", host: "web-1.example.net", parts: [ [], nil ])
+        ChangeRequest.propose!(root: "shop", title: "Request web-1 in shop", actor: operator, reach:, files: [ write, *files ])
+      end
+
+      def exposed = PortExposure.joins(:instance).where(instances: { tenant: "shop", name: "web-1" }).pluck(:name, :ports)
+
+      def seen
+        run = Run.create!(job_type: "plan", root: "shop", parameters: { "root" => "shop" }, **Run.starter_columns(operator))
+        Runs::InstanceSync.new(run:, tenant: "shop", plan: Runs::TerraformPlan.parse(fleet_plan_with("web-1", "update").to_json), now: Time.current).call
+      end
+
+      before do
+        propose(change)
+        stub_ci(ci_passed, branch: change.branch)
+      end
+
+      it "has its port exposed by its apply, when a plan saw it before that was done: one that stopped, and was tried again" do
+        change.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: Time.current)
+        seen
+        expect(exposed).to eq([]) # it isn't applied yet
+        main_has(change)
+        change.plan_again!(actor: operator)
+        propose(change)
+        apply(change)
+        expect([ change.failure, change.state, exposed ]).to eq([ nil, "applied", [ [ "postgres", [ "5432" ] ] ] ])
+      end
+
+      it "has its port exposed by the first plan that sees it, once it is applied" do
+        apply(change)
+        expect([ change.failure, change.state, exposed ]).to eq([ nil, "applied", [] ])
+        seen
+        expect(exposed).to eq([ [ "postgres", [ "5432" ] ] ])
+      end
+    end
+
     it "makes no instance when the rules fail, and keeps them when the instance fails", :records_steps do
       change = request_it
       propose(change)
