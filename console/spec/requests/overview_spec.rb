@@ -1,7 +1,7 @@
 require "rails_helper"
 
-# The Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html): what needs the owner, his network, the room left and the
-# newest changes, of every tenant.
+# The Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html): what needs the owner, the room left and the newest
+# changes, of every tenant.
 RSpec.describe "Overview", :signed_in, type: :request do
   before { Heartbeat.beat!("worker") }
 
@@ -409,43 +409,6 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(things.map(&:last)).to eq(changes.map { change_request_path(_1) })
       expect(more.call).to eq({})
       expect(page.at_css(".needs.all")).to be_present
-    end
-  end
-
-  describe "the network" do
-    def drawn = page.css(".stage .nd").map { _1.text.squish }
-
-    it "draws the tenants by posture with their places, and says in words what the lines do" do
-      sample_network!
-      get root_path
-      expect(page.css(".stage h3").map { _1.text.squish }).to eq(%w[Public Protected Private])
-      expect(drawn).to include("shopcache-1, db-1, web-1 and 2 more Reaches payments on 5432. Reached by identity on 443", "mediaNo instances yet", "Legacylb, proxy-1 Reaches build on 22")
-      card = page.css(".stage .nd").find { _1.at_css("strong").text == "shop" }
-      expect([ card["href"], card.at_css(".slots")["aria-label"], card.css(".slots i").size ]).to eq([ tenant_path("shop"), "5 of 13 places used: 5 running", 13 ])
-      legacy = page.css(".stage .nd").find { _1.at_css("strong").text == "Legacy" }
-      expect([ legacy["href"], legacy.at_css(".slots")["aria-label"], legacy.css(".slots i").size ]).to eq([ legacy_tenant_path("platform"), "2 instances: 2 running", 2 ])
-      expect(page.css(".stage .pts text").map(&:text)).to match_array(%w[5432 443 443 443 22])
-      expect(page.css(".stage > g:not(.own)").map { _1["aria-hidden"] }).to all(eq("true"))
-      # Each card's own lines come right after it, for pointing at it.
-      shop = page.css(".stage .at").find { _1.at_css("strong").text == "shop" }
-      expect(shop.next_element["class"]).to eq("own")
-      expect(shop.next_element.css("path").size).to eq(2)
-      expect(page.css(".cards .band").map { |band| [ band.at_css("h3").text.squish, band.css("li").size ] }).to eq([ [ "Public", 3 ], [ "Protected", 3 ], [ "Private", 1 ] ])
-      expect(page.css(".cards .co").map(&:text)).to include("Reaches payments on 5432. Reached by identity on 443")
-      expect(response.body).not_to match(/<[^>]+ style=/) # the page's CSP takes none
-    end
-
-    it "keeps an empty posture, and shows cards alone when there is too much to draw" do
-      overview_tenant!("shop")
-      get root_path
-      expect(page.css(".stage p").map(&:text)).to eq([ "No tenants" ] * 2)
-      expect(page.css(".cards .band > p").map(&:text)).to eq([ "No tenants" ] * 2)
-      6.times { overview_tenant!("team-#{_1}") }
-      overview_vm!("old", "legacy/platform", network: nil)
-      get root_path
-      expect(page.at_css(".stage, .net.drawn")).to be_nil
-      expect(page.css(".cards li").size).to eq(7)
-      expect(page.at_css(".unplaced").text).to eq("Not shown, as its network isn't read yet: old.")
     end
   end
 

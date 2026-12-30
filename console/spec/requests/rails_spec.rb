@@ -122,8 +122,6 @@ RSpec.describe "Rails", :signed_in, type: :request do
       expect(page.css("li[id^=tenant_]").size).to eq(1)
       get search_path(q: "10.29.192.0")
       expect(text).to include("shop")
-      get root_path
-      expect(page.css("a[href='#{tenant_path("shop")}']")).to be_present
     end
   end
 

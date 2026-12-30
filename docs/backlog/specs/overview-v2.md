@@ -8,7 +8,6 @@ The owner approved it on 2026-12-23: "Yeah it's great". Mockups: [`overview-v2.h
 
 On the way there he decided:
 
-- **The network shows only the three postures, the tenants and the connections between them.** Not the internet, tunnels or outbound rules to aliases.
 - **There is no Backups panel.** A backup that failed is one of the things that need him.
 - **Up to eight things show, in two columns of short rows.**
 - **The page is white,** as every screen is (2026-12-24, after the first build had it grey).
@@ -22,12 +21,7 @@ On the way there he decided:
 
 ## Your network
 
-- A lane each for Public, Protected and Private. One without tenants stays, and says "No tenants".
-- A tenant is a card: its name, its 13 places as on [Tenants](tenants-list-v2.md) and its first instances.
-- One line joins a pair of tenants, with its ports: "443", "443, 5432" or "3 ports". Two that reach each other on different ports say which way each goes: "→5432 ←443". It comes from the inbound rules on main. The arrow points at the one that is reached.
-- Instances still on a legacy network are one card, Legacy, in that network's lane.
-- Pointing at a tenant, or reaching it with Tab, marks its lines.
-- On a phone there are no lines. Each card says "Reaches payments on 5432" or "Reached by shop on 5432". A screen reader gets the same words on any screen.
+Dropped by the owner on 2026-12-29: "it's not useful, we can brainstorm other content to show in overview another time". The mockups still show it. Who a tenant is connected to is on [its own page](../../mockups/console/tenant-page-v3.html). What takes its place isn't decided.
 
 ## Capacity and Activity
 
@@ -36,9 +30,7 @@ On the way there he decided:
 
 ## Acceptance criteria
 
-- The built page matches the mockups at 1400 and 390 px.
-- No line crosses a card, whatever the tenants and rules.
-- It reads well with 6, 15 and 30 tenants, as lines or as cards.
+- The built page matches the mockups at 1400 and 390 px, without the network.
 - Nothing new is polled, and the number of queries doesn't grow with the tenants.
 
 ## As built
@@ -59,11 +51,3 @@ On the way there he decided:
 - **A tenant that isn't ready yet**, as Tenants says it, is a thing too.
 - **A change that can be planned again** leads to that change, never to clearing its tenant.
 - **Room for more instances** isn't said: no size is the default one, so there is nothing honest to count in.
-
-**The network** (`NetworkMap`, `NetworkMap::Drawing`) is laid out on the server, as SVG.
-
-- A line goes within a gutter, down between two cards of a lane, or across Protected in the gap under a row, so it can't cross a card. Lines may cross each other.
-- Rows are swapped while that shortens the lines, so tenants that reach each other come to be near.
-- It becomes cards, each with its words, past six rows in a lane, when a line's ports have no room, or when the page is narrower than 1200 px beside the menu.
-- A tenant's card follows from [the Tenants list](tenants-list-v2.md): the same 13 places, posture icons and words.
-- A rule from an instance on a legacy network, or from the network itself, comes from Legacy. So does access to an instance there, from its own access file.

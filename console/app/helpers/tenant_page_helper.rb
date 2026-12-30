@@ -1,6 +1,5 @@
 # A tenant's page (NEW-LOOK; mockup tenant-page-v3.html): its banner, who it is connected to and the room it has. What it
-# says of the tenant is what its row on Tenants says (TenantsList), and its connections are the Overview's (NetworkMap), so
-# the pages never differ.
+# says of the tenant is what its row on Tenants says (TenantsList), so the pages never differ.
 module TenantPageHelper
   # The tenant as Tenants lists it.
   def tenant_row = (@tenant_row ||= network_list.rows.find { _1.key == @tenant.key })
@@ -51,23 +50,24 @@ module TenantPageHelper
   # into: who reaches it; out: what it reaches; addresses: how many OPNsense aliases its outbound rules go to.
   Connections = Data.define(:into, :out, :addresses)
 
-  # From the rules on main, as the Overview's map has them, and what that leaves out: the internet (a port forward), the web a
-  # public tenant reaches, and its rules to aliases.
+  # From the rules on main (NetworkMap): the tenants beside it, the internet (a port forward), the web a public tenant reaches,
+  # and its rules to aliases.
   def tenant_connections
     @tenant_connections ||= begin
       access = tenant_page_path(@tenant, tab: "access")
-      cards = overview_network.cards.index_by(&:key)
+      map = NetworkMap.new(network_list)
+      cards = map.cards.index_by(&:key)
       beside = lambda do |key, ports|
         card = cards.fetch(key)
-        Neighbour.new(name: card.name, css: posture_tile(card.posture).first, icon: posture_tile(card.posture).last, ports:, path: network_card_path(card))
+        Neighbour.new(name: card.name, css: posture_tile(card.posture).first, icon: posture_tile(card.posture).last, ports:, path: card.tenant ? tenant_page_path(card.tenant) : instances_path)
       end
-      reaches = overview_network.reaches
-      internet = overview_network.internet_ports(@tenant.key)
+      reaches = map.reaches
+      internet = map.internet_ports(@tenant.key)
       into = reaches.select { _1.to == @tenant.key }.map { beside.(_1.from, _1.ports) }
       into.unshift(Neighbour.new(name: "The internet", css: :gry, icon: :internet, ports: internet, path: access)) if internet.any?
       out = reaches.select { _1.from == @tenant.key }.map { beside.(_1.to, _1.ports) }
       out << Neighbour.new(name: "The web", css: :gry, icon: :cloud, ports: %w[80 443], path: access) if @tenant.postures.any? { AccessPosture.web_egress?(_1) }
-      Connections.new(into:, out:, addresses: overview_network.aliases(@tenant.key).size)
+      Connections.new(into:, out:, addresses: map.aliases(@tenant.key).size)
     end
   end
 

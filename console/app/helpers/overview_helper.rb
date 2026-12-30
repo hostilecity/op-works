@@ -34,17 +34,11 @@ module OverviewHelper
     tag.span(safe_join([ icon(name.to_sym, size: 16), needs_you_level_words(level) ].compact), class: "q #{css}")
   end
 
-  # Every tenant and its connections, from the instances the bell has read already.
-  def overview_network = (@overview_network ||= NetworkMap.new(network_list))
-
+  # Every tenant with its instances, from those the bell has read already.
   def network_list = (@network_list ||= TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: needs_you_rows, services: needs_you_sources.services.values))
 
   # A posture's [class, icon], as Tenants has them.
   def posture_tile(posture) = TenantsHelper::TENANT_TILES.fetch(posture)
-
-  def network_card_path(card) = card.tenant ? tenant_page_path(card.tenant) : instances_path
-
-  def network_card_names(card) = card.places.empty? ? "No instances#{' yet' unless card.legacy?}" : tenant_names(card)
 
   # "56 of 96 vCPU", "1,120 of 4,000 GB": the host's totals as they were typed.
   def capacity_words(use)

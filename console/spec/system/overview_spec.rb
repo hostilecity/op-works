@@ -12,8 +12,6 @@ RSpec.describe "Overview", type: :system do
     sign_in_in_browser
   end
 
-  def own_lines = page.evaluate_script("[...document.querySelectorAll('.stage .own')].filter((g) => getComputedStyle(g).visibility === 'visible').flatMap((g) => [...g.children]).length")
-
   it "is white, as every screen is, and so is Tenants" do
     { root_path => ".ov", tenants_path => ".tl" }.each do |path, css|
       visit path
@@ -21,24 +19,12 @@ RSpec.describe "Overview", type: :system do
     end
   end
 
-  it "marks a tenant's lines while it is pointed at or has the focus" do
-    visit root_path
-    expect(page).to have_css(".stage .nd", count: 7).and have_no_css(".cards")
-    expect(own_lines).to eq(0)
-    find(".stage .nd", text: "ledger-1").hover
-    expect(own_lines).to eq(2)
-    find("h1").hover
-    page.execute_script("[...document.querySelectorAll('.stage .nd')].find((card) => card.textContent.startsWith('build')).focus()")
-    expect(own_lines).to eq(2)
-    expect(page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")).to be(true)
-  end
-
   # From the review of the Tenants list, which was cut off beside the menu.
-  it "fits beside the menu at every width, drawn from 1200 px up" do
-    { 800 => false, 1000 => false, 1200 => true, 1280 => true, 1366 => true, 1920 => true }.each do |width, drawn|
+  it "fits beside the menu at every width" do
+    [ 800, 1000, 1200, 1280, 1366, 1920 ].each do |width|
       page.current_window.resize_to(width, 900)
       visit root_path
-      expect(page).to have_css(drawn ? ".stage" : ".cards"), width.to_s
+      expect(page).to have_css("#capacity_heading"), width.to_s
       cut = page.evaluate_script(<<~JS)
         (() => {
           const edge = document.querySelector(".ov").getBoundingClientRect().right
@@ -52,12 +38,10 @@ RSpec.describe "Overview", type: :system do
     page.current_window.resize_to(1400, 900)
   end
 
-  it "has four things and the network as cards on a phone, with nothing wider than it" do
+  it "has four things on a phone, with nothing wider than it" do
     page.current_window.resize_to(390, 900)
     visit root_path
     expect(page).to have_css("#needs_you li", count: 4).and have_css(".more", text: "Show 2 more", count: 1)
-    expect(page).to have_no_css(".stage").and have_css(".cards .nd", count: 7)
-    expect(page).to have_css(".cards .co", text: "Reaches payments on 5432. Reached by identity on 443")
     expect(page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")).to be(true)
     click_on "Show 2 more"
     expect(page).to have_css("#needs_you li", count: 6).and have_no_css(".more")

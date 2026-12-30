@@ -241,7 +241,6 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
       dump("overview")
       expect([ text("h1"), page.at_css(".bell-badge") ]).to eq([ "Everything is running well", nil ])
       expect(page.at_css("#unchecked")).to be_nil
-      expect(page.text).to include("1 off")
       web.update!(stopped_at: nil)
       get root_path
       expect(page.css("#needs_you strong").map(&:text)).to include("web-1 is off")
