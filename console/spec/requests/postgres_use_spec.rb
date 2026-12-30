@@ -88,6 +88,18 @@ RSpec.describe "Who uses PostgreSQL", :signed_in, type: :request do
     expect(page.at_css("#change_replaced").text.squish).to eq("Main no longer has it, so it ended. Nothing more was done.")
   end
 
+  it "shows a close that has no pull request, as main has it already, and doesn't let it be rejected" do
+    db.port_exposures.create!(name: "postgres", ports: [ "5432" ], protocol: "TCP")
+    rules_on_main!(payments, vms: { "db-1" => { "host" => "db-1.example.net", "rail" => "payments/private", "ports" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } } } }, openings: [ { "id" => "o00000a", "from" => "payments/protected", "vm" => "db-1", "port" => "postgres" } ])
+    change = ExposeRequest.new(instance: db, operation: "remove", params: { name: "postgres" }).submit!(actor: operator)
+    change.update_columns(state: "waiting_for_approval", merge_sha: "e" * 40, merged_at: Time.current, plan_hash: "a" * 64, head_sha: "e" * 40)
+    get change_request_path(change)
+    expect(response).to have_http_status(:ok)
+    expect(page.at_css("#reach_started").text).to eq("It has started, so it can't be rejected.")
+    post reject_change_request_path(change)
+    expect(change.reload.state).to eq("waiting_for_approval")
+  end
+
   it "isn't removed while apps on other instances use it" do
     installed!(had.merge("used_by" => "other_instances"))
     tab(remove: "postgres")
