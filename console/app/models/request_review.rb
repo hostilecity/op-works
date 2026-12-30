@@ -64,6 +64,7 @@ class RequestReview
     needed_by = @request.locked[role]
     lines = needed_by ? [ "Added for #{needed_by.to_sentence}" ] : []
     lines += entry.settings.filter_map { |input, spec| role == MadePassword::ROLE && input == MadePassword::INPUT && @request.makes_password? ? "Password made for you, shown once" : setting(spec, inputs[input]) if inputs.key?(input) }
+    lines << (@request.uses_others? ? "Apps on other instances can use it. #{@request.use_opens.chomp('.')}" : "Only apps on #{@request.name} can use it") if role == PostgresUse::ROLE && @request.use_offered?
     lines << backups if @request.catalog.parts_of(role).any? { _1.name == ServicesRequest::BACKUP_ROLE }
     Service.new(role:, title: entry.title, lines:, disks: placements(role).map { disk(role, _1) })
   end

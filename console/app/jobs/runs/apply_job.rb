@@ -581,6 +581,8 @@ module Runs
       return unless %w[request rebuild].include?(change.kind)
 
       Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk, console_key: change.console_key, ssh_keys: change.ssh_keys, system_disk: nil)
+      made = Instance.current.find_by(tenant: change.root, name: change.instance_name)
+      PostgresUse.made!(made, change) if made && change.kind == "request"
     end
 
     def grows_disk?(change, workspace)

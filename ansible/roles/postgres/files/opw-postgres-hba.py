@@ -5,7 +5,7 @@
 open: the superuser is refused from anywhere but inside the container, by lines before the first one that lets others in from
 outside. Then every line for outside must ask for a password by scram-sha-256, or refuse: one that doesn't, or that this can't
 read, stops it with nothing written, so the port is never published over it. The file as it was stays beside it until PostgreSQL has said that
-it can read the new one: undo puts it back, done lets it go. close: those lines go, and nothing else.
+it can read the new one: undo puts it back, unless the new one was edited since, and done lets it go. close: those lines go, and nothing else.
 
 Says "changed", "same", or "later" for a cluster that isn't there yet: the image makes the file when it first starts."""
 import os
@@ -84,14 +84,25 @@ def write(folder, text, was, name=NAME):
     os.fsync(folder)
 
 
-def settle(folder, step):
-    if step == "done":
-        gone(folder, BEFORE)
-        return "done"
+def ours(before, text, superuser):
+    """Whether the file is still as this wrote it, from the one kept. Another edit since, as after a run that was cut off, is its owner's."""
     try:
-        os.rename(BEFORE, NAME, src_dir_fd=folder, dst_dir_fd=folder)
+        return opened(before, superuser) == text
+    except Refused:
+        return False
+
+
+def undo(folder, text, superuser):
+    try:
+        handle = os.open(BEFORE, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
     except FileNotFoundError:
         return "same"  # this changed nothing
+    with os.fdopen(handle, encoding="utf-8", errors="surrogateescape", newline="") as file:
+        before = file.read()
+    if not ours(before, text, superuser):
+        gone(folder, BEFORE)
+        return "left"
+    os.rename(BEFORE, NAME, src_dir_fd=folder, dst_dir_fd=folder)
     os.fsync(folder)
     return "undone"
 
@@ -106,14 +117,17 @@ def main(step, place, superuser, *flags):
         if step == "close":
             return "same"  # never one that this opened
         raise
-    if step in ("undo", "done"):
-        os.close(handle)
-        return settle(folder, step)
     with os.fdopen(handle, encoding="utf-8", errors="surrogateescape", newline="") as file:
         was = os.fstat(handle)
         if not stat.S_ISREG(was.st_mode):
             raise Refused("it isn't a file")
         text = file.read()
+    if step == "undo":
+        return undo(folder, text, superuser)
+    if step in ("done", "close") and "--check" not in flags:
+        gone(folder, BEFORE)
+    if step == "done":
+        return "done"
     after = {"open": lambda: opened(text, superuser), "close": lambda: "\n".join(without(text.split("\n")))}[step]()
     if after == text:
         return "same"

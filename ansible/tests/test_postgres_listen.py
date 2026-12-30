@@ -98,6 +98,20 @@ class WhoMayConnectTest(unittest.TestCase):
         self.assertEqual((self.run_("done"), self.run_("done"), self.run_("undo")), ("done", "done", "same"))
         self.assertEqual((self.file.read_text(), os.listdir(self.dir.name)), (OPENED, ["pg_hba.conf"]))
 
+    # The second review of #740.
+    def test_an_edit_made_since_is_never_undone_and_closing_leaves_nothing_behind(self):
+        self.run_("open", IMAGES)
+        edited = OPENED + "host app app 10.0.0.0/8 scram-sha-256\n"  # after a run that was cut off here
+        self.file.write_text(edited)
+        self.assertEqual((self.run_("undo"), self.file.read_text(), os.listdir(self.dir.name)), ("left", edited, ["pg_hba.conf"]))
+        kept = Path(self.dir.name) / ".pg_hba.conf.op-works-before"
+        kept.write_text("include other.conf\n")
+        self.assertEqual((self.run_("undo"), self.file.read_text()), ("left", edited))
+        for text, said in ((OPENED, "changed"), (IMAGES, "same")):
+            kept.write_text(IMAGES)
+            self.assertEqual((self.run_("close", text, "--check"), kept.exists()), (said, True))
+            self.assertEqual((self.run_("close"), self.file.read_text(), os.listdir(self.dir.name)), (said, IMAGES, ["pg_hba.conf"]))
+
     def test_a_new_clusters_is_for_later_and_no_link_is_followed(self):
         self.assertEqual(self.run_("open"), "later")
         elsewhere = Path(self.dir.name) / "elsewhere"
@@ -157,7 +171,7 @@ class RoleTest(unittest.TestCase):
         for said, passed in (("\n", True), ("line 7: unrecognized authentication option name: \"foo\"\n", False)):
             templating = templar("postgres", postgres_hba_unread={"stdout": said})
             self.assertEqual(all(templating.evaluate_conditional(trust_as_template(c)) for c in stop["that"]), passed)
-        self.assertIn('(line 7: unrecognized authentication option name: "foo"), so its port wasn\'t opened', templating.template(trust_as_template(stop["fail_msg"])))
+        self.assertIn('(line 7: unrecognized authentication option name: "foo"), and wouldn\'t start again with it.', templating.template(trust_as_template(stop["fail_msg"])))
         for before, runs in (({"exists": False}, False), ({"exists": True, "container": {"State": {"Running": True}}}, True), ({"exists": True, "container": {"State": {"Running": False}}}, False), ({"skipped": True}, False)):
             self.assertEqual(templar("postgres", postgres_before=before).evaluate_conditional(trust_as_template("postgres_runs_before")), runs)
 

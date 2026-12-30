@@ -61,7 +61,7 @@ module Runs
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           written = write_files(change, repo, log)
-          next closed_already!(change, run, log, base) if change.exposure.to_h["operation"] == "remove" && (written - %i[unchanged absent]).empty?
+          next closed_already!(change, run, log, workspace, base) if change.exposure.to_h["operation"] == "remove" && (written - %i[unchanged absent]).empty?
 
           refuse_recorded_name!(change, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
@@ -273,12 +273,22 @@ module Runs
 
     def rules_joined?(change, files) = ChangeRequest.where(id: change.id).pick(:files) != files
 
-    # Main's rules file is as closing a port leaves it, so there is no pull request to open: main is planned, as for a merged change.
-    def closed_already!(change, run, log, main)
-      change.merged!(main)
+    # Main's rules file is as closing a port leaves it, so there is no pull request to open: main is planned, and the change counts as
+    # merged once that plan waits for approval. Refused, it just failed, and is asked for again.
+    def closed_already!(change, run, log, workspace, main)
       log.console("Main has this already. What is left is to apply it.")
-      plan_main(change, run, log)
+      run.update_columns(commit_sha: main)
+      plan = on_main { plan_change(log, workspace, change) }
+      run.update_columns(summary: plan.summary)
+      ChangeRequest.transaction do
+        change.merged!(main)
+        waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
+      end
+      log.console("#{plan.summary} Main waits for approval.")
     end
+
+    # A change's paths to commit. git knows nothing of one that was to be deleted and wasn't there.
+    def paths_written(change, written) = change.paths - change.file_operations.zip(written).filter_map { |(_, target), result| target if result == :absent }
 
     # The change's branch as the console last pushed it, so the new commit follows it, or a new one from main. Anything
     # pushed to it since, by hand or otherwise, refuses the run, with nothing pushed.
@@ -859,6 +869,7 @@ module Runs
       return if operation == :write && target.is_a?(Generated::Moved::Dropped) # read from main just now
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
+      return if change.closes_reach? && Generated::TenantAccessFile::PATH.match?(operation == :write ? target.path : target.to_s) && %i[unchanged absent].include?(result) # main's was changed back
       return refuse_unexpected_rules!(target, result) if operation == :write && target.is_a?(Generated::TenantAccessFile) && (change.reach_rules.any? || change.kind == "tenant") # its first rules too
       return if change.tenant_rail && operation == :delete && result == :deleted # its tenant's last rules went with it (RailDrop)
       return refuse_unexpected_rail_move!(target, result) if change.moves_rail?

@@ -209,12 +209,23 @@ class VmRequest
   # Whether PostgreSQL's password is to be made (MADE-PASSWORD), in place of naming a saved one.
   def makes_password? = service_names.include?(MadePassword::ROLE) && typed(MadePassword::ROLE, MadePassword::INPUT) == MadePassword::MAKE
 
+  # Whether apps on other instances are to use its PostgreSQL too (POSTGRES-LISTEN): as chosen, or before that as its rail has it.
+  def uses_others? = service_names.include?(PostgresUse::ROLE) && others_chosen? && use_offered?
+
+  def others_chosen? = (PostgresUse.typed(@service_inputs) || PostgresUse.default(tenant_record, rail_record).to_s) == PostgresUse::OTHERS
+
+  def use_offered? = tenant_record.present? && !tenant_record.legacy? && rail_record.present?
+
+  # What choosing them opens, for its card.
+  def use_opens = PostgresUse.opens(tenant: tenant_record, front: RailOpenings.new(tenant_record).front_of(rail_record), name: name.presence || "the instance")
+
   # { role => inputs } for the services file: the services ticked with what they need, and PostgreSQL's backups. A password to make has
   # the name it would get, until submit! has made it.
   def services
     return {} if chosen.empty?
 
     found = service_names.index_with { |name| ServicesRequest.parse_inputs(catalog, name, @service_inputs).except(*catalog.fetch(name).placements.keys).merge(placed_inputs(name)) }
+    found[PostgresUse::ROLE] = found[PostgresUse::ROLE].merge(PostgresUse::INPUT => PostgresUse::OTHERS) if uses_others?
     found = MadePassword.named(found, made_password&.secret_name || (@next_password_name ||= MadePassword.next_name(found))) if makes_password?
     agent = found[ServiceCatalog::FLEET_AGENT]
     found[ServiceCatalog::FLEET_AGENT] = agent.merge("version" => agent_releases.latest) if agent && agent["version"].blank? && agent_releases.latest
@@ -225,6 +236,12 @@ class VmRequest
       found[ServicesRequest::BACKUP_ROLE] = backup if backup
     end
     found
+  end
+
+  # Its rules' files, and what they are: what its services must reach, and who reaches its PostgreSQL.
+  def change_rules
+    parts = reach.change_parts
+    uses_others? ? PostgresUse.asked_parts(tenant: tenant_record, rail: rail_record, name:, host: hostname, parts:) : parts
   end
 
   # What its services must reach out of its tenant (SERVICE-REACH), and what every service of the step may. A destination that the
@@ -376,7 +393,7 @@ class VmRequest
       raise Changed unless review.fingerprint == seen && draft.request.review.fingerprint == seen
       raise Changed unless deploy_key_seen.nil? || deploy_key_seen == deploy_key_fingerprint.to_s && draft.request.given_key == given_key
 
-      @made_password = MadePassword.make!(services, actor:) if makes_password?
+      @made_password = MadePassword.make!(services, actor:, host: hostname) if makes_password?
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(family).guest_id, "dns_zone" => chosen_zone, "dns_name" => name, "image_ovf" => image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
@@ -388,7 +405,7 @@ class VmRequest
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?
       files.concat(left_volumes_files)
-      rules, opens = reach.change_parts
+      rules, opens = change_rules
       files.concat(rules)
       files << InstanceKey.file(tenant:, name:, key: deploy_key) if deploy_key
       title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}#{" and volumes #{volume_values.map { _1['name'] }.join(', ')}" if volume_values.any?}"
@@ -633,7 +650,9 @@ class VmRequest
     busy = reach.busy
     return errors.add(:services, busy.words || "#{busy.tenant.name}'s rules are in another change that isn't done yet", fix: busy.change) if busy
 
-    reach.change_parts
+    return service_problem(PostgresUse::ROLE, "PostgreSQL's superuser can't connect from other instances: choose another application user", input: "app_user") if uses_others? && services.dig(PostgresUse::ROLE, "app_user") == "postgres"
+
+    change_rules
   rescue ArgumentError => e
     errors.add(:services, e.message.upcase_first)
   end

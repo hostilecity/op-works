@@ -85,7 +85,7 @@ class InstanceDraft < ApplicationRecord
       "memory_gb" => (asked["memory_mb"] / 1024).to_s, "disk_gb" => asked["disk_gb"].to_s,
       "volumes" => added.each_with_index.to_h { |volume, i| [ i.to_s, { "name" => volume["name"], "size_gb" => volume["size_gb"].to_s } ] },
       "attach_ids" => volumes.filter_map { kept[_1["path"]]&.id&.to_s }, "gone" => gone.pluck("name"),
-      "services" => { "selected" => services.keys.index_with("1"), "inputs" => services.transform_values { |inputs| hash_of(inputs).transform_values { typed(_1) } }, "backups" => backups_of(services) } }
+      "services" => { "selected" => services.keys.index_with("1"), "inputs" => services.to_h { |role, inputs| [ role, { **({ PostgresUse::INPUT => "" } if role == PostgresUse::ROLE).to_h, **hash_of(inputs).transform_values { typed(_1) } } ] }, "backups" => backups_of(services) } }
   end
 
   # An input as its field has it: a secret by its name, a list with commas.
@@ -243,6 +243,8 @@ class InstanceDraft < ApplicationRecord
         [ input, pasted ? "" : value ]
       end ]
     end
+    uses = PostgresUse.typed(given) # chosen on its card, though it isn't one of its settings
+    inputs[PostgresUse::ROLE] = inputs[PostgresUse::ROLE].merge(PostgresUse::INPUT => (uses == PostgresUse::OTHERS ? uses : "")) if uses && inputs.key?(PostgresUse::ROLE)
     [ inputs, not_names ]
   end
 

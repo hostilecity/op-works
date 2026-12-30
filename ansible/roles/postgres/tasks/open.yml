@@ -84,8 +84,8 @@
     that:
       - postgres_hba_unread.stdout | default('') | trim | length == 0
     fail_msg: >-
-      PostgreSQL can't read its pg_hba.conf ({{ postgres_hba_unread.stdout | default('') | trim }}), so its port wasn't opened. Correct
-      those lines, or take them out, then run this again.
+      PostgreSQL can't read its pg_hba.conf ({{ postgres_hba_unread.stdout | default('') | trim }}), and wouldn't start again with it.
+      Correct those lines, or take them out, then run this again.
     quiet: true
 
 # Every time: a run that was cut off may have written the lines and not said so.

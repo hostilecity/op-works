@@ -53,6 +53,7 @@ class ServicesRequest
   validate :something_changes, if: -> { errors.none? }
   validate :operation_fits, if: -> { operation }, prepend: true
   validate :reach_fits, if: -> { errors.none? && (operation == "install" || online) }
+  validate :use_fits, if: -> { errors.none? && uses_others? }
   validate :backups_possible, if: -> { errors.none? && operation == "install" }
   validate :agent_possible, if: -> { errors.none? && services.key?(ServiceCatalog::FLEET_AGENT) && !current.key?(ServiceCatalog::FLEET_AGENT) }
   validate :tunnel_possible, if: -> { errors.none? && (services.key?(ServiceCatalog::TUNNEL) || current.key?(ServiceCatalog::TUNNEL)) }
@@ -302,6 +303,7 @@ class ServicesRequest
       replaced&.update!(state: "superseded") if port # its rules' file is this one's to write
       signs = online ? online.sign_in_parts(actor) : []
       rules, opens = port ? port.change_parts : operation == "install" || online ? reach.change_parts : [ [], nil ]
+      rules, opens = postgres_use.change_parts([ rules, opens ]) if uses_others?
       opens = opens.merge("takes_back" => replaced.id) if port && replaced
       files = [ { "services" => file }, *tunnel_files, *signs, *rules ]
       replaced&.update!(state: "superseded") # one open change for each file
@@ -309,6 +311,12 @@ class ServicesRequest
                    .tap { replaced&.superseded!(by: _1, actor:) }
     end
   end
+
+  # Its install lets apps on other instances use PostgreSQL too (POSTGRES-LISTEN).
+  def uses_others? = operation == "install" && !current.key?(PostgresUse::ROLE) && PostgresUse.others?(services)
+
+  # Which of the two its install's form has chosen: as it was sent, or before that the rail's own.
+  def postgres_use = PostgresUse.new(instance:, to: @inputs.nil? ? PostgresUse.default(tenant_here, tenant_here&.rail_of(instance)) : PostgresUse.typed(@inputs), installing: self)
 
   # Whether its install makes PostgreSQL's password (MADE-PASSWORD), in place of naming a saved one.
   def makes_password? = @makes_password == true
@@ -503,9 +511,18 @@ class ServicesRequest
     inputs
   end
 
+  def tenant_here = Tenant.by_key(instance.tenant)
+
+  def use_fits
+    use = postgres_use
+    use.validate
+    use.errors.each { errors.add(:base, _1.message) }
+  end
+
   def install_services
     added = (added_dependencies + [ service ]).index_with { self.class.with_defaults(catalog.fetch(_1), self.class.parse_inputs(catalog, _1, @inputs)) }
     added[service] = agent_inputs(added[service]) if entry.agent?
+    added[PostgresUse::ROLE] = added[PostgresUse::ROLE].merge(PostgresUse::INPUT => PostgresUse::OTHERS) if added.key?(PostgresUse::ROLE) && PostgresUse.typed(@inputs) == PostgresUse::OTHERS
     # The name its password would get, which submit! takes under the lock.
     @makes_password = MadePassword.asked?(added)
     added = MadePassword.named(added, MadePassword.next_name(added)) if makes_password?
@@ -531,7 +548,7 @@ class ServicesRequest
   def make_password!(actor)
     return unless makes_password?
 
-    @made_password = MadePassword.make!(services, actor:)
+    @made_password = MadePassword.make!(services, actor:, host: instance.dns_name)
     @services = MadePassword.named(services, made_password.secret_name)
   end
 

@@ -12,14 +12,14 @@ class MadePassword
   LENGTH = 32
   NO_CODE = "Nothing was opened: making a password needs your authenticator code. Try again.".freeze
 
-  # Where the app finds the database: the role publishes no port, so only a container on the same instance reaches it, by the
-  # container's name, on a Docker network they share. That is Kamal's when the install names it, else the compose project's own
+  # Where the app finds the database: a container on the same instance reaches it by the container's name, on a Docker network they
+  # share, and nothing else does unless apps on other instances may use it (PostgresUse), by its instance's name (host). That is Kamal's when the install names it, else the compose project's own
   # (ansible/roles/postgres/templates/postgres-compose.yml.j2).
   HOST = "postgres".freeze
   PORT = 5432
   OWN_NETWORK = "postgres_postgres_net".freeze
 
-  attr_reader :secret_name, :value, :user, :databases, :network
+  attr_reader :secret_name, :value, :user, :databases, :network, :host
 
   def self.input?(role, input) = role == ROLE && input == INPUT
 
@@ -40,10 +40,11 @@ class MadePassword
 
   # Makes one and saves it, sealed, under the first name that is free. Never replaces a secret, also not one that somebody
   # saves at this moment. Under the request lock, in the change's transaction, so a change that isn't opened leaves none.
-  def self.make!(services, actor:)
+  # host: the instance's DNS name.
+  def self.make!(services, actor:, host: nil)
     value = SecureRandom.alphanumeric(LENGTH)
     name = names(services).find { !taken?(_1) && ServiceSecret.add(name: _1, value:, actor:) }
-    new(secret_name: name, value:, user: services[ROLE]["app_user"], databases: services[ROLE]["app_databases"], network: services[ROLE]["kamal_network"] || OWN_NETWORK)
+    new(secret_name: name, value:, user: services[ROLE]["app_user"], databases: services[ROLE]["app_databases"], network: services[ROLE]["kamal_network"] || OWN_NETWORK, host: (host if PostgresUse.others?(services)))
   end
 
   def self.names(services)
@@ -57,12 +58,13 @@ class MadePassword
   def self.taken?(name) = ServiceSecret.exists?(name:) || ServiceSecret.users.key?(name)
   private_class_method :names, :taken?
 
-  def initialize(secret_name:, value:, user:, databases:, network:)
+  def initialize(secret_name:, value:, user:, databases:, network:, host: nil)
     @secret_name = secret_name
     @value = value
     @user = user
     @databases = databases
     @network = network
+    @host = host
   end
 
   def inspect = "#<MadePassword #{secret_name}>"
