@@ -1,6 +1,6 @@
 # A VM's Network card on its Overview (ACCESS-PORTS; mockups access-v4-vm.html, access-v4-vm-states.html): each port
 # it exposes and the sources whose rules reach it, from its tenant's rules as main has them and as an open change would
-# leave them. No outbound summary and no rules here: those are the tenant's Access tab's. A VM on a legacy /24 is
+# leave them. No outbound summary and no rules here: those are the tenant's Network tab's. A VM on a legacy /24 is
 # read-only, its own access file's ports shown as they are.
 class NetworkCard
   # A port: its name, its ports as words, and the rules' sources reaching it ([TenantRules::Inbound]). exposed: a row of

@@ -1,7 +1,7 @@
 # A tenant's rules (ACCESS-PORTS, FR-6.3, FR-6.5; mockups access-v4-tenant*.html, access-v4-add-inbound.html,
 # access-v4-edit-rule.html): one TenantAccessRequest operation on its access file, as a change of the network project or
 # added to the one waiting for approval; and the one change that moves its VMs' own access files into it
-# (AccessMigration). A refused form is shown again on the Access tab it came from (origin: a tenant's key), drawer open.
+# (AccessMigration). A refused form is shown again on the Network tab it came from (origin: a tenant's key), drawer open.
 #
 # The drawers send a source as "tenant:fleet", targets as "<vm>/<port>" with each WAN port by target, and an outbound rule's
 # aliases by name (this tenant's egress, a rule each) or its destination as "port:<tenant>:<vm>/<port>" (a rule from this

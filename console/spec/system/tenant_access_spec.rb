@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# A tenant's Access tab in a browser (ACCESS-PORTS, NEW-LOOK): its rows' menus and drawers, by keyboard and without script.
+# A tenant's Network tab in a browser (ACCESS-PORTS, NEW-LOOK): its rows' menus and drawers, by keyboard and without script.
 RSpec.describe "Tenant access", type: :system do
   before do
     sample_network!

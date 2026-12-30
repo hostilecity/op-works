@@ -102,9 +102,9 @@ RSpec.describe "Tenants' access files elsewhere" do
       tenant_file!("shadetree", { "vms" => vms, "rules" => [ only_stg, both ] })
       form = MoveRequest.new(instance: stg)
       expect(form.rules_on_it.map { _1["id"] }).to eq(%w[r000001 r000002])
-      expect(form.send(:blocked_by_rules).message).to eq("Lb's rule and tenant fleet's rule target stg-shadetree: take it out of them on its tenant's Access tab, then move it.")
+      expect(form.send(:blocked_by_rules).message).to eq("Lb's rule and tenant fleet's rule target stg-shadetree: take it out of them on its tenant's Network tab, then move it.")
       tenant_file!("shadetree", { "vms" => vms, "rules" => [ both ] })
-      expect(MoveRequest.new(instance: stg).send(:blocked_by_rules).message).to eq("Tenant fleet's rule targets stg-shadetree: take it out of that rule on its tenant's Access tab, then move it.")
+      expect(MoveRequest.new(instance: stg).send(:blocked_by_rules).message).to eq("Tenant fleet's rule targets stg-shadetree: take it out of that rule on its tenant's Network tab, then move it.")
       expect(MoveRequest.new(instance: legacy_vm!("ci")).rules_on_it).to eq([])
 
       tenant_file!("shadetree", { "vms" => vms, "rules" => [ only_stg ] })

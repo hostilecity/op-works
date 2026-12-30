@@ -27,7 +27,7 @@ RSpec.describe "Tenant page", type: :system do
     expect(page).to have_no_css(".tl dialog")
     page.driver.browser.keyboard.type(:Escape)
     expect(page).to have_no_css("dialog[open]")
-    expect(page).to have_css(".tabs [aria-current]", text: "Access")
+    expect(page).to have_css(".tabs [aria-current]", text: "Network")
   end
 
   it "opens each tab but Instances with its content in sight on a phone, and keeps why the header's button is off" do

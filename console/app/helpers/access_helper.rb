@@ -1,4 +1,4 @@
-# A tenant's Access tab and a VM's Network card (ACCESS-PORTS; mockups access-v4*.html): which drawer or dialog is
+# A tenant's Network tab and a VM's Network card (ACCESS-PORTS; mockups access-v4*.html): which drawer or dialog is
 # open, the Add inbound rule drawer's sources, the outbound drawer's destinations, and a rule's buttons.
 module AccessHelper
   # One choice in a drawer's list. refusal: why it can't be picked. edit: the Edit of the rule that source has already.

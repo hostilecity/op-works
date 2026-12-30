@@ -32,7 +32,7 @@ module ReachHelper
     names.each_with_index.map { |name, i| i.positive? && name == "#{names[i - 1]}'s downloads" ? "its downloads" : name }.to_sentence(last_word_connector: " and ")
   end
 
-  # Where a host that something in the tenant can't reach is allowed: Add outbound rule on its Access tab, with the alias and the port
+  # Where a host that something in the tenant can't reach is allowed: Add outbound rule on its Network tab, with the alias and the port
   # filled in where the catalog has the host and OPNsense the alias.
   def reach_allow_path(tenant, host)
     known = ServiceReach.rule_for(tenant, host.to_s)

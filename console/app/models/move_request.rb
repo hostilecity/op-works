@@ -351,7 +351,7 @@ class MoveRequest
     rules = rules_on_it
     return nil if rules.empty?
 
-    message = "#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Access tab, then move it."
+    message = "#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Network tab, then move it."
     block(message, "Take it out of its tenant's [access rules] first", [ :access, instance.tenant ])
   end
 
@@ -381,7 +381,7 @@ class MoveRequest
     return nil if refused.empty?
 
     named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-    message = "Tenant #{target.name} is #{target_rail.posture}, which #{AccessPosture.limit(target_rail.posture)}: revoke #{named.to_sentence} on the Access tab first."
+    message = "Tenant #{target.name} is #{target_rail.posture}, which #{AccessPosture.limit(target_rail.posture)}: revoke #{named.to_sentence} on the Network tab first."
     block(message, "#{target.name} is #{target_rail.posture}: remove [access to #{named.to_sentence}] first", [ :access, instance.tenant ])
   end
 

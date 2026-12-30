@@ -664,7 +664,7 @@
     .tl .mid { display: none; }
   }
 
-  /* A tenant's Access tab (ACCESS-PORTS, NEW-LOOK): who a rule lets in and where, or what it reaches. bare: without notes. */
+  /* A tenant's Network tab (ACCESS-PORTS, NEW-LOOK): who a rule lets in and where, or what it reaches. bare: without notes. */
   .tl .c-ri { grid-template-columns: minmax(200px,1.1fr) minmax(220px,1.3fr) minmax(110px,.8fr) 142px 30px; }
   .tl .c-ri.bare { grid-template-columns: minmax(200px,1fr) minmax(220px,1.3fr) 142px 30px; }
   .tl .c-ro { grid-template-columns: minmax(220px,1.4fr) minmax(120px,.6fr) minmax(130px,1fr) 142px 30px; }
@@ -875,7 +875,7 @@
     .ov .pair { gap: 14px; }
   }
 
-  /* Access tabs (ACCESS-V3; mockups access-v3*.html with access-v3.css): a pending-change bar, rule
+  /* Network tabs (ACCESS-V3; mockups access-v3*.html with access-v3.css): a pending-change bar, rule
      lists like a cloud firewall's, their empty states, and the add-rule drawer (a dialog; the whole screen on a phone). */
   .btn-sm { @apply px-3 py-1.5 text-sm; }
   .r-ent { @apply flex items-start gap-1.5; }

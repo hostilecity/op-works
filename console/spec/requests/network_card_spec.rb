@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # A VM's Network card (ACCESS-PORTS; mockups access-v4-vm.html, access-v4-expose.html, access-v4-vm-states.html): its
-# exposed ports and who reaches each, Expose port and Remove saved at once with no change; no Access tab.
+# exposed ports and who reaches each, Expose port and Remove saved at once with no change; no tab of its own.
 RSpec.describe "Network card", :signed_in, type: :request do
   let!(:shadetree) { new_tenant!("shadetree", posture: "protected", subnet: "10.27.192.0/28", interface_identifier: "opt9") }
   let!(:fleet) { new_tenant!("fleet", posture: "protected", subnet: "10.27.192.16/28") }
@@ -21,7 +21,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
 
   before { legacy_vm!("lb") }
 
-  it "lists each exposed port and the sources whose rules reach it, linking to the tenant's Access tab, with no Access tab" do
+  it "lists each exposed port and the sources whose rules reach it, linking to the tenant's Network tab, with no tab of its own" do
     exposed!(stg, "https")
     exposed!(stg, "postgres", "5432")
     tenant_file!("shadetree", { "vms" => vms, "rules" => rules })
@@ -48,7 +48,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
     # What a hidden field has is never taken for a preset.
     expect { post expose_instance_path(stg), params: { preset: "ssh", expose_request: { name: "Oops", ports: "2222", protocol: "UDP" } } }.not_to change(ChangeRequest, :count)
     expect(response).to redirect_to(instance_path(stg, anchor: "network_heading"))
-    expect(flash[:notice]).to eq("Exposed ssh on stg-shadetree. It changes no rule: add it to a rule on stg-shadetree's tenant's Access tab.")
+    expect(flash[:notice]).to eq("Exposed ssh on stg-shadetree. It changes no rule: add it to a rule on stg-shadetree's tenant's Network tab.")
     expect(stg.port_exposures.map { [ _1.name, _1.label ] }).to eq([ %w[https 443/tcp], %w[ssh 22/tcp] ])
 
     post expose_instance_path(stg), params: { preset: "custom", expose_request: { name: "ssh", ports: "2222", protocol: "UDP" } }

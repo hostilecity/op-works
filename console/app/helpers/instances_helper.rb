@@ -149,7 +149,7 @@ module InstancesHelper
   # The instance page's tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html). A refused form renders the page again on
   # the tab it came from, and a redirect names its tab.
   # Between Services and Settings, a tab per service that is on main and applied (SERVICES-MARKETPLACE), keyed by its
-  # role; the Backups tab is PostgreSQL's now. No Access tab (ACCESS-PORTS): a VM's exposed ports are on the Overview's
+  # role; the Backups tab is PostgreSQL's now. No tab for its ports (ACCESS-PORTS): a VM's exposed ports are on the Overview's
   # Network card, its rules its tenant's.
   INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "disks" => "Disks", "settings" => "Settings" }.freeze
   ACTION_TABS = { "install_service" => "services", "change_backups" => "postgres", "who_uses_postgres" => "postgres", "check_backups" => "postgres", "restore" => "postgres",

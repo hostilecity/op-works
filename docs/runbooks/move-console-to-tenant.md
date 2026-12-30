@@ -11,7 +11,7 @@ It's the move the console runs for any other instance, across Terraform states, 
   - `tf-config/tenants/op-works/instance_console.services.yml`, moved unchanged;
   - `tf-config/projects/platform/removed_console.tf`: forget `module.console`, destroying nothing.
 
-  The console has no access file of its own (the access files on main are tenants', `access_tenant_<name>.tf`), so the move writes none, and the network project's plan shows "No changes." Its outbound rules are `op-works`'s, made on the tenant's **Access** tab before the move (step 1), since outbound rules are tenant-wide (ACCESS-PORTS).
+  The console has no access file of its own (the access files on main are tenants', `access_tenant_<name>.tf`), so the move writes none, and the network project's plan shows "No changes." Its outbound rules are `op-works`'s, made on the tenant's **Network** tab before the move (step 1), since outbound rules are tenant-wide (ACCESS-PORTS).
 - **The same applies, in the same order,** each from a saved plan you read first: the target (the import and the card), the source (the forget), the network project (nothing to do), then the restart, the address and the DNS record.
 - **The same records.** `bin/rails tenants:move_records` moves the console's instance row (its exposed ports with it), services, backup policy and history, service checks, sizes and PostgreSQL reads to the tenant, as a move's step 5 does, and proposes the tidy change.
 - **A tenant of its own.** `op-works` holds the console alone, so the worker's outbound reach (ESXi, OPNsense's API, SSH into every network) is nobody else's. A tenant's outbound rules are one set for all its instances.
@@ -34,7 +34,7 @@ The VM keeps its disk, its image and its CIS-aligned settings: only its network 
 | Its network | `10.27.0.0/24` | **`10.27.192.16/28`**, on VLAN 2702 |
 | Its gateway | OPNsense's address on `lan` | **`10.27.192.17`** |
 | The console's address | The one it has today | **one of `10.27.192.18` to `10.27.192.30`** |
-| Its rules in OPNsense | None of the console's own | **`opw t_op_works …`**, and `opw op-works …` for those from its Access tab |
+| Its rules in OPNsense | None of the console's own | **`opw t_op_works …`**, and `opw op-works …` for those from its Network tab |
 
 `op-works` alone is also this repository, and part of the console's own names (`op-works-console`, `op-works-deploy`): those don't change.
 
@@ -137,7 +137,7 @@ disks() { terraform -chdir="$1" show -json "$2" | jq '[.resource_changes[] | sel
 
 ### 1. The outbound rules the console needs from `op-works`
 
-Each row is an outbound rule on `op-works`'s **Access** tab, to an OPNsense alias: an outbound rule's destination is an alias or another instance's exposed port, and it takes one port or range. The aliases marked "exists" are already in OPNsense, made for tenant `shadetree` (its rules are in `tf-config/projects/network/access_tenant_shadetree.tf`): reuse them. DNS to `op-works`'s gateway and time are built in.
+Each row is an outbound rule on `op-works`'s **Network** tab, to an OPNsense alias: an outbound rule's destination is an alias or another instance's exposed port, and it takes one port or range. The aliases marked "exists" are already in OPNsense, made for tenant `shadetree` (its rules are in `tf-config/projects/network/access_tenant_shadetree.tf`): reuse them. DNS to `op-works`'s gateway and time are built in.
 
 **On the internet (443/TCP unless it says otherwise):**
 
@@ -180,7 +180,7 @@ ssh "$C" "grep -rhE '^(deb|URIs:)' /etc/apt/sources.list /etc/apt/sources.list.d
 ESXi's address is the **ESXi host** integration's server (**Settings → Integrations**), OPNsense's the **OPNsense** integration's URL, fleet-cmdb's the **fleet-cmdb** integration's URL (`dig +short` its name).
 
 1. **Make the aliases** in OPNsense (**Firewall → Aliases**). Don't start their names with `opw_`. A URL Table alias fills only once OPNsense has fetched it: check each lists addresses (**Firewall → Diagnostics → Aliases**). Check also that OPNsense's GUI listens on the address in `homelab_mgmt` (**System → Settings → Administration → Listen interfaces**: "All", or one that includes that address's interface), since the console now reaches it across interfaces.
-2. On `op-works`'s page, open the **Access** tab and press **Sync now** (beside "Aliases synced from OPNsense … ago"), so the new aliases are listed.
+2. On `op-works`'s page, open the **Network** tab and press **Sync now** (beside "Aliases synced from OPNsense … ago"), so the new aliases are listed.
 3. Under **Outbound rules**, press **Add outbound rule** for each row: destination type **OPNsense alias**, the alias, its port, **TCP**, and a note such as "the console's worker" (for fleet-cmdb, **An instance's exposed port**). The first opens a change (**Open change**); each next one says **Add to change #N**. On the change's page, approve it (**Approve and apply**) once its plan only adds `opw op-works egress …` filter rules, and fleet-cmdb's rule.
 4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw op-works egress <id> to <alias>` rule per row, on `op-works`'s interface, sequence 5000, and one `opw <fleet-cmdb's tenant> rule …` for fleet-cmdb. `tf-config/projects/network/access_tenant_op-works.tf` is on main.
 
@@ -194,7 +194,7 @@ While lb, the runner and image builds' VMs are on the legacy protected /24, they
 - **the deploy runner's** SSH and Kamal;
 - **image builds' preseed fetch,** from the build VM to `IMAGE_BUILD_HTTP`'s port. If builds are in a tenant already (`IMAGE_BUILD_NETWORK`), this /24's rule doesn't cover them: after the move, change their rule as [image-tenant.md](image-tenant.md), step 2 says.
 
-So `op-works`'s **Access** tab needs no inbound rule for the move, and the console needs no exposed port on its **Network** card.
+So `op-works`'s **Network** tab needs no inbound rule for the move, and the console needs no exposed port on its **Network** card.
 
 ### 3. Let the worker SSH into tenants from its new place
 
@@ -374,7 +374,7 @@ docker stop $(docker ps -qf label=role=worker)
 
 **Check:** `docker ps --filter label=role=worker` lists nothing. A container you stopped stays stopped through the guest's restart and a Docker restart (step 9; Kamal's `unless-stopped` policy) until you start it in step 10.
 
-Make no change from the console's pages from here to step 13, an agent-version change included: they would queue behind the pause and run against roots the console's records don't match yet. The one exception is a missing outbound rule found in step 11.1, added on `op-works`'s **Access** tab once the worker is back.
+Make no change from the console's pages from here to step 13, an agent-version change included: they would queue behind the pause and run against roots the console's records don't match yet. The one exception is a missing outbound rule found in step 11.1, added on `op-works`'s **Network** tab once the worker is back.
 
 The web role keeps answering until the target's apply.
 
@@ -516,11 +516,11 @@ The worker is still stopped, so no plan has seen the move. Move the records firs
 
 ### 11. The worker's reach, and the integrations
 
-1. **Outbound,** on the console VM: [the outbound test](#the-outbound-test)'s commands again. Every line `ok`. A `FAIL` is a missing outbound rule or alias: add it on `op-works`'s **Access** tab (step 1) and approve its change. That needs the worker to reach GitHub, OPNsense and the state bucket.
+1. **Outbound,** on the console VM: [the outbound test](#the-outbound-test)'s commands again. Every line `ok`. A `FAIL` is a missing outbound rule or alias: add it on `op-works`'s **Network** tab (step 1) and approve its change. That needs the worker to reach GitHub, OPNsense and the state bucket.
 
    **If it can't reach those,** make a rule by hand for now, or roll back from stopping point **E**. In OPNsense, **Firewall → Automation → Filter**, not `t_op_works`'s own tab: the tenant's last rule blocks the rest before that tab is ever read. **Add:** Sequence `6000`, Action **Pass**, Quick on, Interface `opt9` (`t_op_works`), Direction **in**, Version IPv4, Protocol TCP, Source `10.27.192.16/28`, Destination the host's address or alias, its port, Description `console move, by hand`. **Save**, then **Apply**. Any sequence below 9000 is read before the block.
 
-   **To remove it:** add the same rule on the **Access** tab and apply it, then delete the one by hand in **Firewall → Automation → Filter** and **Apply**, and run the test again. The console never touches a rule it didn't make.
+   **To remove it:** add the same rule on the **Network** tab and apply it, then delete the one by hand in **Firewall → Automation → Filter** and **Apply**, and run the test again. The console never touches a rule it didn't make.
 2. **Sign in** to the console again, in a private window: it proves the web role reaches Google.
 3. In **Settings → Integrations**, open each and press **Test the saved settings**. Each must pass from the new address:
    - **ESXi host** and **ESXi host networking**

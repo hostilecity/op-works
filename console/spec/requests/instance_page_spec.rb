@@ -37,7 +37,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
                         "Tenant" => [ "fleet", "(Legacy)", "Not recorded", ": created before the console" ])
     expect(page.at_css(".cp").to_h).to include("hidden" => "", "aria-label" => "Copy fleet-vm.example.net") # shown by its script
     # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied. No Access
-    # tab (ACCESS-PORTS): who can reach it is on Overview, its rules on its tenant's Access tab.
+    # tab (ACCESS-PORTS): who can reach it is on Overview, its rules on its tenant's Network tab.
     expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Disks", nil ], [ "Settings", nil ] ])
     expect(page.css(".card h2").map(&:text)).to eq([ "Health", "Who can reach it", "Recent changes" ])
     expect(banner).to be_nil

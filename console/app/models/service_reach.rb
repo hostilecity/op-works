@@ -162,7 +162,7 @@ class ServiceReach
   def another_service(destination)
     url = URI.parse(Integration.for(destination.instance).settings.to_h["url"].to_s)
     instance = Instance.current.where("lower(dns_name) = ?", url.host.to_s.downcase).first if url.host.present?
-    return { state: :by_hand, note: "Its address isn't an instance's here. Allow it on the Access tab." } unless instance
+    return { state: :by_hand, note: "Its address isn't an instance's here. Allow it on the Network tab." } unless instance
 
     port = url.port.to_s
     return own_service(instance, port) if instance.tenant == tenant.key

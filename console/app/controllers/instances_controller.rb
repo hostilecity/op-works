@@ -216,7 +216,7 @@ class InstancesController < ApplicationController
 
   # Expose port and Remove (ACCESS-PORTS, FR-6.2; mockups access-v4-expose.html, access-v4-vm-states.html): saved at once
   # in the console's database, audited, with no change, but where it opens the port to another rail, which is one (ExposeRequest); a refused one shows its dialog again on the Overview.
-  def expose = exposure_change("expose", "Exposed %s on #{@instance.name}. It changes no rule: add it to a rule on #{@instance.name}'s tenant's Access tab.")
+  def expose = exposure_change("expose", "Exposed %s on #{@instance.name}. It changes no rule: add it to a rule on #{@instance.name}'s tenant's Network tab.")
 
   def unexpose = exposure_change("remove", "%s is no longer exposed on #{@instance.name}.")
 
