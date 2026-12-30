@@ -12,6 +12,7 @@ RSpec.describe Runs::TerraformLock do
     connection = PG.connect(**params)
     yield connection
   ensure
+    connection&.exec("SELECT pg_advisory_unlock_all()") # PostgreSQL frees a closed session's locks only some time after
     connection&.close
   end
 
@@ -30,6 +31,15 @@ RSpec.describe Runs::TerraformLock do
     end
     expect(held).to be(true)
     other_worker { |other| expect(other_takes?(other)).to be(true) }
+  end
+
+  it "takes and frees the lock each time, also in a job, where Active Record answers a repeated question from its cache" do
+    held = []
+    ActiveRecord::Base.cache do
+      2.times { described_class.hold("legacy/fleet") { other_worker { |other| held << !other_takes?(other) } } }
+      other_worker { |other| expect(other_takes?(other)).to be(true) }
+    end
+    expect(held).to eq([ true, true ])
   end
 
   it "frees the root when the apply fails" do
