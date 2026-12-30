@@ -31,6 +31,8 @@ module Runs
       end
 
       def new_host(action, match)
+        return online_sign_in(action, match) if online_host?(match[:key])
+
         list = allow_list(action, match, "after") or return false
         named_as_its_domain(action)
         tell(action, :after, "policies", "Allow list #{list}")
@@ -107,7 +109,7 @@ module Runs
 
         if action.create?
           through(action, "name")
-          say(action, :after, "name") { _1 == "op-works: #{list}" ? "Allow list #{list}" : nil }
+          say(action, :after, "name") { _1 == "op-works: #{list}" ? (@change.online? ? list : "Allow list #{list}") : nil }
           return beside?(action) && part_of(action, "made for the hostnames whose rows name it")
         end
         action.changed.any? { _1.key == "include[].email" } && row("Allow list #{list}", "Its addresses change", note: "Which ones is #{PlanAction::HIDDEN}")
@@ -140,7 +142,9 @@ module Runs
         return beside?(action, TUNNEL_TYPE) && part_of(action, "the tunnel's own secret") if action.address.end_with?(".random_bytes.secret")
         return false unless action.address.end_with?(".#{TUNNEL_TYPE}.this")
 
-        row("New tunnel", say(action, :after, "name"))
+        through(action, "name")
+        name = say(action, :after, "name")
+        @change.online? ? part_of(action, "the Tunnel row says it") : row("New tunnel", name)
       end
 
       # A record that was there before its route (TUNNEL-ROUTE-TAKEOVER): moved here, put back here as any drifted one, left as
@@ -243,7 +247,7 @@ module Runs
       def both_words(action, *path) = [ :before, :after ].map { |side| say(action, side, *path) { yield _1, side } }
 
       # Whether the services' rows already say where the hostname goes, or that it goes.
-      def routed?(host) = @rows.any? { _1["label"] == host }
+      def routed?(host) = online_host?(host) || @rows.any? { _1["label"] == host }
     end
   end
 end

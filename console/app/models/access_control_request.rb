@@ -10,7 +10,8 @@
 class AccessControlRequest
   include ActiveModel::Model
 
-  OPERATIONS = %w[install protect edit add_bypass remove_bypass unprotect remove].freeze
+  # put_online: both in one, a part of the change that puts the app online (OnlineRequest), which says what it writes (files).
+  OPERATIONS = %w[install protect edit add_bypass remove_bypass unprotect remove put_online].freeze
 
   attr_reader :instance, :operation, :hostname, :allow, :session, :path, :list_name, :email
 
@@ -35,14 +36,20 @@ class AccessControlRequest
   # Install asks for the first allow list only while the console has none.
   def first_list? = !AccessAllowList.exists?
 
+  # Whether put_online makes the list that it uses: with none yet, or as asked for.
+  def makes_list? = operation == "put_online" && list_name.present?
+
+  # The list it makes, with its one address, in the caller's transaction.
+  def make_list!(actor)
+    list = AccessAllowList.create!(name: list_name)
+    list.save_addresses!([ email ], actor:)
+  end
+
   # The change, or nil with errors saying why none was opened. Install's first list and the change are made in the one
   # transaction RequestLock.hold opens: both or neither.
   def submit!(actor:)
     RequestLock.hold(self) do
-      if operation == "install" && first_list?
-        list = AccessAllowList.create!(name: list_name)
-        list.save_addresses!([ email ], actor:)
-      end
+      make_list!(actor) if operation == "install" && first_list?
       ChangeRequest.propose!(root: instance.tenant, kind: "access_control", title: title.first(120), files:, actor:,
                              audit: { "access_control" => operation, "hostname" => hostname, "path" => path }.compact)
     end
@@ -57,11 +64,12 @@ class AccessControlRequest
     renaming = ChangeRequest.pending_for(instance)
     return "Change ##{renaming.id} renames #{instance.name}: finish it first." if renaming&.kind == "rename"
     return "Cloudflare Access is already on #{instance.name}." if operation == "install" && control.installed?
-    return "Cloudflare Access isn't on #{instance.name}." if operation != "install" && !control.installed?
+    return "Cloudflare Access isn't on #{instance.name}." if %w[install put_online].exclude?(operation) && !control.installed?
 
     case operation
     when "install" then install_refusal
     when "protect" then token_refusal
+    when "put_online" then control.installed? ? token_refusal : install_refusal
     when "remove" then "Remove protection from every hostname first." if control.hosts.any?
     end
   end
@@ -79,7 +87,7 @@ class AccessControlRequest
   def hostnames
     hosts = control.hosts.map(&:to_file)
     case operation
-    when "protect" then hosts + [ { "hostname" => hostname, "allow" => allow, "session" => session, "bypass" => [] } ]
+    when "protect", "put_online" then hosts + [ { "hostname" => hostname, "allow" => makes_list? ? list_name : allow, "session" => session, "bypass" => [] } ]
     when "edit" then hosts.map { _1["hostname"] == hostname ? _1.merge("allow" => allow, "session" => session) : _1 }
     when "add_bypass" then hosts.map { _1["hostname"] == hostname ? _1.merge("bypass" => _1["bypass"] + [ path ]) : _1 }
     when "remove_bypass" then hosts.map { _1["hostname"] == hostname ? _1.merge("bypass" => _1["bypass"] - [ path ]) : _1 }
@@ -92,27 +100,28 @@ class AccessControlRequest
     name = instance.name
     { "install" => "Install Cloudflare Access on #{name}", "protect" => "Protect #{hostname} on #{name}", "edit" => "Edit #{hostname}'s Access policy",
       "add_bypass" => "Bypass #{path} on #{hostname}", "remove_bypass" => "Remove bypass path #{path} from #{hostname}",
-      "unprotect" => "Remove protection from #{hostname}", "remove" => "Remove Cloudflare Access from #{name}" }.fetch(operation)
+      "unprotect" => "Remove protection from #{hostname}", "put_online" => "Put #{hostname} online", "remove" => "Remove Cloudflare Access from #{name}" }.fetch(operation)
   end
 
   def conflict_message = "Another change of #{instance.name}'s Cloudflare Access was opened just now: open it from Activity, or try again."
+
+  # What it writes: its file, and the root's variables.tf with the first there or without the last.
+  def files
+    tenant = instance.tenant
+    file = operation == "remove" ? { "delete" => control.path } : { "access_control" => { "tenant" => tenant, "name" => instance.name, "hostnames" => hostnames } }
+    variables = case operation
+    when "install", "put_online" then { "access" => true } if !control.installed? && control.others_in_root.empty?
+    when "remove" then { "access" => false } if control.others_in_root.empty?
+    end
+    root_file = { "tenant_root" => { "tenant" => tenant, "file" => "variables.tf", "bucket" => bucket }.merge(variables) } if variables
+    [ file, root_file ].compact
+  end
 
   private
 
   def reset_checks
     @control = nil
     remove_instance_variable(:@check) if defined?(@check)
-  end
-
-  def files
-    tenant = instance.tenant
-    file = operation == "remove" ? { "delete" => control.path } : { "access_control" => { "tenant" => tenant, "name" => instance.name, "hostnames" => hostnames } }
-    variables = case operation
-    when "install" then { "access" => true } if control.others_in_root.empty?
-    when "remove" then { "access" => false } if control.others_in_root.empty?
-    end
-    root_file = { "tenant_root" => { "tenant" => tenant, "file" => "variables.tf", "bucket" => bucket }.merge(variables) } if variables
-    [ file, root_file ].compact
   end
 
   def bucket = AccessControl.bucket
@@ -123,7 +132,7 @@ class AccessControlRequest
     return "Set up the State bucket in Settings, Integrations first." if bucket.blank?
 
     # An open retire may take the variables out of the root, as an open install or removal may write them.
-    open = ChangeRequest.pending.where(kind: %w[access_control retire]).find { |change| change.files.any? { _1.dig("tenant_root", "tenant") == instance.tenant } }
+    open = ChangeRequest.pending.where(kind: AccessControl::WRITES + %w[retire]).find { |change| change.files.any? { _1.dig("tenant_root", "tenant") == instance.tenant } }
     "Change ##{open.id} writes #{instance.tenant_label}'s variables.tf for Cloudflare Access: approve or reject it first." if open
   end
 
@@ -137,10 +146,13 @@ class AccessControlRequest
   end
 
   def check_install
-    return unless first_list?
+    check_new_list if first_list?
+  end
 
-    errors.add(:base, "Name the first allow list: lowercase letters, digits and dashes, starting with a letter.") unless AccessAllowList::NAME.match?(list_name.to_s)
-    errors.add(:base, "Give the first allow list an email address.") unless email && AccessAllowList.valid_address?(email)
+  def check_new_list
+    errors.add(:base, "There is an allow list #{list_name} already: choose it, or give the new one another name.") if AccessAllowList.exists?(name: list_name)
+    errors.add(:base, "Name the #{first_list? ? 'first' : 'new'} allow list: lowercase letters, digits and dashes, starting with a letter.") unless AccessAllowList::NAME.match?(list_name.to_s)
+    errors.add(:base, "Give the #{first_list? ? 'first' : 'new'} allow list an email address.") unless email && AccessAllowList.valid_address?(email)
   end
 
   def check_protect
@@ -151,11 +163,13 @@ class AccessControlRequest
       errors.add(:base, "#{hostname} is protected on #{instance.name} already.")
     elsif claimed.any?
       errors.add(:base, "#{hostname} is protected on #{AccessControl.owner(claimed.first).last} already.")
-    elsif check.app_domains.include?(hostname)
-      errors.add(:base, "Cloudflare already has an Access application for this hostname, made outside op-works. Remove it in Cloudflare first, then try again.")
+    elsif (made = check.app_domains.find { Integrations::CloudflareAccess.covers?(hostname, _1) })
+      errors.add(:base, "Cloudflare already has an Access application for #{made == hostname ? 'this hostname' : made}, made outside op-works. Remove it in Cloudflare first, then try again.")
     end
     check_policy
   end
+
+  def check_put_online = check_protect
 
   def check_edit
     current = known_host or return
@@ -164,7 +178,9 @@ class AccessControlRequest
   end
 
   def check_policy
-    errors.add(:base, "Pick an allow list with an address: an empty list lets no one in.") unless AccessAllowList.find_by(name: allow.to_s)&.members&.exists?
+    if makes_list? then check_new_list
+    elsif !AccessAllowList.find_by(name: allow.to_s)&.members&.exists? then errors.add(:base, "Pick an allow list with an address: an empty list lets no one in.")
+    end
     errors.add(:base, "Pick a session: #{AccessControl::SESSIONS.values.to_sentence(last_word_connector: ' or ')}.") unless AccessControl::SESSIONS.key?(session.to_s)
   end
 

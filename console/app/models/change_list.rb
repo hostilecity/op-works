@@ -78,7 +78,12 @@ class ChangeList
     spans = InstanceNames.new.spans(key, name)
     named = spans.map { |span| ChangeRequest.in_span(of_name(span.name), span) }.reduce(:or)
     leaving = ChangeRequest.in_span(ChangeRequest.where(kind: "rename", root: key, renamed_from: name), spans.first)
-    scope.where("root = :key OR source_root = :key OR root = :network", key:, network: Tenants::Roots::NETWORK).merge(named.or(leaving))
+    scope.where("root = :key OR source_root = :key OR root = :network", key:, network: Tenants::Roots::NETWORK).merge(named.or(leaving)).or(scope.merge(online_as(spans)))
+  end
+
+  # What put it online, which is its tunnel's instance's change (ChangeOnline).
+  def online_as(spans)
+    spans.map { |span| ChangeRequest.in_span(ChangeRequest.where("change_requests.online ->> 'tenant' = ? AND change_requests.online ->> 'instance' = ?", instance_key.first, span.name), span) }.reduce(:or)
   end
 
   def of_name(name)

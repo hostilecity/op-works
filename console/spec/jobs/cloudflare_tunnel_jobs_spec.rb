@@ -1373,6 +1373,19 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       expect_masked(run)
     end
 
+    it "serves no hostname whose sign-in on main isn't in place in Cloudflare (Runs::SignInFirst)" do
+      recorded!
+      file = Generated::AccessControlFile.new(tenant: "apps", name: "prod-shadetree", hostnames: [ { "hostname" => route["hostname"], "allow" => "owner-only", "session" => "24h", "bypass" => [] } ])
+      main_has(file.path, file.content)
+      main_has("tf-config/shared.tfvars", %(cloudflare_account_id = "#{account}"\n))
+      apps = ->(*domains) { stub_request(:get, "https://api.cloudflare.com/client/v4/accounts/#{account}/access/apps?per_page=50&page=1").to_return(status: 200, body: { result: domains.map { { domain: _1 } }, result_info: { total_pages: 1 } }.to_json) }
+      apps.call
+      expect(installed.failure_said).to eq("main has a sign-in for #{route['hostname']} that isn't in place in Cloudflare, so it isn't brought online: put apps back as it should be first, then try again. Nothing was changed")
+      expect(tool_calls("ansible-playbook")).to be_empty
+      apps.call(route["hostname"])
+      expect(installed.state).to eq("succeeded")
+    end
+
     it "fails before any play when the credential can't be read" do
       recorded!
       [ "", { TunnelSecret: 7 }.to_json ].each do |output|

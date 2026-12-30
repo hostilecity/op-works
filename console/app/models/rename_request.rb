@@ -222,7 +222,7 @@ class RenameRequest
   def open_change
     ChangeRequest.open_on([ instance.tenant, *(Tenants::Roots::NETWORK if ruled?) ], except: @change&.id).first ||
       ChangeRequest.pending.where(target_path: tunnels.map(&:path)).where.not(id: @change&.id).order(:id).first ||
-      kept_rules
+      ChangeRequest.putting_online(instance).where.not(id: @change&.id).first || kept_rules
   end
 
   # A failed change that keeps its rules, tried again after the rename, would write its file as it was before: one of a file

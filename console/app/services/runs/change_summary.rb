@@ -33,6 +33,7 @@ module Runs
     include TenantRules
     include PutBackRules
     include ServiceRules
+    include OnlineRules
 
     # plan: a TerraformPlan or a CombinedPlan, or nil for a services change with no Terraform. services: what a services
     # change's check found, or the services a request installs (ServiceRules).
@@ -88,7 +89,7 @@ module Runs
     ABOUT = { "services" => :about_services, "move" => :about_move, "rename" => :about_rename, "rail_move" => :about_rail_move, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
               "access_migrate" => :about_migration, "put_back" => :about_put_back, "deploy_key" => :about_deploy_key, "ssh_key" => :about_ssh_key }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
-              "volume_delete" => :volume_deleted?, "volume_detach" => :volume_detached?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
+              "volume_delete" => :volume_deleted?, "volume_detach" => :volume_detached?, "services" => :services_plan?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
               "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rename" => :rename?, "rail_move" => :rail_move?, "rebuild" => :rebuild?, "put_back" => :put_back? }.freeze
 
     # What the change is about besides its plan's actions.
@@ -254,7 +255,7 @@ module Runs
     def own_thing?(address)
       return true if @change.puts_back? # everything in its root
 
-      own = [ *own_access_modules.map { "module.#{_1}." }, "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_", *(@change.takes_over.keys | @change.leaves_records.keys).map { Generated::TunnelFile.record_address(_1) } ]
+      own = [ *own_access_modules.map { "module.#{_1}." }, "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", *("#{@change.sign_in_module}." if @change.signs_in?), "vsphere_virtual_disk.#{@name}_", *(@change.takes_over.keys | @change.leaves_records.keys).map { Generated::TunnelFile.record_address(_1) } ]
       own += TenantRail.keys_of(@change.tenant_key).flat_map { [ %(module.tenant["#{_1}"].), %(vsphere_host_port_group.tenant["#{_1}"]) ] } if @change.kind == "tenant"
       own.any? { address.start_with?(_1) } || nil
     end
