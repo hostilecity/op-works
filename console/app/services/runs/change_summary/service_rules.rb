@@ -13,9 +13,11 @@ module Runs
         return if @services.nil?
         return @services.after.each { |role, inputs| installs(role, inputs) } if @change.kind == "request"
 
+        about_online if @change.online?
         (@services.before.keys | @services.after.keys).each do |role|
           was, now = @services.before[role], @services.after[role]
-          next if was == now
+          now = without_online(now) if role == ServiceCatalog::TUNNEL
+          next if was == now || (was.nil? && role == ServiceCatalog::TUNNEL && @change.online?)
 
           if was.nil? then installs(role, now)
           elsif now.nil? then removes(role, was)
@@ -52,6 +54,8 @@ module Runs
           @read_log = true
           return effect("warn", "The check didn't finish. Read the log before approving.")
         end
+        return if @change.online? # its rows say what goes on the tunnel's instance
+
         found = @services.recaps.sum(&:changed) # a removal's own checks count too
         effect("note", found.zero? ? "The check found nothing to change on #{name}" : "#{found} #{found == 1 ? 'thing' : 'things'} to change on #{name}")
       end
@@ -99,7 +103,7 @@ module Runs
       # Who uses PostgreSQL (POSTGRES-LISTEN): what is opened with it, or closed, and its restart. What its check would change is this.
       # unsaid: by a change that isn't of it, so who gets in is whoever main's rules let in.
       def used_by(value, unsaid: false)
-        opened = @change.reach_rules.select { _1["opening"] }.map { PostgresUse.rail_words(_1["from"]) }
+        opened = @change.use_openings.map { PostgresUse.rail_words(_1["from"]) }
         if value == PostgresUse::OTHERS
           fronts = unsaid ? PostgresUse.new(instance: Instance.current.find_by!(tenant: @change.root, name: @name)).reached_from : [ @change.reach.to_h.dig("port", "front") ].compact
           row("PostgreSQL", "Apps on other instances can use it", note: "With its user and password, on #{PostgresUse::PORT}")

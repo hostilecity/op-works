@@ -7,6 +7,7 @@
 # has in its file, in the words the approval shows:
 #   outbound  { "id" => "e1a2b3", "tenant" => whose rule it is, "to", "alias", "ports", "protocol" }
 #   inbound   { "id" => "t1a2b3", "tenant" => the other tenant, whose rule it is, "from" => this one, "to", "vm", "port", "ports", "protocol" }
+#             "opening" => true for one between rails of the one tenant (RailOpenings)
 # The worker applies no network plan that does anything but add these (Runs::ReachWork).
 #
 # Who uses a PostgreSQL (POSTGRES-LISTEN, PostgresUse) is such a change too. Its rule is the opening of the port to the rail in front:
@@ -27,8 +28,8 @@ module ChangeReach
 
   def reach_files = KINDS.include?(kind) && files_shaped? ? files.select { _1.key?("tenant_access") || (_1.key?("delete") && Generated::TenantAccessFile::PATH.match?(_1["delete"].to_s)) } : []
 
-  # Its files without those.
-  def own_files = files - reach_files
+  # Its files without those, nor an app's sign-in (ChangeOnline).
+  def own_files = files - reach_files - sign_in_files
 
   def reach_rules = Array(reach.to_h["rules"])
 
@@ -37,6 +38,9 @@ module ChangeReach
 
   # Who is to use PostgreSQL (PostgresUse): OTHERS or OWN, or nil for a change that is of nothing like it.
   def use = reach.to_h["use"]
+
+  # Those of its rules that open PostgreSQL's port, or close it. An app's between rails is an "opening" too (OnlineReach).
+  def use_openings = use || reach.to_h["port"] ? reach_rules.select { _1["opening"] } : []
 
   # Main lets others use PostgreSQL, and it isn't done: it is tried again, or taken back (PostgresUse#ending).
   def use_to_take_back? = use == PostgresUse::OTHERS && merged? && (failed? || waiting_for_approval?)
@@ -56,7 +60,10 @@ module ChangeReach
 
   def reach_opened? = reach_rules.any? && reach["opened_at"].present?
 
-  def reach_opened! = update_columns(reach: reach.merge("opened_at" => Time.current.utc.iso8601))
+  def reach_opened!
+    update_columns(reach: reach.merge("opened_at" => Time.current.utc.iso8601))
+    expose_online!
+  end
 
   # The roots it plans, its rules' first, and whose Terraform locks it takes.
   def planned_roots = opens_reach? ? [ Tenants::Roots::NETWORK, *roots ] : roots

@@ -37,6 +37,7 @@ class ServicesRequest
   attr_reader :instance, :services, :operation, :service, :backups
   attr_reader :made_password # the one submit! made (MadePassword), for this request's answer alone
   attr_accessor :takes_back # whether it takes PostgreSQL back from other instances (PostgresUse), and so may end a change that let them
+  attr_writer :online # what else puts an app online in this change (OnlineRequest), or nil
   attr_accessor :reach_form # what was ticked of what the tenant can't reach yet (ServiceReach)
 
   validate :changeable
@@ -51,7 +52,7 @@ class ServicesRequest
   validate :volumes_kept # beside the open change refusing every services change of the instance (vm_change), said for itself
   validate :something_changes, if: -> { errors.none? }
   validate :operation_fits, if: -> { operation }, prepend: true
-  validate :reach_fits, if: -> { errors.none? && operation == "install" }
+  validate :reach_fits, if: -> { errors.none? && (operation == "install" || online) }
   validate :backups_possible, if: -> { errors.none? && operation == "install" }
   validate :agent_possible, if: -> { errors.none? && services.key?(ServiceCatalog::FLEET_AGENT) && !current.key?(ServiceCatalog::FLEET_AGENT) }
   validate :tunnel_possible, if: -> { errors.none? && (services.key?(ServiceCatalog::TUNNEL) || current.key?(ServiceCatalog::TUNNEL)) }
@@ -70,6 +71,9 @@ class ServicesRequest
   # it has a backup role as a part. A dependency's own inputs are typed in the same dialog.
   # reach: what was ticked of what its tenant can't reach yet, whose rules are in the same change (SERVICE-REACH).
   def self.install(instance:, service:, inputs: nil, backups: nil, reach: nil) = operate(instance, "install", service, inputs, backups).tap { _1.reach_form = reach }
+
+  # The same install with routes, which its dialog has none of.
+  def routing(routes) = tap { @services = services.merge(ServiceCatalog::TUNNEL => services[ServiceCatalog::TUNNEL].merge("routes" => routes)) }
 
   # Replace service's inputs with the ones typed: an input left empty is taken out.
   def self.edit(instance:, service:, inputs: nil) = operate(instance, "edit", service, inputs, nil)
@@ -173,6 +177,7 @@ class ServicesRequest
   # can show, such as backups before their method is chosen.
   def reach
     return @reach if @reach
+    return @reach = online.reach_for(self) if online
 
     added = operation == "install" && entry ? added_dependencies + [ service ] + catalog.parts_of(service).map(&:name) : []
     @reach = ServiceReach.new(tenant: (tenant = Tenant.by_key(instance.tenant)), rail: tenant&.rail_of(instance), family: instance.family, catalog:, services: services.slice(*(added - current.keys)), candidates: added - current.keys, form: reach_form)
@@ -295,11 +300,12 @@ class ServicesRequest
         raise ActiveRecord::Rollback
       end
       replaced&.update!(state: "superseded") if port # its rules' file is this one's to write
-      rules, opens = port ? port.change_parts : operation == "install" ? reach.change_parts : [ [], nil ]
+      signs = online ? online.sign_in_parts(actor) : []
+      rules, opens = port ? port.change_parts : operation == "install" || online ? reach.change_parts : [ [], nil ]
       opens = opens.merge("takes_back" => replaced.id) if port && replaced
-      files = [ { "services" => file }, *tunnel_files, *rules ]
+      files = [ { "services" => file }, *tunnel_files, *signs, *rules ]
       replaced&.update!(state: "superseded") # one open change for each file
-      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, reach: opens, audit: { "services" => [ current.keys, names ] })
+      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, reach: opens, online: online&.facts(reach), audit: { "services" => [ current.keys, names ] })
                    .tap { replaced&.superseded!(by: _1, actor:) }
     end
   end
@@ -413,6 +419,8 @@ class ServicesRequest
   def volume_names = (@volume_names ||= Volume.current.where(tenant: instance.tenant, instance_name: instance.name).order(:name).pluck(:name))
 
   private
+
+  attr_reader :online
 
   def parse
     chosen = @selected.to_h.select { |_, on| on.to_s == "1" }.keys.map(&:to_s)

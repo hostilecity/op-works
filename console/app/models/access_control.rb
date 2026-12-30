@@ -38,7 +38,10 @@ class AccessControl
   end
 
   # The kinds that write or delete an instance's file: its own changes, its retire and its rename (INSTANCE-RENAME).
-  KINDS = %w[access_control retire rename].freeze
+  # A services change writes one when it puts the app online (ChangeOnline).
+  KINDS = %w[access_control services retire rename].freeze
+  # Those that write one to add or change what it protects.
+  WRITES = %w[access_control services].freeze
 
   # The changes that write or delete name's file in tenant's root.
   def self.changes_for(tenant, name)
@@ -66,7 +69,7 @@ class AccessControl
 
   # The hostnames protected on main or in an open change: { hostname => [paths of the files that have it] }.
   def self.claims
-    pending = ChangeRequest.pending.where(kind: "access_control").flat_map { entries(_1) }
+    pending = ChangeRequest.pending.where(kind: WRITES).flat_map { entries(_1) }
     (on_main.to_a + pending).each_with_object(Hash.new { |h, k| h[k] = [] }) do |(path, hostnames), claims|
       Array(hostnames).each { claims[_1["hostname"]] |= [ path ] }
     end
@@ -123,6 +126,16 @@ class AccessControl
 
   def hosts = Array(main).map { Host.from(_1) }
 
+  # Whether a hostname's sign-in was ever applied, as far as the console knows without asking Cloudflare: by a change that wrote it, by
+  # its tenant being put back since, or as Cloudflare's last test found it. Main having it says nothing of that.
+  def in_place?(hostname)
+    wrote = changes.where.not(merged_at: nil).order(merged_at: :desc, id: :desc).take_while { |change| Array(self.class.entries(change).find { _1.first == path }&.last).any? { _1["hostname"] == hostname } }
+    return false if wrote.empty?
+
+    wrote.any? { _1.applied? || _1.signed_in? } || Integrations::Cloudflare.access&.app_domains.to_a.include?(hostname) ||
+      ChangeRequest.where(state: "applied", updated_at: wrote.last.merged_at..).putting_back(instance.tenant).exists?
+  end
+
   def host(hostname) = hosts.find { _1.hostname == hostname }
 
   def pending_hosts = Array(pending_state).map { Host.from(_1) }
@@ -171,7 +184,7 @@ class AccessControl
   def retire_blocker
     return nil unless installed? && others_on_main.empty? && pending_additions.any?
 
-    ChangeRequest.pending.where(kind: "access_control").find { (self.class.entries(_1).map(&:first) & pending_additions).any? }
+    ChangeRequest.pending.where(kind: WRITES).find { (self.class.entries(_1).map(&:first) & pending_additions).any? }
   end
 
   # What a retire deletes beside the instance's file (owner, 2026-12-17, as for Cloudflare Tunnel): its access-control
@@ -184,7 +197,7 @@ class AccessControl
     [ { "delete" => path }, *([ { "tenant_root" => { "tenant" => instance.tenant, "file" => "variables.tf", "bucket" => self.class.bucket, "access" => false } } ] if last) ]
   end
 
-  def pending_entries = @pending_entries ||= ChangeRequest.pending.where(kind: %w[access_control retire]).flat_map { self.class.entries(_1) }
+  def pending_entries = @pending_entries ||= ChangeRequest.pending.where(kind: WRITES + %w[retire]).flat_map { self.class.entries(_1) }
 
   def in_root(paths) = paths.uniq.select { File.dirname(_1) == Tenants::Roots.path(instance.tenant) } - [ path ]
 

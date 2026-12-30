@@ -15,6 +15,7 @@ module Runs
     include AnsibleWork
     include FleetEnrollment
     include TunnelCredential
+    include SignInFirst
 
     job_type "service_install"
     # vsphere: it connects at the address the new VM's guest tools report (AnsibleWork#reach_vm!).
@@ -37,7 +38,7 @@ module Runs
 
     def secrets_for(run)
       change = ChangeRequest.find(run.parameters.fetch("change_request"))
-      super.merge(fleet_secrets, tunnel_secrets(change.root, change.instance_name), "vsphere_password" => @credentials["vsphere"])
+      super.merge(fleet_secrets, tunnel_secrets(change.root, change.instance_name), cloudflare_secrets(change.root, change.instance_name), "vsphere_password" => @credentials["vsphere"])
     end
 
     def execute(run, log)
@@ -53,6 +54,7 @@ module Runs
                                                     "Check and approve, on its Services tab, checks main as it is now and installs them once approved")
         end
 
+        refuse_unsigned_routes!(workspace, content)
         host = ansible_host(log, workspace, change.root, name, by_name: true)
         # At the new VM's own address: the worker's resolver may not know a requested one's name yet, and a rebuilt one's
         # (VOLUME-REBUILD) may still give the old address.

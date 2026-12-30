@@ -15,6 +15,7 @@ module ChangeRequestsHelper
       instance = Instance.current.find_by(id: change.exposure["instance"])
       return [ instance.name, instance_path(instance) ] if instance
     end
+    if (instance = change.online_instance) then return [ instance.name, instance_path(instance) ] end
     if change.kind != "tenant" && (instance = Instance.current.find_by(name: page.steps.name_now))
       kind = ChangeList.type_of(change)
       return [ instance.name, instance_path(instance, tab: (kind if kind.in?(%w[disks services]))) ]

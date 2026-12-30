@@ -13,15 +13,16 @@ module ReachHelper
   # What each tenant may reach by a change's rules, and which other tenants let it in: [[label, words, small]].
   # Not a port of PostgreSQL's, which the change's own rows have (PostgresUse).
   def reach_lines(change)
-    outward, inward = change.reach_rules.reject { _1["opening"] }.partition { _1["alias"] }
+    outward, inward = (change.reach_rules - change.use_openings).partition { _1["alias"] }
     lines = outward.group_by { _1["tenant"] }.map do |tenant, rules|
       by_port = rules.group_by { reach_ports([ _1["ports"] ], _1["protocol"]) }
       small = by_port.map { |port, some| safe_join([ "on #{port}: ", safe_join(some.map { tag.code(_1["alias"]) }, ", ") ]) }
       [ "#{Tenants::Roots.label(tenant)} may reach", reach_names(rules), safe_join([ "For every instance in #{Tenants::Roots.label(tenant)}, ", safe_join(small, "; ") ]) ]
     end
     lines + inward.map do |rule|
-      from, into = rule.values_at("from", "tenant").map { Tenants::Roots.label(_1) }
-      [ "#{into} takes traffic", "From #{from}, to #{rule['vm']}", safe_join([ "For #{rule['to']}, from every instance in #{from}, on ", tag.code(reach_ports(rule["ports"], rule["protocol"])) ]) ]
+      from, into = TenantRail.label(rule["from"]), Tenants::Roots.label(rule["tenant"])
+      every = "every instance in #{from}, on "
+      [ "#{into} takes traffic", "From #{from}, to #{rule['vm']}", safe_join([ rule["to"] == rule["vm"] ? "From #{every}" : "For #{rule['to']}, from #{every}", tag.code(reach_ports(rule["ports"], rule["protocol"])) ]) ]
     end
   end
 
@@ -39,12 +40,15 @@ module ReachHelper
   end
 
   # After its rules were applied, whatever became of the rest: "payments may reach Docker Hub now. That stays."
+  # An app's sign-in first (ONLINE-ONE-CHANGE): "Its sign-in is in place, and payments takes traffic from platform now. That stays."
   def reach_stays(change)
-    opened, others = change.reach_rules.partition { _1["opening"] }
-    outward, inward = others.partition { _1["alias"] }
+    opened = change.use_openings
+    outward, inward = (change.reach_rules - opened).partition { _1["alias"] }
     said = outward.group_by { _1["tenant"] }.map { |tenant, rules| "#{Tenants::Roots.label(tenant)} may reach #{reach_names(rules)} now." }
-    said += inward.map { "#{Tenants::Roots.label(_1['tenant'])} takes traffic from #{Tenants::Roots.label(_1['from'])} now." }
+    said += inward.map { "#{Tenants::Roots.label(_1['tenant'])} takes traffic from #{TenantRail.label(_1['from'])} now." }
     said += opened.map { "#{PostgresUse.rail_words(_1['from']).upcase_first} #{change.closes_reach? ? "can't" : 'can'} reach #{_1['vm']} on #{reach_ports(_1['ports'], _1['protocol'])}#{change.closes_reach? ? ' any more' : ' now'}." }
+    said = [] unless change.reach_opened?
+    said[0] = [ "Its sign-in is in place", said.first ].compact.join(", and ").then { said.any? ? _1 : "#{_1}." } if change.signed_in?
     "#{said.join(' ')} That stays."
   end
 end

@@ -15,6 +15,9 @@ module Runs
   # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel. Any other change's apply on
   # an instance with the tunnel passes the credential too (Runs::TunnelCredential), so one that lost it gets it back.
   #
+  # One that puts an app online (ONLINE-ONE-CHANGE, ChangeOnline) binds and applies its rules, then the app's sign-in (Runs::SignInWork),
+  # then the tunnel's part as any.
+  #
   # The GitHub runner (RUNNER-REGISTRATION-SCOPE, Runs::RunnerRegistration): a change of the runner (or Check and
   # approve's apply) gets a registration token for each of its runners and, best effort, removal tokens for the target
   # being replaced, minted with the GitHub App before any play runs; its Remove plays github_runner_remove.yml first,
@@ -37,7 +40,7 @@ module Runs
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 16.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name))) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name), cloudflare_secrets(change_request(run).root, change_request(run).instance_name))) }
 
     # Its containers could take a volume that is being detached (VOLUME-DELETE-ATTACHED).
     def refuse_detaching!(change)
@@ -77,9 +80,13 @@ module Runs
           @nothing_listed = nothing_listed?(content)
           env = secret_env(log)
           rules = on_main { reach_plan(change, log, workspace, lock: true) }
+          sign_in = on_main { sign_in_plan(change, log, workspace, lock: true) }
           terraform = on_main { tunnel_terraform(change, log, workspace, lock: true) } if change.tunnel?
           services = ServicesPlan.for(content, tree, nil)
-          bound = ->(own) { rules ? BoundPlan.for(rules, own) : own }
+          bound = lambda do |own|
+            own = BoundPlan.for(sign_in, own, name: "Sign-in") if sign_in
+            rules ? BoundPlan.for(rules, own) : own
+          end
           unless bound.(terraform ? TunnelPlan.for(services, terraform) : services).approved_as?(change.approved_plan_hash)
             # Checked again first, so what waits for approval is a check of main as it is now.
             drop_first_copy(change, log, workspace, host) if change.moves_data?
@@ -90,12 +97,15 @@ module Runs
             plan = terraform ? TunnelPlan.for(services, terraform, summary: "Main changed since the approved check. Terraform: #{terraform.summary} #{recheck}") : services
             plan = bound.(plan)
             run.update_columns(summary: plan.summary)
-            waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform:, services: services_facts(change, workspace, nil, [ recap ]))
-            raise Runs::Failure.new("needs_approval", "main's services file#{', rules' if rules}#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
+            waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform: with_sign_in(change, terraform, sign_in), services: services_facts(change, workspace, nil, [ recap ]))
+            raise Runs::Failure.new("needs_approval", "main's services file#{', rules' if rules}#{', sign-in' if sign_in}#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
+          refuse_unsigned_routes!(workspace, content, change)
           open_reach!(change, log) # first: what is installed needs them
           expose_port!(change, log)
+          set_up_sign_in!(change, sign_in, log) # before its hostname
+          terraform = planned_after_sign_in(change, terraform, log, workspace)
 
           # Before any play too: a tunnel change's own is read once its Terraform is applied, below.
           env = env.merge(tunnel_env(log, workspace, change.root, change.instance_name, content)) unless terraform
@@ -271,7 +281,7 @@ module Runs
     # The root's plan records the new services; a check then shows the instance in sync. Neither can undo the apply,
     # so a failure to start them is only logged. With no service left there is nothing to check.
     def follow_up(change, log)
-      Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
+      Runs.refresh_plans!(roots: change.roots, actor: Audit::SYSTEM)
       Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM) unless @nothing_listed
       read_tunnel_next(change.root, change.instance_name, @content)
     rescue StandardError => e

@@ -28,7 +28,7 @@ module Runs
       "ansible:#{ChangeRequest.find(run.parameters.fetch('change_request')).instance_name}"
     end
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(cloudflare_secrets(change_request(run).root, change_request(run).instance_name))) }
 
     def execute(run, log)
       change = change_request(run)
@@ -76,7 +76,7 @@ module Runs
       check(change, run, log, workspace)
     end
 
-    def head_facts(change, workspace, before) = { terraform: @terraform, services: services_facts(change, workspace, before, @recaps) }
+    def head_facts(change, workspace, before) = { terraform: with_sign_in(change, @terraform, @sign_in), services: services_facts(change, workspace, before, @recaps) }
 
     # One of the change's checks, refused when it never got into the instance.
     def checked(change, log, workspace, host, env, **options)
@@ -89,7 +89,7 @@ module Runs
         run.update_columns(commit_sha: main)
         look_again!(change)
         plan = on_main { check(change, run, log, workspace) }
-        waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform: @terraform, services: services_facts(change, workspace, nil, @recaps))
+        waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform: with_sign_in(change, @terraform, @sign_in), services: services_facts(change, workspace, nil, @recaps))
         log.console("#{plan.summary} #{change.checks_main? ? "Main's services file and Ansible roles, as they are now," : 'Main, with the change merged,'} waits for approval.")
       end
     end
@@ -112,7 +112,9 @@ module Runs
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       refuse_console_restart!(change, YAML.safe_load(content) || {})
       refuse_off_main!(change, content)
+      refuse_unsigned_routes!(workspace, content, change)
       rules = reach_plan(change, log, workspace)
+      @sign_in = sign_in_plan(change, log, workspace)
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
       @nothing_listed = nothing_listed?(content)
@@ -138,6 +140,7 @@ module Runs
       summary = "#{summary} #{removal_summary(runner_removal, runner: true)}" if change.removes_runner?
       services = ServicesPlan.for(content, ansible_tree(log, workspace), summary)
       plan = terraform ? TunnelPlan.for(services, terraform) : services
+      plan = BoundPlan.for(@sign_in, plan, name: "Sign-in") if @sign_in
       plan = BoundPlan.for(rules, plan) if rules
       run.update_columns(summary: plan.summary)
       plan

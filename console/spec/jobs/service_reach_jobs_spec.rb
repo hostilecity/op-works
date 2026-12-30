@@ -4,7 +4,7 @@ require "rails_helper"
 # applied first, and what is left when a part fails. Against stand-ins for git, terraform and Ansible.
 RSpec.describe "Changes that open what a service must reach" do
   include_context "terraform stand-ins"
-  include ChangePlans
+  include ReachPlans
 
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
   let(:rules_file) { "tf-config/projects/network/access_tenant_shop.tf" }
@@ -19,34 +19,6 @@ RSpec.describe "Changes that open what a service must reach" do
   def opnsense_has(*names) = stub_request(:get, %r{\Ahttps://opnsense\.lan/api/firewall/alias/search_item}).to_return(status: 200, body: { rows: names.map { { name: _1, type: "host", content: "x" } } }.to_json)
 
   def recap(changed: 0, failed: 0) = answer("recap", "queue-1.example.net : ok=9 changed=#{changed} unreachable=0 failed=#{failed} skipped=0")
-
-  # The network project's plan of a change's rules, and anything else asked for: what modules/tenant_access makes of the very files that
-  # the change writes, so no name, address or port here is the spec's own.
-  def rules_plan(change, *other, only: change.reach_rules)
-    made = change.file_operations.map(&:last).grep(Generated::TenantAccessFile).flat_map { |file| module_plan(file, only.map { _1["id"] }) }
-    { "format_version" => "1.2", "resource_changes" => made + other, "configuration" => { "root_module" => {} }, "prior_state" => { "values" => { "root_module" => { "child_modules" => [] } } } }
-  end
-
-  def module_plan(file, ids)
-    tenant, vms, rules, egress = written(file.content).values_at("tenant", "vms", "rules", "egress")
-    at = ->(address, after) { planned("module.access_tenant_#{tenant}.opnsense_firewall_#{address}", %w[create], after:, unknown: { "id" => true }) }
-    rule = ->(key, **said) { firewall_rule(source: "opw_#{Tenant.by_key(key).interface_name}", on: Tenant.by_key(key).interface_identifier, **said) }
-    outward = egress.select { ids.include?(_1["id"]) }.map { |e| at.(%(filter.egress["#{e['id']}"]), rule.(tenant, to: e["alias"], port: e["ports"].tr(":", "-"), protocol: e["protocol"])) }
-    inward = rules.flat_map { |from| from["targets"].map { [ from["source"], _1 ] } }.select { |_, target| ids.include?(target["id"]) }.flat_map do |source, target|
-      vm = vms.fetch(target["vm"])
-      port = vm["ports"].fetch(target["port"])
-      [ at.(%(filter.targets["#{target['id']}"]), rule.(source, to: vm["host_alias"], port: port["alias"], protocol: port["protocol"])), at.(%(alias.hosts["#{target['vm']}"]), firewall_alias(vm["host_alias"], vm["host"])),
-        at.(%(alias.ports["#{target['vm']}/#{target['port']}"]), firewall_alias(port["alias"], port["ports"], type: "port")) ]
-    end
-    outward + inward
-  end
-
-  # A generated file's values, read back from its text.
-  def written(content)
-    lines = content.lines.reject { _1.start_with?("#", "module ", "}") || _1.match?(/^  (?:source|tenants|interfaces|wan_interface) /) }
-    json = lines.join.gsub(/("[^"]*"|\b[a-z_]+) += /) { "#{_1[/"[^"]*"/] || _1[/\w+/].to_json}: " }.gsub(/([}\]"])\n(?=\s*")/, "\\1,\n").gsub(/,(?=\s*[}\]])/, "")
-    JSON.parse("{#{json}}")
-  end
 
   def network_plan(json) = answer("network.json", json.to_json)
 

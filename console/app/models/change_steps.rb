@@ -449,9 +449,9 @@ class ChangeSteps
   # A move of data has steps of its own (MOUNT-MOVE). A record taken over moves last, once the tunnel serves its hostname (TUNNEL-ROUTE-TAKEOVER).
   def services_plan
     return data_move.cancel? ? %w[update_services] : %w[copy_data stop_service copy_changes start_moved] if @change.moves_data?
-    return [ "update_services", "check_tunnel", ("update_tunnel" unless @change.tunnel_settled?) ].compact if @change.takes_over.any?
+    return [ *("update_access" if @change.signs_in?), "update_services", "check_tunnel", ("update_tunnel" unless @change.tunnel_settled?) ].compact if @change.takes_over.any?
 
-    [ *([ "uninstall_agent", FLEET ] if @change.removes_agent?), ("stop_tunnel" if @change.removes_tunnel?), ("remove_runner" if @change.removes_runner?),
+    [ *("update_access" if @change.signs_in?), *([ "uninstall_agent", FLEET ] if @change.removes_agent?), ("stop_tunnel" if @change.removes_tunnel?), ("remove_runner" if @change.removes_runner?),
       ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel? && !@change.tunnel_settled?), "update_services" ].compact
   end
 
@@ -476,7 +476,7 @@ class ChangeSteps
 
   # [the step's name on the page, and after "Couldn't" where that needs more than it].
   def words(name, subject)
-    return [ @change.closes_reach? ? "Close its port" : "Open its port", "#{@change.closes_reach? ? 'close' : 'open'} its port" ] if name == "allow_reach" && @change.reach_rules.all? { _1["opening"] }
+    return [ @change.closes_reach? ? "Close its port" : "Open its port", "#{@change.closes_reach? ? 'close' : 'open'} its port" ] if name == "allow_reach" && @change.reach_rules == @change.use_openings
 
     return [ "Put #{Tenants::Roots.label(subject)} back" ] if name == "put_back" && subject
 
@@ -513,7 +513,7 @@ class ChangeSteps
     when "rename_instance", "rename_hostnames" then rename_words(name)
     when "rename_hostname" then [ "Change its hostname", "change #{@name}'s hostname" ]
     when "put_files_back" then [ "Put its files back", "put #{@name}'s files back" ]
-    when "update_access" then [ @change.roots.size > 1 ? "Update Cloudflare Access for #{Tenants::Roots.label(subject)}" : "Update Cloudflare Access", "update Cloudflare Access" ]
+    when "update_access" then @change.signs_in? ? [ "Set up its sign-in", "set up #{@change.online['hostname']}'s sign-in" ] : [ @change.roots.size > 1 ? "Update Cloudflare Access for #{Tenants::Roots.label(subject)}" : "Update Cloudflare Access", "update Cloudflare Access" ]
     else tenant_words(name)
     end
   end

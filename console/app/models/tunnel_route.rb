@@ -18,8 +18,10 @@ class TunnelRoute
 
   # params: hostname (the name before the zone) and zone for add; route (its hostname) for edit and remove; vm, port and
   # scheme for add and edit.
-  def initialize(instance:, operation:, params: {})
+  # install: the ServicesRequest that installs the tunnel in the same change (OnlineRequest): it has no route yet.
+  def initialize(instance:, operation:, params: {}, install: nil)
     @instance = instance
+    @install = install
     @operation = operation.to_s
     params = params.to_h.stringify_keys
     @label = params["hostname"].to_s.strip.downcase.delete_suffix(".")
@@ -31,7 +33,7 @@ class TunnelRoute
     @scheme = params["scheme"].presence_in(ServiceCatalog::SCHEMES) || route["scheme"] || "https"
   end
 
-  def request = (@request ||= ServicesRequest.new(instance:))
+  def request = (@request ||= install || ServicesRequest.new(instance:))
 
   # Why the dialog can't open a change, or nil. Remove may, of a route whose takeover stopped (TUNNEL-ROUTE-TAKEOVER).
   def refusal = blocked.refusal
@@ -42,14 +44,14 @@ class TunnelRoute
   def stopped = blocked.stopped_takeover
 
   # The tunnel's inputs as main has them, and its routes, sorted by hostname.
-  def tunnel = request.current[ServiceCatalog::TUNNEL]
+  def tunnel = install ? {} : request.current[ServiceCatalog::TUNNEL]
 
   def routes = Array(tunnel.to_h["routes"]).sort_by { _1["hostname"] }
 
   def existing = routes.find { _1["hostname"] == hostname }
 
   # The tunnel's zone: its file's on main (the zone of the instance's own record when it was installed).
-  def dns_zone = request.tunnel_on_main&.fetch("dns_zone", nil)
+  def dns_zone = install ? request.tunnel_zone : request.tunnel_on_main&.fetch("dns_zone", nil)
 
   # The zones Add route offers, the tunnel's own first: every one the Cloudflare token can edit. None without the tunnel's own, which
   # each plan of its root reads, and only that one unless they are all in the tunnel's account: another account's hostname can't
@@ -59,7 +61,7 @@ class TunnelRoute
 
     names = Integrations::Cloudflare.zones.to_a.map(&:name)
     own = names & [ dns_zone ].compact
-    together = own.any? && Integrations::Cloudflare.account_id == request.tunnel_on_main["account_id"]
+    together = own.any? && (install || Integrations::Cloudflare.account_id == request.tunnel_on_main["account_id"])
     @zones = together ? own | names : own
   end
 
@@ -88,6 +90,9 @@ class TunnelRoute
   # The instances a route may reach: every current one.
   def targets = Instance.current.order(:name).pluck(:name).uniq
 
+  # Its services change with the route in it, for a change that has more than it (OnlineRequest).
+  def with_route = changed
+
   # Add found the hostname on another route: the tab opens that route's Edit instead.
   def duplicate? = errors.added?(:base, :duplicate)
 
@@ -110,9 +115,11 @@ class TunnelRoute
 
   private
 
+  attr_reader :install
+
   def blocked = operation == "remove" && existing ? changed : request
 
-  def changed = @changed ||= ServicesRequest.new(instance:, services: request.current.merge(ServiceCatalog::TUNNEL => tunnel.except("routes").merge(new_routes.any? ? { "routes" => new_routes } : {})))
+  def changed = @changed ||= install ? install.routing(new_routes) : ServicesRequest.new(instance:, services: request.current.merge(ServiceCatalog::TUNNEL => tunnel.except("routes").merge(new_routes.any? ? { "routes" => new_routes } : {})))
 
   def operation_known
     errors.add(:base, "That isn't a route operation.") unless OPERATIONS.include?(operation)

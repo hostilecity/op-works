@@ -339,6 +339,18 @@ module Runs
     # The checks (check blocks, conditions) that failed, or that Terraform couldn't make.
     def failed_checks = Array(@plan["checks"]).reject { %w[pass unknown].include?(_1["status"]) }.map { _1.dig("address", "to_display").to_s }
 
+    # The same plan without what it does to the resources of a module (Runs::SignInWork).
+    def without(prefix)
+      left = %w[resource_changes resource_drift].to_h { |section| [ section, Array(@plan[section]).reject { _1["address"].to_s.start_with?(prefix) } ] }
+      self.class.new(@plan.merge(left))
+    end
+
+    # A plan of only a part (-target), which Terraform calls incomplete for that alone.
+    def of_part = self.class.new(@plan.except("complete"))
+
+    # Whether Terraform gave up partway.
+    def stopped? = @plan["errored"] == true
+
     # What newer Terraform may plan beside resources and outputs, which nothing here reads: its address, by section.
     UNREAD = %w[deferred_changes action_invocations deferred_action_invocations].freeze
 

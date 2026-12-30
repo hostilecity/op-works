@@ -926,10 +926,17 @@ module Runs
     def reach_body(change)
       return "" unless change.opens_reach?
 
-      return "Also #{change.closes_reach? ? 'closes' : 'opens'} port #{PostgresUse::PORT} of `#{change.instance_name}` to #{change.reach_rules.map { "`#{_1['from']}`" }.to_sentence} (POSTGRES-LISTEN), in the network project, applied first under the same approval.\n\n" if change.reach_rules.all? { _1["opening"] }
+      return "Also #{change.closes_reach? ? 'closes' : 'opens'} port #{PostgresUse::PORT} of `#{change.instance_name}` to #{change.reach_rules.map { "`#{_1['from']}`" }.to_sentence} (POSTGRES-LISTEN), in the network project, applied first under the same approval.\n\n" if change.reach_rules == change.use_openings
 
       rules = change.reach_rules.map { |rule| rule["alias"] ? "tenant `#{rule['tenant']}` to `#{rule['alias']}` on #{rule['ports']}/#{rule['protocol']}" : "tenant `#{rule['from']}` to `#{rule['vm']}`'s #{rule['port']} (#{rule['ports'].join(', ')}/#{rule['protocol']}) in tenant `#{rule['tenant']}`" }
       "Also allows #{rules.to_sentence} (SERVICE-REACH), in the network project, applied first under the same approval.\n\n"
+    end
+
+    def online_body(change)
+      return "" unless change.online?
+
+      said = change.online
+      "Puts `#{said['instance']}` in tenant `#{said['tenant']}` online at `#{said['hostname']}` (ONLINE-ONE-CHANGE), #{said['sign_in'] ? 'with its sign-in applied before the hostname' : 'without a sign-in: anyone on the internet can open it'}.\n\n"
     end
 
     def pull_merge_words(change)
@@ -947,7 +954,7 @@ module Runs
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
         "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
-        "#{move_body(change)}#{rename_body(change)}#{reach_body(change)}" \
+        "#{move_body(change)}#{rename_body(change)}#{online_body(change)}#{reach_body(change)}" \
         "#{pull_merge_words(change)}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end
