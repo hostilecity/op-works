@@ -29,11 +29,11 @@ The owner decided on 2026-12-15, with the ACCESS-V3 mockups (`docs/mockups/conso
 - **Private takes only protected tenants, by grant.** A grant from a tenant to itself is still refused as already allowed.
 - **The legacy networks keep today's behaviour.** A VM still on a legacy /24 takes every kind of source, as before tenants.
 
-**Amended 2026-12-30: the VPN is a source.** The owner: "We can add VPN as a network, that'll be useful". Its first use is Plausible. Staging stays on the tunnel, "to be similar to production" (owner, the same day).
+**Amended 2026-12-30: the VPN is a source.** The owner: "We can add VPN as a network, that'll be useful". Staging stays on the tunnel, "to be similar to production" (owner, the same day).
 
 - An inbound rule may come from his VPN: every device on it, to exposed ports, like a legacy /24's. **Public and protected take it. Private doesn't,** as it takes only protected tenants: that is unchanged, and the owner's to change.
 - It is a source only. No instance is placed on it, and nothing else that lists networks has it.
-- It is `vpn` in `network_interfaces`, which the owner sets: the VPN's own interface in OPNsense (`optN`). A rule's source is that interface's net, which OPNsense takes from the addresses on it, so WireGuard's tunnel address needs its network's mask, and OpenVPN the topology "subnet". A group's net (`wireguard`, `openvpn`) is refused: OPNsense's docs advise against it.
+- It is `vpn` in `network_interfaces`, which the owner sets: the VPN's own interface in OPNsense (`optN`). A rule's source is that interface's net, which OPNsense takes from the addresses on it, so WireGuard's tunnel address needs its network's mask, and OpenVPN the topology "subnet". A group's net (`wireguard`, `openvpn`) is refused: OPNsense's docs advise against it. So is a tenant's interface, WAN's or a legacy network's, which would let that network in under the VPN's name.
 - Such a rule only allows. Rules made by hand on the VPN's interface stay the owner's, and a wide one there makes it of no effect.
 
 ### 2. Egress by posture

@@ -110,11 +110,11 @@ The console writes OPNsense rules through Terraform's network project (ADR 0016)
 7. **Your VPN as a source (optional).** With this, **Add inbound rule** also offers **VPN**: every device on it. Not for a private tenant (ADR 0024).
    - **Give it an interface of its own.** In OPNsense, **Interfaces → Assignments**: assign the VPN's device (`wg0`, `ovpns1`), enable it, and give it no address. Restart WireGuard after that. Do this from your home LAN, since the VPN drops.
    - **Check its addresses.** A WireGuard instance's tunnel address has its network's mask, such as `10.10.10.1/24`, never `/32`. An OpenVPN server's topology is **subnet**. Otherwise a rule from the VPN lets no client in.
-   - **Tell the console.** Add `vpn = "opt12"`, with its own identifier, to `network_interfaces` above, through a pull request. VPN is offered once main's network project is planned again.
-   - **It only allows.** If a rule that you made on the VPN's interface, or on its group (**WireGuard (Group)**, **OpenVPN (Group)**), lets it reach everything, a rule from the console changes nothing. The console never changes or removes yours.
+   - **Tell the console.** Add `vpn = "optN"` to `network_interfaces` above, through a pull request, with the identifier that Assignments shows for the VPN in place of `optN`. It is never one in `tf-config/generated/tenants.tfvars`: those are tenants', and the plan refuses them. VPN is offered once main's network project is planned again.
+   - **It only allows.** If a rule that you made on the VPN's interface, on its group (**WireGuard (Group)**, **OpenVPN (Group)**) or under **Floating**, which comes first, lets it reach everything, a rule from the console changes nothing. The console never changes or removes yours.
    - **To tighten it without locking yourself out,** work from your home LAN with OPNsense's page open over WAN, not over the VPN:
      1. On the VPN's interface, add rules for what you need it for: OPNsense's page and DNS, ESXi (443), SSH (22) to your instances, and anything else you open over it.
-     2. Turn the wide rule off, on the interface and on the group, and apply. Don't delete it yet.
+     2. Turn the wide rule off, on the interface, the group and under Floating, and apply. Don't delete it yet.
      3. Connect the VPN anew and try each of them. If one fails, turn the wide rule on again.
      4. Once all work for a few days, delete it.
 

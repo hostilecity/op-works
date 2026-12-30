@@ -429,7 +429,7 @@ class TenantAccessRequest
     return unless tenant.several_rails?
 
     rail = tenant.rail_of(vm) or raise ArgumentError, "the console doesn't know yet which rail #{vm.name} is on: refresh it first"
-    refused = AccessPosture.new(tenant:, rail:).source_refusal(rule["from"], source_tenant: (TenantRail.by_key(rule["source"]) if rule["from"] == "tenant"))
+    refused = AccessPosture.new(tenant:, rail:).source_refusal(rule["from"], source_tenant: (TenantRail.by_key(rule["source"]) if rule["from"] == "tenant"), source: rule["source"])
     raise ArgumentError, "instance #{vm.name} is on the #{rail.posture} rail. #{refused.delete_suffix(".")}" if refused
   end
 

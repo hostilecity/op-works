@@ -9,7 +9,7 @@ RSpec.describe VpnNetwork do
 
   before { exposed!(web, "https") }
 
-  def set!(interface = "opt12") = NetworkSetting.create!(management: {}, baseline: {}, vpn_interface: interface, read_at: Time.current)
+  def set!(interface = "opt20") = NetworkSetting.create!(management: {}, baseline: {}, vpn_interface: interface, read_at: Time.current)
 
   def read(interfaces) = NetworkSetting.record!(Runs::TerraformPlan.new({ "variables" => { "network_interfaces" => { "value" => interfaces } } })).vpn_interface
 
@@ -19,11 +19,34 @@ RSpec.describe VpnNetwork do
 
   it "is there once a plan of main has its own interface, never a group's or something else's" do
     expect(described_class).not_to be_offered
-    expect(read({ "public" => "opt1", "vpn" => "opt12" })).to eq("opt12")
+    expect(read({ "public" => "opt1", "vpn" => "opt20" })).to eq("opt20")
     expect(described_class).to be_offered
-    [ "wireguard", "openvpn", "lan", "opt", "opt12 ", "opt12\nx", "", nil, [ "opt12" ] ].each { |other| expect(read({ "vpn" => other })).to be_nil, other.inspect }
-    [ {}, nil, "opt12" ].each { |none| expect(read(none)).to be_nil }
+    [ "wireguard", "openvpn", "lan", "opt", "opt20 ", "opt20\nx", "", nil, [ "opt20" ] ].each { |other| expect(read({ "vpn" => other })).to be_nil, other.inspect }
+    [ {}, nil, "opt20" ].each { |none| expect(read(none)).to be_nil }
     expect(described_class).not_to be_offered
+  end
+
+  # The review of #779: tenants have most of the numbers.
+  it "isn't offered while its interface is a tenant's, also one that got the number later" do
+    set!
+    expect(described_class).to be_offered
+    lab = railed_tenant!("lab", "protected", "private", interfaces: { "protected" => "opt21", "private" => "opt22" })
+    expect(described_class).to be_offered
+    lab.all_rails.last.update_columns(interface_identifier: "opt20")
+    expect(described_class).not_to be_offered
+    expect(let_in.tap(&:validate).errors.full_messages).to eq([ "The VPN's interface isn't set yet" ])
+    lab.all_rails.last.update_columns(interface_identifier: "opt22")
+    shop.update_columns(interface_identifier: "opt20")
+    expect(described_class).not_to be_offered
+  end
+
+  it "says why on a private rail of a tenant with others, with nothing to move" do
+    set!
+    lab = railed_tenant!("lab", "protected", "private")
+    { "app-1" => "protected", "db-1" => "private" }.each { |name, rail| exposed!(on_rail!(lab, name, rail), "https") }
+    ask = ->(name) { request("add_rule", tenant: lab, source: "network:vpn", targets: [ "#{name}/https" ]).tap(&:validate).errors.full_messages }
+    expect(ask.("app-1")).to eq([])
+    expect(ask.("db-1")).to eq([ "Instance db-1 is on the private rail. Private takes only protected tenants" ])
   end
 
   it "is a rule's source like any network's, in a file that names no subnet of it" do

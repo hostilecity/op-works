@@ -206,7 +206,7 @@ run "private_tenant_takes_no_legacy_network" {
 run "vpn" {
   command = plan
   variables {
-    interfaces = { public = "opt1", vpn = "opt12" }
+    interfaces = { public = "opt1", vpn = "opt20" }
     rules = [
       { id = "r1", from = "network", source = "vpn", targets = [{ id = "t1", vm = "stg-shadetree", port = "https" }] },
       { id = "r2", from = "network", source = "public", targets = [{ id = "t2", vm = "stg-shadetree", port = "https" }] },
@@ -214,7 +214,7 @@ run "vpn" {
   }
 
   assert {
-    condition     = opnsense_firewall_filter.targets["t1"].interface.interface == toset(["opt12"]) && opnsense_firewall_filter.targets["t1"].filter.source.net == "opt12" && opnsense_firewall_filter.targets["t1"].filter.destination.net == "opw_stg_shadetree_2bca4a"
+    condition     = opnsense_firewall_filter.targets["t1"].interface.interface == toset(["opt20"]) && opnsense_firewall_filter.targets["t1"].filter.source.net == "opt20" && opnsense_firewall_filter.targets["t1"].filter.destination.net == "opw_stg_shadetree_2bca4a"
     error_message = "The VPN's target is on its own interface, from that interface's net, to the instance."
   }
   assert {
@@ -234,7 +234,7 @@ run "vpn_without_interface" {
 run "protected_tenant_takes_the_vpn" {
   command = plan
   variables {
-    interfaces = { vpn = "opt12" }
+    interfaces = { vpn = "opt20" }
     tenants    = { shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "protected" } }
     rules      = [{ id = "r1", from = "network", source = "vpn", targets = [{ id = "t1", vm = "stg-shadetree", port = "https" }] }]
     egress     = []
@@ -249,7 +249,7 @@ run "protected_tenant_takes_the_vpn" {
 run "private_tenant_takes_no_vpn" {
   command = plan
   variables {
-    interfaces = { vpn = "opt12" }
+    interfaces = { vpn = "opt20" }
     tenants    = { shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "private" } }
     rules      = [{ id = "r1", from = "network", source = "vpn", targets = [{ id = "t1", vm = "stg-shadetree", port = "https" }] }]
   }

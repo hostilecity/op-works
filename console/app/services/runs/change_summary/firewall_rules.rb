@@ -80,11 +80,19 @@ module Runs
 
       # The instance that a rule lets every device on the VPN reach, or nil for any other rule.
       def vpn_reaches(action, side)
-        vpn = plan_of(action).variable("network_interfaces").to_h[VpnNetwork::KEY]
+        vpn = vpn_interface(action)
         return unless vpn && action.public_send(side, "filter", "source", "net") == vpn && Array(action.public_send(side, "interface", "interface")) == [ vpn ]
         return unless action.public_send(side, "filter", "action") == "pass" && action.public_send(side, "filter", "destination", "invert") != true
 
         aliases(action, side)[action.public_send(side, "filter", "destination", "net")].to_h[:address].to_s[/\.opnsense_firewall_alias\.hosts\["([^"]+)"\]\z/, 1]
+      end
+
+      # The VPN's interface, by the plan's settings, or nil: also when it is another network's, which is then what a rule on it lets in.
+      def vpn_interface(action)
+        settings = plan_of(action)
+        named = settings.variable("network_interfaces").to_h
+        vpn = named[VpnNetwork::KEY].to_s[VpnNetwork::INTERFACE] or return
+        vpn unless vpn == settings.variable("wan_interface") || named.except(VpnNetwork::KEY).value?(vpn) || tenant_on(vpn, action)
       end
 
       # "VPN can reach web-1 on 443", and by which name OPNsense finds web-1.
@@ -170,7 +178,9 @@ module Runs
         settings = plan_of(action)
         return "the internet" if value == settings.variable("wan_interface")
 
-        name = settings.variable("network_interfaces").to_h.key(value) and return name == VpnNetwork::KEY ? VpnNetwork::LABEL : "the #{name} network"
+        return VpnNetwork::LABEL if value.present? && value == vpn_interface(action)
+
+        name = settings.variable("network_interfaces").to_h.except(VpnNetwork::KEY).key(value) and return "the #{name} network"
         tenant = tenant_on(value, action)
         tenant ? "tenant #{TenantRail.label(tenant)}" : value.to_s
       end

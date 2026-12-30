@@ -52,7 +52,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     networks = -> { page.css("#inbound_sources .pick-grp").last.css(".nm").map { _1.text.squish } }
     tab(drawer: "inbound")
     expect(networks.().join).not_to include("VPN")
-    NetworkSetting.create!(management: {}, baseline: {}, vpn_interface: "opt12", read_at: Time.current)
+    NetworkSetting.create!(management: {}, baseline: {}, vpn_interface: "opt20", read_at: Time.current)
     tab(drawer: "inbound")
     expect(networks.().last(2)).to eq([ "VPN every device on it", "Internet not for a protected tenant" ])
     expect(page.at_css("input[value='network:vpn']")["disabled"]).to be_nil

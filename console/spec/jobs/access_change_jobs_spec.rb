@@ -163,7 +163,7 @@ RSpec.describe "Access change jobs" do
   it "records the network project's tenant settings from plans of main only, never a pull request's head (ACCESS-V3)" do
     plan_json(opnsense_plan.merge("variables" => { "tenant_management" => { "value" => { "legacy_protected" => { "interface" => "lan", "net" => "10.27.0.0/24" }, "bad" => "x" } },
                                                    "tenant_baseline" => { "value" => { "fleet_agent" => { "net" => "10.27.0.5", "port" => 443, "protocol" => "TCP" } } },
-                                                   "network_interfaces" => { "value" => { "public" => "opt1", "vpn" => "opt12" } } }))
+                                                   "network_interfaces" => { "value" => { "public" => "opt1", "vpn" => "opt20" } } }))
     old = NetworkSetting.create!(management: {}, baseline: {}, read_at: 1.day.ago)
     ChangeRequest.propose!(root: "network", title: "Expose postgres on fleet", kind: "access", actor: operator, files: [ { "access" => { "name" => "fleet", "state" => state } } ])
     Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
@@ -172,7 +172,7 @@ RSpec.describe "Access change jobs" do
     plan = Runs.start!(job_type: "plan", parameters: { root: "network" }, actor: operator)
     Runs::PlanJob.perform_now(plan.id)
     expect(NetworkSetting.sole).to have_attributes(management: { "legacy_protected" => { "interface" => "lan", "net" => "10.27.0.0/24" } },
-                                                   baseline: { "fleet_agent" => { "net" => "10.27.0.5", "port" => "443", "protocol" => "TCP" } }, vpn_interface: "opt12", run_id: plan.id)
+                                                   baseline: { "fleet_agent" => { "net" => "10.27.0.5", "port" => "443", "protocol" => "TCP" } }, vpn_interface: "opt20", run_id: plan.id)
     expect(NetworkSetting.record!(Runs::TerraformPlan.new({ "variables" => { "tenant_management" => { "value" => [] } } }))).to have_attributes(management: {}, baseline: {}, run_id: nil)
   end
 

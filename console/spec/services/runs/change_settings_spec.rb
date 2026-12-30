@@ -81,7 +81,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
   let(:volume) { "volumes/web-1/data.vmdk" }
   let(:held_volume) { { "vsphere_virtual_disk.web-1_data" => volume_file(volume, 20) } }
   let(:access) { change("access", name: "tenant_shop", root: "network", path: "tf-config/projects/network/access_tenant_shop.tf", files: [ { "tenant_access" => { "tenant" => "shop" } } ]) }
-  let(:network) { { "wan_interface" => "wan", "network_interfaces" => { "protected" => "lan", "vpn" => "opt12" }, "tenants" => { "shop" => { "interface" => "opt7" }, "ci" => { "interface" => "opt9" } } } }
+  let(:network) { { "wan_interface" => "wan", "network_interfaces" => { "protected" => "lan", "vpn" => "opt20" }, "tenants" => { "shop" => { "interface" => "opt7" }, "ci" => { "interface" => "opt9" } } } }
   let(:aliases) do
     { 'module.tenant["shop"].opnsense_firewall_alias.net[0]' => firewall_alias("opw_t_shop", "198.51.100.0/28", type: "network"), 'module.access_tenant_shop.opnsense_firewall_alias.hosts["web-1"]' => firewall_alias("opw_web", "web-1-vm.example.net") }
   end
@@ -100,7 +100,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
   let(:new_app) { planned(in_access("application", "host", "app.example.net"), "create", after: app("app.example.net")) }
   let(:new_bypass) { planned(in_access("application", "bypass", "app.example.net/up"), "create", after: app("app.example.net/up").merge("policies" => [ "p-bypass" ], "auto_redirect_to_identity" => false, "allowed_idps" => nil)) }
   let(:rule) { firewall_rule(source: "opw_t_shop", to: "opw_web", port: "443", on: "opt7") }
-  let(:vpn_rule) { firewall_rule(source: "opt12", to: "opw_web", port: "443", on: "opt12").tap { _1["source_routing"]["disable_reply_to"] = true } }
+  let(:vpn_rule) { firewall_rule(source: "opt20", to: "opw_web", port: "443", on: "opt20").tap { _1["source_routing"]["disable_reply_to"] = true } }
   let(:route) { record("app.example.net", type: "CNAME", content: "t-1.cfargotunnel.com", ttl: 1, proxied: true) }
   let(:its_tunnel) { { "#{tunnel}.cloudflare_zero_trust_tunnel_cloudflared.this" => { "id" => "t-1", "name" => "lab" } } }
   let(:tenant) { change("tenant", name: "tenants", root: "network", path: "tf-config/generated/tenants.tfvars", files: [ { "tenants" => { "tenant" => "shop", "step" => "create", "entries" => [] } } ]) }
@@ -224,7 +224,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
   def key_of(path) = path.each_with_object(+"") { |part, name| name << (part.is_a?(Integer) ? "[]" : "#{'.' unless name.empty?}#{part}") }
 
   # What the page calls the values it doesn't give as they are.
-  CALLED = { 4096 => "4 GB", "24h" => "24 hours", "net-1" => "the private network", "opt7" => "tenant shop", "opt12" => "VPN", "opw_t_shop" => "tenant shop (198.51.100.0/28)",
+  CALLED = { 4096 => "4 GB", "24h" => "24 hours", "net-1" => "the private network", "opt7" => "tenant shop", "opt20" => "VPN", "opw_t_shop" => "tenant shop (198.51.100.0/28)",
              "opw_web" => "web-1 (web-1-vm.example.net)", "wan" => "the internet", "wanip" => "the internet", "p-office" => "Allow list office", "t-1.cfargotunnel.com" => "this tunnel", "pass" => "→", true => "anywhere but", false => "→ web-1" }.freeze
 
   def shows?(words, value) = Array(value).all? { |one| words.any? { _1.downcase.include?(CALLED.fetch(one, one).to_s.downcase) } }

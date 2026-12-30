@@ -3,7 +3,8 @@
 # Generated::InstanceFile.networks, and has no subnet that the console knows.
 #
 # The owner names its interface in tf-config/projects/network/networks.auto.tfvars (network_interfaces.vpn); it is offered once a plan of
-# main has read that (NetworkSetting).
+# main has read that (NetworkSetting), and never while it is a tenant's interface: that tenant would be let in under the VPN's name. The
+# network project's plan refuses it too.
 module VpnNetwork
   KEY = "vpn".freeze
   LABEL = "VPN".freeze
@@ -11,7 +12,10 @@ module VpnNetwork
   # An assigned interface's identifier. Not a group's, such as wireguard: OPNsense's docs advise against its net.
   INTERFACE = /\Aopt[0-9]+\z/
 
-  def self.offered? = NetworkSetting.latest&.vpn_interface.present?
+  def self.offered? = NetworkSetting.latest&.vpn_interface.then { _1.present? && !tenants?(_1) }
+
+  # Whether an interface is one of a tenant's networks.
+  def self.tenants?(interface) = TenantRail.exists?(interface_identifier: interface) || Tenant.exists?(interface_identifier: interface)
 
   # Whether a rule of an access file is from it.
   def self.source?(rule) = rule.values_at("from", "source") == [ "network", KEY ]
