@@ -11,6 +11,7 @@ module Runs
   # base64, so nothing there reads it as a template.
   class MaintenanceJob < RunJob
     include AnsibleWork
+    include OriginWork
 
     job_type "maintenance"
     NEEDED = %w[github_app vm_access].freeze
@@ -69,9 +70,17 @@ module Runs
     # The play's report, or what its recap leaves: it never got in, so nothing changed, or it stopped, and it isn't known.
     def found(run, recap)
       report = JSON.parse(play_messages(run, MARKER).last.to_s.delete_prefix(MARKER))
+      return [ "origin", origin_reason(run) ] if report["outcome"] == "origin"
+
       OUTCOMES.include?(report["outcome"]) ? report.values_at("outcome", "why") : [ MaintenanceSwitch::UNKNOWN, nil ]
     rescue JSON::ParserError
       recap && recap.unreachable.positive? && recap.ok.zero? && recap.changed.zero? ? [ "unreachable", nil ] : [ MaintenanceSwitch::UNKNOWN, nil ]
+    end
+
+    # Why its app isn't ready to come back (TUNNEL-ORIGIN-CERT), in the console's own words.
+    def origin_reason(run)
+      problems = reported_origins(run, Array(@hostvars["cloudflare_tunnel_routes"]))
+      problems.present? ? problems.first(3).map(&:words).join(" ") : "#{@switch.app}'s certificate couldn't be checked. Read the log, then try again."
     end
 
     def ended(run, log, tunnel, outcome, why)

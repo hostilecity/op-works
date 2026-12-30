@@ -74,6 +74,7 @@
       <% if (backup = change.rebuild_backup) %><p id="rebuild_backup" class="flex gap-2.5"><%= render "rebuild_backup", backup: %></p><% end %>
       <% if (lost = Array(change.rebuild_data_lost)).any? %><p id="rebuild_data_lost" class="font-medium text-fail"><%= lost.to_sentence %> will be lost.</p><% end %>
     <% end %>
+    <% change.held_back.each_value do |words| %><p class="flex gap-2.5" data-held-back><span class="shrink-0"><%= effect_mark("warn") %></span><span><%= words %></span></p><% end unless waiting %>
   </div>
   <% if waiting %><%= render "approve", change:, page:, facts: %><% end %>
 </section>

@@ -1345,6 +1345,11 @@ class ChangeRequest < ApplicationRecord
     plan_summary
   end
 
+  # The routes that its apply held back (TUNNEL-ORIGIN-CERT), each a sentence by its hostname: a rename's tunnels each add theirs.
+  def held_back = plan_summary.to_h["held_back"].to_h
+
+  def held_back!(words) = update_columns(plan_summary: plan_summary.to_h.merge("held_back" => held_back.merge(words)), updated_at: Time.current)
+
   # An apply is about to do something outside the console, for the first time (CHANGE-PAGE): written before it does, so a
   # worker that dies halfway is never taken for one that did nothing.
   def touched!
