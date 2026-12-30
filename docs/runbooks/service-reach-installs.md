@@ -24,7 +24,7 @@ A rule is for the whole tenant, so what one step allows is in place for the next
 | 6 | On a third, install the **GitHub Actions runner** | GitHub, its API and its downloads are listed, and the line about jobs. The runner is online in GitHub. A job may need more |
 | 7 | Install **Cloudflare Tunnel** | Cloudflare on 7844 and its API on 443 are listed. The tunnel is healthy in Cloudflare |
 | 8 | Install **Plausible** | GitHub's images is listed. The site opens |
-| 9 | Install the **Fleet agent** | fleet-cmdb is listed, "In fleet, which then takes traffic from reach-test". The approval says so too. The host is online in fleet-cmdb |
+| 9 | Install the **Fleet agent** | Fleet Security is listed, "In fleet, which then takes traffic from reach-test". The approval says so too. The host is online in Fleet Security |
 
 `GitHub_content` is allowed in step 6, so steps 8 and 9 find it in place.
 

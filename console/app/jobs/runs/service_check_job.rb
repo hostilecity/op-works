@@ -2,8 +2,8 @@ module Runs
   # Ansible in check mode on one instance (P4-INSTALL, FR-4.2, AC-4.2): ansible-playbook --check from main, limited
   # to its host, which changes nothing. Records what it found (ServiceCheck): in sync, drifted (tasks would change), or
   # failed (unreachable, a task failed, or the run stopped first). Daily for every instance with services
-  # (ServiceChecksJob), and on demand from the instance's page. For a VM whose fleet-cmdb host the console stored, it
-  # also reads whether fleet-cmdb has it online, for the fleet agent's card (FLEET-AGENT-SERVICE).
+  # (ServiceChecksJob), and on demand from the instance's page. For a VM whose Fleet Security host the console stored, it
+  # also reads whether Fleet Security has it online, for the fleet agent's card (FLEET-AGENT-SERVICE).
   class ServiceCheckJob < RunJob
     include AnsibleWork
     include FleetEnrollment

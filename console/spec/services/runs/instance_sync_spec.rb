@@ -246,9 +246,9 @@ RSpec.describe Runs::InstanceSync do
     end
   end
 
-  # FLEET-AGENT-SERVICE (review of #313): a VM's fleet-cmdb host goes when the VM does, so one requested again under the
+  # FLEET-AGENT-SERVICE (review of #313): a VM's Fleet Security host goes when the VM does, so one requested again under the
   # name, which reuses the row, never takes it for its own.
-  it "forgets a removed VM's fleet-cmdb host, and a row seen again keeps none" do
+  it "forgets a removed VM's Fleet Security host, and a row seen again keeps none" do
     old = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, fleet_host_id: 245, fleet_liveness: "online", fleet_read_at: Time.current)
     json = { "configuration" => { "root_module" => { "module_calls" => { "other" => { "source" => "../../modules/vm" } } } } }
     sync(tenant: "legacy/fleet", with: Runs::TerraformPlan.new(json))

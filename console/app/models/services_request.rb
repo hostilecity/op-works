@@ -5,11 +5,11 @@
 # the console managing it; Ansible doesn't uninstall it (each entry's uninstall says what to do by hand).
 #
 # The fleet agent (FLEET-AGENT-SERVICE) is a service like the others, with two differences: it is added only where its
-# image family has an agent release and fleet-cmdb is set up, and taking it out really uninstalls it (the catalog's
-# removes: uninstall), which the change records, so its apply plays the uninstall and retires the host in fleet-cmdb.
-# Its install chooses the release (its version input), the latest fleet-cmdb serves unless another is picked, and is
-# refused while fleet-cmdb's releases can't be read (owner, 2026-12-17). It has no settings to edit afterwards:
-# fleet-cmdb's rollouts upgrade and roll back an enrolled agent.
+# image family has an agent release and Fleet Security is set up, and taking it out really uninstalls it (the catalog's
+# removes: uninstall), which the change records, so its apply plays the uninstall and retires the host in Fleet Security.
+# Its install chooses the release (its version input), the latest Fleet Security serves unless another is picked, and is
+# refused while Fleet Security's releases can't be read (owner, 2026-12-17). It has no settings to edit afterwards:
+# Fleet Security's rollouts upgrade and roll back an enrolled agent.
 #
 # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE) has its tunnel and routes' DNS records in a generated Terraform file
 # beside the services file (Generated::TunnelFile): its install writes both (the tunnel, no routes), a change of its
@@ -332,19 +332,19 @@ class ServicesRequest
   def uninstalls = (current.keys - services.keys).select { catalog.entries[_1]&.uninstalls? }
 
   # Why the fleet agent can't be added to this VM, or nil (FLEET-AGENT-SERVICE): its image family has no agent release
-  # (ADR 0020); fleet-cmdb isn't set up, so the worker couldn't get its token; or the host of its last Remove isn't retired
+  # (ADR 0020); Fleet Security isn't set up, so the worker couldn't get its token; or the host of its last Remove isn't retired
   # yet, so a reinstall would find it still enrolled.
   def agent_refusal
     entry = catalog&.entries&.dig(ServiceCatalog::FLEET_AGENT) or return nil
     family = entry.family_refusal(instance.family)
     return "#{family}." if family
-    return "The fleet agent needs fleet-cmdb set up in Settings, Integrations." unless Integrations::FleetCmdb.ready?
+    return "The fleet agent needs Fleet Security set up in Settings, Integrations." unless Integrations::FleetCmdb.ready?
 
     # The latest Remove of it whose apply got as far as the uninstall: its retire not started (nil), under way or failed.
     changes = ChangeRequest.through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services", state: %w[applied failed])
     removal = changes.order(id: :desc).find(&:removes_agent?)
     if removal && (removal.applied? || removal.fleet_state) && [ nil, "retiring", "retire_failed", "unchecked" ].include?(removal.fleet_state)
-      return "Change ##{removal.id} removed the fleet agent and hasn't retired its host in fleet-cmdb: retire it there first (its page offers it again)."
+      return "Change ##{removal.id} removed the fleet agent and hasn't retired its host in Fleet Security: retire it there first (its page offers it again)."
     end
 
     self.class.release_refusal(agent_releases, services.dig(ServiceCatalog::FLEET_AGENT, "version"))
@@ -353,13 +353,13 @@ class ServicesRequest
   # The fleet agent releases its install offers (Integrations::FleetReleases), read once.
   def agent_releases = (@agent_releases ||= Integrations::FleetReleases.for_install(family: instance.family))
 
-  # Why the fleet agent can't be installed at version, or nil: fleet-cmdb's releases can't be read, or it doesn't serve
+  # Why the fleet agent can't be installed at version, or nil: Fleet Security's releases can't be read, or it doesn't serve
   # that one for the family (VmRequest's Services step asks the same).
   def self.release_refusal(offer, version)
-    return "fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: #{offer.problem}. Try again." if offer.problem
+    return "Fleet Security's agent releases can't be read, so the release to install can't be chosen: #{offer.problem}. Try again." if offer.problem
     return nil if offer.include?(version)
 
-    "Fleet agent #{version.presence || '(none)'} isn't a release fleet-cmdb offers for this instance: choose one of #{offer.versions.join(', ')}."
+    "Fleet agent #{version.presence || '(none)'} isn't a release Fleet Security offers for this instance: choose one of #{offer.versions.join(', ')}."
   end
 
   # The tunnel file the change writes or deletes beside the services file (CLOUDFLARE-TUNNEL-SERVICE): the tunnel with no
@@ -533,7 +533,7 @@ class ServicesRequest
     backup ? found.merge(BACKUP_ROLE => backup) : found
   end
 
-  # The fleet agent's inputs: the release chosen, else the latest fleet-cmdb serves (none while they can't be read, which
+  # The fleet agent's inputs: the release chosen, else the latest Fleet Security serves (none while they can't be read, which
   # agent_refusal then refuses).
   def agent_inputs(inputs)
     latest = agent_releases.latest
@@ -561,7 +561,7 @@ class ServicesRequest
     installed = current.key?(service)
     return errors.add(:base, "#{entry.title} is already on #{instance.name}.") if operation == "install" && installed
     return errors.add(:base, "#{entry.title}'s routes are changed on its Tunnel tab; its name is the tunnel's in Cloudflare.") if operation == "edit" && entry.tunnel?
-    return errors.add(:base, "#{entry.title} has no settings to change: its release is chosen at install, and fleet-cmdb upgrades and rolls it back.") if operation == "edit" && entry.agent?
+    return errors.add(:base, "#{entry.title} has no settings to change: its release is chosen at install, and Fleet Security upgrades and rolls it back.") if operation == "edit" && entry.agent?
     return errors.add(:base, "#{entry.title} isn't on #{instance.name}.") if operation != "install" && !installed
     return errors.add(:base, PostgresUse::STOP_FIRST) if operation == "remove" && service == PostgresUse::ROLE && PostgresUse.new(instance:).then { _1.now? || _1.changing }
     return unless operation == "remove" && dependents.any?

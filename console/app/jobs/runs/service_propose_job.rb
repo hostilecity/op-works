@@ -105,7 +105,7 @@ module Runs
       return "#{what} checked: on apply, Ansible stops cloudflared, then Terraform destroys the tunnel." if tunnel
       return "#{what} checked: on apply, each runner is deregistered from GitHub after its running job, then removed." if runner
 
-      "#{what} checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in fleet-cmdb."
+      "#{what} checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in Fleet Security."
     end
 
     # Ansible's check of the clone's services file against the instance, and the plan the approval binds to: with the

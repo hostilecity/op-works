@@ -288,7 +288,7 @@ class RenameRequest
     used = integration_refusal and errors.add(:dns_label, used)
   end
 
-  # An address in Settings, Integrations with the old DNS name would stop working: fleet-cmdb's own is what every agent
+  # An address in Settings, Integrations with the old DNS name would stop working: Fleet Security's own is what every agent
   # reports to.
   def integration_refusal
     found = Integration.where.not(settings: nil).order(:provider).find { |row| row.settings.values.any? { address_host(_1) == old_dns } } or return

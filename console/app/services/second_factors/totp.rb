@@ -1,5 +1,5 @@
 module SecondFactors
-  # Time-based one-time passwords (RFC 6238 over RFC 4226 HOTP), with the parameters the owner chose (ported from fleet-cmdb):
+  # Time-based one-time passwords (RFC 6238 over RFC 4226 HOTP), with the parameters the owner chose (ported from Fleet Security):
   # SHA-1, 6 digits, 30-second steps, which every common authenticator app supports. Small enough to read in full,
   # and tested against the RFC's own vectors (spec/services/second_factors/totp_spec.rb), so no gem is needed.
   module Totp

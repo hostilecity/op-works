@@ -19,9 +19,9 @@
     <% case card.state %>
     <% when :installed %>
       <% unless opens %>
-        <%# The fleet agent (FLEET-AGENT-SERVICE): no tab, so its menu links to fleet-cmdb and has Remove. %>
+        <%# The fleet agent (FLEET-AGENT-SERVICE): no tab, so its menu links to Fleet Security and has Remove. %>
         <%= row_menu(entry.title) do %>
-          <% if (url = fleet_cmdb_host_url(instance)) %><li><%= fleet_cmdb_link("Open in fleet-cmdb", url) %></li><% end %>
+          <% if (url = fleet_cmdb_host_url(instance)) %><li><%= fleet_cmdb_link("Open in Fleet Security", url) %></li><% end %>
           <li><%= link_to "Remove", instance_path(instance, tab: "services", remove: entry.name), id: "remove_#{entry.name}", class: "bad" %></li>
         <% end %>
       <% end %>

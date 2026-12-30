@@ -1,4 +1,4 @@
-# Second factor helpers (P1-ACCESS), as in fleet-cmdb.
+# Second factor helpers (P1-ACCESS), as in Fleet Security.
 module SecondFactorHelpers
   # A factor for the operator as setting up leaves it, without the pages. Returns [secret, plaintext recovery codes].
   def enrol_second_factor(operator, now: Time.current)

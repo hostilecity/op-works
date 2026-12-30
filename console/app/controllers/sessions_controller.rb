@@ -1,4 +1,4 @@
-# Operator sign-in and sign-out (FR-S.3, ADR 0006, P1-ACCESS; mockup signin.html), as in fleet-cmdb. The Google round trip is handled by OmniAuth:
+# Operator sign-in and sign-out (FR-S.3, ADR 0006, P1-ACCESS; mockup signin.html), as in Fleet Security. The Google round trip is handled by OmniAuth:
 # the sign-in button POSTs to /auth/google_oauth2 (CSRF-protected) and Google redirects to #create.
 class SessionsController < ApplicationController
   allow_unauthenticated_access

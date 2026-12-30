@@ -1,23 +1,23 @@
 ---
-# Where the agent reports: fleet-cmdb's agent API. The worker sets OP_WORKS_FLEET_SERVER to the fleet-cmdb integration's
+# Where the agent reports: Fleet Security's agent API. The worker sets OP_WORKS_FLEET_SERVER to the Fleet Security integration's
 # address (its private agent hostname, ADR 0015); a run from a laptop falls back to the homelab's.
 fleet_agent_server: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_SERVER') | default('https://fleet-vm.hostilecity.net', true) }}"
 
-# The release to install: the service's version input, chosen when the agent is installed (the latest fleet-cmdb serves
+# The release to install: the service's version input, chosen when the agent is installed (the latest Fleet Security serves
 # by default; owner, 2026-12-17), which the inventory gives as this variable. Only an install reads it: an enrolled agent
-# is left as it is, and fleet-cmdb's rollouts upgrade and roll it back. Empty in a services file from before the input.
+# is left as it is, and Fleet Security's rollouts upgrade and roll it back. Empty in a services file from before the input.
 fleet_agent_version: ""
 
 # The one-time enrollment token: only from the run's environment, which the worker sets when it applies (never in git,
 # a services file, a log or a command line). Used by one task, with no_log, and handed to the agent on its stdin.
 fleet_agent_token: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_TOKEN') }}"
 
-# When fleet-cmdb has the VM's host enrolled already, the worker gives no token but the host's id (not a secret), so a
+# When Fleet Security has the VM's host enrolled already, the worker gives no token but the host's id (not a secret), so a
 # run that finds no agent on the VM can say which host to retire before enrolling again.
 fleet_agent_host_id: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_HOST_ID') }}"
 
-# What the installer writes (fleet-cmdb's agent/README.md): an enrolled agent has its credential here.
+# What the installer writes (Fleet Security's agent/README.md): an enrolled agent has its credential here.
 fleet_agent_config: /etc/fleet-agent/config.toml
-# Where the role keeps its own download-and-verify script. The release key is fetched with each install, from fleet-cmdb
+# Where the role keeps its own download-and-verify script. The release key is fetched with each install, from Fleet Security
 # at the release's own tag (ADR 0015, as amended), into the run's private download directory: op-works pins no key.
 fleet_agent_libexec: /usr/local/libexec/op-works

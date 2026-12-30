@@ -159,20 +159,20 @@ RSpec.describe "What a service must reach", :request_steps, :signed_in, type: :r
       expect(rows.third).to start_with("Docker Hub For images you run later")
     end
 
-    it "lets this tenant into fleet-cmdb's, which it says" do
+    it "lets this tenant into Fleet Security's, which it says" do
       aliases!("Debian", "GitHub_content")
       new_tenant!("fleet", posture: "protected", root_written: true, interface_identifier: "opt10")
       PortExposure.create!(instance: instance!("fleet-1", "fleet"), name: "https", ports: [ "443", "8000:9000" ], protocol: "TCP/UDP")
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet-1.example.net", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       stub_fleet_releases(url: "https://fleet-1.example.net", tags: %w[0.3.0])
       dialog("fleet_agent")
-      expect(rows.last).to eq("fleet-cmdb Where it reports to Without it the install fails. In fleet, which then takes traffic from payments fleet-1 443, 8000-9000 tcp, udp")
-      post install_service_instance_path(queue), params: { services_request: { service: "fleet_agent", reach: { "fleet-cmdb-443-tcp" => { on: "1" }, "debian-80-tcp" => { on: "1" } } } }
+      expect(rows.last).to eq("Fleet Security Where it reports to Without it the install fails. In fleet, which then takes traffic from payments fleet-1 443, 8000-9000 tcp, udp")
+      post install_service_instance_path(queue), params: { services_request: { service: "fleet_agent", reach: { "fleet-security-443-tcp" => { on: "1" }, "debian-80-tcp" => { on: "1" } } } }
       change = ChangeRequest.order(:id).last
       expect(change.recorded_paths.drop(1)).to eq(%w[tf-config/projects/network/access_tenant_payments.tf tf-config/projects/network/access_tenant_fleet.tf])
       change.update_columns(state: "waiting_for_approval", plan_hash: "a" * 64)
       get change_request_path(change)
-      expect(page.css("#change_reach > div").map { _1.text.squish }).to eq([ "payments may reachDebianFor every instance in payments, on 80: Debian", "fleet takes trafficFrom payments, to fleet-1For fleet-cmdb, from every instance in payments, on 443, 8000-9000 tcp, udp" ])
+      expect(page.css("#change_reach > div").map { _1.text.squish }).to eq([ "payments may reachDebianFor every instance in payments, on 80: Debian", "fleet takes trafficFrom payments, to fleet-1For Fleet Security, from every instance in payments, on 443, 8000-9000 tcp, udp" ])
       get tenant_path("fleet", tab: "activity")
       expect(page.css("main").text).to include("Fleet agent")
     end

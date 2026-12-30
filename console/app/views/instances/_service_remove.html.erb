@@ -1,7 +1,7 @@
 <%# Remove a service (SERVICES-MARKETPLACE; mockup services-v3-remove.html), from its tab's About card: the console stops
     managing it, and the catalog's uninstall says what stays. Refused while another service needs it; a service with
     parts that stop with it (PostgreSQL's backups) asks for the VM's name. The fleet agent (FLEET-AGENT-SERVICE), from its
-    card: Remove really uninstalls it and retires its host in fleet-cmdb, after the VM's name. %>
+    card: Remove really uninstalls it and retires its host in Fleet Security, after the VM's name. %>
 <%# locals: (instance:, marketplace:, entry:) %>
 <% refused = @services_request if @services_request&.operation == "remove" && @services_request.service == entry.name %>
 <% form = refused || ServicesRequest.remove(instance:, service: entry.name) %>
@@ -53,8 +53,8 @@
           <% count = marketplace.current.dig(entry.name, "runners").to_i %>
           <p><%= count == 1 ? "The runner is" : "Each of the #{count} runners is" %> deregistered from GitHub after its running job, then removed.</p>
         <% elsif uninstalls %>
-          <p class="svc-callout bad"><b>This uninstalls the agent and retires <%= instance.name %>'s host in fleet-cmdb.</b> fleet-cmdb stops expecting reports from it.</p>
-          <p class="text-[12.5px] text-muted">A host that fleet-cmdb had before the console added it is retired there by hand.</p>
+          <p class="svc-callout bad"><b>This uninstalls the agent and retires <%= instance.name %>'s host in Fleet Security.</b> Fleet Security stops expecting reports from it.</p>
+          <p class="text-[12.5px] text-muted">A host that Fleet Security had before the console added it is retired there by hand.</p>
         <% else %>
           <p>The console stops managing <%= entry.title %>, and its tab goes. It isn't uninstalled.</p>
           <p class="svc-callout"><%= entry.uninstall %></p>

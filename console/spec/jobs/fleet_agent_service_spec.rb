@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # The fleet agent as a service (FLEET-AGENT-SERVICE, FR-1.3, FR-4.1; ADR 0008 and 0015 as amended), against stand-ins for
-# git and Ansible and fleet-cmdb's operator API, stubbed. The worker pre-registers the VM's host when it applies the
+# git and Ansible and Fleet Security's operator API, stubbed. The worker pre-registers the VM's host when it applies the
 # agent, stores its id on the instance before the token is used, and gives the token to the play's environment alone;
 # a Remove plays the uninstall before the services and retires the host by that id. Nothing is ever stored of the token.
 RSpec.describe "The fleet agent as a service" do
@@ -88,7 +88,7 @@ RSpec.describe "The fleet agent as a service" do
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
       .to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
     answer("head", "c" * 40) # main after the merge
-    stub_fleet_releases # the releases fleet-cmdb offers: the file's 0.2.0 among them
+    stub_fleet_releases # the releases Fleet Security offers: the file's 0.2.0 among them
   end
 
   it "pre-registers a VM with no host, stores its id before the token is used, gives the token to the play alone, and reads whether it is online" do
@@ -103,7 +103,7 @@ RSpec.describe "The fleet agent as a service" do
     expect(play["env"]).to include("OP_WORKS_FLEET_TOKEN" => fleet_token, "OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan")
     expect(play["args"].join(" ")).not_to include(fleet_token) # never on a command line
     log = lines(change.apply_run).join("\n")
-    expect(log).to include("fleet-cmdb host #245 is pending; its one-time token goes to this run alone")
+    expect(log).to include("Fleet Security host #245 is pending; its one-time token goes to this run alone")
     expect(log).not_to include(fleet_token, credential)
     expect(change.attributes.to_json + instance.attributes.to_json + AuditEvent.all.to_json).not_to include(fleet_token) # nothing keeps it
   end
@@ -121,16 +121,16 @@ RSpec.describe "The fleet agent as a service" do
     expect(change).not_to be_untouched
   end
 
-  it "asks for no token when fleet-cmdb has the stored host enrolled, a new one when it is pending, and a new host when it is gone" do
+  it "asks for no token when Fleet Security has the stored host enrolled, a new one when it is pending, and a new host when it is gone" do
     instance.update!(fleet_host_id: 245)
     reads(245, state: "active", liveness: "online")
     expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245") # which host to retire, if the agent isn't there
-    expect(lines(@run)).to include("fleet-cmdb has stg-shadetree's host #245 enrolled: no token is needed, and an agent that runs is left as it is.")
+    expect(lines(@run)).to include("Fleet Security has stg-shadetree's host #245 enrolled: no token is needed, and an agent that runs is left as it is.")
 
     # Offline is a warning, never a refusal: an agent installed but down is left as it is, and the apply goes on.
     reads(245, state: "active", liveness: "offline")
     expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
-    expect(lines(@run)).to include("Warning: fleet-cmdb has host #245 offline: if its agent is installed, it is left as it is; if not, the play says to retire #245 in fleet-cmdb first.")
+    expect(lines(@run)).to include("Warning: Fleet Security has host #245 offline: if its agent is installed, it is left as it is; if not, the play says to retire #245 in Fleet Security first.")
 
     reads(245, state: "pending")
     renewal = stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(issued(245))
@@ -161,7 +161,7 @@ RSpec.describe "The fleet agent as a service" do
       expect(env_for(rebuilt:)).to include("OP_WORKS_FLEET_TOKEN" => fleet_token)
     end
     expect(reenroll).to have_been_made.twice
-    expect(lines(@run)).to include("fleet-cmdb has stg-shadetree's host #245 enrolled with the agent of the instance the rebuild replaced: re-enrolling it, " \
+    expect(lines(@run)).to include("Fleet Security has stg-shadetree's host #245 enrolled with the agent of the instance the rebuild replaced: re-enrolling it, " \
                                    "so the new instance's agent keeps the host.")
     expect(instance.reload.fleet_host_id).to eq(245)
 
@@ -174,48 +174,48 @@ RSpec.describe "The fleet agent as a service" do
     end
     expect(reenroll).to have_been_made.twice
 
-    # Pre-registered with an earlier credential (review of #359): fleet-cmdb shows it, but re-enrolls only its own.
+    # Pre-registered with an earlier credential (review of #359): Fleet Security shows it, but re-enrolls only its own.
     reads(245, state: "active", last_seen_at: 2.hours.ago.utc.iso8601)
     reenroll.to_return(json({ error: { code: "not_found" } }, status: 404))
     expect { env_for(rebuilt:) }.to raise_error(Runs::Failure) do
-      expect([ _1.reason, _1.message ]).to eq([ "refused", "fleet-cmdb's host #245 for stg-shadetree wasn't pre-registered with the console's current service credential, but with an earlier " \
-                                                           "one or by hand, so the console can't re-enroll it: retire host #245 in fleet-cmdb, then Retry, which pre-registers a new one" ])
+      expect([ _1.reason, _1.message ]).to eq([ "refused", "Fleet Security's host #245 for stg-shadetree wasn't pre-registered with the console's current service credential, but with an earlier " \
+                                                           "one or by hand, so the console can't re-enroll it: retire host #245 in Fleet Security, then Retry, which pre-registers a new one" ])
     end
     reenroll.to_return(json({ error: { code: "host_not_active" } }, status: 409)) # changed since it was read
-    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, "fleet-cmdb answered HTTP 409 (host_not_active)")
+    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, "Fleet Security answered HTTP 409 (host_not_active)")
 
-    # A re-enrollment whose token was never redeemed: fleet-cmdb gives no second token.
+    # A re-enrollment whose token was never redeemed: Fleet Security gives no second token.
     reads(245, state: "pending")
     stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(json({ error: { code: "host_enrolled" } }, status: 409))
-    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, /waiting for a token that was never redeemed. To keep the host and its history, use Re-enroll, Issue one-time token on it.*Or retire the host in fleet-cmdb, then Retry/)
-    # The operator enrolled the new instance's agent with a token from fleet-cmdb's dashboard: Retry leaves it as it is.
+    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, /waiting for a token that was never redeemed. To keep the host and its history, use Re-enroll, Issue one-time token on it.*Or retire the host in Fleet Security, then Retry/)
+    # The operator enrolled the new instance's agent with a token from Fleet Security's dashboard: Retry leaves it as it is.
     reads(245, state: "active", liveness: "online", last_seen_at: 1.minute.ago.utc.iso8601)
     expect(env_for(rebuilt:)).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
     expect(instance.reload.fleet_host_id).to eq(245)
   end
 
-  it "uses a name fleet-cmdb has already only when it is the console's pending host and no other VM's" do
+  it "uses a name Fleet Security has already only when it is the console's pending host and no other VM's" do
     exists = ->(id) { preregisters.to_return(json({ error: { code: "host_exists", host_id: id } }, status: 409)) }
     exists.(245)
     Instance.create!(tenant: "legacy/fleet", name: "other", address: "module.other", in_git: true, in_state: true, fleet_host_id: 245)
-    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's host #245 is other's, in fleet (Legacy): nothing was taken from it. Retire it in fleet-cmdb, or check other")
+    expect { env_for }.to raise_error(Runs::Failure, "Fleet Security's host #245 is other's, in fleet (Legacy): nothing was taken from it. Retire it in Fleet Security, or check other")
 
     # INSTANCE-RENAME: one that had this name has its host under it until the owner renames that there, so never "retire it".
     renamed = ChangeRequest.new(root: "legacy/fleet", kind: "rename", title: "x", state: "applied", renamed_from: "stg-shadetree", rename_step: "done", target_path: "tf-config/projects/fleet/instance_other.tf", files: [],
                                 **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
-    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's host #245 is other's, which was renamed: rename the host to other in fleet-cmdb, don't retire it. Then apply again")
+    expect { env_for }.to raise_error(Runs::Failure, "Fleet Security's host #245 is other's, which was renamed: rename the host to other in Fleet Security, don't retire it. Then apply again")
     exists.(246)
     reads(246, state: "active")
-    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's host #246 is named stg-shadetree, which other was before its rename. If it is other's, rename the host to other in fleet-cmdb, don't retire it. Then apply again")
+    expect { env_for }.to raise_error(Runs::Failure, "Fleet Security's host #246 is named stg-shadetree, which other was before its rename. If it is other's, rename the host to other in Fleet Security, don't retire it. Then apply again")
     renamed.destroy!
 
     exists.(246)
     reads(246, state: "active", liveness: "offline")
     expect(env_for).to include("OP_WORKS_FLEET_HOST_ID" => "246")
-    expect(lines(@run).join).to include("Warning: fleet-cmdb has host #246 offline")
+    expect(lines(@run).join).to include("Warning: Fleet Security has host #246 offline")
     reads(246, state: "active")
     expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "246")
-    expect(lines(@run).join).to include("fleet-cmdb has an enrolled host named stg-shadetree (#246) that the console didn't record for this instance")
+    expect(lines(@run).join).to include("Fleet Security has an enrolled host named stg-shadetree (#246) that the console didn't record for this instance")
     expect(instance.reload.fleet_host_id).to be_nil # not taken for this VM's: Remove can't retire it
 
     reads(246, state: "pending", managed: false)
@@ -227,22 +227,22 @@ RSpec.describe "The fleet agent as a service" do
     expect(instance.reload.fleet_host_id).to eq(246)
   end
 
-  # Review of #337: an install that can't run pre-registers nothing, so no pending host is left behind in fleet-cmdb.
-  it "refuses before pre-registering a file with no release, or one fleet-cmdb doesn't offer, unless fleet-cmdb has the host enrolled" do
+  # Review of #337: an install that can't run pre-registers nothing, so no pending host is left behind in Fleet Security.
+  it "refuses before pre-registering a file with no release, or one Fleet Security doesn't offer, unless Fleet Security has the host enrolled" do
     registration = preregisters.to_return(issued(245))
     lookup = stub_request(:get, "#{api}/hosts?hostname=stg-shadetree").to_return(json({ hosts: [] }))
     unversioned = Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "fleet_agent" => {} }, catalog:).content
     expect { env_for(unversioned) }.to raise_error(Runs::Failure) do
       expect([ _1.reason, _1.message ]).to eq([ "refused", "stg-shadetree's services file names no fleet agent release (it was written before the release was chosen at install), " \
-                                                           "and fleet-cmdb has no enrolled host for it: remove the fleet agent and install it again, which offers fleet-cmdb's releases. " \
-                                                           "Nothing was pre-registered in fleet-cmdb" ])
+                                                           "and Fleet Security has no enrolled host for it: remove the fleet agent and install it again, which offers Fleet Security's releases. " \
+                                                           "Nothing was pre-registered in Fleet Security" ])
     end
     old = Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "fleet_agent" => { "version" => "0.0.9" } }, catalog:).content
-    expect { env_for(old) }.to raise_error(Runs::Failure, "fleet agent 0.0.9 isn't a release fleet-cmdb offers for stg-shadetree any more (0.3.0, 0.2.0, 0.1.1): " \
-                                                          "remove the fleet agent and install it again. Nothing was pre-registered in fleet-cmdb")
+    expect { env_for(old) }.to raise_error(Runs::Failure, "fleet agent 0.0.9 isn't a release Fleet Security offers for stg-shadetree any more (0.3.0, 0.2.0, 0.1.1): " \
+                                                          "remove the fleet agent and install it again. Nothing was pre-registered in Fleet Security")
     stub_request(:get, Integrations::FleetReleases::TAGS).to_return(status: 500, body: "{}")
-    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's agent releases can't be read, so fleet agent 0.2.0 can't be checked: GitHub answered HTTP 500 for " \
-                                                     "hostilecity/fleet-security's release tags. Apply again. Nothing was pre-registered in fleet-cmdb")
+    expect { env_for }.to raise_error(Runs::Failure, "Fleet Security's agent releases can't be read, so fleet agent 0.2.0 can't be checked: GitHub answered HTTP 500 for " \
+                                                     "hostilecity/fleet-security's release tags. Apply again. Nothing was pre-registered in Fleet Security")
     expect(registration).not_to have_been_made
     expect(lookup).to have_been_made.times(3)
 
@@ -256,21 +256,21 @@ RSpec.describe "The fleet agent as a service" do
     expect(env_for(old)).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
   end
 
-  it "needs fleet-cmdb only for a file that lists the agent, and says why it can't be used" do
+  it "needs Fleet Security only for a file that lists the agent, and says why it can't be used" do
     expect(env_for(bare.content)).to eq({})
     expect(env_for("- not: [a mapping")).to eq({}) # unreadable: not the agent's
     preregisters.to_timeout
-    expect { env_for }.to raise_error(Runs::Failure) { expect([ _1.reason, _1.message ]).to match([ "error", start_with("fleet-cmdb couldn't be reached") ]) }
+    expect { env_for }.to raise_error(Runs::Failure) { expect([ _1.reason, _1.message ]).to match([ "error", start_with("Fleet Security couldn't be reached") ]) }
     stub_request(:post, "#{api}/hosts").to_return(json({ error: { code: "too_many_pending_hosts" } }, status: 409))
     expect { env_for }.to raise_error(Runs::Failure) { expect(_1.reason).to eq("refused") }
 
     Integration.for("fleet_cmdb").update_columns(credential_box: "not a box".b)
-    expect { env_for }.to raise_error(Runs::Failure, "The fleet agent needs fleet-cmdb: fleet-cmdb's saved credential can't be opened by this worker: save it again in Settings, Integrations")
+    expect { env_for }.to raise_error(Runs::Failure, "The fleet agent needs Fleet Security: Fleet Security's saved credential can't be opened by this worker: save it again in Settings, Integrations")
     fleet_cmdb!
-    allow(Integrations::FleetCmdb).to receive(:new).and_raise(Runs::Failure.new("refused", "fleet-cmdb's API address is its public dashboard name"))
-    expect { env_for }.to raise_error(Runs::Failure, "The fleet agent needs fleet-cmdb: fleet-cmdb's API address is its public dashboard name")
+    allow(Integrations::FleetCmdb).to receive(:new).and_raise(Runs::Failure.new("refused", "Fleet Security's API address is its public dashboard name"))
+    expect { env_for }.to raise_error(Runs::Failure, "The fleet agent needs Fleet Security: Fleet Security's API address is its public dashboard name")
     Integration.for("fleet_cmdb").destroy!
-    expect { env_for }.to raise_error(Runs::Failure, "The fleet agent needs fleet-cmdb: #{Runs::FleetEnrollment::NOT_READY}")
+    expect { env_for }.to raise_error(Runs::Failure, "The fleet agent needs Fleet Security: #{Runs::FleetEnrollment::NOT_READY}")
     Instance.where(id: instance.id).update_all(removed_at: Time.current)
     fleet_cmdb!
     allow(Integrations::FleetCmdb).to receive(:new).and_call_original
@@ -284,13 +284,13 @@ RSpec.describe "The fleet agent as a service" do
     expect(playbooks).to eq(%w[fleet_agent_remove.yml playbook.yml])
     expect(tool_calls("ansible-playbook").map { _1["env"].key?("OP_WORKS_FLEET_TOKEN") }).to eq([ false, false ])
     expect(change.fleet_run).to have_attributes(job_type: "fleet_retire", parameters: { "tenant" => "legacy/shadetree", "change_request" => change.id })
-    expect(lines(change.apply_run)).to include("Retiring stg-shadetree's host in fleet-cmdb (#245) in a run of its own.")
+    expect(lines(change.apply_run)).to include("Retiring stg-shadetree's host in Fleet Security (#245) in a run of its own.")
 
     change.update_columns(state: "rejected", fleet_state: nil) # done with
     instance.update!(fleet_host_id: nil)
     FileUtils.rm_f(fake.join("calls"))
     change = apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ])
-    expect(change).to have_attributes(state: "applied", fleet_state: "by_hand", fleet_note: start_with("The console didn't pre-register stg-shadetree's host in fleet-cmdb"))
+    expect(change).to have_attributes(state: "applied", fleet_state: "by_hand", fleet_note: start_with("The console didn't pre-register stg-shadetree's host in Fleet Security"))
     expect(change.fleet_run).to be_nil
 
     change.update_columns(state: "rejected")
@@ -298,7 +298,7 @@ RSpec.describe "The fleet agent as a service" do
     instance.update!(fleet_host_id: 245)
     change = apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ])
     expect(change.state).to eq("applied")
-    expect(lines(change.apply_run)).to include("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
+    expect(lines(change.apply_run)).to include("Couldn't start retiring the host in Fleet Security (ConnectionTimeoutError); the change's page offers it again.")
     # Recorded outside the transaction that rolled back: the page offers the way out, and a reinstall waits for it.
     expect(change).to have_attributes(fleet_state: "retire_failed", fleet_host_id: 245, fleet_retire_again?: true)
     expect(ServicesRequest.install(instance:, service: "fleet_agent").agent_refusal).to start_with("Change ##{change.id} removed the fleet agent")
@@ -325,8 +325,8 @@ RSpec.describe "The fleet agent as a service" do
     expect(retire).to have_been_made.once
     expect(instance.reload).to have_attributes(fleet_host_id: nil, fleet_liveness: nil)
     expect(tool_calls("ansible-playbook").sole["env"]["ANSIBLE_DISPLAY_OK_HOSTS"]).to eq("True") # the report is an ok result
-    expect(lines(change.apply_run)).to include("stg-shadetree's agent was enrolled already, under a host the console didn't record: fleet-cmdb host #245, which this run " \
-                                               "pre-registered, is retired again and not kept. Remove of the agent on stg-shadetree leaves its real host to retire in fleet-cmdb by hand.")
+    expect(lines(change.apply_run)).to include("stg-shadetree's agent was enrolled already, under a host the console didn't record: Fleet Security host #245, which this run " \
+                                               "pre-registered, is retired again and not kept. Remove of the agent on stg-shadetree leaves its real host to retire in Fleet Security by hand.")
 
     instance.update!(fleet_host_id: 245)
     reads(245, state: "pending")
@@ -335,7 +335,7 @@ RSpec.describe "The fleet agent as a service" do
     change.update_columns(state: "rejected")
     change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
     expect(instance.reload.fleet_host_id).to be_nil
-    expect(lines(change.apply_run).join("\n")).to include("isn't kept; retiring it failed (fleet-cmdb answered HTTP 500 (internal_error)): retire it in fleet-cmdb by hand.")
+    expect(lines(change.apply_run).join("\n")).to include("isn't kept; retiring it failed (Fleet Security answered HTTP 500 (internal_error)): retire it in Fleet Security by hand.")
 
     # Enrolled already with no token given (the worker made no host): nothing to retire.
     reads(246, state: "active", liveness: "online")
@@ -368,7 +368,7 @@ RSpec.describe "The fleet agent as a service" do
     expect(Run.where(job_type: "service_check")).not_to exist # it would have no recap to read
   end
 
-  it "says nothing was changed when the instance can't be reached, unless fleet-cmdb was written to first" do
+  it "says nothing was changed when the instance can't be reached, unless Fleet Security was written to first" do
     answer("recap", "#{host_name} : ok=0 changed=0 unreachable=1 failed=0 skipped=0")
     reads(246, state: "active", liveness: "online")
     instance.update!(fleet_host_id: 246)
@@ -408,7 +408,7 @@ RSpec.describe "The fleet agent as a service" do
     Runs::ServiceProposeJob.perform_now(run.id)
     expect(playbooks).to eq(%w[fleet_agent_remove.yml playbook.yml])
     expect(tool_calls("ansible-playbook").map { _1["args"].include?("--check") }).to eq([ true, true ])
-    expect(run.reload.summary).to eq("Ansible's check: nothing would change. The fleet agent's uninstall checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in fleet-cmdb.")
+    expect(run.reload.summary).to eq("Ansible's check: nothing would change. The fleet agent's uninstall checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in Fleet Security.")
     expect(change.reload.state).to eq("waiting_for_approval")
 
     answer("recap", "")
@@ -433,6 +433,6 @@ RSpec.describe "The fleet agent as a service" do
     second = Runs.check_services!(tenant: "legacy/shadetree", name: "stg-shadetree", actor: operator)
     Runs::ServiceCheckJob.perform_now(second.id)
     expect(second.reload.state).to eq("succeeded")
-    expect(lines(second).last).to eq("Couldn't read stg-shadetree's host in fleet-cmdb (fleet-cmdb answered HTTP 404 (not_found)); its card shows the last reading.")
+    expect(lines(second).last).to eq("Couldn't read stg-shadetree's host in Fleet Security (Fleet Security answered HTTP 404 (not_found)); its card shows the last reading.")
   end
 end

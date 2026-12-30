@@ -1,13 +1,13 @@
 # The console's catalog entry for the fleet agent (ADR 0009, FR-1.3, FR-4.1; FLEET-AGENT-SERVICE). A service like the
-# others, added and removed at any time: on apply, the worker pre-registers the host through fleet-cmdb's operator API
+# others, added and removed at any time: on apply, the worker pre-registers the host through Fleet Security's operator API
 # (ADR 0015) and gives the play a one-time token through its environment (OP_WORKS_FLEET_TOKEN), never in git, this
 # file, a services file or a log. Unlike the others, Remove really uninstalls it (removes: uninstall), and the worker then
-# retires the host in fleet-cmdb. Not offered on an image family no agent release supports (family_gate, ADR 0020).
+# retires the host in Fleet Security. Not offered on an image family no agent release supports (family_gate, ADR 0020).
 name: fleet_agent
 title: Fleet agent
 version: 3
-description: "fleet-cmdb's agent: inventory and posture for this instance, reported to fleet-cmdb."
-summary: Reports this instance to fleet-cmdb.
+description: "Fleet Security's agent: inventory and posture for this instance, reported to Fleet Security."
+summary: Reports this instance to Fleet Security.
 installed_by: ansible
 platforms: [debian13, ubuntu2604]
 category: agents
@@ -26,24 +26,24 @@ reach:
     hosts: [raw.githubusercontent.com]
     port: 443
     aliases: [GitHub_content]
-  - to: fleet-cmdb
+  - to: Fleet Security
     why: Where it reports to
     port: 443
     instance: fleet_cmdb
 depends_on: []
-# The release is chosen when the agent is installed, the latest fleet-cmdb serves by default (owner, 2026-12-17): the
+# The release is chosen when the agent is installed, the latest Fleet Security serves by default (owner, 2026-12-17): the
 # console offers the releases and writes the choice here, so the play reads it as fleet_agent_version. It is only the
-# install's: an enrolled agent is left as it is, and fleet-cmdb's rollouts upgrade and roll it back.
+# install's: an enrolled agent is left as it is, and Fleet Security's rollouts upgrade and roll it back.
 inputs:
   version:
     label: Release
     type: release
     required: false
-    description: The release to install, the latest by default. fleet-cmdb's rollouts upgrade and roll back an enrolled agent; a rerun never changes it.
+    description: The release to install, the latest by default. Fleet Security's rollouts upgrade and roll back an enrolled agent; a rerun never changes it.
 ports: []
 check: >-
   An enrolled agent is left as it is, so a rerun changes nothing; the check fails unless fleet-agent.service is active. A
-  token file an earlier first-boot enrollment left is removed. Upgrades and rollbacks come from fleet-cmdb's rollouts.
+  token file an earlier first-boot enrollment left is removed. Upgrades and rollbacks come from Fleet Security's rollouts.
 uninstall: >-
   The agent stops, and its service, binaries, credential and state are removed.
-  Its host in fleet-cmdb is then retired, if the console added it; otherwise retire it there by hand.
+  Its host in Fleet Security is then retired, if the console added it; otherwise retire it there by hand.

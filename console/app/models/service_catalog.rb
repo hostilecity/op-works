@@ -10,7 +10,7 @@ class ServiceCatalog
   # the name of an environment variable the run reads it from, never the value. choice: one of the input's choices. time:
   # HH:MM, UTC. count: a whole number from 1 to 3650. label: one name of that form. routes: Cloudflare Tunnel's routes
   # (CLOUDFLARE-TUNNEL-SERVICE), a non-empty list of { hostname, vm, port, scheme }, no hostname twice. release: a fleet
-  # agent release, X.Y.Z, which the form offers from fleet-cmdb (Integrations::FleetReleases, owner 2026-12-17).
+  # agent release, X.Y.Z, which the form offers from Fleet Security (Integrations::FleetReleases, owner 2026-12-17).
   # runner_target: a GitHub runner install's one target, org:<login> or repo:<owner>/<name> (RUNNER-REGISTRATION-SCOPE),
   # which the form offers from the GitHub App integration's last passing test (Integrations::GithubApp). unix_user: a
   # Linux user name, never root or one of the input's reserved names. A count may set its max (up to 3650); an input may
@@ -43,7 +43,7 @@ class ServiceCatalog
   REMOVALS = %w[stop_managing uninstall].freeze
   # Image-family gates (ADR 0020): fleet_agent, offered only on a family a fleet agent release supports.
   FAMILY_GATES = %w[fleet_agent].freeze
-  # The fleet agent: no tab of its own, its card links to fleet-cmdb and says whether the host is online there.
+  # The fleet agent: no tab of its own, its card links to Fleet Security and says whether the host is online there.
   FLEET_AGENT = "fleet_agent".freeze
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): its tunnel and routes' records are Terraform beside its services file
   # (Generated::TunnelFile), so its install, routes and Remove each change both.

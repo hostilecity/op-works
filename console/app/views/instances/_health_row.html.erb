@@ -14,7 +14,7 @@
     <% when :services %>
       <% if (names = instance_service_names).any? %><span class="sv"><% names.each do |name| %><em><%= name %></em><% end %></span><% end %>
     <% when :agent %>
-      <% if instance.fleet_read_at %><small>Read from fleet-cmdb <%= time_ago(instance.fleet_read_at) %></small><% end %>
+      <% if instance.fleet_read_at %><small>Read from Fleet Security <%= time_ago(instance.fleet_read_at) %></small><% end %>
     <% end %>
   </div>
   <% if row.path %><%= row_arrow %><% end %>

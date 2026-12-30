@@ -1,4 +1,4 @@
-# Operator sign-in with Google (FR-S.3, ADR 0006), as in fleet-cmdb. The request phase is POST-only with Rails CSRF
+# Operator sign-in with Google (FR-S.3, ADR 0006), as in Fleet Security. The request phase is POST-only with Rails CSRF
 # protection (omniauth-rails_csrf_protection); OmniAuth validates `state` on the callback, and omniauth-google-oauth2
 # validates the ID token.
 # Placeholders outside production. Tests use OmniAuth's test mode (spec/support/sign_in.rb); development does too unless

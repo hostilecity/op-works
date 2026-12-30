@@ -379,7 +379,7 @@ module Runs
   end
 
   # A change whose propose or apply run ended this way fails with it, so it never stays proposing or applying with no run
-  # left to move it on (review R88-1). One merged before the stop offers Plan again. A fleet-cmdb run's change offers
+  # left to move it on (review R88-1). One merged before the stop offers Plan again. A Fleet Security run's change offers
   # to try that again (ADR 0015). Not one a later propose or apply run has taken on since: a worker that died after it put
   # a new plan up for approval ended this run's part, and the apply approved from it is that run's to end.
   def fail_change(run, message)

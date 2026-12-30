@@ -1,8 +1,8 @@
 module Integrations
-  # The worker's client for fleet-cmdb's operator API (ADR 0015; fleet-cmdb's ADR 0033 and docs/api/operator): pre-register
+  # The worker's client for Fleet Security's operator API (ADR 0015; Fleet Security's ADR 0033 and docs/api/operator): pre-register
   # a requested VM's host, issue a new token for a pending host the console pre-registered, find hosts by hostname, and
-  # retire one. Only on the worker, with the fleet-cmdb integration's service credential (ADR 0003). Bodies are never
-  # logged: a token comes back once, to the caller, and an error becomes Refused with fleet-cmdb's code.
+  # retire one. Only on the worker, with the Fleet Security integration's service credential (ADR 0003). Bodies are never
+  # logged: a token comes back once, to the caller, and an error becomes Refused with Fleet Security's code.
   #
   # A 503 overloaded or 429 rate_limited is tried once more after its Retry-After, when that is short (MAX_WAIT);
   # otherwise Refused says when to try again.
@@ -11,7 +11,7 @@ module Integrations
     MAX_WAIT = 15 # seconds
     BUSY = %w[overloaded rate_limited].freeze
 
-    # fleet-cmdb answered with an error. code: its error code ("host_exists", "not_found", ...); host_id: the existing
+    # Fleet Security answered with an error. code: its error code ("host_exists", "not_found", ...); host_id: the existing
     # host's id, for 409 host_exists; retry_after: seconds, for 503 and 429.
     class Refused < StandardError
       attr_reader :status, :code, :host_id, :retry_after
@@ -21,7 +21,7 @@ module Integrations
         @code = code
         @host_id = host_id
         @retry_after = retry_after
-        super("fleet-cmdb answered HTTP #{status}#{" (#{code})" if code}")
+        super("Fleet Security answered HTTP #{status}#{" (#{code})" if code}")
       end
     end
 
@@ -32,14 +32,14 @@ module Integrations
     end
     Issued = Data.define(:host, :token, :expires_at)
 
-    UNGUARDED = "fleet-cmdb's public dashboard address isn't saved in Settings, Integrations, so the console can't refuse fleet-cmdb's public name: " \
+    UNGUARDED = "Fleet Security's public dashboard address isn't saved in Settings, Integrations, so the console can't refuse Fleet Security's public name: " \
                 "add it before the console pre-registers or retires hosts".freeze
 
-    # Whether the console may write to fleet-cmdb: the integration is set up, which needs its public dashboard address
+    # Whether the console may write to Fleet Security: the integration is set up, which needs its public dashboard address
     # (a required field), so the public-name guard can work.
     def self.ready? = Integration.for("fleet_cmdb").set_up?
 
-    # fleet-cmdb's public dashboard address, for links (InstancesHelper), or nil while it isn't saved.
+    # Fleet Security's public dashboard address, for links (InstancesHelper), or nil while it isn't saved.
     def self.dashboard_url = Integration.for("fleet_cmdb").settings.to_h["dashboard_url"].presence
 
     # settings: the integration's (url, dashboard_url, certificate_sha256). wait: sleeps that many seconds (a stand-in in
@@ -48,7 +48,7 @@ module Integrations
       @url = settings.fetch("url")
       # Checked when saved too; again here, for settings saved before that check (review R107-S4).
       raise Runs::Failure.new("refused", UNGUARDED) unless Catalog.public_dashboard_host(settings)
-      raise Runs::Failure.new("refused", "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations") if Catalog.public_dashboard?(@url, settings["dashboard_url"])
+      raise Runs::Failure.new("refused", "Fleet Security's API address is its public dashboard name: save its private agent hostname in Settings, Integrations") if Catalog.public_dashboard?(@url, settings["dashboard_url"])
 
       @credential = credential
       @beat = beat
@@ -69,7 +69,7 @@ module Integrations
     def reenroll(id) = issued(call(:post, "/hosts/#{Integer(id)}/reenroll", {}, expect: 201))
 
     # GET /hosts?hostname=: the hosts that are not retired with exactly this hostname (scope hosts:read). One page of 50
-    # is plenty: fleet-cmdb lets the API pre-register one host per hostname, and the dashboard rarely makes more.
+    # is plenty: Fleet Security lets the API pre-register one host per hostname, and the dashboard rarely makes more.
     def hosts(hostname)
       json = call(:get, "/hosts?#{{ hostname: }.to_query}", nil, expect: 200)
       Array(json["hosts"]).map { host(_1) }
@@ -117,11 +117,11 @@ module Integrations
 
     def issued(json)
       token = json.dig("enrollment_token", "token").to_s
-      raise Http::Unreachable, "fleet-cmdb's answer had no enrollment token" unless token.match?(/\A[A-Za-z0-9_-]{32,128}\z/)
+      raise Http::Unreachable, "Fleet Security's answer had no enrollment token" unless token.match?(/\A[A-Za-z0-9_-]{32,128}\z/)
 
       Issued.new(host: host(json.fetch("host")), token:, expires_at: Time.iso8601(json.dig("enrollment_token", "expires_at").to_s))
     rescue KeyError, ArgumentError, TypeError, NoMethodError
-      raise Http::Unreachable, "fleet-cmdb's answer wasn't a host with a token"
+      raise Http::Unreachable, "Fleet Security's answer wasn't a host with a token"
     end
 
     def host(json)
@@ -130,7 +130,7 @@ module Integrations
       Host.new(id: Integer(json.fetch("id")), hostname: json.fetch("hostname").to_s, enrollment_state: json.fetch("enrollment_state").to_s,
                managed: json.fetch("managed") == true, liveness:, last_seen_at: seen)
     rescue KeyError, ArgumentError, TypeError, NoMethodError
-      raise Http::Unreachable, "fleet-cmdb's answer wasn't a host"
+      raise Http::Unreachable, "Fleet Security's answer wasn't a host"
     end
   end
 end

@@ -157,7 +157,7 @@ class ServiceReach
     ports.any? { |range| range.to_s.split(":").map(&:to_i).minmax.then { |first, last| first <= low && high <= last } }
   end
 
-  # fleet-cmdb's API, which the agent reaches at the address of Settings, Integrations: an instance's here, whose tenant then lets this
+  # Fleet Security's API, which the agent reaches at the address of Settings, Integrations: an instance's here, whose tenant then lets this
   # one in (owner, 2026-12-27), or somewhere the console has no say in.
   def another_service(destination)
     url = URI.parse(Integration.for(destination.instance).settings.to_h["url"].to_s)

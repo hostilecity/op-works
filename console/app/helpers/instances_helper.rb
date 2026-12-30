@@ -1,8 +1,8 @@
 module InstancesHelper
-  # Links into fleet-cmdb's dashboard (P1-AGENTS, FR-1.3), or nil while its address isn't set. A host is found by
-  # searching fleet-cmdb's fleet list for its hostname, which is the instance's name (cloud-init sets it on new VMs; the
+  # Links into Fleet Security's dashboard (P1-AGENTS, FR-1.3), or nil while its address isn't set. A host is found by
+  # searching Fleet Security's fleet list for its hostname, which is the instance's name (cloud-init sets it on new VMs; the
   # VMs from before the console were named so too), so a VM enrolled before the console existed is found the same way.
-  # The search matches part of a name or hostname (review R81-2); the list's link reads "Open in fleet-cmdb" as the
+  # The search matches part of a name or hostname (review R81-2); the list's link reads "Open in Fleet Security" as the
   # approved mockup does (INSTANCES-TABLE), and the search still lands on the host when its name is unique.
   def fleet_cmdb_host_url(instance) = fleet_cmdb_url("/?#{{ q: instance.name }.to_query}")
 
@@ -15,14 +15,14 @@ module InstancesHelper
     nil
   end
 
-  # The fleet-cmdb integration's public dashboard address (owner, 2026-12-17), read once per page.
+  # The Fleet Security integration's public dashboard address (owner, 2026-12-17), read once per page.
   def fleet_cmdb_dashboard
     return @fleet_cmdb_dashboard if defined?(@fleet_cmdb_dashboard)
 
     @fleet_cmdb_dashboard = Integrations::FleetCmdb.dashboard_url
   end
 
-  # A link into fleet-cmdb: a new tab, said in words to screen readers rather than only by the arrow (review R81-6).
+  # A link into Fleet Security: a new tab, said in words to screen readers rather than only by the arrow (review R81-6).
   def fleet_cmdb_link(text, url)
     link_to(url, class: "text-primary", target: "_blank", rel: "noopener noreferrer") do
       safe_join([ text, " ", tag.span("↗", "aria-hidden": "true"), tag.span(" (opens in a new tab)", class: "sr-only") ])
@@ -224,7 +224,7 @@ module InstancesHelper
       disk_signal(sources.sizes.fetch(key, []), sources.volume_mounts.fetch(key, [])) ]
   end
 
-  # The fleet agent's host in fleet-cmdb as the worker last read it (FLEET-AGENT-SERVICE): "online", "stale" or "offline"
+  # The fleet agent's host in Fleet Security as the worker last read it (FLEET-AGENT-SERVICE): "online", "stale" or "offline"
   # for an active host, else its enrollment state ("pending", "active", "revoked", "retired"), or nil when the console
   # stores no host or hasn't read it. Read after each install and services check (Runs::FleetEnrollment); the Services
   # signal fails for an agent offline and warns for one stale.
@@ -262,7 +262,7 @@ module InstancesHelper
   #      a. the services check: tasks would change (warn) or the check failed (fail);
   #      b. PostgreSQL's backups: the latest backup check waiting (warn), a problem or failed (fail), on the PostgreSQL
   #         tab's Backups card;
-  #      c. the fleet agent, installed: offline (fail) or stale (warn) in fleet-cmdb, on its card;
+  #      c. the fleet agent, installed: offline (fail) or stale (warn) in Fleet Security, on its card;
   #      the detail adds how many more reasons wait behind it;
   #   3. no check yet, or one on its way (checking) (none), else "N services, in sync" (ok).
   # While a check is on its way, the last one's drift or failure isn't a reason (2a): it is no longer current. The instance
@@ -317,7 +317,7 @@ module InstancesHelper
     value, level, words = AGENT_REASONS[instance_fleet_liveness(instance)] unless instance.stopped_here? && instance.fleet_read_at&.after?(instance.stopped_at)
     return unless value && fleet_agent_listed?(row)
 
-    InstanceSignal.new(label: "Services", value:, detail: "As fleet-cmdb reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent, words:)
+    InstanceSignal.new(label: "Services", value:, detail: "As Fleet Security reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent, words:)
   end
 
   def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"

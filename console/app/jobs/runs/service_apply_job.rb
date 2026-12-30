@@ -5,9 +5,9 @@ module Runs
   # is applied. Afterwards a plan of its tenant's root records the new services, and a check shows where the instance stands.
   # Check and approve's change (SERVICES-CHECK-APPROVE) has no pull request: nothing is merged, and main is applied the same way.
   #
-  # The fleet agent (FLEET-AGENT-SERVICE): when main's file lists it, the worker gets its one-time token from fleet-cmdb
+  # The fleet agent (FLEET-AGENT-SERVICE): when main's file lists it, the worker gets its one-time token from Fleet Security
   # first (Runs::FleetEnrollment). A change that removes it plays fleet_agent_remove.yml before the services, which really
-  # uninstalls it, and as soon as that has finished retires its host in fleet-cmdb in a fleet_retire run of its own,
+  # uninstalls it, and as soon as that has finished retires its host in Fleet Security in a fleet_retire run of its own,
   # whatever the rest of the apply does.
   #
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork): a change that writes or deletes its tunnel file binds
@@ -217,7 +217,7 @@ module Runs
       end
     end
 
-    # A write to fleet-cmdb (Runs::FleetEnrollment), recorded before it is made, and taken back when fleet-cmdb
+    # A write to Fleet Security (Runs::FleetEnrollment), recorded before it is made, and taken back when Fleet Security
     # refused it. An error of its own, or no answer, leaves it: the write may have been made.
     def writing_to_fleet
       change = change_request(@run)
@@ -265,24 +265,24 @@ module Runs
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied, and the tunnel is still there")
     end
 
-    # Once the agent is uninstalled, its host in fleet-cmdb: retired by the id the instance stored, in a run of its own,
-    # started at once, so fleet-cmdb being down never undoes the apply and a later failure of the services never leaves
+    # Once the agent is uninstalled, its host in Fleet Security: retired by the id the instance stored, in a run of its own,
+    # started at once, so Fleet Security being down never undoes the apply and a later failure of the services never leaves
     # the host enrolled; the change's page offers it again. A host the console didn't pre-register isn't retired: the
     # change says to retire it by hand.
     def retire_removed_agent(change, run, log)
       id = Instance.current.find_by(tenant: change.root, name: change.instance_name)&.fleet_host_id
       unless id
-        note = "The console didn't pre-register #{change.instance_name}'s host in fleet-cmdb, so it doesn't retire it: retire it there by hand."
+        note = "The console didn't pre-register #{change.instance_name}'s host in Fleet Security, so it doesn't retire it: retire it there by hand."
         change.update!(fleet_state: "by_hand", fleet_note: note)
         return log.console(note)
       end
 
       change.update!(fleet_host_id: id)
-      log.console("Retiring #{change.instance_name}'s host in fleet-cmdb (##{id}) in a run of its own.") if change.retire_fleet_host!(actor: run.starter)
+      log.console("Retiring #{change.instance_name}'s host in Fleet Security (##{id}) in a run of its own.") if change.retire_fleet_host!(actor: run.starter)
     rescue StandardError => e
       # Its own write, outside the transaction that rolled back: the change's page then shows the host and offers to
       # retire it again, and a reinstall waits for that (review of #313).
-      note = "Couldn't start retiring the host in fleet-cmdb (#{e.class.name.demodulize}); the change's page offers it again."
+      note = "Couldn't start retiring the host in Fleet Security (#{e.class.name.demodulize}); the change's page offers it again."
       ChangeRequest.where(id: change.id, fleet_state: nil).update_all(fleet_state: "retire_failed", fleet_note: note, updated_at: Time.current)
       log.console(note)
     end

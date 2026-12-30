@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # Your account's second factor (P1-ACCESS, FR-S.2, ADR 0006; mockup account.html): setting up after a fresh Google
-# sign-in, the key and recovery codes shown once, moving to a new phone, and new recovery codes. Ported from fleet-cmdb.
+# sign-in, the key and recovery codes shown once, moving to a new phone, and new recovery codes. Ported from Fleet Security.
 RSpec.describe "Your second factor", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 

@@ -1,4 +1,4 @@
-# Google sign-in in tests (P1-ACCESS): OmniAuth test mode, so no request leaves the test process. Ported from fleet-cmdb.
+# Google sign-in in tests (P1-ACCESS): OmniAuth test mode, so no request leaves the test process. Ported from Fleet Security.
 module SignInHelpers
   def google_auth(email: "operator@example.com", uid: "1000000000001", verified: true, sub: uid, id_info: true, name: "Example Operator", issued_at: Time.now)
     claims = { "iss" => "https://accounts.google.com", "aud" => "EXAMPLE-client-id", "sub" => sub, "email" => email, "email_verified" => verified, "iat" => issued_at.to_i }

@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Links into fleet-cmdb's dashboard (P1-AGENTS): only from a plain https origin.
+# Links into Fleet Security's dashboard (P1-AGENTS): only from a plain https origin.
 RSpec.describe InstancesHelper do
   # The integration's public dashboard address (owner, 2026-12-17), read once per page: a new helper for each.
   def with_dashboard(url)
@@ -22,7 +22,7 @@ RSpec.describe InstancesHelper do
     expect(helper.fleet_cmdb_host_url(Instance.new(name: "a b&c"))).to eq("https://fleet.example.net/?q=a+b%26c")
   end
 
-  it "reads the fleet agent's liveness as the worker last stored it from fleet-cmdb, nil before any read (FLEET-AGENT-SERVICE)" do
+  it "reads the fleet agent's liveness as the worker last stored it from Fleet Security, nil before any read (FLEET-AGENT-SERVICE)" do
     expect(helper.instance_fleet_liveness(Instance.new(name: "fleet"))).to be_nil
     %w[online stale offline pending].each do |liveness|
       expect(helper.instance_fleet_liveness(Instance.new(name: "fleet", fleet_host_id: 7, fleet_liveness: liveness, fleet_read_at: Time.current))).to eq(liveness)

@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # P1-ACCESS acceptance: every route except sign-in, the OAuth callback and /up redirects anonymous requests to
-# sign-in (FR-S.3, ADR 0006). Ported from fleet-cmdb's route-enumeration spec.
+# sign-in (FR-S.3, ADR 0006). Ported from Fleet Security's route-enumeration spec.
 RSpec.describe "Console access", type: :request do
   # Routes that must work signed out: the sign-in page, the OAuth callback and failure, and sign-out; /health, which shows
   # no names or secrets; and the deploy hooks' routes, which need their bearer token instead (spec/requests/deploys_spec.rb).

@@ -37,7 +37,7 @@ module ImagesHelper
   def image_step(image, result, ok: "Passed", bad: nil)
     case result
     when "ok" then list_status(:ok, ok)
-    when Runs::ImageBuildJob::SKIPPED then list_status(:warn, "Skipped", detail: "No release to verify: fleet-cmdb's releases couldn't be read")
+    when Runs::ImageBuildJob::SKIPPED then list_status(:warn, "Skipped", detail: "No release to verify: Fleet Security's releases couldn't be read")
     when nil, "not reached" then image.building? ? list_status(:run, "With the build") : tag.span("—", class: "none")
     else list_status(:bad, "Failed", detail: (result unless bad))
     end
