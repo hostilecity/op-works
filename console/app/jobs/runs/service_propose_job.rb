@@ -114,6 +114,7 @@ module Runs
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       refuse_console_restart!(change, YAML.safe_load(content) || {})
+      refuse_off_main!(change, workspace, content)
       refuse_unsigned_routes!(workspace, content, change)
       rules = reach_plan(change, log, workspace)
       @sign_in = sign_in_plan(change, log, workspace)

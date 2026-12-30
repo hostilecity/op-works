@@ -76,6 +76,7 @@ module Runs
           file = workspace.join("repo", change.target_path)
           content = file.file? ? file.read : ""
           refuse_console_restart!(change, YAML.safe_load(content) || {})
+          refuse_off_main!(change, workspace, content)
           tree = ansible_tree(log, workspace)
           host = ansible_host(log, workspace, change.root, change.instance_name)
           @nothing_listed = nothing_listed?(content)
@@ -104,6 +105,7 @@ module Runs
 
           refuse_unsigned_routes!(workspace, content, change)
           open_reach!(change, log) # first: what is installed needs them
+          expose_port!(change, log)
           set_up_sign_in!(change, sign_in, log) # before its hostname
           terraform = planned_after_sign_in(change, terraform, log, workspace)
 

@@ -11,8 +11,9 @@ module ReachHelper
   def reach_ports(ports, protocol) = [ ports.map { _1.tr(":", "-") }.join(", "), (protocol.downcase.split("/").join(", ") unless protocol == "TCP") ].compact.join(" ")
 
   # What each tenant may reach by a change's rules, and which other tenants let it in: [[label, words, small]].
+  # Not a port of PostgreSQL's, which the change's own rows have (PostgresUse).
   def reach_lines(change)
-    outward, inward = change.reach_rules.partition { _1["alias"] }
+    outward, inward = (change.reach_rules - change.use_openings).partition { _1["alias"] }
     lines = outward.group_by { _1["tenant"] }.map do |tenant, rules|
       by_port = rules.group_by { reach_ports([ _1["ports"] ], _1["protocol"]) }
       small = by_port.map { |port, some| safe_join([ "on #{port}: ", safe_join(some.map { tag.code(_1["alias"]) }, ", ") ]) }
@@ -41,9 +42,11 @@ module ReachHelper
   # After its rules were applied, whatever became of the rest: "payments may reach Docker Hub now. That stays."
   # An app's sign-in first (ONLINE-ONE-CHANGE): "Its sign-in is in place, and payments takes traffic from platform now. That stays."
   def reach_stays(change)
-    outward, inward = change.reach_rules.partition { _1["alias"] }
+    opened = change.use_openings
+    outward, inward = (change.reach_rules - opened).partition { _1["alias"] }
     said = outward.group_by { _1["tenant"] }.map { |tenant, rules| "#{Tenants::Roots.label(tenant)} may reach #{reach_names(rules)} now." }
     said += inward.map { "#{Tenants::Roots.label(_1['tenant'])} takes traffic from #{TenantRail.label(_1['from'])} now." }
+    said += opened.map { "#{PostgresUse.rail_words(_1['from']).upcase_first} #{change.closes_reach? ? "can't" : 'can'} reach #{_1['vm']} on #{reach_ports(_1['ports'], _1['protocol'])}#{change.closes_reach? ? ' any more' : ' now'}." }
     said = [] unless change.reach_opened?
     said[0] = [ "Its sign-in is in place", said.first ].compact.join(", and ").then { said.any? ? _1 : "#{_1}." } if change.signed_in?
     "#{said.join(' ')} That stays."
