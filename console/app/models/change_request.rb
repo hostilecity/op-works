@@ -370,6 +370,10 @@ class ChangeRequest < ApplicationRecord
   # The rules a port it exposes or closes has, as Runs::ReachWork compares them, and the file's state with them.
   def exposure_rules = exposure["opens"].map { |opening| { "id" => opening["id"], "opening" => true, "tenant" => TenantRail.tenant_of(opening["from"]), "from" => opening["from"], "to" => exposure["vm"], "vm" => exposure["vm"], "port" => exposure["name"], **exposure.slice("ports", "protocol") } }
 
+  # A port to close whose opening main's file hasn't any more, as it was changed back on GitHub: there is nothing to merge, and the firewall
+  # still has it. It counts as merged where main was then (Runs::ProposeJob#closed_already!), and can only be finished.
+  def closed_on_main? = merged? && pr_number.nil? && exposure.to_h["operation"] == "remove"
+
   def exposure_state = tenant_access_entries.values.first.to_h
 
   def tenant_step = kind == "tenant" ? (files.first.key?("tenant_root") ? "root" : files.first.dig("tenants", "step")) : nil
@@ -901,12 +905,12 @@ class ChangeRequest < ApplicationRecord
 
   # Why it can't be rejected any more, in words for its page, or nil: main has it, and what it began is only ended by finishing it, or by
   # its own way back (a move's Revert, moving the data back, taking PostgreSQL back). Rejected, the rest of it would be done unsaid, by
-  # the next change that applies main: rules that aren't there yet, PostgreSQL's port (PostgresUse), or a hostname whose sign-in isn't there
-  # (Runs::SignInFirst).
+  # the next change that applies main: rules that aren't there yet, PostgreSQL's port (PostgresUse), a hostname whose sign-in isn't there
+  # (Runs::SignInFirst), or what a port that main has closed already still has open (closed_on_main?).
   def merged_reject_refusal
     return unless merged?
 
-    "It has started, so it can't be rejected." if %w[move rename volume_detach].include?(kind) || moves_data? || opens_reach? || use || sign_in_left?
+    "It has started, so it can't be rejected." if %w[move rename volume_detach].include?(kind) || moves_data? || opens_reach? || use || sign_in_left? || closed_on_main?
   end
 
   def reject!(actor:)
@@ -1046,7 +1050,10 @@ class ChangeRequest < ApplicationRecord
 
   # A tenant's access file (ACCESS-PORTS) as main has it: the state the last merged change that wrote or deleted it left (a
   # migration's, an access change's, or the rename's of an instance its rules name), or nil when it has none.
-  def self.tenant_access_state(key) = touching_tenant_access(key).merged_newest_first.first&.tenant_access_for(key)
+  def self.tenant_access_state(key) = touching_tenant_access(key).on_main_still.merged_newest_first.first&.tenant_access_for(key)
+
+  # Not one whose rules main dropped again before they were applied (ChangeReach#end_off_main!).
+  scope :on_main_still, -> { where("change_requests.reach->>'off_main' IS NULL") }
 
   # Its open change, or one merged and not applied.
   def self.pending_tenant_access(key) = touching_tenant_access(key).holding_rules.first
@@ -1073,7 +1080,7 @@ class ChangeRequest < ApplicationRecord
 
   # Every tenant's access file as main has it: { tenant => state }, one query.
   def self.tenant_access_states_on_main
-    touching_tenant_access.merged_newest_first.to_a.each_with_object({}) { |change, states| states.reverse_merge!(change.tenant_access_entries) }.compact
+    touching_tenant_access.on_main_still.merged_newest_first.to_a.each_with_object({}) { |change, states| states.reverse_merge!(change.tenant_access_entries) }.compact
   end
 
   # Every tenant's access file as main has it, and as its open change, or one that keeps its rules after a failure, would

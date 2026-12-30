@@ -83,7 +83,7 @@ RSpec.describe "Who uses PostgreSQL", :signed_in, type: :request do
     get change_request_path(change)
     expect(page.at_css("#change_replaced")).to be_nil
     expect(page.css("button, a").map { _1.text.squish }).to include("Try again")
-    change.reload.end_off_main!(actor: operator)
+    change.reload.end_off_main!(actor: operator, rules_off: true)
     get change_request_path(change)
     expect(page.at_css("#change_replaced").text.squish).to eq("Main no longer has it, so it ended. Nothing more was done.")
   end

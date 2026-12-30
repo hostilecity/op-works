@@ -213,6 +213,14 @@ RSpec.describe PostgresUse do
         expect([ back.reload.state, change.reload.state ]).to eq(%w[proposing superseded])
       end
 
+      it "says that a port is still exposed, where no rail is in front" do
+        back.failed!(from: "proposing", message: "x")
+        change.reload.update_columns(reach: change.reach.merge("rules" => []), files: change.files.first(1))
+        db.port_exposures.create!(name: "postgres", ports: [ "5432" ], protocol: "TCP")
+        change.reload.end_off_main!(actor: operator, rules_off: false)
+        expect(change.failure).to eq("Main no longer has it, so it ended. db-1 still exposes 5432: stop exposing it on its Overview.")
+      end
+
       it "doesn't close a port that was exposed since it was planned" do
         expect(described_class.stale(back)).to be_nil
         db.port_exposures.create!(name: "postgres", ports: [ "5432" ], protocol: "TCP")

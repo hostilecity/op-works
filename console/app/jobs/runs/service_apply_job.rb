@@ -74,7 +74,7 @@ module Runs
           file = workspace.join("repo", change.target_path)
           content = file.file? ? file.read : ""
           refuse_console_restart!(change, YAML.safe_load(content) || {})
-          refuse_off_main!(change, content)
+          refuse_off_main!(change, workspace, content)
           tree = ansible_tree(log, workspace)
           host = ansible_host(log, workspace, change.root, change.instance_name)
           @nothing_listed = nothing_listed?(content)

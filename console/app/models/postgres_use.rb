@@ -17,6 +17,7 @@ class PostgresUse
   OWN = "own".freeze
   PORT = "5432".freeze
   NAME = "postgres".freeze
+  EXPOSED_SINCE = "its port was exposed since this was planned".freeze
   STOP_FIRST = "Apps on other instances use it. Change who uses it first.".freeze
 
   attr_reader :instance
@@ -139,7 +140,16 @@ class PostgresUse
 
     return "#{TenantAccessRequest.source_label(use.rules.first)}'s rule uses its port" if use.rules.any?
 
-    "its port was exposed since this was planned" if !use.others? && change.reach["port"].nil? && use.closes_port?
+    EXPOSED_SINCE if !use.others? && change.reach["port"].nil? && use.closes_port?
+  end
+
+  # What an opening that ended leaves open (ChangeReach#end_off_main!), and where to close it; or nil.
+  def self.stays(change)
+    port = change.reach["port"] if change.use == OTHERS
+    return unless port && Instance.current.find_by(id: port["instance"])&.port_exposures&.exists?(name: port["name"])
+
+    ports, open = port["ports"].map { _1.tr(":", "-") }.join(", "), (change.use_openings if change.reach_opened?)
+    "#{open ? "#{rail_words(open.first['from']).upcase_first} can still reach #{port['vm']} on" : "#{port['vm']} still exposes"} #{ports}: stop exposing it on its Overview."
   end
 
   # Whether taking it back closes a port that is exposed.

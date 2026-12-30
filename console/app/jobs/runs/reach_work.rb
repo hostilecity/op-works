@@ -63,7 +63,13 @@ module Runs
     # Applies it. Recorded at once, so nothing after it can lose that the rules are there.
     # Asked once more who uses PostgreSQL's port, as the merge can be long ago.
     def open_reach!(change, log)
-      stale = PostgresUse.stale(change) and raise Runs::Failure.new("refused", "#{stale}: nothing was changed. #{change.use == PostgresUse::OWN ? 'Remove it there, then try again' : "On its PostgreSQL tab, change who uses it to apps on #{change.instance_name}"}")
+      if (stale = PostgresUse.stale(change))
+        left = if stale == PostgresUse::EXPOSED_SINCE then "Stop exposing it on #{change.instance_name}'s Overview, then try again"
+        elsif change.use == PostgresUse::OWN then "Remove it there, then try again"
+        else "On its PostgreSQL tab, change who uses it to apps on #{change.instance_name}"
+        end
+        raise Runs::Failure.new("refused", "#{stale}: nothing was changed. #{left}")
+      end
       return unless change.opens_reach?
 
       steps.start(:allow_reach)
@@ -72,12 +78,24 @@ module Runs
       log.console("Applied #{Tenants::Roots.path(Tenants::Roots::NETWORK)}: #{change.reach_rules.size} #{'rule'.pluralize(change.reach_rules.size)} #{change.closes_reach? ? 'removed' : 'added'}.")
     end
 
-    # Ends a merged change of who uses PostgreSQL that main says the opposite of. content: main's services file.
-    def refuse_off_main!(change, content)
+    # Ends a merged change of who uses PostgreSQL that main says the opposite of. content: main's services file. Its tenant is planned again,
+    # for the pages to have main's services as they are.
+    def refuse_off_main!(change, workspace, content)
       return if change.use.nil? || !change.merged? || PostgresUse.others?(YAML.safe_load(content) || {}) == (change.use == PostgresUse::OTHERS)
 
-      change.end_off_main!(actor: Audit::SYSTEM)
+      expose_port!(change, @run_log) if change.reach_opened?
+      change.end_off_main!(actor: Audit::SYSTEM, rules_off: rules_off_main?(change, workspace))
+      Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
       raise Runs::Final.new("refused", "main no longer has it: nothing was changed")
+    end
+
+    # Whether main's file of its tenant's rules is without what it opens, or still has what it closes.
+    def rules_off_main?(change, workspace)
+      return false if change.reach_rules.empty?
+
+      file = workspace.join("repo", Generated::TenantAccessFile.path_for(change.reach_rules.first["tenant"]))
+      has = change.reach_rules.any? { |rule| file.file? && file.read.include?(%("#{rule['id']}")) }
+      change.closes_reach? ? has : !has
     end
 
     # PostgreSQL's port is exposed, or isn't any more (PostgresUse), as soon as its rules are applied: they may stay without the rest.

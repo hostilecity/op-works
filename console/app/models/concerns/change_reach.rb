@@ -47,10 +47,13 @@ module ChangeReach
 
   # Main no longer says what this one, merged, was to do: it was changed back on GitHub, or by a change merged there. Nothing of it is
   # left to finish, and it would hold the instance's other changes for good. What main says then is the next one's to say (PostgresUse.unsaid?).
-  def end_off_main!(actor:)
+  # rules_off: whether main's rules file was changed back too. If its rules were never applied, nothing has them then, and the file is as the
+  # change before left it (ChangeRequest.tenant_access_state). Applied, they are in the firewall until its port is closed.
+  def end_off_main!(actor:, rules_off:)
     with_lock do
       was = state
-      update!(state: "superseded", replan_head_sha: nil, failure: "Main no longer has it, so it ended. Nothing more was done.")
+      update!(state: "superseded", replan_head_sha: nil, failure: "Main no longer has it, so it ended. #{PostgresUse.stays(self) || 'Nothing more was done.'}",
+              reach: rules_off && opens_reach? ? reach.merge("off_main" => true) : reach)
       Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => [ was, "superseded" ] })
     end
   end
