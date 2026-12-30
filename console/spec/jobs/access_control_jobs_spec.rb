@@ -295,6 +295,21 @@ RSpec.describe "Cloudflare Access runs" do
     expect(change.reload.plan_facts["also"].to_a.map { _1["address"] }).not_to include("The plan")
   end
 
+  it "refuses a change that would take away sign-ins on main that the console doesn't know, as after its database was restored" do
+    refused = lambda do |change|
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      change.reload.failure
+    end
+    main!([ host("a.example.com"), host("b.example.com") ])
+    expect(refused.(protect!)).to eq("main has sign-ins for a.example.com and b.example.com on shadetree that the console doesn't know, as after a restored backup, and this change would take them away. Nothing was changed")
+    expect(tool_calls("git", "push") + tool_calls("terraform", "plan")).to be_empty
+
+    known = protect!("a.example.com").tap { _1.update!(state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago) }
+    expect(refused.(protect!)).to start_with("main has a sign-in for b.example.com on shadetree that the console doesn't know")
+    known.update!(files: [ { "access_control" => { "tenant" => "shadetree", "name" => "shadetree", "hostnames" => [ host("a.example.com"), host("b.example.com") ] } } ])
+    expect(refused.(protect!)).to be_nil # it takes them away, as it says
+  end
+
   describe "a change on main" do
     def merged!(hostnames, state: "failed", ago: 1.hour)
       protect!.tap { |change| change.update!(state:, files: [ { "access_control" => { "tenant" => "shadetree", "name" => "shadetree", "hostnames" => hostnames.map { host(_1) } } } ], merge_sha: "c" * 40, merged_at: ago.ago) }

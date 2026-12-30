@@ -775,6 +775,7 @@ module Runs
 
     # joined: a tenant's rules, whose branch may have the file already. Returns what became of each file.
     def write_files(change, repo, log, joined: false)
+      refuse_unknown_sign_ins!(change, repo)
       drop_moved_blocks!(change, repo, log)
       writer = Generated::Writer.new(repo)
       operations = change.file_operations
@@ -788,6 +789,24 @@ module Runs
     rescue Generated::Refused => e
       log.console(e.diff) if e.diff
       raise Runs::Failure.new("refused", e.message)
+    end
+
+    # Main has sign-ins that the console doesn't know, as after its database was restored: a file written from what it knows would take them
+    # away. A retire's go with the instance, and its page lists them.
+    def refuse_unknown_sign_ins!(change, repo)
+      return if change.kind == "retire"
+
+      touched = AccessControl.entries(change)
+      written = touched.flat_map { |_, hostnames| Array(hostnames).pluck("hostname") }
+      touched.each do |path, _|
+        file = repo.join(path)
+        next unless file.file?
+
+        unknown = Generated::AccessControlFile.read(file.read).pluck("hostname") - Array(AccessControl.before(change, path).first).pluck("hostname") - written
+        next if unknown.empty?
+
+        raise Runs::Failure.new("refused", "main has #{unknown.one? ? 'a sign-in' : 'sign-ins'} for #{unknown.to_sentence} on #{AccessControl.owner(path).last} that the console doesn't know, as after a restored backup, and this change would take #{unknown.one? ? 'it' : 'them'} away. Nothing was changed")
+      end
     end
 
     # What each kind of change must find on main: a requested VM is new, so its file isn't there yet (review R89-6); a
