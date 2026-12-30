@@ -4,6 +4,8 @@ module Runs
   module ChangeRequestWork
     extend ActiveSupport::Concern
     include ReachWork
+    include SignInWork
+    include SignInFirst
     include SeveralPlans
 
     included do
@@ -185,10 +187,10 @@ module Runs
     end
 
     # { root key => its plan }, not checked yet. Terraform can't plan a root whose import names a DNS record that is gone.
-    def plan_roots(log, workspace, change, lock: false)
+    def plan_roots(log, workspace, change, lock: false, keys: change.roots)
       # An allow list's save (ADR 0025): its plans pass the list's new addresses in place of the console's own.
       @access_list_override = change.kind == "access_list" ? { change.access_list["name"] => change.access_list["addresses"] } : {}
-      @root_workspaces = root_workspaces(workspace, change.roots)
+      @root_workspaces = root_workspaces(workspace, keys)
       roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
       roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
@@ -208,6 +210,7 @@ module Runs
       refuse_disk_changes!(plan, change) unless change.detach? # its own check allows one disk less, and nothing else
       refuse_unexpected_plan!(plan, change, root)
       refuse_outside_access_apps!(plans, change)
+      refuse_unsigned_records!(plans, change)
       refuse_key_files!(plans, change)
       refuse_keyless!(log, plan)
       refuse_strangers_key!(change, plans)
@@ -246,11 +249,11 @@ module Runs
       terraform_plan(log, workspace, root)
     end
 
-    # A hostname whose Access application the plan would create, when Cloudflare already has one for it that isn't in the
-    # root's state, made outside op-works (ADR 0025 point 5): refused, with no import or takeover. Read with the
+    # A hostname whose Access application the plan would create, when Cloudflare already has one for it, or for a path of it, that isn't
+    # in the root's state, made outside op-works (ADR 0025 point 5): refused, with no import or takeover. Read with the
     # Cloudflare integration's token, from the account the roots' Access values came from.
     def refuse_outside_access_apps!(plans, change)
-      return unless change.kind == "access_control"
+      return unless change.kind == "access_control" || change.signs_in?
 
       creating = plans.values.flat_map(&:managed_changes).filter_map do |resource|
         next unless resource["type"] == "cloudflare_zero_trust_access_application" && resource.dig("change", "actions") == %w[create]
@@ -259,7 +262,8 @@ module Runs
       end.uniq
       return if creating.empty?
 
-      found = creating & access_read { @cloudflare_access.app_domains }
+      own = plans.values.flat_map { |plan| plan.resources_of("cloudflare_zero_trust_access_application").values.map { _1["domain"].to_s.downcase } } - creating
+      found = (access_read { @cloudflare_access.app_domains } - own).select { |domain| creating.any? { |host| Integrations::CloudflareAccess.covers?(host, domain) } }
       return if found.empty?
 
       raise Runs::Failure.new("refused", "Cloudflare already has an Access application for #{found.to_sentence}, made outside op-works. Remove it in Cloudflare first: nothing was changed")
@@ -275,8 +279,8 @@ module Runs
       keys.index_with { root_workspace(workspace, _1) }
     end
 
-    def root_workspace(workspace, key)
-      dir = workspace.join("roots", key.tr("/", "_"))
+    def root_workspace(workspace, key, folder: key.tr("/", "_"))
+      dir = workspace.join("roots", folder)
       FileUtils.mkdir_p(dir.join("home"))
       dir.join("terraformrc").write("")
       FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))

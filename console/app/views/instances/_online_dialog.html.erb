@@ -1,0 +1,73 @@
+<%# Put an app online (ONLINE-ONE-CHANGE; mockups online-new.html to online-no-access.html): one form for its hostname, its tunnel, who signs
+    in and what has to be allowed, which opens one change. What has to be allowed is asked again when the tunnel, the port or the
+    hostname changes (online_controller.js). A refused form shows again as it was sent. %>
+<%# locals: (instance:, form:) %>
+<% problem = ->(field) { form.errors.full_messages_for(field).first } %>
+<% told = ->(field) { field_error_attributes(problem.(field), "online_#{field}") } %>
+<% said = ->(field) { field_error(problem.(field), "online_#{field}") } %>
+<% others = form.errors.reject { _1.attribute.in?(%i[hostname zone port]) }.map(&:full_message) %>
+<% back = instance_path(instance) %>
+<% here = instance_path(instance, dialog: "online", online: { tunnel: form.tunnel&.key, hostname: form.label, zone: form.zone, port: form.port }) %>
+<% reach = form.reach if form.tunnel %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="online_dialog" class="svc-dialog" open aria-labelledby="online_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>" data-drawer-opener-value="put_online" data-action="cancel->drawer#cancel">
+  <%= form_with url: put_online_instance_path(instance), method: :post, scope: :online, class: "on-form", data: { turbo: false, controller: "reach online route-takeover", reach_services_value: [ ServiceCatalog::TUNNEL, OnlineReach::APP ].to_json,
+                online_url_value: instance_path(instance, dialog: "online"), route_takeover_elsewhere_value: form.elsewhere.to_json, action: "input->route-takeover#show change->route-takeover#show input->online#name change->online#name change->online#changed" } do %>
+    <div class="svc-dh">
+      <h2 id="online_dialog_title">Put <%= instance.name %> online</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if form.errors.any? && others.any? %><div class="notice-alert" role="alert"><div>Nothing was opened. <%= with_settings_link(others.to_sentence) %></div></div><% end %>
+      <div class="svc-f"><label for="online_hostname">Hostname</label>
+        <div class="on-host">
+          <%= text_field_tag "online[hostname]", form.label, id: "online_hostname", class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "shop", required: true, data: { ask: "Enter a hostname", route_takeover_target: "label", online_asks: "" }, **told.(:hostname) %>
+          <% if form.zones.one? %><span class="font-mono">.<%= form.zone %></span><%= hidden_field_tag "online[zone]", form.zone, id: nil, data: { route_takeover_target: "zone" } %>
+          <% else %><span aria-hidden="true">.</span><%= select_tag "online[zone]", options_for_select(form.zones, form.zone), id: "online_zone", class: "fld font-mono", "aria-label": "Zone", data: { route_takeover_target: "zone", online_asks: "" }, **told.(:zone) %><% end %>
+        </div>
+        <%= said.(:hostname) %><%= said.(:zone) %></div>
+      <p class="svc-callout" id="online_elsewhere" role="status" data-route-takeover-target="words" hidden>Goes through another tunnel today. This change moves it.</p>
+      <div class="svc-grid2 on-origin">
+        <div class="svc-f"><label for="online_port">Port on <%= instance.name %></label><%= text_field_tag "online[port]", form.port, id: "online_port", class: "fld font-mono", inputmode: "numeric", autocomplete: "off", required: true, data: { ask: "Enter a port", online_asks: "" }, **told.(:port) %><%= said.(:port) %></div>
+        <div class="svc-f"><label for="online_scheme">Origin</label><%= select_tag "online[scheme]", options_for_select([ [ "HTTPS, verifying the origin's certificate", "https" ], [ "HTTP", "http" ] ], form.scheme), id: "online_scheme", class: "fld", aria: { describedby: "online_certificate" } %>
+          <span class="on-https" id="online_certificate">Its certificate must be for <b data-online-target="named"><%= form.label.present? ? form.hostname : "this hostname" %></b></span></div>
+      </div>
+      <div class="svc-f"><label for="online_tunnel">Tunnel</label><%= select_tag "online[tunnel]", online_tunnel_options(form), id: "online_tunnel", class: "fld", data: { online_asks: "" } %>
+        <% if form.new_elsewhere %><span id="online_new_elsewhere"><%= form.new_elsewhere %></span><% end %></div>
+      <h3 id="online_sign_in">Sign-in</h3>
+      <div class="flex flex-col gap-2" role="group" aria-labelledby="online_sign_in">
+        <% refusal = form.sign_in_refusal %>
+        <label class="svc-opt<%= " on-off" if refusal %>"><%= radio_button_tag "online[sign_in]", "email", !refusal && form.by_email?, id: "online_sign_in_email", required: true, disabled: refusal.present?, data: { ask: "Choose how people sign in" } %><b>By email</b>
+          <span><% if refusal %><%= online_no_email(form) %><% else %>A code is sent to the addresses you allow.<% end %></span></label>
+        <% unless refusal %>
+          <div class="svc-grid2 on-in">
+            <div class="svc-f">
+              <% if form.lists.empty? %>
+                <label for="online_email">Who can sign in</label>
+                <%= hidden_field_tag "online[allow]", OnlineRequest::NEW_LIST, id: nil %>
+                <%= email_field_tag "online[email]", form.email, id: "online_email", class: "fld font-mono", autocomplete: "off", placeholder: "name@example.com" %>
+                <span>Saved as the list <%= form.list_name %>. Add more later.</span>
+              <% else %>
+                <label for="online_allow">Who can sign in</label><%= select_tag "online[allow]", online_list_options(form), id: "online_allow", class: "fld" %>
+              <% end %>
+            </div>
+            <div class="svc-f"><label for="online_session">Asked again after</label><%= select_tag "online[session]", access_session_options(form.session), id: "online_session", class: "fld" %></div>
+            <% if form.lists.any? %>
+              <div class="svc-f on-new"><label for="online_list_name">Name of the new list</label><%= text_field_tag "online[list_name]", form.list_name, id: "online_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "team" %></div>
+              <div class="svc-f on-new"><label for="online_email">Its first address</label><%= email_field_tag "online[email]", form.email, id: "online_email", class: "fld font-mono", autocomplete: "off", placeholder: "name@example.com" %></div>
+            <% end %>
+          </div>
+        <% end %>
+        <label class="svc-opt"><%= radio_button_tag "online[sign_in]", "none", form.sign_in == "none", id: "online_sign_in_none", required: true, data: { ask: "Choose how people sign in" } %><b>None</b><span>Anyone on the internet can open it.</span></label>
+      </div>
+      <% if reach %><%= render "shared/reach", reach:, scope: "online[reach]", path: here, slot: true %><% end %>
+    </div>
+    <div class="svc-df">
+      <%= needs_approval %>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <span class="contents" data-reach-target="slot"><% if reach %><%= render "shared/reach_busy", reach: %><% end %></span>
+      <button type="submit" class="btn" data-reach-target="send"<%= " hidden" if reach&.busy %>>Put online</button>
+    </div>
+  <% end %>
+  <%= render "shared/reach_sync", back: { instance_id: instance.id, online: form.tunnel&.key } %>
+</dialog>

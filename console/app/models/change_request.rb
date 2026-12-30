@@ -53,6 +53,7 @@ class ChangeRequest < ApplicationRecord
   include TenantChange
   include DetachChange
   include ChangeReach
+  include ChangeOnline
 
   # A change refused because a move holds one of its roots (TENANT-MOVE): RequestLock.hold says why on the form.
   class Held < StandardError; end
@@ -337,6 +338,7 @@ class ChangeRequest < ApplicationRecord
     return put_back_roots if puts_back_several?
     return files.first.fetch("personal_keys").fetch("roots") if kind == "ssh_key"
     return [ root, *AccessControl.entries(self).map { AccessControl.owner(_1.first).first } ].uniq if kind == "access_control"
+    return [ online.to_h["tenant"], root ].compact.uniq if signs_in? # an app's sign-in, before its hostname (ChangeOnline)
     return [ root, source_root ] if kind == "tidy"
     return [ root ] unless kind == "tenant"
 
@@ -896,12 +898,20 @@ class ChangeRequest < ApplicationRecord
   # may still be rejected (review of #253).
   def rejectable_while_waiting? = applying? && !merged? && apply_run&.parked?
 
+  # Why it can't be rejected any more, as main has it, or nil: a move or rename has only its own ways out (Resume, Revert,
+  # Abandon; a rename is finished, then renamed back), a Detach is finished, moved data is tried again or moved back
+  # (MountMoveRequest), rules that aren't applied would be opened by another change, listed nowhere, and a hostname whose
+  # sign-in isn't there would come online without it (Runs::SignInFirst).
+  def merged_reject_refusal
+    return unless merged?
+
+    "It has started, so it can't be rejected." if %w[move rename volume_detach].include?(kind) || moves_data? || opens_reach? || sign_in_left?
+  end
+
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
-      next false if merged? && opens_reach? # main has rules that aren't applied: another change would open them, listed nowhere
-      next false if moves_data? && merged? # main names the new disk: tried again, or moved back (MountMoveRequest)
+      next false if merged_reject_refusal
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false if rejecting?
       next reject_detach!(actor) if detach? && pr_number
@@ -1095,7 +1105,7 @@ class ChangeRequest < ApplicationRecord
   def self.for_tenant(key, names)
     where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
-                   .or(touching_tenant_access(key)).or(putting_back(key))
+                   .or(touching_tenant_access(key)).or(putting_back(key)).or(where("change_requests.online ->> 'tenant' = ?", key))
   end
 
   # The changes that put this tenant back, alone or with others, but those that left it out.

@@ -12,6 +12,7 @@
 !tf-config/modules/*/tests/*.tftest.hcl
 !tf-config/test-tenants-file/*/tests/*.tftest.hcl
 !tf-config/test-tunnel/*/tests/*.tftest.hcl
+!tf-config/test-online/*/tests/*.tftest.hcl
 tf-config/terraform.tfvars
 # Local state and variables of hand-run roots, such as the volumes spike (they hold rendered user data and keys).
 *.tfstate

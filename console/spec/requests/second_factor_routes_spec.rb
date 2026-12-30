@@ -12,7 +12,7 @@ RSpec.describe "Which routes need a second factor" do
   open = {
     "opens a change, or a request for one, that waits for approval" => {
       "access_control" => %w[install protect policy add_bypass remove_bypass remove list], "disks" => %w[volume grow_volume], "instance_disks" => %w[grow grow_volume detach add attach move_data],
-      "instances" => %w[install_service edit_service remove_service check_approve_services change_backups tunnel_route rename resize retire move move_rail],
+      "instances" => %w[install_service edit_service remove_service check_approve_services change_backups tunnel_route put_online rename resize retire move move_rail],
       "change_requests" => %w[plan_again revert tidy], "legacy_tenants" => %w[destroy], "tenant_access" => %w[change migrate], "tenant_networks" => %w[create destroy root add_rail drop_rail], "deploy_keys" => %w[create], "ssh_keys" => %w[create rotate rotate_console], "vm_requests" => %w[create update], "put_back" => %w[instance tenant]
     },
     # SSH-KEYS: a key that was never on an instance is shown, with who saved it, on the approval of each change that has it.

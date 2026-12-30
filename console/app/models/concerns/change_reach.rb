@@ -7,6 +7,7 @@
 # has in its file, in the words the approval shows:
 #   outbound  { "id" => "e1a2b3", "tenant" => whose rule it is, "to", "alias", "ports", "protocol" }
 #   inbound   { "id" => "t1a2b3", "tenant" => the other tenant, whose rule it is, "from" => this one, "to", "vm", "port", "ports", "protocol" }
+#             "opening" => true for one between rails of the one tenant (RailOpenings)
 # The worker applies no network plan that does anything but add these (Runs::ReachWork).
 module ChangeReach
   extend ActiveSupport::Concern
@@ -23,8 +24,8 @@ module ChangeReach
 
   def reach_files = KINDS.include?(kind) && files_shaped? ? files.select { _1.key?("tenant_access") } : []
 
-  # Its files without those.
-  def own_files = files - reach_files
+  # Its files without those, nor an app's sign-in (ChangeOnline).
+  def own_files = files - reach_files - sign_in_files
 
   def reach_rules = Array(reach.to_h["rules"])
 
@@ -33,7 +34,10 @@ module ChangeReach
 
   def reach_opened? = reach_rules.any? && reach["opened_at"].present?
 
-  def reach_opened! = update_columns(reach: reach.merge("opened_at" => Time.current.utc.iso8601))
+  def reach_opened!
+    update_columns(reach: reach.merge("opened_at" => Time.current.utc.iso8601))
+    expose_online!
+  end
 
   # The roots it plans, its rules' first, and whose Terraform locks it takes.
   def planned_roots = opens_reach? ? [ Tenants::Roots::NETWORK, *roots ] : roots
@@ -82,7 +86,7 @@ module ChangeReach
     written = reach_files.to_h { |file| [ file["tenant_access"]["tenant"], file["tenant_access"]["state"].to_h ] }
     said = reach_rules.group_by { _1["tenant"] }
     fits = written.keys.sort == said.keys.sort && said.all? do |tenant, rules|
-      ids = Array(written[tenant]["egress"]).map { _1["id"] } + Array(written[tenant]["rules"]).flat_map { |rule| Array(rule["targets"]).map { _1["id"] } }
+      ids = Array(written[tenant]["egress"]).map { _1["id"] } + Array(written[tenant]["rules"]).flat_map { |rule| Array(rule["targets"]).map { _1["id"] } } + Array(written[tenant]["openings"]).map { _1["id"] }
       (rules.map { _1["id"] } - ids).empty?
     end
     errors.add(:reach, "must be the rules its files add") unless fits && (files - key_files).last(written.size) == reach_files

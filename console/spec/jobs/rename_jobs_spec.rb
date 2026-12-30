@@ -273,6 +273,16 @@ RSpec.describe "Rename jobs" do
       expect(checks).to eq(%w[playbook.yml])
     end
 
+    it "says a tunnel that routes to it has a hostname whose sign-in isn't in place (Runs::SignInFirst)" do
+      change = proposed
+      file = Generated::AccessControlFile.new(tenant: "shop", name: "web-1", hostnames: [ { "hostname" => "app.example.net", "allow" => "owner-only", "session" => "24h", "bypass" => [] } ])
+      main_file(file.path, file.content)
+      main_file("tf-config/shared.tfvars", %(cloudflare_account_id = "#{'a' * 32}"\n))
+      stub_request(:get, %r{/access/apps\?}).to_return(status: 200, body: { result: [], result_info: { total_pages: 1 } }.to_json)
+      unmerged(approved(change), "main has a sign-in for app.example.net that isn't in place in Cloudflare, so it isn't brought online: put shop back as it should be first, then try again. Nothing was changed. Nothing was merged")
+      expect(checks).to be_empty
+    end
+
     it "says something else in its roots differs from main, planned with the pull request merged into main as it is now" do
       change = proposed
       plans(shop: rename_plan(extra: [ planned("module.db-1.vsphere_virtual_machine.this", "update", before: old_vm("db-1", memory: 8192), after: old_vm("db-1")) ]))

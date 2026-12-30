@@ -16,8 +16,10 @@
       </div>
     <% end %>
   <% end %>
-  <% if ports.any? || card.management.any? %>
+  <% internet = render("instances/online_row", instance:) %>
+  <% if internet.present? || ports.any? || card.management.any? %>
     <ul class="pos">
+      <%= internet %>
       <% ports.each do |port| %>
         <li class="po" id="port-<%= port.name %>">
           <span class="pt2"><%= port.ports.delete_suffix("/tcp") %></span>
@@ -45,6 +47,7 @@
   <% end %>
 <% end %>
 <% content_for :dialogs do %>
+  <% if params[:dialog] == "online" && ((form = @online_request) || (form = OnlineRequest.new(instance:, params: online_form)).refusal.nil?) %><%= render "instances/online_dialog", instance:, form: %><% end %>
   <% if !refusal && params[:dialog] == "expose" %>
     <%= render "instances/expose", instance:, card: %>
   <% elsif !refusal && params[:dialog] == "unexpose" && (port = ports.find { _1.exposed && _1.name == (params[:exposure].presence || @expose_attempt&.params&.fetch("name", nil)).to_s }) %>

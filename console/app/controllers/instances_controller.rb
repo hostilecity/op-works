@@ -8,7 +8,7 @@ class InstancesController < ApplicationController
   include ShowsMadePassword
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move move_rail reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner refresh_repositories restart_runner restart_services refresh_docker prune_docker container_logs]
+  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move move_rail reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route put_online maintenance test_restore restore refresh_runner refresh_repositories restart_runner restart_services refresh_docker prune_docker container_logs]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show choose_system rename resize retire rebuild move move_rail restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   before_action :read_restore_time, only: :restore # the same: what is confirmed is a moment
@@ -306,6 +306,17 @@ class InstancesController < ApplicationController
     render(:show, status: :unprocessable_content)
   end
 
+  # Puts what runs on the instance online (ONLINE-ONE-CHANGE; mockups online-*.html): its hostname, its sign-in, its tunnel and what has to be
+  # allowed, in one change. A refused form shows its dialog again, with the reason.
+  def put_online
+    @online_request = OnlineRequest.new(instance: @instance, params: online_form)
+    change = @online_request.submit!(actor: Current.operator)
+    return redirect_to(change_request_path(change), notice: "Putting #{@online_request.hostname} online. It needs your approval once it is ready.") if change
+
+    params[:dialog] = "online"
+    render(:show, status: :unprocessable_content)
+  end
+
   # Rename (INSTANCE-RENAME, FR-2.3; mockups settings-rename*.html): its name, its DNS name or both. A refused one opens
   # nothing and shows its dialog again, with the reason under its field.
   def rename
@@ -463,10 +474,23 @@ class InstancesController < ApplicationController
 
   private
 
+  helper_method def online_form
+    form = params[:online].is_a?(ActionController::Parameters) ? params[:online] : ActionController::Parameters.new
+    form.permit(:hostname, :zone, :port, :scheme, :tunnel, :sign_in, :allow, :list_name, :email, :session).to_h.merge({ "reach" => (ticked_reach(form) if form.key?(:reach)) }.compact)
+  end
+
+  # What was ticked and chosen of what a form's services can't reach yet (ServiceReach).
+  def ticked_reach(form)
+    return {} unless form[:reach].is_a?(ActionController::Parameters)
+
+    form[:reach].to_unsafe_h.transform_values { _1.is_a?(Hash) ? _1.slice("on", "alias").select { |_, value| value.is_a?(String) } : {} }
+  end
+
   # Sync now in a form that installs services (shared/_reach), which shows its part of the page again: an install's dialog, or the
   # Services step of a request of the operator's own.
   def reach_part_path
     if (instance = params[:install].present? && Instance.current.find_by(id: params[:instance_id])) then instance_path(instance, tab: "services", install: params[:install].to_s.first(63))
+    elsif (instance = params[:online].present? && Instance.current.find_by(id: params[:instance_id])) then instance_path(instance, dialog: "online", online: { tunnel: params[:online].to_s.first(127) })
     elsif (draft = params[:draft_id].present? && InstanceDraft.find_by(id: params[:draft_id].to_s, operator: current_operator)) then vm_request_step_path(draft, "services")
     end
   end
@@ -643,7 +667,7 @@ class InstancesController < ApplicationController
     form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
     { service: form[:service].to_s, inputs: form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {},
       backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at, :zone).to_h : {},
-      reach: form[:reach].is_a?(ActionController::Parameters) ? form[:reach].to_unsafe_h.transform_values { _1.is_a?(Hash) ? _1.slice("on", "alias").select { |_, value| value.is_a?(String) } : {} } : {} }
+      reach: ticked_reach(form) }
   end
 
   def requested_install

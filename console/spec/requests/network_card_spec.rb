@@ -15,7 +15,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
   # Each exposed port: [ its ports, its name and who reaches it ].
-  def ports = card.css(".po[id]").map { |row| [ row.at_css(".pt2").text, row.at_css("div").text.squish ] }
+  def ports = card.css(".po[id^=port-]").map { |row| [ row.at_css(".pt2").text, row.at_css("div").text.squish ] }
 
   def card = page.at_css("section[aria-labelledby=network_heading]")
 
@@ -106,7 +106,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
 
   it "offers quick presets when nothing is exposed, and is read-only on a legacy /24" do
     get instance_path(stg)
-    expect(card.text.squish).to eq("Who can reach itExpose a port No exposed ports. Expose HTTPS 443 Expose SSH 22 22SSHThe management network, always")
+    expect(card.text.squish).to eq("Who can reach itExpose a port No exposed ports. Expose HTTPS 443 Expose SSH 22 InternetNot online Set up Cloudflare first 22SSHThe management network, always")
     lb = Instance.find_by!(name: "lb")
     get instance_path(lb, dialog: "expose")
     expect(card.at_css(".legacy-note").text.squish).to eq("lb is on a legacy /24: read-only.")

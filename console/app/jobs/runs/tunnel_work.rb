@@ -15,7 +15,7 @@ module Runs
   #   (Runs::TunnelCredential), once Terraform has created it.
   #
   # The root's credentials (vSphere, Cloudflare, the state bucket) are opened only for such a change. A services change
-  # of anything else on an instance with the tunnel opens the state bucket's key alone, to read its credential; on any
+  # of anything else on an instance with the tunnel opens the state bucket's key, to read its credential, and Cloudflare's token, to look at sign-ins (Runs::SignInFirst); on any
   # other instance, none of them.
   module TunnelWork
     include CloudflareRecords
@@ -140,7 +140,9 @@ module Runs
     # Nil when a takeover, or a route's removal after one, leaves Terraform nothing to do for the tunnel (settled?): then no
     # plan is applied, so whatever else is left on main can't hold it up.
     def tunnel_terraform(change, log, workspace, lock: false)
-      plans = plan_roots(log, workspace, change, lock:)
+      plans = plan_roots(log, workspace, change, lock:, keys: [ change.root ])
+      @whole_root = plans.fetch(change.root)
+      plans = { change.root => without_sign_in(@whole_root, change) } # which has its own plan (Runs::SignInWork)
       own, other = plans.fetch(change.root).resource_actions.partition { |address, _| own_address?(change, address) }.map(&:to_h)
       settled = settled?(change, own, other)
       tunnel_values!(change, "settled" => settled) if change.tunnel_values && settled != change.tunnel_settled?

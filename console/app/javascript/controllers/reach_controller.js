@@ -7,7 +7,7 @@ import { Controller } from "@hotwired/stimulus"
 // services: those the form installs whatever is chosen; else those ticked. The part is fetched again after a sync of the aliases:
 // what was ticked and chosen in it is put back.
 export default class extends Controller {
-  static targets = ["part", "row", "tick", "alias", "allowed", "inPlace", "busy", "send"]
+  static targets = ["part", "row", "tick", "alias", "allowed", "inPlace", "busy", "send", "slot", "held"]
   static values = { services: Array }
 
   initialize() {
@@ -27,6 +27,14 @@ export default class extends Controller {
   partTargetConnected() {
     this.tickTargets.forEach((box) => { if (this.kept.has(box.dataset.key)) box.checked = this.kept.get(box.dataset.key) === true })
     this.aliasTargets.forEach((list) => { if (typeof this.kept.get(list.dataset.key) === "string") list.value = this.kept.get(list.dataset.key) })
+    this.update()
+  }
+
+  // Why nothing can be added now came with the part, where another tunnel may be chosen (online_controller.js): it goes to the button's place.
+  heldTargetConnected(held) {
+    if (!this.hasSlotTarget) return
+    this.slotTarget.replaceChildren(held.content.cloneNode(true))
+    this.sendTargets.forEach((button) => { button.hidden = false })
     this.update()
   }
 

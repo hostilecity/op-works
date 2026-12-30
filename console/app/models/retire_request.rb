@@ -120,6 +120,10 @@ class RetireRequest
       return block_open("Change ##{open.id} changes #{name}'s services: finish it first.", open)
     end
 
+    if (open = ChangeRequest.putting_online(instance).first)
+      return block_open("Change ##{open.id} puts #{name} online: finish it first.", open)
+    end
+
     (blocked_by_unfinished_move unless unfinished_move) || blocked_by_tidy
   end
 

@@ -62,6 +62,12 @@ class ServiceReach
   # Why, as the first of these services that needs it says it. One that can't do without it goes first.
   def why(row) = (needs_of(row).presence || row.needs).min_by { |_, destination| destination.optional ? 1 : 0 }.last.why_for(@family)
 
+  # What comes of leaving a row out that is needed.
+  def without(_row) = "Without it the install fails."
+
+  # Whose traffic a row to another instance lets in, and where.
+  def lets_in(row) = "In #{Tenants::Roots.label(row.target['tenant'])}, which then takes traffic from #{tenant.name}"
+
   # Whether its rule is to be added: ticked, or before the form was sent whatever the install needs.
   def ticked?(row)
     return false if row.state != :missing

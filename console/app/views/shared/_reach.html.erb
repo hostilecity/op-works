@@ -2,11 +2,12 @@
     (SERVICE-REACH; mockups reach-*.html). Every row that a choice of the form could need is here: reach_controller.js, on the form,
     shows those that count. scope: the fields' names. path: this page, which the part is fetched from again after a sync. Sync now is
     shared/_reach_sync's form, outside this one; its data-turbo is its own, as Turbo looks at what is around the button too. %>
-<%# locals: (reach:, scope:, path:, boxed: false) %>
+<%# locals: (reach:, scope:, path:, boxed: false, slot: false) %>
 <% rows = reach.rows %>
 <% name = reach.tenant&.name %>
 <% running = Run.where(job_type: "alias_sync", state: %w[queued running]).order(:id).last if rows.any? { _1.state == :no_alias } %>
 <%= live_part "reach_frame", path do %>
+  <% if slot %><template data-reach-target="held"><%= render "shared/reach_busy", reach: %></template><% end %>
   <div class="rc-part" id="reach_part" data-reach-target="part"<%= " hidden" if reach.open.empty? %>>
     <% if running %><div hidden><%= turbo_stream_from running, :state %></div><% end %>
     <h3>What <%= name %> can't reach yet</h3>
@@ -21,9 +22,9 @@
           <span class="rc-n">
             <%= content_tag(ticks || (row.state == :no_alias && !busy) ? :label : :span, tag.b(row.to), for: (id if ticks || (row.state == :no_alias && !busy))) %>
             <small id="<%= id %>_why" data-why><%= reach.why(row) %></small>
-            <% if ticks %><small class="rc-off">Without it the install fails.</small><% end %>
+            <% if ticks %><small class="rc-off"><%= reach.without(row) %></small><% end %>
             <% if row.note %><small><%= row.note %></small><% end %>
-            <% if row.target %><small>In <%= Tenants::Roots.label(row.target["tenant"]) %>, which then takes traffic from <%= name %></small><% end %>
+            <% if row.target %><small><%= reach.lets_in(row) %></small><% end %>
             <% if row.state == :no_alias %>
               <small><% if OpnsenseAlias.last_synced_at %>Make <code><%= row.alias_name %></code> in OPNsense for <%= safe_join(row.hosts.map { tag.code(_1) }, ", ") %>, then<% else %>OPNsense's aliases aren't read yet.<% end %>
                 <button type="submit" class="lk" form="reach_sync" data-turbo="true"<%= " disabled" if running %>><%= running ? "Syncing…" : "Sync now" %></button>.<% if reach.aliases.any? && !busy %> Or use another:<% end %></small>
