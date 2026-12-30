@@ -33,7 +33,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
 
   # The Cloudflare integration's last test, as the worker records it (Integrations::Checks::Cloudflare).
   def checked!(missing: [], out: [], one_time_pin: true, apps: [])
-    results = [ { "ok" => true, "text" => "The token is active" }, { "ok" => true, "text" => "The zones are in account hostilecity", "access_account" => { "id" => account, "name" => "hostilecity" } } ]
+    results = [ { "ok" => true, "text" => "The token is active" }, { "ok" => true, "text" => "Can edit example.com's records", "zone" => { "name" => "example.com", "id" => "a" * 32 } }, { "ok" => true, "text" => "The zones are in account hostilecity", "access_account" => { "id" => account, "name" => "hostilecity" } } ]
     results << if out.include?(:apps) then { "ok" => false, "optional" => true, "text" => "Optional: couldn't list Access applications: HTTP 503: Unavailable: test again" }
     elsif missing.include?(:apps) then { "ok" => false, "optional" => true, "text" => "Optional: can't list Access applications (HTTP 403): give the token Access: Apps and Policies › Edit, for Cloudflare Access" }
     else { "ok" => true, "text" => "Lists Access applications (Access: Apps and Policies › Edit)", "access_apps" => { "domains" => apps.join(",") } }
@@ -270,6 +270,152 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       change.update!(state: "applied", merge_sha: "e" * 40, merged_at: Time.current)
       post protect_access_control_instance_path(vm), params: { access_control: { hostname: "shadetree.example.com", allow: "owner-only", session: "24h" } }
       expect(alert).to include("shadetree.example.com is protected on shadetree already.")
+    end
+
+    it "refuses a hostname outside the zones that the token can edit, and says when they can't be told" do
+      merged!(vm, [])
+      protect = lambda do |hostname|
+        post protect_access_control_instance_path(vm), params: { access_control: { hostname:, allow: "owner-only", session: "24h" } }
+        alert
+      end
+      expect(protect.("shop.exmaple.com")).to include("shop.exmaple.com isn't in a zone the Cloudflare token can edit: example.com.")
+      expect(protect.("notexample.com")).to include("isn't in a zone")
+      Integration.for("cloudflare").update_columns(last_check_state: "failed")
+      expect(protect.("shop.example.com")).to include("Whether shop.example.com is in one of your zones can't be told. Cloudflare's last connection test failed: fix it in Settings, Integrations, and test again.")
+      expect(ChangeRequest.pending).to be_empty
+      checked!
+      expect(protect.("example.com")).to be_nil # the zone itself is one of its hostnames
+      expect(ChangeRequest.pending.sole.title).to eq("Protect example.com on shadetree")
+    end
+
+    # Cloudflare never accepts it: main has it, and it can neither be finished nor rejected.
+    describe "a change on main that stopped" do
+      let!(:stopped) do
+        merged!(vm, [ host("app.example.com") ])
+        merged!(vm, [ host("app.example.com"), host("odd.example.com") ], applied: false)
+      end
+
+      def ask(operation, **values) = AccessControlRequest.new(instance: vm, operation:, allow: "owner-only", session: "24h", **values)
+
+      def unprotect = ask("unprotect", hostname: "odd.example.com").submit!(actor: operator)
+
+      def states(*changes) = changes.map { _1.reload.state }
+
+      it "gives way to another of the instance, and says so on its own page, on the tab and on the hostname's view" do
+        get change_request_path(stopped)
+        expect(page.at_css("#access_way_out").text).to eq("Or change it on shadetree's Access Control tab.")
+        expect(page.css("form[action$='/reject']")).to be_empty
+        stopped.update!(state: "waiting_for_approval")
+        expect(stopped.reject!(actor: operator)).to be(false)
+        get change_request_path(stopped)
+        expect(page.at_css("#access_way_out a")["href"]).to eq(tab_path)
+        stopped.update!(state: "failed")
+        get tab_path
+        rows = page.css("#access_hosts li.tn").map { |row| [ row.at_css(".who strong").text, row.at_css(".stt").text.squish, row.at_css("a.hit")["href"] ] }
+        expect(rows).to eq([ [ "app.example.com", "Protected", tab_path(hostname: "app.example.com") ], [ "odd.example.com", "Not in place Change ##{stopped.id} didn't finish", tab_path(hostname: "odd.example.com") ] ])
+        expect(page.at_css("#access_tiles dd").text.squish).to eq("1")
+
+        change = unprotect
+        expect(change.files.first.dig("access_control", "hostnames").pluck("hostname")).to eq([ "app.example.com" ])
+        expect(stopped.reload).to have_attributes(state: "superseded", superseded_by: change)
+        get change_request_path(stopped)
+        expect(page.at_css("#change_replaced").text).to include("takes its place once it is applied")
+        change.update!(state: "applied", merge_sha: "e" * 40, merged_at: Time.current)
+        expect(AccessControl.new(vm).hosts.map(&:hostname)).to eq([ "app.example.com" ])
+        get change_request_path(stopped)
+        expect(page.at_css("#change_replaced").text).to include("took its place")
+      end
+
+      it "gives way to every other change that the tab offers, but not to one that puts the app online" do
+        { "protect" => { hostname: "new.example.com" }, "edit" => { hostname: "app.example.com", session: "6h" }, "add_bypass" => { hostname: "app.example.com", path: "/up" }, "unprotect" => { hostname: "app.example.com" } }.each do |operation, values|
+          change = ask(operation, **values).submit!(actor: operator)
+          expect(states(stopped, change)).to eq(%w[superseded proposing]), operation
+          expect(change.reload.stopped_access).to be_nil
+          change.update!(state: "waiting_for_approval")
+          expect(change.reject!(actor: operator)).to be(true)
+          expect(states(stopped, change)).to eq(%w[failed rejected]), operation
+        end
+        expect(ask("put_online", hostname: "new.example.com").refusal).to eq("Change ##{stopped.id} on shadetree's Cloudflare Access is open: finish it first.")
+      end
+
+      it "keeps its place while it is planned or applied, and when it is of several instances or empties a list" do
+        %w[proposing applying].each do |state|
+          stopped.update_columns(state:, approved_plan_hash: "h")
+          expect(unprotect).to be_nil
+        end
+        stopped.update_columns(state: "failed", files: [ *stopped.files, { "access_list" => { "name" => "owner-only", "addresses" => [] } } ])
+        expect(unprotect).to be_nil
+        stopped.update_columns(files: [ stopped.files.first, { "access_control" => { "tenant" => "shadetree", "name" => "stg-shadetree", "hostnames" => [] } } ])
+        expect(unprotect).to be_nil
+        get change_request_path(stopped)
+        expect(page.at_css("#access_way_out")).to be_nil
+      end
+
+      it "isn't passed when it runs again just then" do
+        form = ask("unprotect", hostname: "odd.example.com")
+        allow(form).to receive(:stopped_change).and_return(stopped)
+        allow(stopped).to receive(:lock!) { stopped.tap { _1.state = "proposing" } }
+        expect(form.submit!(actor: operator)).to be_nil
+        expect(form.errors.full_messages).to eq([ "Change ##{stopped.id} is running again." ])
+      end
+
+      # Every way the second one can end. One of the two is open at any time, or what main has is in place.
+      describe "and the one that took its place" do
+        let(:second) { unprotect }
+
+        def fail!(change, from: "proposing", **) = change.tap { _1.update_columns(state: from, approved_plan_hash: "h") }.failed!(from:, message: "no", **)
+
+        it "fails before its merge, for good or not: the first is open again at once" do
+          fail!(second)
+          expect(states(stopped, second)).to eq(%w[failed failed])
+          expect(stopped.failure.to_s).not_to include("Superseded")
+          third = unprotect
+          expect(states(stopped, second, third)).to eq(%w[superseded superseded proposing])
+          fail!(third, from: "applying", final: true)
+          expect(states(stopped, third)).to eq(%w[failed failed])
+        end
+
+        it "is rejected while its approved apply waits for CI: the first is open again" do
+          second.update_columns(state: "applying", approved_plan_hash: "h", approved_head_sha: "b" * 40, approved_at: Time.current)
+          allow(second).to receive(:stop_waiting_apply!).and_return(true)
+          expect(second.reject!(actor: operator)).to be(true)
+          expect(states(stopped, second)).to eq(%w[failed rejected])
+        end
+
+        it "is tried again: it takes the place again, but not while the first runs" do
+          fail!(second)
+          second.update_columns(replan_head_sha: "b" * 40, pr_number: 9)
+          stopped.update_columns(state: "proposing")
+          expect(second.plan_again!(actor: operator)).to be(false)
+          stopped.update_columns(state: "failed")
+          expect(second.plan_again!(actor: operator)).to be(true)
+          expect(states(stopped, second)).to eq(%w[superseded proposing])
+        end
+
+        it "stops after its merge: it stays the open one, and gives way in its turn" do
+          second.update!(merge_sha: "e" * 40, merged_at: Time.current)
+          fail!(second, from: "applying")
+          expect(states(stopped, second)).to eq(%w[superseded failed])
+          third = ask("protect", hostname: "new.example.com").submit!(actor: operator)
+          expect(states(stopped, second, third)).to eq(%w[superseded superseded proposing])
+          expect(third.files.first.dig("access_control", "hostnames").pluck("hostname")).to eq(%w[app.example.com new.example.com])
+          fail!(third)
+          expect(states(stopped, second, third)).to eq(%w[superseded failed failed])
+        end
+      end
+    end
+
+    it "saves a policy unchanged while its sign-in isn't in place, with nothing to merge, and not once it is" do
+      merged!(vm, [ host("app.example.com") ]).update!(state: "rejected") # as it could be, before
+      again = -> { AccessControlRequest.new(instance: vm, operation: "edit", hostname: "app.example.com", allow: "owner-only", session: "24h").tap { |form| @change = form.submit!(actor: operator) } }
+      again.call
+      expect(@change).to have_attributes(title: "Set up app.example.com's sign-in", of_main?: true, sets_up_access?: true)
+      get change_request_path(@change)
+      expect(page.at_css("#no_files").text).to include("None: main has it already. There's nothing to merge.")
+      expect(AccessControl.new(vm)).to have_attributes(hosts: [ have_attributes(hostname: "app.example.com") ])
+      @change.update!(state: "applied")
+      expect(AccessControl.new(vm).in_place?("app.example.com")).to be(true)
+      expect(again.call.errors.full_messages).to eq([ "Nothing changes: pick another list or session." ])
     end
 
     it "edits a policy, adds and removes bypass paths, refusing the whole site, and removes protection with the name and a fresh code" do

@@ -24,8 +24,7 @@ RSpec.describe "Changes that put an app online" do
 
   # What Terraform makes of the sign-in's file: each hostname's application, and its list's policy.
   def sign_in_changes(change)
-    own = change.sign_in_module
-    change.sign_in_files.filter_map { _1["access_control"] }.flat_map { _1["hostnames"] }.flat_map do |host|
+    change.files.filter_map { _1["access_control"] }.flat_map { |file| file["hostnames"].map { [ "module.access_control_#{file['name']}", _1 ] } }.flat_map do |own, host|
       [ planned(%(#{own}.cloudflare_zero_trust_access_policy.allow["#{host['allow']}"]), "create", after: { "name" => "op-works: #{host['allow']}", "decision" => "allow", "account_id" => "acc" }, unknown: { "id" => true }),
         planned(%(#{own}.cloudflare_zero_trust_access_application.host["#{host['hostname']}"]), "create", unknown: { "id" => true, "policies" => [ true ] },
                 after: { "name" => host["hostname"], "domain" => host["hostname"], "type" => "self_hosted", "session_duration" => host["session"], "policies" => [ nil ], "auto_redirect_to_identity" => true, "allowed_idps" => [ "otp" ], "account_id" => "acc" }) ]
@@ -35,7 +34,7 @@ RSpec.describe "Changes that put an app online" do
   def tunnel_changes(change)
     own, values = "module.tunnel_#{change.instance_name}", change.tunnel_values
     made = values["install"] ? [ planned("#{own}.random_bytes.secret", "create", after: { "length" => 32 }), planned("#{own}.cloudflare_zero_trust_tunnel_cloudflared.this", "create", after: { "name" => values["tunnel_name"], "account_id" => "acc", "config_src" => "local" }, unknown: { "id" => true }) ] : []
-    host = change.online["hostname"]
+    host = change.online&.fetch("hostname") || values["routes"].last
     target = { after: record(host, content: values["install"] ? nil : "t-1.cfargotunnel.com", type: "CNAME", proxied: true, ttl: 1), unknown: values["install"] ? { "content" => true } : {} }
     return [ *made, planned(Generated::TunnelFile.record_address(host), "update", before: record(host, content: nil, type: "CNAME", proxied: true), importing: { "id" => "x" }, **target) ] if change.takes_over.any?
 
@@ -127,7 +126,8 @@ RSpec.describe "Changes that put an app online" do
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %([ "$1" = tunnel_origins.yml ] && echo '    "msg": "OP_WORKS_ORIGINS {\\"problems\\": []}"'; echo "PLAY RECAP ****"; for h in $(cat "#{fake}/hosts"); do case "$*" in (*$h*) echo "$h : $(cat "#{fake}/recap")" ;; esac; done; echo),
       # Once the sign-in is applied, its plan has nothing left to do, and neither has its root's.
       "terraform" => <<~SH }.each do |tool, body|
-        case "$PWD" in */roots/sign_in/*) here=sign_in ;; *) here=$(basename "$PWD") ;; esac
+        [ "$1" != plan ] || case "$*" in *-target=module.access_control_*) touch .part ;; *) rm -f .part ;; esac
+        here=$(basename "$PWD"); [ ! -f .part ] || here=sign_in
         plan="#{fake}/$here.json"; [ -f "#{fake}/signed_in" ] && [ -f "#{fake}/$here.after.json" ] && plan="#{fake}/$here.after.json"
         case "$1" in
           init) echo "Terraform has been successfully initialized!" ;;
@@ -322,6 +322,8 @@ RSpec.describe "Changes that put an app online" do
       end
     end
 
+    def signed(hostname) = { "hostname" => hostname, "allow" => "owner-only", "session" => "24h", "bypass" => [] }
+
     def cloudflare_has(*domains) = stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json({ result: domains.map { { domain: _1 } }, result_info: { total_pages: 1 } }))
 
     def failure_of(change, type = "propose", job = Runs::ProposeJob)
@@ -364,7 +366,7 @@ RSpec.describe "Changes that put an app online" do
     it "is never passed in one root either, where one plan would make both in no order" do
       change = stopped_before_it(web)
       change.update_columns(state: "rejected")
-      expect(failure_of(put_back("payments"))).to eq("#{unsigned}set the sign-in up first, with tf-config/bin/tf tenants/payments apply -target=module.access_control_web-1, then try again. Nothing was changed")
+      expect(failure_of(put_back("payments"))).to eq("#{unsigned}save shop.example.net's policy again on web-1's Access Control tab first, which sets it up, then try again. Nothing was changed")
       cloudflare_has("shop.example.net") # as it is once somebody did
       ChangeRequest.last.update_columns(state: "rejected")
       expect(failure_of(put_back("payments"))).to be_nil
@@ -392,14 +394,64 @@ RSpec.describe "Changes that put an app online" do
       change = stopped_before_it(edge)
       job = Runs::ServiceInstallJob.new
       job.instance_variable_set(:@credentials, {})
+      allow(Integration).to receive(:for).and_wrap_original { |original, *args| args == [ "cloudflare" ] ? instance_double(Integration, set_up?: false) : original.call(*args) }
       dir = Pathname(Dir.mktmpdir)
       FileUtils.mkdir_p(dir.join("repo/tf-config/tenants/payments"))
       change.file_operations.map(&:last).grep(Generated::AccessControlFile).each { dir.join("repo", _1.path).write(_1.content) }
       expect { job.send(:refuse_unsigned_routes!, dir, change.files.first["services"]["content"]) }.to raise_error(Runs::Failure, /\Amain has a sign-in for shop\.example\.net, and the console can't ask Cloudflare whether it is in place/)
       expect { job.send(:refuse_unsigned_routes!, dir, "") }.not_to raise_error
+    end
+
+    it "opens the Cloudflare token only for a hostname that main has a sign-in for" do
+      job = Runs::ServiceInstallJob.new
       job.instance_variable_set(:@credentials, {})
-      allow(Integration.for("cloudflare").class).to receive(:for).and_wrap_original { |original, *args| original.call(*args).tap { |found| allow(found).to receive(:credential).and_raise(CredentialBox::Unreadable) if args == [ "cloudflare" ] } }
-      expect { job.send(:cloudflare_secrets, "edge", "edge-1") }.to raise_error(Runs::Failure, /can't be opened by this worker/)
+      allow(Integration).to receive(:for).and_wrap_original { |original, *args| original.call(*args).tap { |found| allow(found).to receive(:credential).and_raise(CredentialBox::Unreadable) if args == [ "cloudflare" ] } }
+      dir = Pathname(Dir.mktmpdir)
+      FileUtils.mkdir_p(dir.join("repo/tf-config/tenants/payments"))
+      tunnel = { ServiceCatalog::TUNNEL => { "routes" => [ { "hostname" => "shop.example.net" } ] } }.to_yaml
+      expect { job.send(:refuse_unsigned_routes!, dir, tunnel) }.not_to raise_error
+      file = Generated::AccessControlFile.new(tenant: "payments", name: "web-1", hostnames: [ signed("shop.example.net") ])
+      dir.join("repo", file.path).write(file.content)
+      expect { job.send(:refuse_unsigned_routes!, dir, tunnel) }.to raise_error(Runs::Failure, /can't be opened by this worker/)
+    end
+
+    # The review of #743, again: each planned while the other wasn't there, in one root.
+    it "is finished by its own change, when Cloudflare refused it once and the hostname's route was merged meanwhile" do
+      tunnel_on!(web, name: "main")
+      protect = ChangeRequest.propose!(root: "payments", kind: "access_control", title: "Protect shop.example.net", actor: operator,
+                                       files: [ { "access_control" => { "tenant" => "payments", "name" => "web-1", "hostnames" => [ signed("shop.example.net") ] } } ])
+      signs = sign_in_changes(protect)
+      answer("sign_in.json", plan_of(*signs, complete: false).instance_variable_get(:@plan).to_json)
+      answer("payments.json", plan_of(*signs).instance_variable_get(:@plan).to_json)
+      expect(failure_of(protect)).to be_nil
+      route = TunnelRoute.new(instance: web, operation: "add", params: { "hostname" => "shop", "vm" => "web-1", "port" => "443" }).tap { |form| form.valid? || raise(form.errors.full_messages.to_sentence) }.submit!(actor: operator)
+      record = tunnel_changes(route)
+      held = { "module.tunnel_web-1.cloudflare_zero_trust_tunnel_cloudflared.this" => { "id" => "t-1" } }
+      answer("payments.json", plan_of(*record, held:).instance_variable_get(:@plan).to_json)
+      stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(json({ number: 43, html_url: "https://github.com/hostilecity/op-works/pull/43" }, status: 201))
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/43/merge").to_return(json({ merged: true, sha: "e" * 40 }))
+      expect(failure_of(route, "service_propose", Runs::ServiceProposeJob)).to be_nil
+
+      answer("sign_in.fails", "")
+      approve(protect)
+      expect(failure_of(protect, "apply", Runs::ApplyJob)).to be_present
+      answer("payments.json", plan_of(*signs, *record, held:).instance_variable_get(:@plan).to_json)
+      answer("payments.after.json", plan_of(*record, held:).instance_variable_get(:@plan).to_json)
+      approve(route)
+      expect(failure_of(route, "service_apply", Runs::ServiceApplyJob)).to eq("#{unsigned}finish change ##{protect.id} first, then try again. Nothing was changed")
+
+      fake.join("sign_in.fails").delete
+      expect(protect.plan_again!(actor: operator)).to be(true)
+      expect(failure_of(protect)).to be_nil
+      expect([ protect.state, protect.reject!(actor: operator) ]).to eq([ "waiting_for_approval", false ])
+      approve(protect)
+      expect([ failure_of(protect, "apply", Runs::ApplyJob), protect.state ]).to eq([ nil, "applied" ])
+      expect(tool_calls("terraform", "plan").select { _1["args"].include?("-target=module.access_control_web-1") }.size).to eq(4)
+
+      cloudflare_has("shop.example.net")
+      again(route)
+      approve(route)
+      expect([ failure_of(route, "service_apply", Runs::ServiceApplyJob), route.state ]).to eq([ nil, "applied" ])
     end
   end
 

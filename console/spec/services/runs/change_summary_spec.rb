@@ -838,6 +838,21 @@ RSpec.describe Runs::ChangeSummary do
       expect(only["complete"]).to be(true)
     end
 
+    it "says that a hostname loses its sign-in, though Cloudflare has none for it and the plan does nothing" do
+      host = { "allow" => "office", "session" => "24h", "bypass" => [] }
+      had = ->(*names) { [ { "access_control" => { "tenant" => "ci", "name" => "web-1", "hostnames" => names.map { host.merge("hostname" => _1) } } } ] }
+      protect.update!(state: "applied", files: had.("app.example.net", "old.example.net"), merge_sha: "c" * 40, merged_at: 2.hours.ago, **ChangeRequest.requested_by(operator))
+      gone = change("access_control", root: "ci", files: had.("app.example.net"), path: "tf-config/tenants/ci/access_control_web-1.tf")
+      facts = summary(gone, plan_of)
+      expect(rows(facts)).to eq([ [ "old.example.net", "No longer protected", "Its sign-in isn't in Cloudflare now" ] ])
+      expect(effects(facts)).to eq([ "old.example.net is open to anyone who can reach it" ])
+      expect(facts).to include("complete" => true, "nothing" => false)
+
+      gone.update!(merge_sha: "d" * 40, merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator)) # as it is planned again once merged
+      expect(rows(summary(gone, plan_of(planned(at("application", "host", "old.example.net"), "delete", before: app("old.example.net")))))).to eq([ [ "old.example.net", "Protected", "No longer protected" ] ])
+      expect(AccessControl.taken_out(protect)).to be_empty
+    end
+
     it "lists what it can't tell: an unknown policy, another way in, a policy with no hostname, another resource or setting" do
       host = at("application", "host", "app.example.net")
       [ planned(host, "create", after: app("app.example.net", policies: [ "p-unknown" ])), planned(host, "create", after: app("app.example.net").merge("policies" => [ nil ]), unknown: { "policies" => [ true ] }),

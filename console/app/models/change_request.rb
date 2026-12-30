@@ -527,8 +527,15 @@ class ChangeRequest < ApplicationRecord
   # request and merges nothing: its file is main's already, as a merged change's is.
   def checks_main? = kind == "services" && files.first.to_h.dig("services", "main") == true
 
-  # A change of main as it is, with nothing to merge: Check and approve's, an allow list's save (ADR 0025), or Put it back's.
-  def of_main? = checks_main? || kind == "access_list" || puts_back?
+  # A change of main as it is, with nothing to merge: Check and approve's, an allow list's save (ADR 0025), Put it back's, or a sign-in that
+  # main has and Cloudflare hasn't (AccessControlRequest#sets_up?).
+  def of_main? = checks_main? || kind == "access_list" || puts_back? || sets_up_access?
+
+  def sets_up_access? = kind == "access_control" && files.first.to_h.dig("access_control", "main") == true
+
+  # An instance's Cloudflare Access on main that stopped: another change of it may take its place. One that empties a list, or is of
+  # several instances, only takes sign-ins away, which another wouldn't finish.
+  def access_to_take_over? = kind == "access_control" && merged? && (failed? || waiting_for_approval?) && access_list.nil? && AccessControl.entries(self).one?
 
   # Put it back (APPLY-MAIN).
   def puts_back? = kind == "put_back"
@@ -611,22 +618,52 @@ class ChangeRequest < ApplicationRecord
 
   # Tried again, it is taken again. False when that isn't possible: it is running itself.
   def take_back_again!(actor:)
-    taken = takes_back&.lock!
+    taken = (takes_back || stopped_access)&.lock!
     return true if taken.nil? || merged? || taken.superseded? || taken.applied?
-    return false unless taken.move_to_take_back? || taken.use_to_take_back?
+    return false unless taken.move_to_take_back? || taken.use_to_take_back? || taken.access_to_take_over?
 
     taken.superseded!(by: self, actor:)
     true
   end
 
+  # The one on main whose place this one took and gave back, for a change of Cloudflare Access that never got there.
+  def stopped_access = (self.class.pending.where(target_path:).where.not(id:).find(&:access_to_take_over?) if kind == "access_control" && !merged?)
+
   # What this one was to take back is open again once this one failed or ended unmerged, whatever may still become of this one:
-  # main names a move's disk, and the data may be on the other; or main says that others use PostgreSQL, and the next play opens it.
+  # main names a move's disk, and the data may be on the other; or main says that others use PostgreSQL, and the next play opens
+  # it; or main has a sign-in that Cloudflare hasn't, or the other way round.
   # In the transaction that ends this one, so that one of the two is always open.
   def reopen_taken_back!
-    return if merged? || !(moves_data? || use) || self.class.pending.exists?(target_path:)
+    return if merged? || self.class.pending.exists?(target_path:)
 
-    taken = self.class.where(superseded_by_id: id, state: "superseded").where.not(merge_sha: nil).find { moves_data? ? _1.moves_data? : _1.use } or return
-    taken.update!(state: "failed", superseded_by: nil, failure: taken.failure.to_s.delete_suffix("Superseded by change ##{id}.").strip)
+    taken_over&.open_again!(self)
+  end
+
+  # The merged change whose place this one took, or nil.
+  def taken_over
+    return unless moves_data? || use || kind == "access_control"
+
+    self.class.where(superseded_by_id: id, state: "superseded", kind:).where.not(merge_sha: nil).find { moves_data? ? _1.moves_data? : _1.kind == "access_control" || _1.use }
+  end
+
+  def open_again!(after) = update!(state: "failed", superseded_by: nil, failure: failure.to_s.delete_suffix("Superseded by change ##{after.id}.").strip)
+
+  ACCESS_OFF_MAIN = "Main no longer has it, so it ended. Nothing more was done.".freeze
+
+  # Main has nothing of this merged change of Cloudflare Access any more: it was changed back on GitHub (AccessControl.off_main?). Nothing of it is left to
+  # finish. Where main then has what a change had whose place this one took, that one is open again; one in between has ended too.
+  # now: { path => its hostnames on main }.
+  def end_access_off_main!(now, actor:)
+    self.class.transaction do
+      lock!
+      before = taken_over
+      was = state
+      update!(state: "superseded", superseded_by: nil, replan_head_sha: nil, failure: ACCESS_OFF_MAIN)
+      Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => [ was, "superseded" ] })
+      next unless before
+
+      AccessControl.off_main?(before, now) ? before.end_access_off_main!(now, actor:) : before.open_again!(self)
+    end
   end
 
   # An instance's changes that move a service's data, under each name it had: none of an earlier instance's, retired since.
@@ -904,13 +941,14 @@ class ChangeRequest < ApplicationRecord
   def rejectable_while_waiting? = applying? && !merged? && apply_run&.parked?
 
   # Why it can't be rejected any more, in words for its page, or nil: main has it, and what it began is only ended by finishing it, or by
-  # its own way back (a move's Revert, moving the data back, taking PostgreSQL back). Rejected, the rest of it would be done unsaid, by
-  # the next change that applies main: rules that aren't there yet, PostgreSQL's port (PostgresUse), a hostname whose sign-in isn't there
+  # its own way back (a move's Revert, moving the data back, taking PostgreSQL back, another change of the instance's Cloudflare Access:
+  # access_to_take_over?). Rejected, the rest of it would be done unsaid, by
+  # the next change that applies main: rules that aren't there yet, PostgreSQL's port (PostgresUse), a sign-in or its loss, a hostname whose sign-in isn't there
   # (Runs::SignInFirst), or what a port that main has closed already still has open (closed_on_main?).
   def merged_reject_refusal
     return unless merged?
 
-    "It has started, so it can't be rejected." if %w[move rename volume_detach].include?(kind) || moves_data? || opens_reach? || use || sign_in_left? || closed_on_main?
+    "It has started, so it can't be rejected." if %w[move rename volume_detach access_control].include?(kind) || moves_data? || opens_reach? || use || sign_in_left? || closed_on_main?
   end
 
   def reject!(actor:)

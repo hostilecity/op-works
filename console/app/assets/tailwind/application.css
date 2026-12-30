@@ -1282,7 +1282,7 @@
   /* Put an app online. */
   .on-host { @apply flex items-center gap-1.5; }
   .on-host .fld { @apply min-w-0 flex-1; }
-  .on-origin { @apply sm:grid-cols-[1fr_2fr]; }
+  .svc-grid2.on-origin { @apply sm:grid-cols-[1fr_2fr]; }
   .on-form:has(#online_scheme option[value=http]:checked) .on-https { @apply hidden; }
   .on-https b { @apply font-medium break-all; }
   .on-host span { @apply text-[13px] text-muted; }

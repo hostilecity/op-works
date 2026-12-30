@@ -30,7 +30,7 @@ module Runs
       "ansible:#{ChangeRequest.find(run.parameters.fetch('change_request')).instance_name}"
     end
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super.merge(cloudflare_secrets(change_request(run).root, change_request(run).instance_name))) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { reach_secrets(change_request(run), super) }
 
     def execute(run, log)
       change = change_request(run)

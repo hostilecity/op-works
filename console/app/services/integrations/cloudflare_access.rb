@@ -50,10 +50,23 @@ module Integrations
 
     # What the Access applications are for, as Cloudflare has them, lowercase: each hostname, with its path where it has one.
     def app_domains
-      list("apps", APPS_PERMISSION).flat_map { |app| [ app["domain"], *app["self_hosted_domains"], *Array(app["destinations"]).grep(Hash).pluck("uri") ] }.map { _1.to_s.downcase }.compact_blank.uniq
+      list("apps", APPS_PERMISSION).flat_map { names(_1) }.uniq
+    end
+
+    # Those of the hostnames that Cloudflare asks a sign-in for: by an application for just that name or, with none, for all names beside
+    # it. Each such application must have a policy, and none that lets people by. What can't be read doesn't count.
+    def asking(hostnames)
+      apps = list("apps", APPS_PERMISSION).map { [ names(_1), _1["policies"] ] }
+      hostnames.select do |hostname|
+        own, wide = [ hostname, "*.#{hostname.split('.', 2).last}" ].map { |name| apps.filter_map { |names, policies| [ policies ] if names.include?(name) } }
+        found = own.presence || wide
+        found.any? && found.flatten(1).all? { |policies| policies.is_a?(Array) && policies.any? && policies.all? { _1.is_a?(Hash) && _1["decision"].present? && _1["decision"] != "bypass" } }
+      end
     end
 
     private
+
+    def names(app) = [ app["domain"], *app["self_hosted_domains"], *Array(app["destinations"]).grep(Hash).pluck("uri") ].map { _1.to_s.downcase }.compact_blank
 
     def list(what, permission)
       (1..MAX_PAGES).each_with_object([]) do |page, found|

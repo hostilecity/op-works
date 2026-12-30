@@ -43,6 +43,9 @@ class AccessControl
   # Those that write one to add or change what it protects.
   WRITES = %w[access_control services].freeze
 
+  # What main has, or had until a later change: not what was changed back on GitHub (ChangeRequest#end_access_off_main!).
+  ON_MAIN = "change_requests.merged_at IS NOT NULL AND NOT (change_requests.kind = 'access_control' AND change_requests.state = 'superseded' AND change_requests.superseded_by_id IS NULL)".freeze
+
   # The changes that write or delete name's file in tenant's root.
   def self.changes_for(tenant, name)
     path = Generated::AccessControlFile.path_for(tenant, name)
@@ -61,9 +64,34 @@ class AccessControl
     end
   end
 
+  # The Terraform modules of those files, by the root that has them: { tenant's key => ["module.access_control_<vm>"] }.
+  def self.modules(change)
+    entries(change).map { owner(_1.first) }.group_by(&:first).transform_values { |owners| owners.map { "module.access_control_#{_1.last}" } }
+  end
+
+  # The hostnames that a change takes the sign-in away from, as main had them before it.
+  def self.taken_out(change)
+    entries(change).flat_map do |path, hostnames|
+      Array(before(change, path).first).pluck("hostname") - Array(hostnames).pluck("hostname")
+    end
+  end
+
+  # What a file had before a change, the newest first: the hostnames of each change that main had, nil for one that deleted it.
+  def self.before(change, path)
+    earlier = changes_for(*owner(path)).where.not(id: change.id).where(ON_MAIN)
+    earlier = earlier.where(merged_at: ...change.merged_at) if change.merged_at
+    earlier.order(merged_at: :desc, id: :desc).map { |one| entries(one).find { _1.first == path }&.last }
+  end
+
+  # Whether main has nothing of a merged change any more, but what one of its files had before it: it was changed back on GitHub.
+  # now: { path => its hostnames on main, nil without the file }. Anything else that main may have is not told apart, and is applied.
+  def self.off_main?(change, now)
+    entries(change).all? { |path, hostnames| now[path] != hostnames && [ *before(change, path), nil ].include?(now[path]) }
+  end
+
   # Every access-control file as main has it: { path => hostnames }, files deleted since left out.
   def self.on_main
-    ChangeRequest.where(kind: KINDS).where.not(merged_at: nil).order(:merged_at, :id)
+    ChangeRequest.where(kind: KINDS).where(ON_MAIN).order(:merged_at, :id)
                  .each_with_object({}) { |change, files| entries(change).each { |path, hostnames| files[path] = hostnames } }.compact
   end
 
@@ -94,7 +122,7 @@ class AccessControl
   def main
     return @main if defined?(@main)
 
-    last = changes.where.not(merged_at: nil).order(merged_at: :desc, id: :desc).first
+    last = changes.where(ON_MAIN).order(merged_at: :desc, id: :desc).first
     @main = last && self.class.entries(last).find { _1.first == path }&.last
   end
 
@@ -102,6 +130,10 @@ class AccessControl
 
   # Not its instance's rename, which every other change of the instance waits for (ChangeRequest.pending_for).
   def pending_change = (@pending_change ||= [ changes.pending.where.not(kind: "rename").order(:id).last ]).first
+
+  # The one that another change here has to wait for: not one that is on main and stopped, whose place another takes
+  # (AccessControlRequest), so that one which Cloudflare never accepts holds nothing.
+  def blocking_change = (pending_change unless pending_change&.access_to_take_over?)
 
   # What the open change leaves: its hostnames, or nil when it deletes the file.
   def pending_state = pending_change && self.class.entries(pending_change).find { _1.first == path }&.last
@@ -126,14 +158,15 @@ class AccessControl
 
   def hosts = Array(main).map { Host.from(_1) }
 
-  # Whether a hostname's sign-in was ever applied, as far as the console knows without asking Cloudflare: by a change that wrote it, by
-  # its tenant being put back since, or as Cloudflare's last test found it. Main having it says nothing of that.
+  # Whether a hostname's sign-in was ever applied, as far as the console knows without asking Cloudflare: by a change that wrote it or set
+  # it up, by its tenant being put back since, or as Cloudflare's last test found it. Main having it says nothing of that.
   def in_place?(hostname)
-    wrote = changes.where.not(merged_at: nil).order(merged_at: :desc, id: :desc).take_while { |change| Array(self.class.entries(change).find { _1.first == path }&.last).any? { _1["hostname"] == hostname } }
+    wrote = changes.where(ON_MAIN).order(merged_at: :desc, id: :desc).take_while { |change| Array(self.class.entries(change).find { _1.first == path }&.last).any? { _1["hostname"] == hostname } }
     return false if wrote.empty?
 
+    again = ChangeRequest.where(state: "applied", updated_at: wrote.last.merged_at..)
     wrote.any? { _1.applied? || _1.signed_in? } || Integrations::Cloudflare.access&.app_domains.to_a.include?(hostname) ||
-      ChangeRequest.where(state: "applied", updated_at: wrote.last.merged_at..).putting_back(instance.tenant).exists?
+      again.putting_back(instance.tenant).exists? || again.merge(changes).any?(&:sets_up_access?)
   end
 
   def host(hostname) = hosts.find { _1.hostname == hostname }
@@ -146,7 +179,8 @@ class AccessControl
       on_main = host(name)
       changed = pending_change && on_main != pending_hosts.find { _1.hostname == name }
       drift = drift_for(name)
-      Row.new(hostname: name, host: on_main, state: changed ? :pending : (drift.any? ? :drifted : :protected), change: (pending_change if changed), drift:)
+      state = if changed then :pending elsif !in_place?(name) then :missing else drift.any? ? :drifted : :protected end
+      Row.new(hostname: name, host: on_main, state:, change: (pending_change if changed || state == :missing), drift:)
     end
   end
 
@@ -202,5 +236,5 @@ class AccessControl
   def in_root(paths) = paths.uniq.select { File.dirname(_1) == Tenants::Roots.path(instance.tenant) } - [ path ]
 
   # Whether every hostname is gone from main and no change adds one: Remove is offered.
-  def removable? = installed? && hosts.empty? && pending_change.nil?
+  def removable? = installed? && hosts.empty? && blocking_change.nil?
 end

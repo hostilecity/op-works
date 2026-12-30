@@ -146,7 +146,7 @@ module Runs
 
     # [the summary, what went wrong making it].
     def made_summary(change, terraform, services)
-      [ Runs::ChangeSummary.for(change, terraform, services: services.respond_to?(:call) ? services.call : services), nil ]
+      [ Runs::ChangeSummary.for(change, terraform, services: services.respond_to?(:call) ? services.call : services, kept: @kept_sign_ins.to_a), nil ]
     rescue ServiceCatalog::Invalid, Runs::ChangeSummary::Unknown
       [ nil, nil ]
     rescue StandardError => e
@@ -181,6 +181,7 @@ module Runs
     def plan_change(log, workspace, change, lock: false)
       return plan_several(log, workspace, change, lock:) if change.puts_back_several?
 
+      refuse_access_off_main!(change, workspace) if change.kind == "access_control" && change.merged?
       rules = reach_plan(change, log, workspace, lock:)
       plan = checked_plan(log, change, plan_roots(log, workspace, change, lock:))
       rules ? ReachWork::RequestPlan.new(rules, plan, root: change.root) : plan
@@ -193,12 +194,43 @@ module Runs
       @root_workspaces = root_workspaces(workspace, keys)
       roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
-      roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
+      roots.to_h { |key, root| [ key, own_plan(log, change, key, @root_workspaces[key], root, lock:) ] }
     rescue Runs::Failure => e
       why = change.unfinished_takeover_refusal if e.reason == "exit_status"
       raise unless why
 
       raise Runs::Failure.new("refused", "#{why}. Nothing was changed", exit_status: e.exit_status, plan_again: true)
+    end
+
+    # Ends a merged change of Cloudflare Access that was changed back on GitHub.
+    def refuse_access_off_main!(change, workspace)
+      now = AccessControl.entries(change).to_h { |path, _| [ path, workspace.join("repo", path).then { Generated::AccessControlFile.read(_1.read) if _1.file? } ] }
+      return unless AccessControl.off_main?(change, now)
+
+      change.end_access_off_main!(now, actor: Audit::SYSTEM)
+      raise Runs::Final.new("refused", "main no longer has it: nothing was changed")
+    end
+
+    # The hostnames that lose their sign-in here, where Cloudflare still asks for one: with an application that isn't in Terraform's
+    # state, for the hostname or for all names beside it. Asked only when the plan itself deletes none.
+    def note_kept_sign_ins(plans, change)
+      @kept_sign_ins = []
+      return unless change.kind == "access_control"
+
+      deleted = plans.values.flat_map(&:managed_changes).select { _1.dig("change", "actions") == %w[delete] }.map { _1.dig("change", "before", "domain") }
+      left = AccessControl.taken_out(change) - deleted
+      return if left.empty?
+
+      @kept_sign_ins = access_read { cloudflare_access(@root_workspaces.fetch(change.root)).asking(left) }
+    end
+
+    # A root's plan. A change of Cloudflare Access plans its own instances' modules alone (-target), as an app put online does its
+    # sign-in (Runs::SignInWork): whatever else main has for the root that isn't applied, such as the route of the very hostname, waits
+    # for the sign-in and never holds it up.
+    def own_plan(log, change, key, workspace, root, lock:)
+      return terraform_plan(log, workspace, root, lock:) unless change.kind == "access_control"
+
+      terraform_plan(log, workspace, root, lock:, target: AccessControl.modules(change).fetch(key)).of_part
     end
 
     def checked_plan(log, change, plans)
@@ -211,6 +243,7 @@ module Runs
       refuse_unexpected_plan!(plan, change, root)
       refuse_outside_access_apps!(plans, change)
       refuse_unsigned_records!(plans, change)
+      note_kept_sign_ins(plans, change)
       refuse_key_files!(plans, change)
       refuse_keyless!(log, plan)
       refuse_strangers_key!(change, plans)
@@ -562,7 +595,7 @@ module Runs
     ACCESS_LIST_POLICY = /\Amodule\.access_control_[a-z0-9-]+\.cloudflare_zero_trust_access_policy\.allow\["(?<list>[a-z][a-z0-9-]*)"\]\z/
 
     def refuse_access_control_plan!(plan, change)
-      own = AccessControl.entries(change).map { "module.access_control_#{AccessControl.owner(_1.first).last}." }
+      own = AccessControl.modules(change).values.flatten.map { "#{_1}." }
       wrong = plan.managed_changes.filter_map do |resource|
         actions, address = resource.dig("change", "actions"), resource["address"].to_s
         fits = if change.kind == "access_list" then actions == [ "update" ] && ACCESS_LIST_POLICY.match(address)&.[](:list) == change.access_list["name"]

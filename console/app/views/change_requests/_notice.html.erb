@@ -58,5 +58,6 @@
         <%= link_to "Remove the route", instance_path(instance, tab: ServiceCatalog::TUNNEL, route: "remove", hostname: change.takes_over.keys.first), id: "remove_stopped_route" %>
       <% end %>
     </div>
+    <%= access_way_out(change) if change.failed? %>
   <% end %>
 </section>

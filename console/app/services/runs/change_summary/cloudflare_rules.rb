@@ -9,6 +9,18 @@ module Runs
       APPLICATION = "cloudflare_zero_trust_access_application".freeze
       ACCESS = /\A(?<module>module\.access_control_[a-z0-9-]+)\.(?<type>cloudflare_zero_trust_access_(?:application|policy))\.(?<name>[a-z]+)\[(?:"(?<key>[^"]+)"|0)\]\z/
 
+      # A hostname that loses a sign-in which isn't in Cloudflare: its plan deletes nothing, so nothing else would say it.
+      def about_access_control
+        deleted = @actions.select { _1.type == APPLICATION && _1.delete? }.map { _1.before("domain") }
+        (AccessControl.taken_out(@change) - deleted).each do |host|
+          @carries_on = true
+          next row(host, "Still asks for a sign-in", note: "By an application in Cloudflare that the console doesn't manage") if @kept.include?(host)
+
+          row(host, "No longer protected", note: "Its sign-in isn't in Cloudflare now", gone: true)
+          effect("bad", "#{host} is open to anyone who can reach it")
+        end
+      end
+
       # An instance's Cloudflare Access: each hostname's application, each path that skips it, and the policies behind them.
       def access_control?(action)
         match = ACCESS.match(action.address) or return false

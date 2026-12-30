@@ -391,7 +391,7 @@ module Runs
     end
 
     def planned_main(change)
-      return "Main as it is" if change.puts_back?
+      return "Main as it is" if change.puts_back? || change.sets_up_access?
 
       change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : "Main, with the change merged,"
     end

@@ -1,7 +1,7 @@
 # Cloudflare Access's tab and dialogs (CLOUDFLARE-ACCESS-SERVICE; mockups services-v3-cf-access*.html).
 module AccessControlHelper
   # A hostname's row (NEW-LOOK): [its tile's colour, its status's kind, the status, which a drifted one's differences say].
-  ROWS = { pending: [ :blu, :wait, "Pending" ], drifted: [ :amb, :warn ] }.freeze
+  ROWS = { pending: [ :blu, :wait, "Pending" ], drifted: [ :amb, :warn ], missing: [ :amb, :warn, "Not in place" ] }.freeze
 
   def access_row(row)
     color, kind, words = ROWS.fetch(row.state, [ :grn, :ok, "Protected" ])
@@ -23,6 +23,12 @@ module AccessControlHelper
   # How a change on the tab stands, in words.
   def access_change_words(change)
     "Change ##{change.id}, #{{ 'proposing' => 'being checked', 'waiting_for_approval' => 'waiting for approval', 'applying' => 'under way' }.fetch(change.state, change.state.humanize(capitalize: false))}"
+  end
+
+  # What else can be done about a change that is on main and stopped.
+  def access_way_out(change)
+    instance = Instance.current.find_by(tenant: change.root, name: AccessControl.owner(change.target_path).last) if change.access_to_take_over?
+    tag.p(safe_join([ "Or change it on ", link_to("#{instance.name}'s Access Control tab", access_tab_path(instance)), "." ]), class: "chg-small", id: "access_way_out") if instance
   end
 
   def access_tab_path(instance, **query) = instance_path(instance, tab: AccessControl::SERVICE, **query)

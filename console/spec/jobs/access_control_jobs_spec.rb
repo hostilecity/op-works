@@ -62,6 +62,7 @@ RSpec.describe "Cloudflare Access runs" do
     plan = tool_calls("terraform", "plan").sole
     expect(JSON.parse(plan["env"]["TF_VAR_access_allow_lists"])).to eq("owner-only" => [ "owner@example.com" ])
     expect(plan["env"]["TF_VAR_access_otp_idp_id"]).to eq("idp-otp-1")
+    expect(plan["args"].grep(/\A-target/)).to eq([ "-target=module.access_control_shadetree" ])
     expect(plan["env"]["TF_VAR_cloudflare_api_token"]).to start_with("cf-token-")
     expect(lines(run).join("\n")).to include("[allow list address]")
     expect(lines(run).join("\n")).not_to include("owner@example.com")
@@ -281,6 +282,110 @@ RSpec.describe "Cloudflare Access runs" do
     stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json([ { domain: "shadetree.example.com/status" } ]))
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
     expect(change.reload.failure).to start_with("Cloudflare already has an Access application for shadetree.example.com/status, made outside op-works.")
+  end
+
+  it "plans each of its instances' modules alone, in each root, and calls a plan of a part whole" do
+    files = [ %w[shadetree shadetree], %w[shadetree web-2], %w[other web-3] ].map { |tenant, name| { "access_control" => { "tenant" => tenant, "name" => name, "hostnames" => [] } } }
+    change = ChangeRequest.new(root: "shadetree", kind: "access_control", files: [ *files, { "delete" => "tf-config/tenants/other/access_control_web-4.tf" } ])
+    expect(AccessControl.modules(change)).to eq("shadetree" => %w[module.access_control_shadetree module.access_control_web-2], "other" => %w[module.access_control_web-3 module.access_control_web-4])
+
+    plan_json(access_plan.merge("complete" => false))
+    change = protect!
+    Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
+    expect(change.reload.plan_facts["also"].to_a.map { _1["address"] }).not_to include("The plan")
+  end
+
+  describe "a change on main" do
+    def merged!(hostnames, state: "failed", ago: 1.hour)
+      protect!.tap { |change| change.update!(state:, files: [ { "access_control" => { "tenant" => "shadetree", "name" => "shadetree", "hostnames" => hostnames.map { host(_1) } } } ], merge_sha: "c" * 40, merged_at: ago.ago) }
+    end
+
+    def again(change)
+      expect(change.reload.plan_again!(actor: operator)).to be(true)
+      Run.where(job_type: "propose").order(:id).last.tap { Runs::ProposeJob.perform_now(_1.id) }.reload.tap { change.reload }
+    end
+
+    def app(domain, *decisions) = { domain:, policies: decisions.map { { decision: _1 } } }
+
+    def hosts = AccessControl.new(vm).hosts.map(&:hostname)
+
+    it "ends once it was changed back on GitHub, planning nothing, and the console no longer has its hostname" do
+      merged!([ "shadetree.example.com" ], state: "applied", ago: 2.hours)
+      stopped = merged!([ "shadetree.example.com", "odd.example.com" ])
+      expect(hosts).to eq([ "shadetree.example.com", "odd.example.com" ])
+      main!([ host("shadetree.example.com") ])
+      expect(again(stopped)).to have_attributes(state: "failed", failure_said: "main no longer has it: nothing was changed")
+      expect(stopped).to have_attributes(state: "superseded", superseded_by: nil, failure: "Main no longer has it, so it ended. Nothing more was done.")
+      expect(tool_calls("terraform", "plan")).to be_empty
+      expect([ hosts, AccessControl.new(vm).pending_change, AccessControl.claims.keys ]).to eq([ [ "shadetree.example.com" ], nil, [ "shadetree.example.com" ] ])
+    end
+
+    it "ends the first there ever was, with its file gone" do
+      stopped = merged!([ "odd.example.com" ])
+      root.join("access_control_shadetree.tf").delete
+      again(stopped)
+      expect([ stopped.state, AccessControl.new(vm).installed? ]).to eq([ "superseded", false ])
+    end
+
+    it "goes on when main has it, or anything else than what was there before it" do
+      stopped = merged!([ "shadetree.example.com" ])
+      [ [ "shadetree.example.com" ], [ "shadetree.example.com", "by-hand.example.com" ] ].each do |there|
+        main!(there.map { host(_1) })
+        again(stopped)
+        expect([ stopped.failure, stopped.state ]).to eq([ nil, "waiting_for_approval" ])
+        stopped.update!(state: "failed")
+      end
+    end
+
+    # Three on main, each in the place of the one before it, as none could be applied.
+    it "opens the one again that main has then, whose place it took, and ends those between" do
+      first = merged!([ "a.example.com" ], ago: 3.hours).tap { _1.update!(state: "superseded") }
+      second = merged!([ "a.example.com", "b.example.com" ], ago: 2.hours).tap { _1.update!(state: "superseded") }
+      third = merged!([ "a.example.com", "b.example.com", "c.example.com" ])
+      first.update!(superseded_by: second)
+      second.update!(superseded_by: third)
+      main!([ host("a.example.com") ])
+      again(third)
+      expect([ first, second, third ].map { [ _1.reload.state, _1.superseded_by_id ] }).to eq([ [ "failed", nil ], [ "superseded", nil ], [ "superseded", nil ] ])
+      expect([ hosts, AccessControl.new(vm).pending_change ]).to eq([ [ "a.example.com" ], first ])
+    end
+
+    it "is set up by a policy that is saved again, with no pull request, and planned alone" do
+      merged!([ "shadetree.example.com" ], state: "rejected")
+      main!([ host("shadetree.example.com") ])
+      Integration.for("cloudflare").update_columns(check_results: [ { "access_account" => { "id" => account } }, { "ok" => true, "text" => "Lists Access applications", "access_apps" => { "domains" => "" } },
+                                                                    { "ok" => true, "text" => "Lists identity providers", "access_login" => { "onetimepin" => "yes" } } ], last_checked_at: 1.minute.from_now)
+      form = AccessControlRequest.new(instance: vm, operation: "edit", hostname: "shadetree.example.com", allow: "owner-only", session: "24h")
+      change = form.submit!(actor: operator) || raise(form.errors.full_messages.to_sentence)
+      checked = Run.where(job_type: "propose").order(:id).last
+      Runs::ProposeJob.perform_now(checked.id)
+      expect(checked.reload).to have_attributes(state: "succeeded", failure_said: nil)
+      expect(lines(checked).last).to end_with("Main as it is waits for approval.")
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil, pr_number: nil)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      run = Run.where(job_type: "apply").order(:id).last
+      Runs::ApplyJob.perform_now(run.id)
+      expect([ run.reload.failure_said, change.reload.state ]).to eq([ nil, "applied" ])
+      expect(tool_calls("terraform", "plan").map { _1["args"].grep(/\A-target/) }.uniq).to eq([ [ "-target=module.access_control_shadetree" ] ])
+      expect(tool_calls("git", "push")).to be_empty
+      expect(AccessControl.new(vm).in_place?("shadetree.example.com")).to be(true)
+    end
+
+    it "says of a hostname that loses its sign-in whether Cloudflare still asks for one, with an application that Terraform doesn't have" do
+      open = %w[e.example.com f.example.com g.example.com h.example.com i.open.example.com j.mixed.example.com]
+      merged!([ "a.example.com", "b.example.com", "c.example.com", "d.other.example.com", *open ], state: "applied")
+      plan_json(access_plan(%w[delete]).tap { |json| json["resource_changes"].first["change"].merge!("before" => { "domain" => "c.example.com" }, "after" => nil) })
+      stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json([
+        app("a.example.com", "allow", "deny"), app("b.example.com/admin", "allow"), app("*.other.example.com", "allow"), app("*.example.com", "bypass"),
+        app("e.example.com", "allow", "bypass"), app("f.example.com"), { domain: "g.example.com" }, app("h.example.com", nil), app("*.open.example.com", "bypass"),
+        app("j.mixed.example.com", "bypass"), app("*.mixed.example.com", "allow")
+      ]))
+      change = protect!("shadetree.example.com")
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      facts = change.reload.plan_facts
+      expect(facts["effects"].map { _1["text"] }).to match_array([ "b.example.com", "c.example.com", *open ].map { "#{_1} is open to anyone who can reach it" })
+      expect(facts["rows"].select { _1["value"] == "Still asks for a sign-in" }.map { [ _1["label"], _1["note"] ] }).to eq(%w[a.example.com d.other.example.com].map { [ _1, "By an application in Cloudflare that the console doesn't manage" ] })
+    end
   end
 
   it "saves an emptied list once the change removing its hostnames' protection is applied" do
