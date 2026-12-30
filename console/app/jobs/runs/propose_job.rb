@@ -60,7 +60,9 @@ module Runs
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
-          write_files(change, repo, log)
+          written = write_files(change, repo, log)
+          next closed_already!(change, run, log, base) if change.exposure.to_h["operation"] == "remove" && (written - %i[unchanged absent]).empty?
+
           refuse_recorded_name!(change, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
@@ -270,6 +272,13 @@ module Runs
     end
 
     def rules_joined?(change, files) = ChangeRequest.where(id: change.id).pick(:files) != files
+
+    # Main's rules file is as closing a port leaves it, so there is no pull request to open: main is planned, as for a merged change.
+    def closed_already!(change, run, log, main)
+      change.merged!(main)
+      log.console("Main has this already. What is left is to apply it.")
+      plan_main(change, run, log)
+    end
 
     # The change's branch as the console last pushed it, so the new commit follows it, or a new one from main. Anything
     # pushed to it since, by hand or otherwise, refuses the run, with nothing pushed.
@@ -835,7 +844,8 @@ module Runs
       return if change.tenant_rail && operation == :delete && result == :deleted # its tenant's last rules went with it (RailDrop)
       return refuse_unexpected_rail_move!(target, result) if change.moves_rail?
       return if EXPECTED.fetch(change.kind).include?(result)
-      return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
+      return if change.exposure && %i[unchanged absent].include?(result) # closed_already!
+      return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE), or a tenant's last rules (PostgresUse)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.
       return if change.kind == "request" && Generated::VolumesFile::PATH.match?(operation == :write ? target.path : target.to_s) && %i[updated deleted].include?(result)
 
@@ -925,6 +935,8 @@ module Runs
 
     def reach_body(change)
       return "" unless change.opens_reach?
+
+      return "Also #{change.closes_reach? ? 'closes' : 'opens'} port #{PostgresUse::PORT} of `#{change.instance_name}` to #{change.reach_rules.map { "`#{_1['from']}`" }.to_sentence} (POSTGRES-LISTEN), in the network project, applied first under the same approval.\n\n" if change.reach_rules == change.use_openings
 
       rules = change.reach_rules.map { |rule| rule["alias"] ? "tenant `#{rule['tenant']}` to `#{rule['alias']}` on #{rule['ports']}/#{rule['protocol']}" : "tenant `#{rule['from']}` to `#{rule['vm']}`'s #{rule['port']} (#{rule['ports'].join(', ')}/#{rule['protocol']}) in tenant `#{rule['tenant']}`" }
       "Also allows #{rules.to_sentence} (SERVICE-REACH), in the network project, applied first under the same approval.\n\n"
