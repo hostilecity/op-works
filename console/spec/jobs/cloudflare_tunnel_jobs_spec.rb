@@ -450,7 +450,8 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       end
 
       it "waits for approval when the app doesn't answer or can't be told of, as the rule to it may not be there, and says that it looks again" do
-        [ -> { origins(host => "silent") }, -> { origins("another.example.net" => "name") }, -> { answer("origins", "") } ].zip([ true, false, false ]).each do |found, said|
+        [ -> { origins(host => "silent") }, -> { origins("another.example.net" => "name") }, -> { answer("origins", "") },
+          *[ "OP_WORKS_ORIGINS {}", "OP_WORKS_ORIGINS x" ].map { |line| -> { answer("origins", %(    "msg": #{line.to_json}\n)) } } ].zip([ true, false, false, false, false ]).each do |found, said|
           found.call
           run, change = adding
           expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
