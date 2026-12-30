@@ -28,8 +28,11 @@ module Runs
       Rails.logger.warn("[runs] the #{path} Terraform lock could not be released: #{e.class}")
     end
 
+    # Never from the query cache, which is on in a job: the same question asked twice would get the first answer, and the
+    # second apply would run without the lock.
     def call(connection, function, key)
-      ActiveModel::Type::Boolean.new.cast(connection.select_value(ActiveRecord::Base.sanitize_sql([ "SELECT #{function}(hashtext(?))", key ])))
+      sql = ActiveRecord::Base.sanitize_sql([ "SELECT #{function}(hashtext(?))", key ])
+      ActiveModel::Type::Boolean.new.cast(connection.uncached { connection.select_value(sql) })
     end
   end
 end

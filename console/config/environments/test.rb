@@ -33,6 +33,10 @@ Rails.application.configure do
   # ActionMailer::Base.deliveries array.
   config.action_mailer.delivery_method = :test
 
+  # Each example runs without the executor around it, and so without its query cache: specs count queries and look at locks
+  # from a second connection. rspec-rails follows this setting from 8.1.1 on; before, it never used the executor.
+  config.active_support.executor_around_test_case = false
+
   # Set host to be used by links generated in mailer templates.
   config.action_mailer.default_url_options = { host: "example.com" }
 
