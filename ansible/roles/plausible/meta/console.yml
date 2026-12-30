@@ -37,7 +37,9 @@ inputs:
     label: Public hostname
     type: hostname
     required: false
-    description: Such as stats.example.com, routed to port 8000 here. Leave it empty to open it only on your own network, at this instance's address and port 8000. The first person to open it makes the first account.
+    description: >-
+      Such as stats.example.com, routed to port 8000 here. Leave it empty to open it only on your own network, at this
+      instance's address and port 8000. The first person to open it makes the first account.
   data_volume:
     label: Data
     type: volume
