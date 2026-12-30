@@ -81,6 +81,28 @@ RSpec.describe Runs::MaintenanceJob do
     expect(audited.map(&:first)).to eq(%w[maintenance.turned_on maintenance.turned_off])
   end
 
+  # TUNNEL-ORIGIN-CERT: a route that came while it was in maintenance, whose certificate cloudflared wouldn't take.
+  it "stays in maintenance when its app isn't ready to come back, and says why in the console's own words" do
+    switch("on")
+    travel 1.minute
+    routes = [ { "hostname" => "app.example.net", "vm" => "web-1", "port" => 443, "scheme" => "https" } ]
+    inventory = JSON.parse(fake.join("inventory.json").read)
+    inventory["_meta"]["hostvars"]["tunnel-1.example.net"]["cloudflare_tunnel_routes"] = routes
+    fake.join("inventory.json").write(inventory.to_json)
+    says("origin")
+    found = ->(hostname) { %(    "msg": #{"OP_WORKS_ORIGINS #{{ problems: [ { hostname:, problem: "name" } ] }.to_json}".to_json}\n) }
+    play = fake.join("out").read
+    { "app.example.net" => "web-1's certificate doesn't cover app.example.net. Add that name to it, then try again.", "x.example.net" => "web-1's certificate couldn't be checked. Read the log, then try again." }.each do |hostname, why|
+      fake.join("out").write(found.(hostname) + play)
+      run = switch("off")
+      words = "Maintenance didn't turn off. #{why} Visitors still see the maintenance page."
+      expect(run).to have_attributes(state: "failed", failure_reason: "not_switched", summary: words)
+      expect(MaintenanceSwitch.new(run).words).to eq(words)
+      expect(copy).to have_attributes(on: true, tunnels: [ tunnel.id ])
+      travel 1.minute
+    end
+  end
+
   # MAINTENANCE-JSON: what visitors get goes along with the press, and is the console's once a tunnel has it.
   describe "with JSON" do
     let(:busy) { { "code" => 503, "body" => %({"error": "{{ soon }}"}) } }

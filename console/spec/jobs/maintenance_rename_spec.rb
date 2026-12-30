@@ -53,8 +53,8 @@ RSpec.describe "Maintenance and a rename" do
     page_up!
     expect(approved).to have_attributes(state: "applied", failure: nil)
     check, step = given("playbook.yml")
-    expect(check).to eq("cloudflare_tunnel_maintenance" => [ "web-1" ], "cloudflare_tunnel_maintenance_answers" => {}, "cloudflare_tunnel_renamed" => []) # before the merge
-    expect(step).to match("cloudflare_tunnel_maintenance" => [ "shop-1" ], "cloudflare_tunnel_maintenance_answers" => {}, "cloudflare_tunnel_renamed" => [ rename ])
+    expect(check).to eq("cloudflare_tunnel_hold" => true, "cloudflare_tunnel_maintenance" => [ "web-1" ], "cloudflare_tunnel_maintenance_answers" => {}, "cloudflare_tunnel_renamed" => []) # before the merge
+    expect(step).to match("cloudflare_tunnel_hold" => true, "cloudflare_tunnel_maintenance" => [ "shop-1" ], "cloudflare_tunnel_maintenance_answers" => {}, "cloudflare_tunnel_renamed" => [ rename ])
     expect(status("shop-1")).to have_attributes(state: :on, hostnames: [ "app.example.net" ]) # from the read before it
     expect(status("web-1").state).to be_nil
     found!(edge, [ "shop-1" ], renamed: Maintenance.renamed.last["at"])

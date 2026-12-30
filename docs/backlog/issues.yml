@@ -1485,6 +1485,21 @@
   - "Owner-run: a test hostname is moved, sent back and let go."
   blocked_by: [CLOUDFLARE-TUNNEL-SERVICE]
 
+- key: TUNNEL-ORIGIN-CERT
+  title: "FR-6.8: a route never takes a site down because of its app's certificate"
+  milestone: 7
+  labels:
+  - "area:worker"
+  - "area:ansible"
+  covers: [FR-6.8]
+  spec: specs/tunnel-origin-cert.md
+  goal: "A hostname never moves to an https app whose certificate cloudflared wouldn't take: the change says what to fix before it is approved."
+  done:
+  - "A new or changed https route to an app whose certificate has the wrong name, is out of date or isn't trusted is refused in its check, in one plain sentence, and checked again before the merge and before any record moves."
+  - "An old route's certificate holds up no other change."
+  - "Owner-run: a test hostname is refused, and goes through once its certificate covers it."
+  blocked_by: [CLOUDFLARE-TUNNEL-SERVICE, TUNNEL-ROUTE-TAKEOVER]
+
 - key: SETTINGS-TAB
   title: "FR-S.6, FR-2.3: the instance's Settings tab as one line and one button per setting"
   milestone: 7
