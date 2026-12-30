@@ -124,7 +124,7 @@ RSpec.describe "Changes that put an app online" do
     answer("credential", { AccountTag: OnlineHelpers::ACCOUNT, TunnelID: "t", TunnelSecret: "c2VjcmV0" * 4 }.to_json)
     answer("recap", "ok=9 changed=1 unreachable=0 failed=0 skipped=0")
     record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
-    { "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(echo "PLAY RECAP ****"; for h in $(cat "#{fake}/hosts"); do case "$*" in (*$h*) echo "$h : $(cat "#{fake}/recap")" ;; esac; done; echo),
+    { "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %([ "$1" = tunnel_origins.yml ] && echo '    "msg": "OP_WORKS_ORIGINS {\\"problems\\": []}"'; echo "PLAY RECAP ****"; for h in $(cat "#{fake}/hosts"); do case "$*" in (*$h*) echo "$h : $(cat "#{fake}/recap")" ;; esac; done; echo),
       # Once the sign-in is applied, its plan has nothing left to do, and neither has its root's.
       "terraform" => <<~SH }.each do |tool, body|
         case "$PWD" in */roots/sign_in/*) here=sign_in ;; *) here=$(basename "$PWD") ;; esac

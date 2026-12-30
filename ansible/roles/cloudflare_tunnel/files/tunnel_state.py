@@ -27,7 +27,8 @@ playbook's templates never see it, and nothing here puts it anywhere but in thos
 plan says too which https routes are new or changed, "check": the role looks at their apps' certificates before apply
 (files/origins.py, TUNNEL-ORIGIN-CERT). One of an instance in maintenance goes to the page, so it isn't looked at: the file keeps
 its hostname, in "unchecked", and look gives it when the instance is turned off. "new", which both may be given: this change installs
-the tunnel.
+the tunnel. "held", which apply may be given: hostnames whose new route isn't taken. Each keeps the route it had, or has none, so it
+is new again the next time. "had" in check says which.
 
 renamed: the console's renames of instances, oldest first, [{"at", "from", "to"}], or null from a laptop. The names here are
 those of the last run, and one may be another instance's since: the file keeps the time of the last rename it has taken
@@ -253,6 +254,10 @@ def put_answers(state, until=None):
 def applied(old, given, config):
     """The file as a services run leaves it: main's routes, and the names as they were."""
     routes = [{key: route[key] for key in ("hostname", "vm", "port", "scheme", "origin")} for route in given["routes"]]
+    if given.get("held"):
+        names = {r["vm"]: r["origin"] for r in routes}  # a renamed instance is reached by its new one
+        had = {r["hostname"]: {**r, "origin": names.get(r["vm"], r["origin"])} for r in (with_renames(old, given.get("renamed"))["routes"] if old else [])}
+        routes = [r for r in (had.get(r["hostname"]) if r["hostname"] in given["held"] else r for r in routes) if r]
     copy = set(given.get("copy") or [])
     copied = {name: answer_given(answer) for name, answer in (given.get("answers") or {}).items() if name in copy}
     if old is None:
@@ -413,7 +418,8 @@ def plan(given):
     new = applied(old, given, config)
     # A rename alone isn't drift: the record takes it in at its next write.
     known = old and with_renames(old, given.get("renamed"))
-    check = [route for route in fresh(known, config, new["routes"], given.get("new")) if route["vm"] not in new["maintenance"]]
+    had = {r["hostname"] for r in (known or {"routes": []})["routes"]}
+    check = [{**route, "had": route["hostname"] in had} for route in fresh(known, config, new["routes"], given.get("new")) if route["vm"] not in new["maintenance"]]
     return {"check": check, "changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
 
 

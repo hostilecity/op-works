@@ -20,7 +20,7 @@
     <%= render "meta", change: @change, page: %>
   </header>
   <% if (notice = page.notice) %><%= render "notice", change: @change, page:, notice: %><% end %>
-  <% if page.summary || @change.waiting_for_approval? %><%= render "story", change: @change, page: %><% end %>
+  <% if page.summary || @change.waiting_for_approval? || (@change.applied? && @change.held_back.any?) %><%= render "story", change: @change, page: %><% end %>
   <%= render "outcome", change: @change, page: %>
   <% if page.steps.any? %><%= render "steps", change: @change, steps: page.steps %><% end %>
   <% if @change.moving? && @change.applying? %>

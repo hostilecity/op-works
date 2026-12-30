@@ -129,13 +129,14 @@ module Runs
             change.moves_data? ? move_data!(change, log, workspace, host) : steps.start(:update_services)
             env = env.merge(tunnel_credential(log, workspace, change.root, change.instance_name)) if change.tunnel_values
             after = run.log_lines.maximum(:position) || 0
-            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false, tags: (MOVED_TAGS if change.moves_data?), extra_vars: new_tunnel(change))
+            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false, tags: (MOVED_TAGS if change.moves_data?), extra_vars: role_told(change, content))
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
               refuse_unreached!(change.instance_name)
-              refuse_reported_origins!(run, content, after:)
+              refuse_reported_origins!(change, run, content, after:)
               raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
             end
+            note_held!(change, change.instance_name, https_routes(content), log, after:) if only_removes_routes?(change, content)
             # The hostnames are served here by now, so their records can move (TUNNEL-ROUTE-TAKEOVER).
             refuse_unready_tunnel!(change, log, workspace, host) if taking
             move_records!(change, log, workspace) if taking && terraform

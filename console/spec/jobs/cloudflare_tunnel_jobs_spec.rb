@@ -534,6 +534,116 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         expect { job.send(:recheck_origins!, change, nil, nil, nil, "") }.to raise_error(Runs::Failure, /doesn't answer on port 443.*No route or DNS record was changed\z/)
       end
 
+      # Its change stopped after the merge and was rejected, so main has the route and no change is about it.
+      describe "that main has from a change that was rejected since" do
+        let(:added) { route.merge("hostname" => "other.hostilecity.net", "vm" => "web-1") }
+        let(:another) { "Another route on this tunnel, #{host}, isn't ready. prod-shadetree's certificate doesn't cover #{host}. Add that name to it, or remove that route, then try again." }
+
+        before do
+          main_has("#{root}/instance_cloudflared.services.yml", services_file([ route ]).content)
+          main_has("#{root}/instance_cloudflared.tunnel.tf", tunnel_file([ host ]).content)
+          InstanceService.find_by!(name: "cloudflared").update!(services: services([ route ]))
+          records!("other.hostilecity.net")
+          plan_json(tunnel_plan(records: [ "other.hostilecity.net" ], install: false))
+          origins(host => "name")
+        end
+
+        # Its check, approval and apply, with main having it once it is merged.
+        def through(change, routes)
+          change = proposed(change).last
+          return change unless change.waiting_for_approval?
+
+          stub_ci(ci_passed, head: change.head_sha)
+          change.update_columns(branch: "console/change-1")
+          change.approve!(actor: operator, plan_hash: change.plan_hash)
+          allow_any_instance_of(Runs::ServiceApplyJob).to receive(:merge!).and_wrap_original do |original, *args|
+            original.call(*args).tap { main_has("#{root}/instance_cloudflared.services.yml", services_file(routes).content) }
+          end
+          Runs::ServiceApplyJob.perform_now(change.reload.apply_run.id)
+          change.reload
+        end
+
+        def add_other = propose([ services([ route, added ]), { "tunnel" => tunnel.merge("routes" => [ host, "other.hostilecity.net" ]) } ], title: "Route other")
+
+        it "stops a change of another route, saying that it isn't that one's and both ways out" do
+          expect(through(add_other, []).failure).to eq("#{another} Nothing was changed")
+          ChangeRequest.update_all(state: "rejected")
+          origins(host => "name", "other.hostilecity.net" => "expired")
+          expect(through(add_other, []).failure).to eq("web-1's certificate for other.hostilecity.net has expired. Renew it, then try again. #{another} Nothing was changed")
+          ChangeRequest.update_all(state: "rejected")
+          origins
+          change = proposed(add_other).last
+          origins(host => "name")
+          expect(approve_and_apply(change).last.failure).to eq("#{another} Nothing was merged")
+          ChangeRequest.update_all(state: "rejected")
+          finds(nil, nil, "name")
+          expect(through(add_other, [ route, added ])).to have_attributes(merged?: true, failure: "#{another} No route or DNS record was changed")
+        end
+
+        it "never stops the removal of a route, this one or another beside it, and has the role hold it back" do
+          { [] => [ route ], [ route ] => [ route, added ] }.each do |left, main|
+            main_has("#{root}/instance_cloudflared.services.yml", services_file(main).content)
+            main_has("#{root}/instance_cloudflared.tunnel.tf", tunnel_file(main.map { _1["hostname"] }).content)
+            InstanceService.find_by!(name: "cloudflared").update!(services: services(main))
+            plan_json(tunnel_plan(install: false).merge("resource_changes" => []))
+            FileUtils.rm_f(fake.join("calls"))
+            change = through(propose([ services(left), { "tunnel" => tunnel.merge("routes" => left.map { _1["hostname"] }) } ], title: "Remove"), left)
+            expect(change).to have_attributes(state: "applied", failure: nil)
+            expect(looks).to be_empty
+            expect(tool_calls("ansible-playbook", "playbook.yml").last["args"].join(" ")).to include('"cloudflare_tunnel_hold":true')
+            expect(change.held_back).to be_empty
+          end
+        end
+
+        it "says on the removal's page what the role held back and why, and whether the hostname had a route" do
+          main = [ route, added ]
+          main_has("#{root}/instance_cloudflared.services.yml", services_file(main).content)
+          main_has("#{root}/instance_cloudflared.tunnel.tf", tunnel_file(main.map { _1["hostname"] }).content)
+          InstanceService.find_by!(name: "cloudflared").update!(services: services(main))
+          plan_json(tunnel_plan(install: false).merge("resource_changes" => []))
+          fake.join("ansible-playbook").write(fake.join("ansible-playbook").read.sub('[ "$1" = tunnel_origins.yml ]', '[ "$1" = playbook.yml ]'))
+          why = "prod-shadetree's certificate doesn't cover #{host}. Add that name to it, then use Check and approve on cloudflared's Services tab."
+          { true => "#{host}'s new route was held back, so it still goes where it did. #{why}", false => "#{host} was held back, so it has no route yet. #{why}" }.each do |had, words|
+            main_has("#{root}/instance_cloudflared.services.yml", services_file(main).content)
+            answer("origins", %(    "msg": #{"OP_WORKS_ORIGINS #{{ problems: [ { hostname: host, problem: "name", had: } ] }.to_json}".to_json}\n))
+            change = through(propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ host ]) } ], title: "Remove"), [ route ])
+            expect(change).to have_attributes(state: "applied", held_back: { host => words })
+            expect(change.latest_run.log_lines.pluck(:text)).to include(words)
+          end
+        end
+
+        # ONLINE-ONE-CHANGE's guard goes by main's file, which has the hostname whether or not its new route is held back.
+        it "keeps to the sign-in that main has for a hostname that would be held back" do
+          main_has("#{root}/access_control_prod-shadetree.tf", %(  apps = [\n    { hostname = "#{host}" },\n  ]\n))
+          allow_any_instance_of(Runs::ServiceProposeJob).to receive(:access_read).and_return([])
+          main = [ route, added ]
+          main_has("#{root}/instance_cloudflared.services.yml", services_file(main).content)
+          main_has("#{root}/instance_cloudflared.tunnel.tf", tunnel_file(main.map { _1["hostname"] }).content)
+          InstanceService.find_by!(name: "cloudflared").update!(services: services(main))
+          change = proposed(propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ host ]) } ], title: "Remove")).last
+          expect(change).to have_attributes(state: "failed", failure: start_with("main has a sign-in for #{host} that isn't in place in Cloudflare, so it isn't brought online"))
+        end
+
+        it "stops Check and approve the same way, whose routes are all main's" do
+          job = Runs::ServiceProposeJob.new
+          change = ChangeRequest.new(kind: "services", root: "apps", files: [ { "services" => { "name" => "cloudflared", "main" => true } } ])
+          problem = Runs::OriginWork::Problem.new(hostname: host, vm: "prod-shadetree", port: 443, word: "name")
+          expect(job.send(:origin_words, change, services_file([ route ]).content, [ problem ])).to eq(another)
+          expect(job.send(:only_removes_routes?, change, services_file([ route ]).content)).to be(false)
+          job.instance_variable_set(:@main_before, "a: [") # can't be read: nothing is known of it
+          change.files = [ { "services" => { "name" => "cloudflared" } } ]
+          expect(job.send(:routes_before, change, "")).to be_nil
+        end
+      end
+
+      it "asks an app that doesn't answer for longer once the change's rules are there" do
+        change = adding.last
+        job = Runs::ServiceApplyJob.new
+        allow(change).to receive(:reach_opened?).and_return(true)
+        expect(job).to receive(:origin_problems).with(change, nil, nil, nil, "", cloudflare_tunnel_tries: 12).and_return([])
+        job.send(:recheck_origins!, change, nil, nil, nil, "")
+      end
+
       it "isn't looked at over http, nor is a route's removal" do
         origins(host => "name")
         http = route.merge("scheme" => "http")

@@ -2,9 +2,10 @@
 """Whether cloudflared would take what an app answers with on https (TUNNEL-ORIGIN-CERT). Run on the tunnel's instance, before a
 route is written or a hostname's DNS record moves. It changes nothing.
 
-    origins.py '[{"hostname", "vm", "port", "scheme", "origin"}, ...]'
+    origins.py '[{"hostname", "vm", "port", "scheme", "origin"}, ...]' [how often to ask one that doesn't answer]
 
-Prints {"problems": [{"hostname", "vm", "port", "problem"}]}, a word for each route that cloudflared would answer 502 for:
+Prints {"problems": [{"hostname", "vm", "port", "problem"}]}, a word for each route that cloudflared would answer 502 for, and
+"had" when its hostname had a route before:
 
     name       the certificate doesn't cover the hostname
     expired    it has expired
@@ -160,27 +161,27 @@ def look(route, trusted):
         return "silent"
 
 
-def problem(route, trusted):
-    for left in reversed(range(TRIES)):
+def problem(route, trusted, tries):
+    for left in reversed(range(tries)):
         found = look(route, trusted)
         if found != "silent" or left == 0:
             return found
         time.sleep(PAUSE)
 
 
-def problems(routes):
+def problems(routes, tries=TRIES):
     trusted = context()
 
     def one(route):
         try:
-            return problem(route, trusted)
+            return problem(route, trusted, tries)
         except Exception:  # pylint: disable=broad-except
             return "unknown"
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as several:
         found = list(several.map(one, routes))
-    return [{**{key: route[key] for key in ("hostname", "vm", "port")}, "problem": word} for route, word in zip(routes, found) if word]
+    return [{**{key: route[key] for key in ("hostname", "vm", "port")}, "problem": word, **({"had": True} if route.get("had") else {})} for route, word in zip(routes, found) if word]
 
 
 if __name__ == "__main__":
-    print(json.dumps({"problems": problems(json.loads(sys.argv[1]))}))
+    print(json.dumps({"problems": problems(json.loads(sys.argv[1]), *map(int, sys.argv[2:3]))}))

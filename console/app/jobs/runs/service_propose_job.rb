@@ -70,7 +70,7 @@ module Runs
 
     def main_file(change, repo)
       file = repo.join(change.target_path)
-      file.file? ? file.read : ""
+      @main_before = file.file? ? file.read : ""
     end
 
     def plan_head(change, run, log, workspace)

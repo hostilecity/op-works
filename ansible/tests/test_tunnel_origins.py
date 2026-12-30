@@ -122,13 +122,14 @@ class CertificateTest(unittest.TestCase):
         (self.trusted / "certs").mkdir()
         (self.trusted / "bundle.crt").write_text(self.root.pem.read_text())
         self.origins.PAUSE = 0
+        self.tries = self.origins.TRIES
 
     def found(self, answer, hostname=HOST):
         with server(answer) as port:
             return self.at(port, hostname)
 
     def at(self, port, hostname=HOST):
-        found = self.origins.problems([{**route(hostname, "web-1", port), "origin": "127.0.0.1"}])
+        found = self.origins.problems([{**route(hostname, "web-1", port), "origin": "127.0.0.1"}], self.tries)
         if found:
             self.assertEqual(found, [{"hostname": hostname, "vm": "web-1", "port": port, "problem": found[0]["problem"]}])
         return found[0]["problem"] if found else None
@@ -203,7 +204,7 @@ class CertificateTest(unittest.TestCase):
 
     def test_one_that_says_nothing_is_waited_for_no_longer_than_cloudflared_would(self):
         self.assertEqual(self.origins.HANDSHAKE, 10)
-        self.origins.HANDSHAKE, self.origins.TRIES = 0.3, 1
+        self.origins.HANDSHAKE, self.tries = 0.3, 1
         self.assertEqual(self.found(lambda connection: connection.recv(4096) and connection.recv(4096)), "silent")
 
         def drips(connection):
@@ -218,8 +219,15 @@ class CertificateTest(unittest.TestCase):
     def test_an_app_that_is_down_for_a_moment_is_asked_again(self):
         answers = [lambda connection: None, lambda connection: None, https(*self.root.sign("app"))]
         self.assertIsNone(self.found(lambda connection: answers.pop(0)(connection)))
+        answers = [lambda connection: None] * 5 + [https(*self.root.sign("app"))]
+        self.tries = 6  # after a new rule, whose alias OPNsense may take longer to know
+        self.assertIsNone(self.found(lambda connection: answers.pop(0)(connection)))
         answers = [https(*self.root.sign("app", "subjectAltName=DNS:other.example.net")), https(*self.root.sign("app"))]
         self.assertEqual(self.found(lambda connection: answers.pop(0)(connection)), "name")  # an answer is an answer
+
+    def test_it_says_which_hostname_had_a_route(self):
+        with mock.patch.object(self.origins, "look", return_value="name"):
+            self.assertEqual([p.get("had") for p in self.origins.problems([{**APP, "had": True}, {**SHOP, "had": False}])], [True, None])
 
     def test_nothing_of_what_the_app_sent_is_printed(self):
         names = "subjectAltName=" + ",".join(f"DNS:n{n}.{'x' * 50}.example.org" for n in range(3000))
@@ -227,7 +235,7 @@ class CertificateTest(unittest.TestCase):
         big = https(*self.root.sign("big", names))
         with server(bad) as one, server(big) as two:
             routes = [{**route(HOST, "web-1", port), "origin": "127.0.0.1"} for port in (one, two)]
-            ran = subprocess.run([sys.executable, str(ROLE / "files/origins.py"), json.dumps(routes)], capture_output=True, text=True, timeout=120, check=True)
+            ran = subprocess.run([sys.executable, str(ROLE / "files/origins.py"), json.dumps(routes), "1"], capture_output=True, text=True, timeout=120, check=True)
         self.assertEqual(ran.stderr, "")
         self.assertEqual(set(json.loads(ran.stdout)), {"problems"})
         self.assertEqual([sorted(found) for found in json.loads(ran.stdout)["problems"]], [["hostname", "port", "problem", "vm"]] * 2)
@@ -282,6 +290,29 @@ class WhichRoutesTest(unittest.TestCase):
         self.instance.services([APP])
         self.assertEqual(self.check([APP, SHOP], new=True), [HOST])  # tried again after it was installed
 
+    def test_one_held_back_stays_as_it_was_and_is_new_again_the_next_time(self):
+        """As when the route that is removed isn't the one in trouble, or two are."""
+        self.instance.services([APP, WWW])
+        moved = {**APP, "port": 8443}
+        given = {"tunnel": TUNNEL, "routes": [moved, SHOP], "copy": None, "renamed": [], "held": ["app.example.net", HOST]}
+        self.state.apply(given)
+        self.assertEqual(self.instance.file["routes"], [APP])
+        self.assertIn("web-1-vm.example.net:443", self.instance.config)
+        self.assertNotIn(HOST, self.instance.config)
+        self.assertEqual([r["had"] for r in self.state.plan({**given, "held": []})["check"]], [True, False])
+        self.assertEqual(self.check([moved, SHOP]), ["app.example.net", HOST])
+        self.assertTrue(self.state.plan({**given, "held": []})["changed"])  # and is said to differ from main
+        self.state.apply({**given, "held": []})
+        self.assertEqual(self.instance.file["routes"], [moved, SHOP])
+
+    def test_one_held_back_goes_to_its_instances_new_name_after_a_rename(self):
+        self.instance.services([APP, SHOP])
+        self.instance.renamed = [{"at": "2026-12-20T00:00:00.000000Z", "from": "web-1", "to": "app-1"}]
+        named = {"vm": "app-1", "origin": "app-1-vm.example.net"}
+        self.state.apply({"tunnel": TUNNEL, "routes": [{**APP, **named, "port": 8443}, SHOP], "copy": None, "renamed": self.instance.renamed, "held": ["app.example.net"]})
+        self.assertIn("https://app-1-vm.example.net:443", self.instance.config)
+        self.assertNotIn("web-1-vm", self.instance.config)
+
     def test_one_in_maintenance_isnt_looked_at_until_it_comes_back(self):
         self.instance.services([APP])
         self.instance.page = True
@@ -322,6 +353,17 @@ class PlaysTest(unittest.TestCase):
         for check, applies, there in (([APP], True, True), ([], True, False), ([APP], False, False)):
             given = {"cloudflare_tunnel_plan": {"stdout": json.dumps({"check": check})}, "ansible_check_mode": not applies}
             self.assertIs(all(templated("{{ " + when + " }}", **given) for when in look["when"] if "skipped" not in when), there)
+
+    def test_a_run_that_holds_back_goes_on_with_the_rest(self):
+        role = list(flat(tasks("roles/cloudflare_tunnel/tasks/main.yml")))
+        look, hold = (next(t for t in role if t["name"].startswith(name)) for name in (self.ORIGINS, "Hold back"))
+        self.assertGreater(role.index(hold), role.index(look))
+        for given in (True, False):
+            self.assertIs(templated(look["vars"]["cloudflare_tunnel_check_only"], cloudflare_tunnel_hold=given), given)
+        found = {"cloudflare_tunnel_origins": {"stdout": json.dumps({"problems": [{"hostname": HOST}]})}}
+        self.assertEqual(templated(hold["ansible.builtin.set_fact"]["cloudflare_tunnel_held"], **found), [HOST])
+        write = next(t for t in role if t["name"].startswith("Write the routes"))
+        self.assertEqual(templated(write["vars"]["cloudflare_tunnel_given"]["held"], cloudflare_tunnel_held=[HOST]), [HOST])
 
     def test_it_stops_on_any_problem_but_where_it_is_only_asked(self):
         _run, say, stop = tasks("roles/cloudflare_tunnel/tasks/origins.yml")

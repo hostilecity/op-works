@@ -80,7 +80,7 @@ module Runs
     # Why its app isn't ready to come back (TUNNEL-ORIGIN-CERT), in the console's own words.
     def origin_reason(run)
       problems = reported_origins(run, Array(@hostvars["cloudflare_tunnel_routes"]))
-      problems.present? ? origin_words(problems) : "#{@switch.app}'s certificate couldn't be checked. Read the log, then try again."
+      problems.present? ? problems.first(3).map(&:words).join(" ") : "#{@switch.app}'s certificate couldn't be checked. Read the log, then try again."
     end
 
     def ended(run, log, tunnel, outcome, why)

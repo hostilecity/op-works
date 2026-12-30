@@ -35,10 +35,19 @@ A test fails when the role's version changes, so that the source is read again.
 2. **Before the merge.** Neither goes on, and nothing is merged. Only an app that doesn't answer while the change still has rules to add is left to the next look.
 3. **After the rules, before anything moves:** before Terraform touches a DNS record, and before cloudflared gets the route. The role looks once more itself just before it writes, also when it is run by hand. A stop here leaves the old route serving. The change is merged, and Plan again goes on with it once the certificate is right.
 
+## A route that isn't the change's own
+
+A change that stops at 3 is merged. If he then rejects it, main still has the route, and a play would serve it. So it stops every other change of that tunnel's instance, which says so: "Another route on this tunnel, shop.example.net, isn't ready. web-1's certificate doesn't cover shop.example.net. Add that name to it, or remove that route, then try again."
+
+**Removing a route is never stopped by this,** or two such routes would keep each other there. The role holds back a route that cloudflared wouldn't take: its hostname keeps the route it had on the instance, or has none. The change's page says which hostname was held back, why, and what brings its route. It is looked at again the next time, and the services check says that the instance differs from main. A rename's tunnel step does the same, so it doesn't stop halfway.
+
+The sign-in guard ([ONLINE-ONE-CHANGE](online-one-change.md)) goes by the hostnames in main's file, so it sees one that is held back too.
+
 ## Decided here, for the owner to change
 
-- **An app that is down stops the change** at 2 and 3. The old route still serves, so waiting costs nothing, while a certificate that nobody has seen may be the wrong one. It is asked three times, two seconds apart, so a restart doesn't count.
+- **An app that is down stops the change** at 2 and 3. The old route still serves, so waiting costs nothing, while a certificate that nobody has seen may be the wrong one. It is asked three times, two seconds apart, so a restart doesn't count. After the change's own rules it is asked twelve times, as OPNsense may take a while to know the name in a new alias.
 - **An instance in maintenance isn't checked,** as its visitors get the page. A route that came or changed meanwhile is remembered on the tunnel's instance, and is checked when maintenance is turned off. If it isn't right, the page stays and the reason is given. Routes that served before are not checked then.
+- **Only a route's removal and a rename hold a route back.** Every other change is refused, with both ways out. Holding back for those too would let a change end as applied while main has a route that isn't live.
 - **A renamed instance** is the same app, so its routes aren't checked.
 
 ## What the app sends is untrusted

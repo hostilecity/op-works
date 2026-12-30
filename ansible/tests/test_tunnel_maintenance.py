@@ -1064,7 +1064,7 @@ class PlaysTest(unittest.TestCase):
             command = Templar(loader=DataLoader(), variables=found).template(trust_as_template(compare["ansible.builtin.script"]["cmd"]))
             words = shlex.split(command)
             self.assertEqual(words[:2], ["tunnel_state.py", "plan"])
-            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "answers": None, "renamed": None, "new": False})
+            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "answers": None, "renamed": None, "new": False, "held": []})
         write = next(t for t in self.role if t["name"].startswith("Write the routes"))
         self.assertEqual(write["vars"], compare["vars"])
         self.assertIn("not ansible_check_mode", write["when"])
