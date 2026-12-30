@@ -1,5 +1,5 @@
-<%# Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html): what needs the owner, his network, the room left and the
-    newest changes, of every tenant. Read from what the console has recorded when the page loads. %>
+<%# Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html): what needs the owner, the room left and the newest
+    changes, of every tenant. Read from what the console has recorded when the page loads. %>
 <% content_for :title, "Overview" %>
 <% content_for :own_header, "1" %>
 <%# A live refresh morphs the page in place, keeping the scroll (review R83-1). %>
@@ -12,7 +12,6 @@
     <%= link_to new_vm_request_path, class: "btn" do %><%= icon(:plus, size: 18) %>Request instance<% end %>
   </div>
   <%= render "pages/needs_you", items: needs_you.by_urgency, all: params[:show] == "all" %>
-  <%= render "pages/network", map: overview_network %>
   <div class="pair">
     <section class="pn" aria-labelledby="capacity_heading">
       <div class="h"><h2 id="capacity_heading">Capacity</h2><%= link_to "Details", sizes_path, "aria-label": "Capacity details" %></div>

@@ -828,7 +828,7 @@
   .ov .top p { margin: 4px 0 0; color: #5f6368; }
   .ov .top p a { color: #1967d2; }
   .ov .top .btn { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; border-radius: 8px; white-space: nowrap; }
-  .ov .needs, .ov .net, .ov .pn { background: #fff; border: 1px solid #dde2e8; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
+  .ov .needs, .ov .pn { background: #fff; border: 1px solid #dde2e8; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
   .ov .you { columns: 2; column-gap: 0; column-rule: 1px solid #e9edf1; overflow: hidden; }
   .ov .you.one { columns: 1; }
   .ov .you li { break-inside: avoid; box-shadow: 0 -1px #e9edf1; }
@@ -843,49 +843,6 @@
   .ov .go { font-weight: 500; color: #1967d2; white-space: nowrap; }
   .ov .more { display: flex; align-items: center; justify-content: center; height: 44px; border-top: 1px solid #dde2e8; font-weight: 500; color: #1967d2; }
   .ov .more.phone { display: none; }
-  .ov .net { padding: 18px 20px 20px; container-type: inline-size; }
-  .ov .mh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-  .ov .key { display: flex; align-items: center; font-size: 12.5px; color: #5f6368; }
-  .ov .key i { width: 9px; height: 12px; border-radius: 2px; margin: 0 6px 0 16px; background: #e7ebf0; }
-  .ov .key i.r, .ov .slots .r { background: #1e8e5a; }
-  .ov .key i.o, .ov .slots .o { background: #9aa5b1; }
-  .ov .stage { display: block; width: 100%; max-width: 1180px; margin: 0 auto; }
-  .ov .lane.pub { fill: #f0f5fe; }
-  .ov .lane.pro { fill: #eef7f4; }
-  .ov .lane.pri { fill: #f3f1f9; }
-  .ov .band.pub { background: #f0f5fe; }
-  .ov .band.pro { background: #eef7f4; }
-  .ov .band.pri { background: #f3f1f9; }
-  .ov h3 { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
-  .ov h3.pub { color: #174ea6; }
-  .ov h3.pro { color: #0b6b55; }
-  .ov h3.pri { color: #4b3f91; }
-  .ov .stage h3 { padding: 17px 20px; }
-  .ov .stage p { padding: 0 20px; color: #5f6368; font-size: 13.5px; }
-  .ov .l { fill: none; stroke: #8b99a8; stroke-width: 1.6; }
-  .ov marker path { fill: none; stroke: #8b99a8; stroke-width: 1.6; }
-  .ov .own { visibility: hidden; pointer-events: none; }
-  .ov .own .l { stroke: #1967d2; stroke-width: 2; }
-  .ov #net_tip_on path { stroke: #1967d2; stroke-width: 1.8; }
-  .ov .at { overflow: visible; }
-  .ov .at:hover + .own, .ov .at:focus-within + .own { visibility: visible; }
-  .ov .pts rect { fill: #fff; stroke: #c3ccd5; }
-  .ov .pts text { font-size: 11.5px; font-weight: 500; fill: #3c4043; text-anchor: middle; }
-  .ov .nd { display: block; height: 100%; padding: 11px 14px; background: #fff; border: 1px solid #cfd7df; border-radius: 10px; color: #202124; text-decoration: none; }
-  .ov .nd:hover, .ov .nd:focus-visible { border-color: #1967d2; box-shadow: 0 0 0 3px #d2e3fc; outline: 0; }
-  .ov .nd strong { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ov .nd small { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ov .nd .o1 { color: #3c4043; font-weight: 500; margin-right: 4px; }
-  .ov .slots { display: flex; gap: 2.5px; margin: 7px 0 4px; min-height: 11px; }
-  .ov .slots i { flex: 0 1 calc((100% - 30px) / 13); height: 11px; border-radius: 2px; background: #e7ebf0; }
-  .ov .cards { display: grid; gap: 12px; }
-  .ov .band { border-radius: 12px; padding: 14px; }
-  .ov .band > p { padding-top: 8px; color: #5f6368; font-size: 13.5px; }
-  .ov .band ul { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
-  .ov .nd small.co { margin-top: 5px; padding-top: 6px; border-top: 1px solid #eef1f4; color: #3c4043; white-space: normal; }
-  .ov .unplaced { margin-top: 12px; font-size: 12.5px; color: #5f6368; }
-  @container (width >= 820px) { .ov .drawn .cards { display: none; } }
-  @container (width < 820px) { .ov .stage { display: none; } }
   .ov .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
   .ov .pn { padding: 18px 20px; margin: 0; }
   .ov .pn .h { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
@@ -911,12 +868,10 @@
     .ov h1 { font-size: 23px; }
     .ov .top { flex-wrap: wrap; gap: 12px; }
     .ov .top .btn { margin: 0; flex: 1 1 100%; justify-content: center; }
-    .ov .needs, .ov .net { margin-bottom: 14px; }
+    .ov .needs { margin-bottom: 14px; }
     .ov .you a { padding: 11px 14px; }
     .ov .needs:not(.all) .you li:nth-child(n+5), .ov .more.wide { display: none; }
     .ov .more.phone { display: flex; }
-    .ov .net { padding: 16px; }
-    .ov .slots i { height: 14px; }
     .ov .pair { gap: 14px; }
   }
 
