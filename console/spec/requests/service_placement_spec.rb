@@ -135,7 +135,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     get instance_path(db, tab: "services", install: "plausible")
     dump("plausible-install")
     expect(dialog.at_css("label[for=services_request_inputs_plausible_hostname]").text).to eq("Public hostname")
-    expect(dialog.text.squish).to include("Leave it empty to open it only on your own network", "The first person to open it makes the first account")
+    expect(dialog.text.squish).to include("Empty means it's opened at this instance's own address", "The first person to open it makes the first account")
 
     install_plausible = ->(hostname) { post install_service_instance_path(db), params: { services_request: { service: "plausible", inputs: { plausible: { hostname:, data_volume: "data" } } } } }
     install_plausible.("https://stats.example.com")

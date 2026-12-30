@@ -2,7 +2,7 @@
 name: plausible
 title: Plausible
 version: 1
-description: Privacy-friendly web analytics for your sites, with its own databases. Needs an instance with 2 GB of memory or more.
+description: Privacy-friendly web analytics for your sites, with its own databases. Needs an instance with 2 GB of memory or more. The first person to open it makes the first account.
 summary: Web analytics for your sites. Needs 2 GB of memory.
 installed_by: ansible
 category: monitoring
@@ -38,8 +38,8 @@ inputs:
     type: hostname
     required: false
     description: >-
-      Such as stats.example.com, routed to port 8000 here. Leave it empty to open it only on your own network, at this
-      instance's address and port 8000. The first person to open it makes the first account.
+      Such as stats.example.com, routed to port 8000 here. Empty means it's opened at this instance's own address, port
+      8000, over your own network, and any route to it should go. The first person to open it makes the first account.
   data_volume:
     label: Data
     type: volume

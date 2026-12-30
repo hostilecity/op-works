@@ -21,13 +21,13 @@ With no hostname (owner, 2026-12-30) it is opened only on the owner's own networ
 
 Visitors' browsers can't reach it there. The site passes the script and `/api/event` on to it from its own server, with each visitor's address in `X-Plausible-IP`.
 
-Renaming the instance changes the address, on its next services run. Adding a hostname later, or taking it away, is an edit of its settings.
+Renaming the instance changes the address: check its services afterwards and approve what they show, then change the address wherever the site's own server has it. Adding a hostname later, or taking it away, is an edit of its settings. Taking it away doesn't remove its tunnel route: remove that too, or Plausible stays public there with live pages that don't work.
 
 ## Opening it the first time
 
 1. With a hostname, route it to port 8000 on the instance (Cloudflare Tunnel's Routes, `http`).
 2. Open it and make the first account **right away**: until then, whoever opens it first can. After that, only people it invites can register.
-3. Add each site, and put its script on the site.
+3. Add each site, and put its script on the site (without a hostname, the site's server passes page views on instead).
 
 If Cloudflare Access is put in front of the hostname, `/js/*` and `/api/event` need a bypass, or no visit is counted.
 
