@@ -66,9 +66,8 @@ module Runs
         refuse_unreached!(name)
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?
 
-        read = https_routes(content).any? ? routes_read(change.root, name) : {}
         after = run.log_lines.maximum(:position) || 0
-        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content, rebuilt: (change if change.kind == "rebuild"))), check: false, extra_vars: (read.merge(HOLD) if read.any?))
+        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content, rebuilt: (change if change.kind == "rebuild"))), check: false, extra_vars: routes_read(change.root, name, routes_in(YAML.safe_load(content))))
         drop_unused_host(run, log, change.root, name)
         refuse_unreached!(name)
         raise Runs::Failure.new("exit_status", "Ansible didn't finish installing #{name}'s services: #{unfinished(recap)}") unless recap&.finished?

@@ -892,7 +892,7 @@ class CommandTest(unittest.TestCase):
                 code = on.state.main(["tunnel_state.py", *argv])
             return code, json.loads(printed.call_args.args[0])
 
-        self.assertEqual(main("plan", given), (0, {"check": [], "changed": True, "page": False, "maintenance": []}))
+        self.assertEqual(main("plan", given), (0, {"check": [], "rebuilt": False, "changed": True, "page": False, "maintenance": []}))
         self.assertIsNone(on.config)
         self.assertEqual(main("apply", given)[0], 0)
         self.assertEqual(main("stale"), (0, {"stale": True}))
@@ -1059,7 +1059,7 @@ class PlaysTest(unittest.TestCase):
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
         for given, expected in (({}, None), ({"cloudflare_tunnel_maintenance": []}, []), ({"cloudflare_tunnel_maintenance": ["web-1"]}, ["web-1"])):
             found = {"cloudflare_tunnel_id": TUNNEL, "cloudflare_tunnel_routes": ROUTES, "cloudflare_tunnel_maintenance": defaults["cloudflare_tunnel_maintenance"],
-                     "cloudflare_tunnel_renamed": defaults["cloudflare_tunnel_renamed"], "cloudflare_tunnel_maintenance_answers": defaults["cloudflare_tunnel_maintenance_answers"], "cloudflare_tunnel_new": defaults["cloudflare_tunnel_new"], "cloudflare_tunnel_hold": defaults["cloudflare_tunnel_hold"], "cloudflare_tunnel_before": defaults["cloudflare_tunnel_before"], **given}
+                     "cloudflare_tunnel_renamed": defaults["cloudflare_tunnel_renamed"], "cloudflare_tunnel_maintenance_answers": defaults["cloudflare_tunnel_maintenance_answers"], "cloudflare_tunnel_new": defaults["cloudflare_tunnel_new"], "cloudflare_tunnel_instances": {}, "cloudflare_tunnel_before": defaults["cloudflare_tunnel_before"], **given}
             found["cloudflare_tunnel_given"] = {k: trust_as_template(v) for k, v in compare["vars"]["cloudflare_tunnel_given"].items()}
             command = Templar(loader=DataLoader(), variables=found).template(trust_as_template(compare["ansible.builtin.script"]["cmd"]))
             words = shlex.split(command)

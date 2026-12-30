@@ -189,7 +189,7 @@
           renamed: "{{ cloudflare_tunnel_renamed }}"
           new: "{{ cloudflare_tunnel_new }}"
           held: "{{ cloudflare_tunnel_held | default([]) }}"
-          instances: "{{ cloudflare_tunnel_instances if cloudflare_tunnel_hold else {} }}"
+          instances: "{{ cloudflare_tunnel_instances }}"
           before: "{{ cloudflare_tunnel_before }}"
       register: cloudflare_tunnel_plan
       check_mode: false
@@ -201,18 +201,21 @@
       ansible.builtin.include_tasks: origins.yml
       vars:
         cloudflare_tunnel_check: "{{ (cloudflare_tunnel_plan.stdout | from_json).check }}"
-        cloudflare_tunnel_check_only: "{{ cloudflare_tunnel_hold }}"
+        cloudflare_tunnel_check_only: "{{ cloudflare_tunnel_hold or cloudflare_tunnel_rebuilt }}"
       when:
         - not ansible_check_mode
         - cloudflare_tunnel_plan is not skipped
         - (cloudflare_tunnel_plan.stdout | from_json).check | length > 0
 
-    # The rest goes on, with these routes as they were on the instance.
+    # The rest goes on, with these routes as they were on the instance. On a rebuilt one, an app that doesn't answer isn't a reason: its
+    # route may have been served after the console's last read.
     - name: Hold back the routes that cloudflared would answer 502 for
       ansible.builtin.set_fact:
-        cloudflare_tunnel_held: "{{ (cloudflare_tunnel_origins.stdout | from_json).problems | map(attribute='hostname') | list }}"
+        cloudflare_tunnel_held: >-
+          {{ (cloudflare_tunnel_origins.stdout | from_json).problems
+          | rejectattr('problem', 'in', ['silent', 'unknown'] if cloudflare_tunnel_rebuilt else []) | map(attribute='hostname') | list }}
       when:
-        - cloudflare_tunnel_hold
+        - cloudflare_tunnel_hold or cloudflare_tunnel_rebuilt
         - cloudflare_tunnel_origins is defined
 
     # One that doesn't start stops only a hostname that would newly go to it, which the next task sees to: every other

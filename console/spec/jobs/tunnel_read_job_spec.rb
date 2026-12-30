@@ -77,6 +77,9 @@ RSpec.describe Runs::TunnelReadJob do
     answer(report.merge("live" => { "routes" => nil })) # rebuilt, and nothing installed yet
     read
     expect(tunnel.reload.vm["live"]).to eq(kept)
+    answer(report.merge("live" => { "routes" => Array.new(501) { good.merge("hostname" => "n#{_1}.example.net") } })) # no tunnel of the console's has so many
+    read
+    expect(tunnel.reload.vm["live"]).to eq(kept)
     expect(tunnel.live_now).to be_present
     Run.create!(job_type: "service_apply", parameters: {}, root: "apps", state: "succeeded", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
     expect(tunnel.live_now).to be_nil

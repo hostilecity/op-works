@@ -45,11 +45,15 @@ A route that is kept goes to its instance's own address, as main's inventory has
 
 A change keeps main's earlier routes in its record from its first check, so a merged removal that is tried again is still known as one. When that isn't known, as for a change from before this, a refusal gives both ways out.
 
+**Not covered:** an instance that is retired and made again under the same name has the same address, so a kept route leads to the new one.
+
 ## Which routes are served
 
 They may not be all of main's. `ansible/tunnel_read.yml` reads them from the instance's record every 5 minutes, and the console keeps them (`TunnelRead#live`).
 
-- **A rebuilt instance is told what was served before.** The install looks at the other https routes of main, holds back those that cloudflared wouldn't take, and says so on the rebuild's page. So do Check and approve and a rename there, until the instance has a record again. When no read has told the console, all of main's routes are served, as before.
+- **A rebuilt instance is told what was served before.** The install looks at the other https routes of main, holds back those that cloudflared wouldn't take, and says so on the rebuild's page. So does any other change there until the instance has a record again, as stopping would leave every hostname of the tunnel down: only a change's own bad route still stops it.
+- **An app that doesn't answer is no reason to hold back there.** Its route may have been served after the last read.
+- **What the read says is the instance's own word,** so little of it is used: at most 500 routes are kept, only main's hostnames are passed on, and an old route is kept only where main, or a merged change, led that hostname to the same instance, port and scheme. Else the hostname has no route. When no read has told the console, all of main's routes are served, as before.
 - **The app's Overview** says of a hostname whose route isn't served "Not online: its route isn't in place", or "Still goes to db-1: its new route isn't in place". Once services were applied after the last read, it waits for the next one to say so.
 
 The sign-in guard ([ONLINE-ONE-CHANGE](online-one-change.md)) goes by the hostnames in main's file, so it sees one that is held back too.

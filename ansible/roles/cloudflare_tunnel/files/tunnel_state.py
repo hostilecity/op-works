@@ -33,7 +33,8 @@ is new again the next time. "had" in check says which. "instances", each instanc
 is kept goes to its instance's own address there, and is dropped when that isn't known, as it could be another's by now.
 
 "before", which both may be given: the routes that the console last read here, used when there is no record and no configuration. A
-rebuilt instance is then told a route that was never served from one that was. null: not known, and every route counts as served before.
+rebuilt instance is then told a route that was never served from one that was, and plan says "rebuilt": the role holds back there, as
+stopping would leave every hostname down. null: not known, and every route counts as served before.
 
 renamed: the console's renames of instances, oldest first, [{"at", "from", "to"}], or null from a laptop. The names here are
 those of the last run, and one may be another instance's since: the file keeps the time of the last rename it has taken
@@ -435,7 +436,7 @@ def plan(given):
     before = record_before(old, config, given)
     had = {r["hostname"] for r in (before or {"routes": []})["routes"] if r["vm"] in (given.get("instances") or {})}
     check = [{**route, "had": route["hostname"] in had} for route in fresh(before, config, new["routes"], given.get("new")) if route["vm"] not in new["maintenance"]]
-    return {"check": check, "changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
+    return {"check": check, "rebuilt": old is None and before is not None, "changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
 
 
 def apply(given):

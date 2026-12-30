@@ -332,10 +332,12 @@ class WhichRoutesTest(unittest.TestCase):
         self.assertEqual(self.check([moved, SHOP, WWW], before=served(APP, SHOP)), ["app.example.net"])
         self.assertEqual(self.check([APP, SHOP], before=served(APP)), [HOST])
         self.assertEqual(self.check([APP, SHOP], before=[]), ["app.example.net", HOST])
+        self.assertEqual([self.state.plan({"tunnel": TUNNEL, "routes": [APP], **given})["rebuilt"] for given in ({"before": []}, {"before": None}, {"before": [], "new": True})], [True, False, False])
         self.assertEqual(self.check([APP, SHOP], before=served(APP, SHOP), new=True), ["app.example.net", HOST])  # another tunnel's
         self.state.apply({"tunnel": TUNNEL, "routes": [moved, SHOP], "copy": None, "renamed": [], "before": served(APP), "held": ["app.example.net", HOST], "instances": INSTANCES})
         self.assertEqual(self.instance.file["routes"], [APP])  # it goes on where it did
         self.assertEqual(self.check([APP], before=[]), [])  # with a record, that is what counts
+        self.assertIs(self.state.plan({"tunnel": TUNNEL, "routes": [APP], "before": []})["rebuilt"], False)
 
     def test_a_rebuilt_instance_keeps_what_nobody_looked_at_in_maintenance(self):
         self.instance.page = True
@@ -395,26 +397,34 @@ class PlaysTest(unittest.TestCase):
         look, hold = (next(t for t in role if t["name"].startswith(name)) for name in (self.ORIGINS, "Hold back"))
         self.assertGreater(role.index(hold), role.index(look))
         for given in (True, False):
-            self.assertIs(templated(look["vars"]["cloudflare_tunnel_check_only"], cloudflare_tunnel_hold=given), given)
-        found = {"cloudflare_tunnel_origins": {"stdout": json.dumps({"problems": [{"hostname": HOST}]})}}
-        self.assertEqual(templated(hold["ansible.builtin.set_fact"]["cloudflare_tunnel_held"], **found), [HOST])
+            for rebuilt in (True, False):
+                both = {"cloudflare_tunnel_hold": given, "cloudflare_tunnel_rebuilt": rebuilt}
+                self.assertIs(templated(look["vars"]["cloudflare_tunnel_check_only"], **both), given or rebuilt)
+                self.assertIs(templated("{{ " + hold["when"][0] + " }}", **both), given or rebuilt)
+        problems = [{"hostname": HOST, "problem": "name"}, {"hostname": "app.example.net", "problem": "silent"}, {"hostname": "www.example.net", "problem": "unknown"}]
+        found = {"cloudflare_tunnel_origins": {"stdout": json.dumps({"problems": problems})}}
+        held = lambda rebuilt: templated(hold["ansible.builtin.set_fact"]["cloudflare_tunnel_held"], **found, cloudflare_tunnel_rebuilt=rebuilt)
+        self.assertEqual((held(False), held(True)), ([HOST, "app.example.net", "www.example.net"], [HOST]))  # served since the last read, perhaps
+        rebuilt = yaml.safe_load((ROLE / "vars/main.yml").read_text())["cloudflare_tunnel_rebuilt"]
+        self.assertEqual([templated(rebuilt, **({} if out is None else {"cloudflare_tunnel_plan": {"stdout": out}})) for out in ('{"rebuilt": true}', '{"rebuilt": false}', "", None)], [True, False, False, False])
         write = next(t for t in role if t["name"].startswith("Write the routes"))
         given = write["vars"]["cloudflare_tunnel_given"]
         self.assertEqual(templated(given["held"], cloudflare_tunnel_held=[HOST]), [HOST])
         hosts = {"web-1-vm.example.net": {"instance_name": "web-1"}, "web-2-vm.example.net": {"instance_name": "web-2"}}
         instances = templated(yaml.safe_load((ROLE / "vars/main.yml").read_text())["cloudflare_tunnel_instances"], groups={"all": list(hosts)}, hostvars=hosts)
         self.assertEqual(instances, INSTANCES)
-        self.assertEqual([templated(given["instances"], cloudflare_tunnel_hold=hold, cloudflare_tunnel_instances=instances) for hold in (True, False)], [INSTANCES, {}])
+        self.assertEqual(templated(given["instances"], cloudflare_tunnel_instances=instances), INSTANCES)
 
     def test_it_stops_on_any_problem_but_where_it_is_only_asked(self):
         _run, say, stop = tasks("roles/cloudflare_tunnel/tasks/origins.yml")
         problem = {"problems": [{"hostname": HOST, "vm": "web-2", "port": 443, "problem": "name"}]}
         found = {"cloudflare_tunnel_origins": {"stdout": json.dumps(problem)}}
-        self.assertEqual(json.loads(templated(say["ansible.builtin.debug"]["msg"], **found).removeprefix("OP_WORKS_ORIGINS ")), problem)
+        self.assertEqual(json.loads(templated(say["ansible.builtin.debug"]["msg"], **found, cloudflare_tunnel_rebuilt=True).removeprefix("OP_WORKS_ORIGINS ")), {**problem, "rebuilt": True})
         self.assertIs(templated("{{ " + stop["ansible.builtin.assert"]["that"] + " }}", **found), False)
         self.assertIs(templated("{{ " + stop["when"] + " }}"), True)
         self.assertIs(templated("{{ " + stop["when"] + " }}", cloudflare_tunnel_check_only=True), False)
         ask = tasks("tunnel_origins.yml")[-1]
+        self.assertIs(templated(ask["vars"]["cloudflare_tunnel_rebuilt"], tunnel_origins_plan={"stdout": '{"rebuilt": true}'}), True)
         self.assertEqual((ask["vars"]["cloudflare_tunnel_check_only"], ask["ansible.builtin.include_role"]["tasks_from"]), (True, "origins"))
 
     def test_each_task_of_the_question_runs_in_a_check_and_changes_nothing(self):

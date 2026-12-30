@@ -4,3 +4,5 @@ cloudflare_tunnel_package_later: "{{ ansible_check_mode and not cloudflare_tunne
 cloudflare_tunnel_unit_later: "{{ ansible_check_mode and not cloudflare_tunnel_unit.stat.exists }}"
 # Each instance's address by its name, as the inventory of main has it (TUNNEL-ORIGIN-CERT).
 cloudflare_tunnel_instances: "{{ dict(groups['all'] | map('extract', hostvars, 'instance_name') | zip(groups['all'])) }}"
+# An instance with no record of its routes, though the console knows which it served.
+cloudflare_tunnel_rebuilt: "{{ (cloudflare_tunnel_plan.stdout | default('{}', true) | from_json).rebuilt | default(false) }}"

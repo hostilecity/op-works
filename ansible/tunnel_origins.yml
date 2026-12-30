@@ -44,3 +44,4 @@
       vars:
         cloudflare_tunnel_check: "{{ (tunnel_origins_plan.stdout | from_json).check }}"
         cloudflare_tunnel_check_only: true
+        cloudflare_tunnel_rebuilt: "{{ (tunnel_origins_plan.stdout | from_json).rebuilt }}"

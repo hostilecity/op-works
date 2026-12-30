@@ -22,6 +22,7 @@ module Runs
     UUID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
     VERSION = /\A\d{4}\.\d{1,2}\.\d{1,3}\z/
     RENAMED = /\A\d{4}-\d\d-\d\dT[\d:.]{15}Z\z/ # the last rename that the tunnel's record has taken in (Maintenance.renamed)
+    ROUTES = 500 # more than any tunnel has: a longer list isn't kept
     ROUTE = %w[hostname vm port scheme].freeze
     LOCATION = /\A[a-z]{3}\d{2}\z/
 
@@ -88,7 +89,7 @@ module Runs
     # The routes that are served, as the instance's record has them, or nothing when it has none (TunnelRead.record! then keeps the last).
     def live(report)
       given = report["live"].to_h
-      return {} unless given["routes"].is_a?(Array)
+      return {} unless given["routes"].is_a?(Array) && given["routes"].size <= ROUTES
 
       routes = given["routes"].grep(Hash).map { _1.slice(*ROUTE) }.select { ServiceCatalog::HOSTNAME.match?(_1["hostname"].to_s) && Generated::InstanceFile::NAME.match?(_1["vm"].to_s) && _1["port"].is_a?(Integer) && ServiceCatalog::SCHEMES.include?(_1["scheme"]) }
       { "live" => { "routes" => routes, "unchecked" => Array(given["unchecked"]) & routes.pluck("hostname"), "renamed" => given["renamed"].to_s[RENAMED].to_s, "at" => Time.current.utc.iso8601(6) } }
