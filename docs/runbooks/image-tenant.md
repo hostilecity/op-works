@@ -18,7 +18,7 @@ Built into every tenant: an address (DHCP), DNS, time, and SSH from `tenant_mana
 | `deb.debian.org` | 80 | Debian's packages, security updates too | Outbound, to the alias `Debian` |
 | `archive.ubuntu.com` and `security.ubuntu.com` | 80 | Ubuntu's packages and security updates. Only for Ubuntu builds | Outbound, to an alias you make with both names |
 | `raw.githubusercontent.com` | 443 | The fleet agent's keys, in the test boot | Outbound, to the alias `GitHub_content` |
-| fleet-cmdb | 443 | The agent release, in the test boot | Outbound, to **An instance's exposed port**: fleet's HTTPS |
+| Fleet Security | 443 | The agent release, in the test boot | Outbound, to **An instance's exposed port**: fleet's HTTPS |
 
 **The preseed server:**
 
@@ -49,6 +49,6 @@ Before each build the console makes `check-<version>` there from an image of the
 | "couldn't be checked: Terraform couldn't create or start" | The port group's name, and that the console's ESXi account may use it. The run's log has Terraform's own words: a wait for an address that timed out is DHCP, as above |
 | "couldn't be removed" | Delete `check-<version>` in the ESXi host client, then build again |
 
-If fleet-cmdb's releases can't be read, the last two rows of step 2 aren't tried, as the test boot skips them too. With no image of that system yet, nothing is checked: before the first Ubuntu build, look by hand ([ubuntu-image.md](ubuntu-image.md)).
+If Fleet Security's releases can't be read, the last two rows of step 2 aren't tried, as the test boot skips them too. With no image of that system yet, nothing is checked: before the first Ubuntu build, look by hand ([ubuntu-image.md](ubuntu-image.md)).
 
 **To go back:** remove `IMAGE_BUILD_NETWORK` and run Deploy again.

@@ -8,7 +8,7 @@ module Runs
   # first_boot.yml waits for SSH and cloud-init, then playbook.yml installs every service the file names, dependencies
   # first. A failure leaves the VM created: its Services tab shows Install failed, with Retry, which runs this again.
   # The fleet agent picked at request installs here like any service, with a one-time token the worker gets from
-  # fleet-cmdb first (FLEET-AGENT-SERVICE, Runs::FleetEnrollment).
+  # Fleet Security first (FLEET-AGENT-SERVICE, Runs::FleetEnrollment).
   # A rebuilt instance with Cloudflare Tunnel gets its credential back here, as its new system disk has none
   # (TUNNEL-REBUILD, Runs::TunnelCredential). Its record of which routes it served is gone too: one of main's that it didn't, as the last
   # read found, is looked at, and held back when cloudflared wouldn't take its app (TUNNEL-ORIGIN-CERT, Runs::OriginWork).

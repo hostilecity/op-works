@@ -32,7 +32,7 @@ class Integration < ApplicationRecord
   # Integrations::Checks::StateBucket.prefixes.
   def set_up? = credential? && missing_fields.empty?
 
-  # The required fields with no saved value: on an integration saved before a field was added (fleet-cmdb's public
+  # The required fields with no saved value: on an integration saved before a field was added (Fleet Security's public
   # dashboard address, owner 2026-12-17), what to add before it counts as set up again.
   def missing_fields = catalog.fields.reject { _1.saved?(settings) || _1.optional }
 
@@ -120,7 +120,7 @@ class Integration < ApplicationRecord
   end
 
   # Runs that can't succeed without the connection. A plan reaches vSphere and Cloudflare only for a root that has instances.
-  # fleet-cmdb isn't among them: a run goes on without it, so what it read last says so (Instance#fleet_read_at).
+  # Fleet Security isn't among them: a run goes on without it, so what it read last says so (Instance#fleet_read_at).
   ON_THE_INSTANCE = %w[size_check service_check backup_check postgres_read docker_read ssh_keys_read].freeze
   WORK = {
     "vsphere" => ->(runs) { runs.where(job_type: "plan", root: Instance.current.where(in_state: true).select(:tenant)) },

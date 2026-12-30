@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Operator sign-in (P1-ACCESS, FR-S.3, ADR 0006; mockup signin.html). Ported from fleet-cmdb.
+# Operator sign-in (P1-ACCESS, FR-S.3, ADR 0006; mockup signin.html). Ported from Fleet Security.
 RSpec.describe "Operator sign-in", type: :request do
   COOKIE = "_homelab_console_session".freeze
 

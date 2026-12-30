@@ -22,7 +22,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 - Other users, billing, quotas per user, or multi-tenancy. This is one operator's cloud; a second operator may be added (FR-S.3), not tenants.
 - Kubernetes, autoscaling, live migration, or high availability for the console itself.
 - Hypervisors other than vSphere. The provider layer is an interface so another could be added later; none is built.
-- Replacing fleet-cmdb. The console never stores inventory or evaluates CIS rules; it reads fleet-cmdb.
+- Replacing fleet-cmdb (Fleet Security in the console and the runbooks since 2026-12-30; the ADRs, specs and code keep the old name). The console never stores inventory or evaluates CIS rules; it reads fleet-cmdb.
 - Application deploys, application runtime secrets, and linking app repositories. Shadetree, fleet-cmdb and other apps keep their own GitHub Actions deploys; deploys may be revisited later as a separate decision.
 - Application-specific cloud config (for example Shadetree's SES mailer, email routing and Cloudflare email Worker). It lives in the application's own repository and is run there by hand (FR-0.5).
 - Free-form commands. No screen accepts a shell command, script, playbook path or Terraform snippet.

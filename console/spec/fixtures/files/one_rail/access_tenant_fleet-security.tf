@@ -14,7 +14,7 @@ module "access_tenant_fleet-security" {
   }
 
   rules = [
-    { id = "rec25d6", from = "tenant", note = "Fleet agents report to fleet-cmdb", source = "shadetree", targets = [{ id = "t9b193e", vm = "fleet", port = "https" }] },
+    { id = "rec25d6", from = "tenant", note = "Fleet agents report to Fleet Security", source = "shadetree", targets = [{ id = "t9b193e", vm = "fleet", port = "https" }] },
     { id = "r41e069", from = "tenant", note = "To connect to fleet security", source = "homealert", targets = [{ id = "t72903d", vm = "fleet", port = "https" }] },
     { id = "r3f8daf", from = "tenant", source = "op-works", targets = [{ id = "tc63df3", vm = "fleet", port = "https" }] },
     { id = "r5fbf73", from = "tenant", source = "platform", targets = [{ id = "t740c51", vm = "fleet", port = "https" }] },

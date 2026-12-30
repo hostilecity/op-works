@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# The worker's fleet-cmdb client (ADR 0015), against fleet-cmdb's operator API contract (its docs/api/operator), stubbed.
+# The worker's Fleet Security client (ADR 0015), against Fleet Security's operator API contract (its docs/api/operator), stubbed.
 RSpec.describe Integrations::FleetCmdb do
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
   let(:api) { "https://fleet.example.lan/api/operator/v1" }
@@ -23,13 +23,13 @@ RSpec.describe Integrations::FleetCmdb do
     expect(stub).to have_been_made.once
   end
 
-  it "turns fleet-cmdb's errors into Refused with its code, the existing host's id and Retry-After" do
+  it "turns Fleet Security's errors into Refused with its code, the existing host's id and Retry-After" do
     stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 377))
     expect { client.preregister(name: "a", hostname: "a", description: "d") }.to raise_error(described_class::Refused) { |e|
-      expect(e).to have_attributes(status: 409, code: "host_exists", host_id: 377, message: "fleet-cmdb answered HTTP 409 (host_exists)")
+      expect(e).to have_attributes(status: 409, code: "host_exists", host_id: 377, message: "Fleet Security answered HTTP 409 (host_exists)")
     }
     stub_request(:post, "#{api}/hosts/377/enrollment_token").with(body: "{}").to_return(status: 502, body: "<html>bad gateway</html>")
-    expect { client.enrollment_token(377) }.to raise_error(described_class::Refused) { |e| expect(e).to have_attributes(status: 502, code: nil, message: "fleet-cmdb answered HTTP 502") }
+    expect { client.enrollment_token(377) }.to raise_error(described_class::Refused) { |e| expect(e).to have_attributes(status: 502, code: nil, message: "Fleet Security answered HTTP 502") }
     stub_request(:post, "#{api}/hosts/377/enrollment_token").to_return(json({ error: "not an object" }, status: 500))
     expect { client.enrollment_token(377) }.to raise_error(described_class::Refused) { expect(_1.code).to be_nil }
   end
@@ -61,9 +61,9 @@ RSpec.describe Integrations::FleetCmdb do
     described_class.new(settings: { "url" => "https://fleet.example.lan", "dashboard_url" => "https://fleet.example.com", "certificate_sha256" => pin }, credential:)
   end
 
-  it "never sends the credential to fleet-cmdb's public dashboard name, whatever was saved (review R107-S4)" do
+  it "never sends the credential to Fleet Security's public dashboard name, whatever was saved (review R107-S4)" do
     expect { described_class.new(settings: { "url" => "https://FLEET.example.com", "dashboard_url" => "https://fleet.example.com" }, credential:) }
-      .to raise_error(Runs::Failure, "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations")
+      .to raise_error(Runs::Failure, "Fleet Security's API address is its public dashboard name: save its private agent hostname in Settings, Integrations")
     expect { described_class.new(settings: { "url" => "https://fleet.example.lan", "dashboard_url" => "https://fleet.example.com" }, credential:) }.not_to raise_error
   end
 
@@ -82,10 +82,10 @@ RSpec.describe Integrations::FleetCmdb do
 
   it "refuses answers that aren't what the contract says, without showing them" do
     stub_request(:post, "#{api}/hosts/1/enrollment_token").to_return(json({ host:, enrollment_token: { token: "short", expires_at: "x" } }, status: 201))
-    expect { client.enrollment_token(1) }.to raise_error(Integrations::Http::Unreachable, "fleet-cmdb's answer had no enrollment token")
+    expect { client.enrollment_token(1) }.to raise_error(Integrations::Http::Unreachable, "Fleet Security's answer had no enrollment token")
     stub_request(:post, "#{api}/hosts/1/enrollment_token").to_return(json({ host:, enrollment_token: { token:, expires_at: "not a time" } }, status: 201))
-    expect { client.enrollment_token(1) }.to raise_error(Integrations::Http::Unreachable, "fleet-cmdb's answer wasn't a host with a token")
+    expect { client.enrollment_token(1) }.to raise_error(Integrations::Http::Unreachable, "Fleet Security's answer wasn't a host with a token")
     stub_request(:get, "#{api}/hosts?hostname=a").to_return(json({ hosts: [ { id: "x" } ] }))
-    expect { client.hosts("a") }.to raise_error(Integrations::Http::Unreachable, "fleet-cmdb's answer wasn't a host")
+    expect { client.hosts("a") }.to raise_error(Integrations::Http::Unreachable, "Fleet Security's answer wasn't a host")
   end
 end

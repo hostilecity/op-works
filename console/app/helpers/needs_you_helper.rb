@@ -2,7 +2,7 @@
 # overview-v2.html): the top bar's bell and the Overview's list, from this one source, so they count the same. It is what
 # waits on him now, read on each page load from what the console already records. Nothing is stored or marked read: an item goes
 # once what caused it is dealt with. Every tenant's items, each saying its tenant (a legacy one with its Legacy tag). One query for each source, however
-# many items; no worker calls, no Terraform, nothing read from GitHub or fleet-cmdb.
+# many items; no worker calls, no Terraform, nothing read from GitHub or Fleet Security.
 module NeedsYouHelper
   # Failed runs of these job types aren't listed: per-instance checks show under Backups and Instances, and integration
   # checks and image builds already raise an Alert that mails the owner.
@@ -142,7 +142,7 @@ module NeedsYouHelper
   end
 
   # Every change whose page says it needs attention (owner, 2026-12-22), oldest first: one that failed, to try again or
-  # resume, and an applied one whose follow-up failed or never started, or whose host isn't retired in fleet-cmdb. It
+  # resume, and an applied one whose follow-up failed or never started, or whose host isn't retired in Fleet Security. It
   # goes when its page says it is settled. A tenant that waits for its interface has its own item, above.
   def needs_you_changes
     ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && (_1.stopped || _1.unanswered?) }.map do |page|

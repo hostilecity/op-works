@@ -524,7 +524,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
   end
 
   # FLEET-AGENT-SERVICE: the fleet agent is a card like the others, installed by Ansible, with no tab; its card says
-  # whether fleet-cmdb has the host online and links there, Remove is on the card and really uninstalls it, after the
+  # whether Fleet Security has the host online and links there, Remove is on the card and really uninstalls it, after the
   # VM's name, and it isn't offered on a family no agent release supports.
   describe "the fleet agent (FLEET-AGENT-SERVICE)" do
     before { fleet_cmdb_dashboard! }
@@ -533,18 +533,18 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
     def agent_card = rows.find { _1.at_css("strong").text == "Fleet agent" }
 
-    it "installs from its card, saying what the tenant must allow out, once fleet-cmdb is set up" do
+    it "installs from its card, saying what the tenant must allow out, once Fleet Security is set up" do
       record("fleet", "docker" => {})
       get instance_path(fleet, tab: "services", install: "fleet_agent")
       dialog = page.at_css("dialog#service_dialog")
       expect(dialog.at_css("h2").text).to eq("Install Fleet agent on fleet")
-      expect(dialog.text.squish).to include("Adds the fleet agent to fleet. fleet-cmdb upgrades it after that.")
-      expect(dialog.at_css(".svc-callout").text).to eq("The fleet agent needs fleet-cmdb set up in Settings, Integrations.") # said before anything is typed
+      expect(dialog.text.squish).to include("Adds the fleet agent to fleet. Fleet Security upgrades it after that.")
+      expect(dialog.at_css(".svc-callout").text).to eq("The fleet agent needs Fleet Security set up in Settings, Integrations.") # said before anything is typed
       expect(dialog.at_css(".svc-df button[type=submit]")["disabled"]).to be_present
       expect(dialog.at_css("select#services_request_inputs_fleet_agent_version")["disabled"]).to be_present
-      expect(dialog.at_css("#services_request_inputs_fleet_agent_version_hint").text).to eq("No release to choose: fleet-cmdb isn't set up in Settings, Integrations.")
+      expect(dialog.at_css("#services_request_inputs_fleet_agent_version_hint").text).to eq("No release to choose: Fleet Security isn't set up in Settings, Integrations.")
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
-      expect(page.at_css("[role=alert]").text).to include("The fleet agent needs fleet-cmdb set up in Settings, Integrations")
+      expect(page.at_css("[role=alert]").text).to include("The fleet agent needs Fleet Security set up in Settings, Integrations")
       expect(ChangeRequest.count).to eq(0)
       expect(a_request(:get, %r{api.github.com/repos/hostilecity/fleet-security})).not_to have_been_made # nothing read until it is set up
 
@@ -558,9 +558,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       expect(change.files.sole["services"]["content"]).to include("fleet_agent:\n  version: 0.3.0").and(satisfy { !_1.include?("token") })
     end
 
-    # Owner, 2026-12-17: the release is chosen at install, the latest fleet-cmdb serves preselected; fleet-cmdb upgrades and
+    # Owner, 2026-12-17: the release is chosen at install, the latest Fleet Security serves preselected; Fleet Security upgrades and
     # rolls back after that. The install is refused while its releases can't be read.
-    it "offers fleet-cmdb's releases in the install dialog, the latest chosen, and installs the one picked" do
+    it "offers Fleet Security's releases in the install dialog, the latest chosen, and installs the one picked" do
       fleet_cmdb!
       stub_fleet_releases(tags: %w[0.1.1 0.2.0 0.3.0 0.4.0], served: %w[0.1.1 0.2.0 0.3.0])
       record("fleet", "docker" => {})
@@ -578,22 +578,22 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       expect(dialog.at_css(".svc-df button[type=submit]")["disabled"]).to be_nil
 
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent", inputs: { fleet_agent: { version: "9.9.9" } } } }
-      expect(page.at_css("[role=alert]").text).to include("Fleet agent 9.9.9 isn't a release fleet-cmdb offers for this instance: choose one of 0.3.0, 0.2.0, 0.1.1.")
+      expect(page.at_css("[role=alert]").text).to include("Fleet agent 9.9.9 isn't a release Fleet Security offers for this instance: choose one of 0.3.0, 0.2.0, 0.1.1.")
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent", inputs: { fleet_agent: { version: "0.4.0" } } } }
-      expect(page.at_css("[role=alert]").text).to include("Fleet agent 0.4.0 isn't a release fleet-cmdb offers")
+      expect(page.at_css("[role=alert]").text).to include("Fleet agent 0.4.0 isn't a release Fleet Security offers")
       expect(ChangeRequest.count).to eq(0)
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent", inputs: { fleet_agent: { version: "0.2.0" } } } }
       expect(ChangeRequest.last.files.sole["services"]["services"]).to eq("docker" => {}, "fleet_agent" => { "version" => "0.2.0" })
     end
 
-    it "refuses the install, saying why, while fleet-cmdb's releases can't be read" do
+    it "refuses the install, saying why, while Fleet Security's releases can't be read" do
       fleet_cmdb!
       stub_request(:get, Integrations::FleetReleases::TAGS).to_return(status: 500, body: "{}")
       record("fleet", "docker" => {})
       get instance_path(fleet, tab: "services", install: "fleet_agent")
       dump("fleet-agent-install-unreadable")
       dialog = page.at_css("dialog#service_dialog")
-      refusal = "fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: GitHub answered HTTP 500 for hostilecity/fleet-security's release tags. Try again."
+      refusal = "Fleet Security's agent releases can't be read, so the release to install can't be chosen: GitHub answered HTTP 500 for hostilecity/fleet-security's release tags. Try again."
       expect(dialog.at_css(".svc-callout").text).to eq(refusal)
       expect(dialog.at_css(".svc-df button[type=submit]")["disabled"]).to be_present
       expect(dialog.at_css("select#services_request_inputs_fleet_agent_version")).to have_attributes(children: be_empty)
@@ -602,18 +602,18 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       expect(ChangeRequest.count).to eq(0)
       stub_fleet_releases(url: "https://fleet.example.lan", tags: %w[0.1.1], served: [])
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
-      expect(page.at_css("[role=alert]").text).to include("fleet-cmdb serves none of the newest agent releases (0.1.1): import one on its Agents page")
+      expect(page.at_css("[role=alert]").text).to include("Fleet Security serves none of the newest agent releases (0.1.1): import one on its Agents page")
       expect(ChangeRequest.count).to eq(0)
     end
 
-    it "shows it installed with where fleet-cmdb has the host, no tab, and Remove on the card, which uninstalls it after the VM's name" do
+    it "shows it installed with where Fleet Security has the host, no tab, and Remove on the card, which uninstalls it after the VM's name" do
       fleet_cmdb!
       stub_fleet_releases
       record("fleet", "docker" => {}, "fleet_agent" => { "version" => "0.2.0" })
       fleet.update!(fleet_host_id: 245, fleet_liveness: "online", fleet_read_at: 10.minutes.ago)
       get instance_path(fleet, tab: "services")
       dump("fleet-agent-installed")
-      expect(card("Fleet agent")).to eq([ "Fleet agent", "Installed", "Online in fleet-cmdb" ])
+      expect(card("Fleet agent")).to eq([ "Fleet agent", "Installed", "Online in Fleet Security" ])
       expect(agent_card.at_css("a[target=_blank]")["href"]).to eq("https://fleet.example.com/?q=fleet")
       expect(agent_card.at_css("a#remove_fleet_agent")["href"]).to eq(instance_path(fleet, tab: "services", remove: "fleet_agent"))
       expect(tabs).to eq(%w[Overview Services Docker Disks Settings]) # the fleet agent has none
@@ -623,25 +623,25 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
         get instance_path(fleet, tab: "services")
         expect([ agent_card.at_css(".ico.#{color}"), agent_card.at_css(".stt.#{kind}") ]).to all(be_present)
       end
-      expect(card("Fleet agent")).to eq([ "Fleet agent", "Offline", "In fleet-cmdb" ])
+      expect(card("Fleet agent")).to eq([ "Fleet agent", "Offline", "In Fleet Security" ])
       fleet.update!(fleet_liveness: nil, fleet_read_at: nil)
       get instance_path(fleet, tab: "services")
-      expect(card("Fleet agent").last).to eq("Not read from fleet-cmdb yet")
+      expect(card("Fleet agent").last).to eq("Not read from Fleet Security yet")
       fleet.update!(fleet_host_id: nil)
       get instance_path(fleet, tab: "services")
       expect(card("Fleet agent").last).to eq("Not pre-registered by the console")
 
-      # No settings to change once installed: fleet-cmdb upgrades and rolls it back (owner, 2026-12-17).
+      # No settings to change once installed: Fleet Security upgrades and rolls it back (owner, 2026-12-17).
       post edit_service_instance_path(fleet), params: { services_request: { service: "fleet_agent", inputs: { fleet_agent: { version: "0.3.0" } } } }
-      expect(page.at_css("[role=alert]").text).to include("Fleet agent has no settings to change: its release is chosen at install, and fleet-cmdb upgrades and rolls it back.")
+      expect(page.at_css("[role=alert]").text).to include("Fleet agent has no settings to change: its release is chosen at install, and Fleet Security upgrades and rolls it back.")
       expect(ChangeRequest.count).to eq(0)
 
       get instance_path(fleet, tab: "services", remove: "fleet_agent")
       dump("fleet-agent-remove")
       dialog = page.at_css("dialog#service_dialog")
       expect(dialog.at_css("h2").text).to eq("Remove Fleet agent from fleet?")
-      expect(dialog.text.squish).to include("This uninstalls the agent and retires fleet's host in fleet-cmdb.",
-                                            "A host that fleet-cmdb had before the console added it is retired there by hand.", "Type fleet to confirm")
+      expect(dialog.text.squish).to include("This uninstalls the agent and retires fleet's host in Fleet Security.",
+                                            "A host that Fleet Security had before the console added it is retired there by hand.", "Type fleet to confirm")
       expect(dialog.at_css(".svc-df button[type=submit]").text).to eq("Uninstall and retire")
       expect(dialog.at_css("a.x")["href"]).to eq(instance_path(fleet, tab: "services"))
       post remove_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" }, confirm_name: "flee" }
@@ -658,7 +658,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       [ [ "applied", "retire_failed" ], [ "applied", nil ], [ "failed", "retiring" ] ].each do |state, fleet_state|
         change.update_columns(state:, fleet_state:)
         post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
-        expect(page.at_css("[role=alert]").text).to include("Change ##{change.id} removed the fleet agent and hasn't retired its host in fleet-cmdb"), [ state, fleet_state ].inspect
+        expect(page.at_css("[role=alert]").text).to include("Change ##{change.id} removed the fleet agent and hasn't retired its host in Fleet Security"), [ state, fleet_state ].inspect
       end
       change.update_columns(state: "failed", fleet_state: nil) # failed before the uninstall: nothing to wait for
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }

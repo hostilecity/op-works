@@ -387,7 +387,7 @@ RSpec.describe Integrations::Check do
 
     def answer(status, body = {}) = stub_request(:get, "#{api}/hosts?hostname=console-integration-check.invalid").with(headers: { "Authorization" => "Bearer #{credential}" }).to_return(json(body, status:))
 
-    # How fleet-cmdb answers each write probe: 403 without the scope, the body's or the lookup's refusal with it.
+    # How Fleet Security answers each write probe: 403 without the scope, the body's or the lookup's refusal with it.
     def scopes(preregister: 400, retire: 404, reenroll: 404)
       stub_request(:post, "#{api}/hosts").with(body: "{}", headers: { "Authorization" => "Bearer #{credential}" }).to_return(json({ error: { code: "x" } }, status: preregister))
       stub_request(:post, "#{api}/hosts/#{no_host}/retire").with(body: { hostname: "console-integration-check.invalid" }.to_json).to_return(json({}, status: retire))
@@ -399,21 +399,21 @@ RSpec.describe Integrations::Check do
     # hosts:reenroll is required since the owner accepted it for rebuilds (ADR 0015 as amended, 2026-12-21).
     it "reads hosts and holds the scopes the console uses, hosts:reenroll among them, writing nothing (ADR 0015)" do
       answer(200, hosts: [])
-      expect(results).to eq([ [ true, "Reads hosts through fleet-cmdb's operator API" ],
+      expect(results).to eq([ [ true, "Reads hosts through Fleet Security's operator API" ],
                               [ true, "Holds hosts:preregister, hosts:retire, and hosts:reenroll, to pre-register, retire and re-enroll its own hosts" ] ])
-      new_one = "fleet-cmdb fixes a credential's scopes when it is created, so create a new one there with hosts:read, hosts:preregister, hosts:retire and hosts:reenroll; " \
+      new_one = "Fleet Security fixes a credential's scopes when it is created, so create a new one there with hosts:read, hosts:preregister, hosts:retire and hosts:reenroll; " \
                 "the hosts the console pre-registered with the old one are then retired there by hand"
       scopes(preregister: 422, retire: 403, reenroll: 404)
       expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:retire. #{new_one}" ] ])
       scopes(reenroll: 403)
       expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:reenroll (a rebuilt instance's fleet agent keeps its host with it). #{new_one}" ] ])
       scopes(preregister: 500)
-      expect(results.last).to eq([ false, "fleet-cmdb answered HTTP 500 when the test checked hosts:preregister" ])
+      expect(results.last).to eq([ false, "Fleet Security answered HTTP 500 when the test checked hosts:preregister" ])
     end
 
     it "stops before sending anything to the public dashboard name, as the integration saved it (review R107-S4)" do
       settings["dashboard_url"] = "https://fleet.lan"
-      expect(results).to eq([ [ false, "The API address is fleet-cmdb's public dashboard name: use its private agent hostname" ] ])
+      expect(results).to eq([ [ false, "The API address is Fleet Security's public dashboard name: use its private agent hostname" ] ])
       expect(a_request(:any, %r{fleet.lan})).not_to have_been_made
     end
 
@@ -426,13 +426,13 @@ RSpec.describe Integrations::Check do
 
     it "stops at the read, and says why when it can't" do
       answer(401, error: { message: "unknown credential" })
-      expect(results).to eq([ [ false, "fleet-cmdb refused the credential: HTTP 401: unknown credential" ] ])
+      expect(results).to eq([ [ false, "Fleet Security refused the credential: HTTP 401: unknown credential" ] ])
       answer(403, error: { message: "This credential does not have the scope this endpoint needs." })
       expect(results).to eq([ [ false, "The credential lacks hosts:read: HTTP 403: This credential does not have the scope this endpoint needs." ] ])
       answer(404)
       expect(results.sole.last).to start_with("No operator API at this address")
       answer(500)
-      expect(results).to eq([ [ false, "fleet-cmdb answered HTTP 500" ] ])
+      expect(results).to eq([ [ false, "Fleet Security answered HTTP 500" ] ])
       expect(a_request(:post, %r{fleet.lan})).not_to have_been_made
     end
 
@@ -442,7 +442,7 @@ RSpec.describe Integrations::Check do
       allow_any_instance_of(Integrations::Http).to receive(:check_pin) # proved against a real TLS server in http_spec.rb
       answer(200, hosts: [])
       outcome = described_class.for(Integration.new(provider:, settings: settings.merge("certificate_sha256" => pin)), credential:, log:).call
-      expect(outcome.results.first["text"]).to eq("Reads hosts through fleet-cmdb's operator API, its certificate the pinned one")
+      expect(outcome.results.first["text"]).to eq("Reads hosts through Fleet Security's operator API, its certificate the pinned one")
     end
 
     it "gives an untrusted host's fingerprint to pin" do

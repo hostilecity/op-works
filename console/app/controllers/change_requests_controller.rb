@@ -54,11 +54,11 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change)
   end
 
-  # Retires an applied retire's host in fleet-cmdb again, after that failed or fleet-cmdb wasn't set up, while no instance
+  # Retires an applied retire's host in Fleet Security again, after that failed or Fleet Security wasn't set up, while no instance
   # or change has the name again (ADR 0015, review R107-B1); or an applied Remove of the fleet agent's, while the VM still
   # has that host (FLEET-AGENT-SERVICE).
   def retire_fleet_host
-    notice = @change.retire_fleet_host!(actor: Current.operator, again: true) ? "Retiring the host in fleet-cmdb." : "Nothing was started: this page says where its fleet-cmdb host stands."
+    notice = @change.retire_fleet_host!(actor: Current.operator, again: true) ? "Retiring the host in Fleet Security." : "Nothing was started: this page says where its Fleet Security host stands."
     redirect_to change_request_path(@change), notice:
   end
 

@@ -22,6 +22,6 @@
   <%= row_menu(instance.name) do %>
     <% if !data_moving && instance.power_state != "off" && power_request("off").stop.nil? && !instance_power&.retry? %><li><%= link_to "Stop", stop_dialog_path(instance, tab:), id: "stop_open" %></li><% end %>
     <li><%= work_button "Refresh", "Reading", refresh_instances_path(tenant: instance.tenant, instance_id: instance.id, tab:), running: @planning, form_class: "contents" %></li>
-    <% if fleet_url %><li><%= link_to fleet_url, target: "_blank", rel: "noopener noreferrer" do %>Find in fleet-cmdb<span class="sr-only"> (opens in a new tab)</span><% end %></li><% end %>
+    <% if fleet_url %><li><%= link_to fleet_url, target: "_blank", rel: "noopener noreferrer" do %>Find in Fleet Security<span class="sr-only"> (opens in a new tab)</span><% end %></li><% end %>
   <% end %>
 <% end %>

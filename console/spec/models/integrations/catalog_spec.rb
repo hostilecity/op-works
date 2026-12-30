@@ -39,7 +39,7 @@ RSpec.describe Integrations::Catalog do
     expect(described_class.fetch("fleet_cmdb").field("dashboard_url")).to have_attributes(label: "Public dashboard address", optional: false, destination: false)
     # The public-name guard compares the API address with it (ADR 0015, review R107-S4).
     expect(clean("fleet_cmdb", { "url" => "https://Fleet.Example.com", "dashboard_url" => dash }))
-      .to eq([ { "dashboard_url" => dash, "certificate_sha256" => nil }, { "url" => "must be fleet-cmdb's private agent hostname, not its public dashboard name" } ])
+      .to eq([ { "dashboard_url" => dash, "certificate_sha256" => nil }, { "url" => "must be Fleet Security's private agent hostname, not its public dashboard name" } ])
     expect(clean("fleet_cmdb", { "url" => "https://fleet.example.lan", "dashboard_url" => dash }).last).to eq({})
     expect(described_class.public_dashboard?("https://fleet.example.com", "https://fleet.example.com.")).to be(true) # a trailing dot on the setting (R107-N3)
     expect(described_class.public_dashboard?("https://exa mple", dash)).to be(false) # an address that can't be read isn't the dashboard's

@@ -1,5 +1,5 @@
 module Audit
-  # Keeps secret values out of audit changes (FR-S.4, NFR-1), as in fleet-cmdb. A key that looks like a secret raises
+  # Keeps secret values out of audit changes (FR-S.4, NFR-1), as in Fleet Security. A key that looks like a secret raises
   # outside production, so the mistake is caught by tests, and is replaced with FILTERED in production, so a missed case
   # can never block an operator or leak the value. Name secrets in Audit.record's secrets: instead.
   module Scrubber

@@ -23,7 +23,7 @@ class ChangeSteps
     def live? = state == :running && run.present?
   end
 
-  # fleet-cmdb's part, which the change itself records (ChangeRequest#fleet_state) rather than a ChangeStep.
+  # Fleet Security's part, which the change itself records (ChangeRequest#fleet_state) rather than a ChangeStep.
   FLEET = "retire_host".freeze
   FLEET_STATES = { "retired" => :done, "absent" => :done, "by_hand" => :done, "retire_failed" => :failed, "unchecked" => :failed }.freeze
   SHOWN = %w[applying applied failed].freeze
@@ -91,7 +91,7 @@ class ChangeSteps
 
   def find(key) = to_a.find { _1.key == key }
 
-  # The step to say the change stopped at. fleet-cmdb's has a card of its own.
+  # The step to say the change stopped at. Fleet Security's has a card of its own.
   def stopped = to_a.find { _1.stopped? && _1.name != FLEET }
 
   # Whether the worker still has some of an applied change to do.
@@ -344,7 +344,7 @@ class ChangeSteps
     (taken + missing.map { |name| before[name] ? own(before[name]) : step(name, nil, state: :done, note: "Done earlier") }).sort_by { order.index(_1.name) || order.size }
   end
 
-  # fleet-cmdb's step comes right after what removed the agent.
+  # Fleet Security's step comes right after what removed the agent.
   def with_fleet(taken)
     return taken unless fleet_kind? && @change.fleet_state
 
@@ -359,7 +359,7 @@ class ChangeSteps
     state = FLEET_STATES[@change.fleet_state] || (run&.queued? ? :queued : :running)
     state = :failed if state == :running && run&.finished?
     step(FLEET, nil, state:, run:, started_at: run&.started_at, finished_at: run&.finished_at, lines: run&.started_at ? (1..) : nil,
-                     note: { "absent" => "fleet-cmdb has no matching host", "by_hand" => "Retire it there yourself" }[@change.fleet_state])
+                     note: { "absent" => "Fleet Security has no matching host", "by_hand" => "Retire it there yourself" }[@change.fleet_state])
   end
 
   # What is still to come. Of an applied change only what waits for something: nothing else follows it any more, and a
@@ -536,7 +536,7 @@ class ChangeSteps
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "check_tunnel" => [ "Check that the tunnel is connected" ],
     "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],
-    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ], "put_back" => [ "Put it back" ], "save_key" => [ "Save the key" ], "drop_key" => [ "Take the key off the list" ], "take_key_off" => [ "Take the deploy key off", "take the deploy key off the instance" ], "put_key" => [ "Add the deploy key", "add the deploy key to every instance" ]
+    FLEET => [ "Retire its host in Fleet Security" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ], "put_back" => [ "Put it back" ], "save_key" => [ "Save the key" ], "drop_key" => [ "Take the key off the list" ], "take_key_off" => [ "Take the deploy key off", "take the deploy key off the instance" ], "put_key" => [ "Add the deploy key", "add the deploy key to every instance" ]
   }.freeze
 
   def tenant_words(name)

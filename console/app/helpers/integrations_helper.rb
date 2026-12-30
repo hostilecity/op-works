@@ -37,7 +37,7 @@ module IntegrationsHelper
     [ "#{integrations.count(&:set_up?)} of #{integrations.size} set up", ("#{failed} not working" if failed.positive?) ].compact.join(", ")
   end
 
-  # Why a saved integration isn't set up, when a required field was added since it was saved (fleet-cmdb's public
+  # Why a saved integration isn't set up, when a required field was added since it was saved (Fleet Security's public
   # dashboard address, owner 2026-12-17), or nil.
   def integration_missing(integration)
     missing = integration.missing_fields

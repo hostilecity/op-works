@@ -393,7 +393,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
       expect(page.at_css("#change_notice form")).to be_nil
     end
 
-    it "says once done what the console can't change, and links to its fleet-cmdb host only with the fleet agent" do
+    it "says once done what the console can't change, and links to its Fleet Security host only with the fleet agent" do
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       stands!(change, "applied", steps: { "final_checks" => "done" }, rename_step: "done", **merged)
       renamed!
@@ -403,7 +403,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
       services!("shop", "shop-1", { "fleet_agent" => {} })
       show(change)
       expect(page.at_css("#rename_done a")["href"]).to eq("https://fleet.example.com/?q=web-1")
-      expect(text("#rename_done a")).to start_with("Rename its host in fleet-cmdb ↗")
+      expect(text("#rename_done a")).to start_with("Rename its host in Fleet Security ↗")
     end
 
     it "says nothing is left once done when only the name changed" do

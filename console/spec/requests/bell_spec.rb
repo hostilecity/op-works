@@ -104,7 +104,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     failed = change("broken", state: "failed", merge_sha: "c" * 40, merged_at: now - 2.hours, approved_at: now - 3.hours, failure: "Terraform exited 1")
     apply = run(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => failed.id }, finished_at: Time.utc(2026, 12, 12, 12, 5))
     failed.update!(apply_run: apply)
-    ended = change("dropped", state: "failed", failure: "fleet-cmdb: refused", dismissed_at: now) # never merged, and dismissed: nothing to act on
+    ended = change("dropped", state: "failed", failure: "Fleet Security: refused", dismissed_at: now) # never merged, and dismissed: nothing to act on
     run(job_type: "fleet_preregister", parameters: { "tenant" => "legacy/fleet", "change_request" => ended.id })
     # Approved with a pull request, then stopped around the merge: not pending, but Try again asks GitHub and goes on.
     stopped = change("stopped", state: "failed", approved_at: now - 3.hours, failure: "The worker stopped while it was running", updated_at: Time.utc(2026, 12, 12, 13, 0))
@@ -293,11 +293,11 @@ RSpec.describe "The bell", :signed_in, type: :request do
       expect(groups).to be_empty
     end
 
-    it "has a host that isn't retired in fleet-cmdb, until it is" do
-      retire = later("retire", fleet_state: "retire_failed", fleet_host_id: 7, fleet_note: "fleet-cmdb is busy")
+    it "has a host that isn't retired in Fleet Security, until it is" do
+      retire = later("retire", fleet_state: "retire_failed", fleet_host_id: 7, fleet_note: "Fleet Security is busy")
       Instance.update_all(removed_at: now)
       load
-      expect(groups).to eq("Needs attention (1)" => [ "Failure: Retire db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Its host may not be retired in fleet-cmdb Look into it" ])
+      expect(groups).to eq("Needs attention (1)" => [ "Failure: Retire db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Its host may not be retired in Fleet Security Look into it" ])
       retire.update_columns(fleet_state: "retired")
       load
       expect(groups).to be_empty

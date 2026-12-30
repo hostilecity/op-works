@@ -29,7 +29,7 @@
         <li><span>Build from its ISO</span> <%= image_step(@image, @image.built? || @image.gates.any? ? "ok" : (@image.failed? ? "failed" : nil), ok: "Built", bad: "Failed") %></li>
         <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>
         <li><span>Harden <small>CIS-aligned role</small></span> <%= @image.built? && !@image.hardened? ? tag.span("Not in this build", class: "none") : image_step(@image, ("ok" if @image.hardened?), ok: "Applied") %></li>
-        <%# No scan step: hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks (owner, 2026-12-06; FR-3.2). %>
+        <%# No scan step: hardening and vulnerability results are Fleet Security's, for the VMs it tracks (owner, 2026-12-06; FR-3.2). %>
         <% @image.gate_labels.each do |key, label| %>
           <li><span><%= label %></span> <%= key == "baseline" && @image.unchecked? ? list_status(:warn, "Not checked", detail: "Made before this check. Build it again to use it") : image_step(@image, @image.gates[key]) %></li>
         <% end %>

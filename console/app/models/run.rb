@@ -176,7 +176,7 @@ class Run < ApplicationRecord
 
   def starter = started_by_type == "system" ? Audit::SYSTEM : Operator.find(started_by_id)
 
-  # The change this run was started for (a propose, plan, apply, abandon or fleet-cmdb step), or nil: its page links
+  # The change this run was started for (a propose, plan, apply, abandon or Fleet Security step), or nil: its page links
   # back to it (runs/_header).
   def change_request = parameters["change_request"]&.then { ChangeRequest.find_by(id: _1) }
 

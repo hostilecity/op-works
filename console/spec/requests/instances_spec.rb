@@ -88,17 +88,17 @@ RSpec.describe "Instances", :signed_in, type: :request do
 
     it "shows an instance with the agent with its host, never install commands" do
       get instance_path(agent!("stg-shadetree", fleet_host_id: 7, fleet_liveness: "online", fleet_read_at: 1.hour.ago))
-      expect(page.at_css("#agent_heading").parent.text.squish).to include("Online in fleet-cmdb")
-      expect(page.at_css("#health_agent .hm").text.squish).to eq("Read from fleet-cmdb about 1 hour ago")
-      expect(page.at_css("a[href='https://fleet.example.net/?q=stg-shadetree']").text).to eq("Find in fleet-cmdb (opens in a new tab)")
+      expect(page.at_css("#agent_heading").parent.text.squish).to include("Online in Fleet Security")
+      expect(page.at_css("#health_agent .hm").text.squish).to eq("Read from Fleet Security about 1 hour ago")
+      expect(page.at_css("a[href='https://fleet.example.net/?q=stg-shadetree']").text).to eq("Find in Fleet Security (opens in a new tab)")
       get instance_path(agent!("pending", fleet_host_id: 8))
-      expect(page.at_css("#agent_heading").parent.text.squish).to include("Not read from fleet-cmdb yet")
+      expect(page.at_css("#agent_heading").parent.text.squish).to include("Not read from Fleet Security yet")
       get instance_path(instance(name: "bare", address: "module.bare"))
       expect(page.at_css("#agent_heading, .tl a[target=_blank]")).to be_nil # the Services tab offers it
       expect(page.text).not_to match(/curl|install\.sh|--token/)
     end
 
-    it "shows no fleet-cmdb links until the integration's public dashboard address is saved" do
+    it "shows no Fleet Security links until the integration's public dashboard address is saved" do
       fleet_cmdb_dashboard!(nil)
       shown = agent!("fleet")
       get instance_path(shown)

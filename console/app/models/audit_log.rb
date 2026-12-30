@@ -1,4 +1,4 @@
-# The audit log page (FR-S.4, P1-AUDIT; mockup audit.html), adapted from fleet-cmdb. Built from query parameters so every
+# The audit log page (FR-S.4, P1-AUDIT; mockup audit.html), adapted from Fleet Security. Built from query parameters so every
 # view can be bookmarked: actor_type (operator or system), actor (part of an operator's email), action, target (part of
 # the target's name as recorded), from and to (whole days of zone, the reader's, both included), and one keyset cursor, before or after.
 #

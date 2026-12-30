@@ -304,15 +304,15 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "shows a request's pre-registration from before FLEET-AGENT-SERVICE as history, with nothing to do" do
     change.update_columns(state: "applied", fleet_state: "registered", fleet_host_id: 412)
     get change_request_path(change)
-    expect(page.text).to include("Pre-registered in fleet-cmdb as host #412.")
+    expect(page.text).to include("Pre-registered in Fleet Security as host #412.")
     expect(page.text).not_to include("token", "Pre-register again")
-    change.update_columns(fleet_state: "register_failed", fleet_note: "fleet-cmdb couldn't be reached")
+    change.update_columns(fleet_state: "register_failed", fleet_note: "Fleet Security couldn't be reached")
     get change_request_path(change)
-    expect(page.text).to include("Couldn't pre-register in fleet-cmdb.", "fleet-cmdb couldn't be reached")
+    expect(page.text).to include("Couldn't pre-register in Fleet Security.", "Fleet Security couldn't be reached")
     expect(page.css("form[action*='retire_fleet_host']")).to be_empty
   end
 
-  describe "a retired VM's fleet-cmdb host (ADR 0015)" do
+  describe "a retired VM's Fleet Security host (ADR 0015)" do
     let(:retire) do
       ChangeRequest.create!(root: "legacy/fleet", title: "Retire sandbox in fleet (Legacy)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
                             **ChangeRequest.requested_by(operator))
@@ -321,31 +321,31 @@ RSpec.describe "Changes", :signed_in, type: :request do
     before { fleet_cmdb_dashboard! }
 
     it "shows each outcome, links the host, and retires it again only after a failure, and only while the name is free (review R107-B1)" do
-      retire.update_columns(fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in fleet-cmdb (#245); its agent credential is revoked.")
+      retire.update_columns(fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in Fleet Security (#245); its agent credential is revoked.")
       get change_request_path(retire)
-      expect(page.text).to include("Its host is retired in fleet-cmdb.", "its agent credential is revoked")
-      expect(page.at_css("a[href='https://fleet.example.com/hosts/245']").text).to include("Open in fleet-cmdb")
+      expect(page.text).to include("Its host is retired in Fleet Security.", "its agent credential is revoked")
+      expect(page.at_css("a[href='https://fleet.example.com/hosts/245']").text).to include("Open in Fleet Security")
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty
 
       retire.update_columns(fleet_state: "by_hand", fleet_host_id: nil, fleet_note: "The console didn't pre-register sandbox's host, so it doesn't retire it.")
       get change_request_path(retire)
-      expect(page.text).to include("Retire its host in fleet-cmdb yourself.", "sandbox is gone.")
+      expect(page.text).to include("Retire its host in Fleet Security yourself.", "sandbox is gone.")
       expect(page.at_css("#change_status").text).to eq("Done") # with a note: nothing here can be tried again
-      expect(page.at_css("a[href='https://fleet.example.com/?q=sandbox']").text).to include("Find sandbox in fleet-cmdb")
+      expect(page.at_css("a[href='https://fleet.example.com/?q=sandbox']").text).to include("Find sandbox in Fleet Security")
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty # never retried: no host is the console's
       post retire_fleet_host_change_request_path(retire)
-      expect(flash[:notice]).to eq("Nothing was started: this page says where its fleet-cmdb host stands.")
+      expect(flash[:notice]).to eq("Nothing was started: this page says where its Fleet Security host stands.")
 
-      retire.update_columns(fleet_state: "absent", fleet_note: "fleet-cmdb has no host with the hostname sandbox.")
+      retire.update_columns(fleet_state: "absent", fleet_note: "Fleet Security has no host with the hostname sandbox.")
       get change_request_path(retire)
-      expect(page.text).to include("fleet-cmdb has no matching host.", "Find sandbox in fleet-cmdb")
+      expect(page.text).to include("Fleet Security has no matching host.", "Find sandbox in Fleet Security")
       expect(page.at_css("#change_status").text).to eq("Done")
 
       retire.update_columns(fleet_state: nil, fleet_host_id: 245)
       post retire_fleet_host_change_request_path(retire)
-      expect(retire.reload).to have_attributes(fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up")) # still not set up
+      expect(retire.reload).to have_attributes(fleet_state: "unchecked", fleet_note: include("Fleet Security isn't set up")) # still not set up
       get change_request_path(retire)
-      expect(page.text).to include("Its host wasn't checked in fleet-cmdb.", "Try again")
+      expect(page.text).to include("Its host wasn't checked in Fleet Security.", "Try again")
       expect(page.at_css("#change_status").text).to eq("Needs attention")
 
       Instance.create!(tenant: "legacy/shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
@@ -355,14 +355,14 @@ RSpec.describe "Changes", :signed_in, type: :request do
       Instance.update_all(removed_at: Time.current)
 
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
-      retire.update_columns(fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again")
+      retire.update_columns(fleet_state: "retire_failed", fleet_note: "Fleet Security is busy: try again")
       get change_request_path(retire)
-      expect(page.text).to include("sandbox is gone. Its host couldn't be retired in fleet-cmdb.", "Try again")
+      expect(page.text).to include("sandbox is gone. Its host couldn't be retired in Fleet Security.", "Try again")
       post retire_fleet_host_change_request_path(retire)
-      expect(flash[:notice]).to eq("Retiring the host in fleet-cmdb.")
+      expect(flash[:notice]).to eq("Retiring the host in Fleet Security.")
       expect(retire.reload).to have_attributes(fleet_state: "retiring", fleet_run: Run.find_by!(job_type: "fleet_retire"))
       get change_request_path(retire)
-      expect(page.text).to include("Retiring its host in fleet-cmdb.")
+      expect(page.text).to include("Retiring its host in Fleet Security.")
     end
 
     # FLEET-AGENT-SERVICE: the agent's Remove retires the host by the id the VM stores, and again only while it still does.
@@ -370,11 +370,11 @@ RSpec.describe "Changes", :signed_in, type: :request do
       StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       removal = ChangeRequest.create!(root: "legacy/fleet", title: "Remove Fleet agent from web in fleet (Legacy)", kind: "services", state: "applied", fleet_host_id: 245,
-                                      fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again",
+                                      fleet_state: "retire_failed", fleet_note: "Fleet Security is busy: try again",
                                       files: [ { "services" => { "name" => "web", "services" => {}, "content" => "{}\n", "uninstall" => [ "fleet_agent" ] } } ],
                                       **ChangeRequest.requested_by(operator))
       get change_request_path(removal)
-      expect(page.text).to include("The agent is gone from web. Its host couldn't be retired in fleet-cmdb.")
+      expect(page.text).to include("The agent is gone from web. Its host couldn't be retired in Fleet Security.")
       expect(page.text).not_to include("Try again") # no VM stores the host
       web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, fleet_host_id: 245)
       get change_request_path(removal)

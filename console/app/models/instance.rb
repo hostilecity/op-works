@@ -149,7 +149,7 @@ class Instance < ApplicationRecord
   ONE_EACH = %w[InstanceService PostgresRead RunnerRead TunnelRead DockerRead].freeze
 
   # Gives an instance its new name and DNS name (INSTANCE-RENAME), inside the caller's transaction, once vSphere and DNS have
-  # them: the same row, so its page, its exposed ports and its fleet-cmdb host stay, and everything kept under its name.
+  # them: the same row, so its page, its exposed ports and its Fleet Security host stay, and everything kept under its name.
   # What happened before is history: changes, runs and audit entries keep the name they had.
   def self.rename_records!(change)
     # One at a time, so that a rename is never seen after a later one: what has taken in the later one is past it

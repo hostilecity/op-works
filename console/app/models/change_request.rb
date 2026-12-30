@@ -68,7 +68,7 @@ class ChangeRequest < ApplicationRecord
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
   has_many :steps, -> { order(:id) }, class_name: "ChangeStep", inverse_of: :change_request, dependent: nil # CHANGE-STEPS: Runs::StepRecorder writes them
-  # The latest fleet-cmdb run for this change (ADR 0015): a retire's host retirement, or the fleet agent's Remove's
+  # The latest Fleet Security run for this change (ADR 0015): a retire's host retirement, or the fleet agent's Remove's
   # (FLEET-AGENT-SERVICE); a request's pre-registration before then.
   belongs_to :fleet_run, class_name: "Run", optional: true
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
@@ -112,14 +112,14 @@ class ChangeRequest < ApplicationRecord
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
   APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
-  # Where the change's fleet-cmdb host stands (ADR 0015). An applied retire, or an applied services change that removed
+  # Where the change's Fleet Security host stands (ADR 0015). An applied retire, or an applied services change that removed
   # the fleet agent (FLEET-AGENT-SERVICE): retiring, then retired, absent (no such host), by_hand (not the console's to
-  # retire) or retire_failed. nil: fleet-cmdb has no part in it. registering, registered and register_failed are a
+  # retire) or retire_failed. nil: Fleet Security has no part in it. registering, registered and register_failed are a
   # request's from before FLEET-AGENT-SERVICE, kept for its history.
   FLEET_STATES = %w[registering registered register_failed retiring retired absent by_hand unchecked retire_failed].freeze
   # fleet_host_id: on a retire, the instance's host (Instance#fleet_host_id), copied when the retire opens, so the retire
   # acts on that host and no other (review R107-B1); on the agent's Remove, copied when its apply has uninstalled it. On a
-  # request from before FLEET-AGENT-SERVICE, the host fleet-cmdb pre-registered for it.
+  # request from before FLEET-AGENT-SERVICE, the host Fleet Security pre-registered for it.
 
   validates :state, inclusion: { in: STATES }
   validates :kind, inclusion: { in: KINDS + LEGACY_KINDS }
@@ -127,7 +127,7 @@ class ChangeRequest < ApplicationRecord
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
   # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
   # Checked when the change is made, or its root changes: a change keeps its root once that root's legacy tenant is deleted
-  # (LEGACY-TENANT-DELETE), so its later updates (a retire's fleet-cmdb step, a pull request closed) still save.
+  # (LEGACY-TENANT-DELETE), so its later updates (a retire's Fleet Security step, a pull request closed) still save.
   validates :root, inclusion: { in: ->(change) { (NETWORK_KINDS + %w[ssh_key]).include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
   validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
@@ -585,7 +585,7 @@ class ChangeRequest < ApplicationRecord
   # its apply plays their uninstall before the services (FLEET-AGENT-SERVICE). Recorded when the change is made.
   def uninstalls = kind == "services" ? Array(files.first.to_h.dig("services", "uninstall")) : []
 
-  # Whether it is a services change that removes the fleet agent, whose apply retires the host in fleet-cmdb.
+  # Whether it is a services change that removes the fleet agent, whose apply retires the host in Fleet Security.
   def removes_agent? = uninstalls.include?(ServiceCatalog::FLEET_AGENT)
 
   # The data a services change moves to another disk (MOUNT-MOVE, MountMoveRequest), or nil: { "service", "input", "from" and
@@ -790,7 +790,7 @@ class ChangeRequest < ApplicationRecord
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
-  # A fleet-cmdb run failed (Runs::FleetCmdbWork, or the worker stopped under it): the change says why and offers to try
+  # A Fleet Security run failed (Runs::FleetCmdbWork, or the worker stopped under it): the change says why and offers to try
   # again. A failed retire leaves the applied change as it is: the VM is gone, or its agent uninstalled, either way.
   def fleet_failed!(message)
     self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: "retire_failed", fleet_note: message.to_s.first(1000), updated_at: Time.current).positive?
@@ -799,7 +799,7 @@ class ChangeRequest < ApplicationRecord
   # Whether something has its name now (ChangeHistory).
   def name_in_use? = ChangeHistory.new([ self ]).name_in_use?(self)
 
-  # A retire's fleet-cmdb run ended: retired, absent (no host with the hostname) or by_hand, with its note. False if
+  # A retire's Fleet Security run ended: retired, absent (no host with the hostname) or by_hand, with its note. False if
   # the change moved on meanwhile.
   def fleet_done!(state, note)
     raise ArgumentError, "#{state} doesn't end a retire" unless %w[retired absent by_hand].include?(state)
@@ -807,11 +807,11 @@ class ChangeRequest < ApplicationRecord
     self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: state, fleet_note: note.to_s.first(1000), updated_at: Time.current).positive?.tap { reload }
   end
 
-  # An applied retire retires its host in fleet-cmdb, once the VM is gone (ADR 0015): the instance's stored host, by id,
+  # An applied retire retires its host in Fleet Security, once the VM is gone (ADR 0015): the instance's stored host, by id,
   # and no other. So does an applied Remove of the fleet agent, once Ansible has uninstalled it (FLEET-AGENT-SERVICE). The
-  # apply starts it. The change's page offers it again after it failed, or when fleet-cmdb wasn't set up, but never while
+  # apply starts it. The change's page offers it again after it failed, or when Fleet Security wasn't set up, but never while
   # an instance or a pending change has a retired VM's name again (review R107-B1): its new host isn't this one, and
-  # fleet-cmdb's answers are about hosts as they are now; nor, for a Remove, once the VM's host is another (the agent
+  # Fleet Security's answers are about hosts as they are now; nor, for a Remove, once the VM's host is another (the agent
   # installed again since).
   # A Remove's starts while its apply runs, as soon as Ansible has uninstalled the agent.
   def fleet_retire? = fleet_kind? && fleet_state.nil? && (applied? || (removes_agent? && applying?))
@@ -825,7 +825,7 @@ class ChangeRequest < ApplicationRecord
     (applied? || (failed? && fleet_state.present?)) && history.same_host?(self)
   end
 
-  # Its fleet-cmdb run ended without saying what became of the host.
+  # Its Fleet Security run ended without saying what became of the host.
   def fleet_lost? = fleet_state == "retiring" && fleet_run.present? && fleet_run.finished?
 
   def fleet_kind? = kind == "retire" || removes_agent?
@@ -837,8 +837,8 @@ class ChangeRequest < ApplicationRecord
       next false unless again ? fleet_retire_again? : fleet_retire?
 
       unless Integrations::FleetCmdb.ready?
-        update!(fleet_state: "unchecked", fleet_note: "fleet-cmdb isn't set up in Settings, Integrations, " \
-                                                       "so the console couldn't retire #{instance_name}'s host. Set it up and retire it here again, or retire it in fleet-cmdb.")
+        update!(fleet_state: "unchecked", fleet_note: "Fleet Security isn't set up in Settings, Integrations, " \
+                                                       "so the console couldn't retire #{instance_name}'s host. Set it up and retire it here again, or retire it in Fleet Security.")
         next false
       end
       update!(fleet_state: "retiring", fleet_note: nil)
@@ -871,7 +871,7 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # The newest run started for this change (a plan, an apply or a fleet-cmdb step), which the page links first. Found by
+  # The newest run started for this change (a plan, an apply or a Fleet Security step), which the page links first. Found by
   # its parameters, not the plan_run and apply_run columns: a plan is attached only when it finishes, so while Plan
   # again runs the newest run is the new plan, not the failed apply.
   def latest_run = Run.where("parameters->>'change_request' = ?", id.to_s).order(:id).last

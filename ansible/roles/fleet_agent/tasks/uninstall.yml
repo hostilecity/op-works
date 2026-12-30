@@ -2,7 +2,7 @@
 # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE, owner 2026-12-16), unlike other services: the
 # installer's own uninstall stops and disables the service and removes its unit, binaries, credential and state, and
 # leaves alone anything it didn't create. Played by fleet_agent_remove.yml when a services change takes the agent out
-# of a VM's services file; the worker retires the host in fleet-cmdb afterwards. On a VM without the agent it changes
+# of a VM's services file; the worker retires the host in Fleet Security afterwards. On a VM without the agent it changes
 # nothing.
 - name: Uninstall the fleet agent
   become: true

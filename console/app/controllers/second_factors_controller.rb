@@ -1,4 +1,4 @@
-# Your second factor, on Your account (FR-S.2, ADR 0006, P1-ACCESS; mockup account.html), as in fleet-cmdb.
+# Your second factor, on Your account (FR-S.2, ADR 0006, P1-ACCESS; mockup account.html), as in Fleet Security.
 # Each operator sees and sets up only their own. Setting up is three steps: a fresh Google sign-in, scanning a key
 # shown once, and checking one code; the factor is on before the 10 recovery codes are shown. Moving to a new
 # phone first asks for a code from the current authenticator or a recovery code. Nothing here removes a factor.

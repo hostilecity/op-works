@@ -494,12 +494,12 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     # FLEET-AGENT-SERVICE: picked at request, the agent is in the services file and installs with the others after the
     # apply; nothing is pre-registered and no token is held before then.
-    it "writes the fleet agent to the services file like any service, once fleet-cmdb is set up" do
+    it "writes the fleet agent to the services file like any service, once Fleet Security is set up" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       show_services!
       expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to be_nil
       ask(services: cards("fleet_agent"))
-      expect(card("fleet_agent").at_css(".field-error > span").text.squish).to eq("The fleet agent needs fleet-cmdb. Set it up, or untick it")
+      expect(card("fleet_agent").at_css(".field-error > span").text.squish).to eq("The fleet agent needs Fleet Security. Set it up, or untick it")
       expect(ChangeRequest.count).to eq(0)
 
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
@@ -513,8 +513,8 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       expect(Run.sole).to have_attributes(job_type: "propose")
     end
 
-    # Owner, 2026-12-17: the Services step offers fleet-cmdb's releases as the install dialog does, the latest chosen.
-    it "offers fleet-cmdb's releases on the fleet agent's card, the latest chosen, and refuses while they can't be read" do
+    # Owner, 2026-12-17: the Services step offers Fleet Security's releases as the install dialog does, the latest chosen.
+    it "offers Fleet Security's releases on the fleet agent's card, the latest chosen, and refuses while they can't be read" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       stub_fleet_releases(tags: %w[0.1.1 0.2.0 0.3.0])
@@ -528,12 +528,12 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       ChangeRequest.sole.destroy!
       another_request!
       ask(services: cards("fleet_agent", inputs: { fleet_agent: { version: "0.0.9" } }))
-      expect(problem("vm_request_inputs_fleet_agent_version")).to include("Fleet agent 0.0.9 isn't a release fleet-cmdb offers for this instance: choose one of 0.3.0, 0.2.0, 0.1.1")
+      expect(problem("vm_request_inputs_fleet_agent_version")).to include("Fleet agent 0.0.9 isn't a release Fleet Security offers for this instance: choose one of 0.3.0, 0.2.0, 0.1.1")
 
       stub_request(:get, Integrations::FleetReleases::TAGS).to_timeout
       ask(services: cards("fleet_agent"))
       expect(page.at_css("select#vm_request_inputs_fleet_agent_version")["disabled"]).to be_present
-      expect(problem("vm_request_inputs_fleet_agent_version")).to include("fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: Couldn't reach GitHub")
+      expect(problem("vm_request_inputs_fleet_agent_version")).to include("Fleet Security's agent releases can't be read, so the release to install can't be chosen: Couldn't reach GitHub")
       expect(ChangeRequest.count).to eq(0)
     end
 
