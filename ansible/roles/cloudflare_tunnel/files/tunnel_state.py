@@ -16,6 +16,7 @@ given them by hostname, in /etc/op-works-maintenance/answers.json, written from 
     tunnel_state.py look  <json>    before a maintenance run: whether the page is needed, changing nothing
     tunnel_state.py turn  <json>    a maintenance run: one name added or removed, cloudflared restarted
     tunnel_state.py read            what is so now, changing nothing
+    tunnel_state.py routes          the routes that are served, for tunnel_read.yml alone, changing nothing
     tunnel_state.py serves <json>   whether cloudflared serves these hostnames and is connected, changing nothing
 
 plan and apply take {"tunnel", "routes", "copy", "answers", "renamed"}. copy: the names the console has in maintenance, or null from
@@ -28,7 +29,12 @@ plan says too which https routes are new or changed, "check": the role looks at 
 (files/origins.py, TUNNEL-ORIGIN-CERT). One of an instance in maintenance goes to the page, so it isn't looked at: the file keeps
 its hostname, in "unchecked", and look gives it when the instance is turned off. "new", which both may be given: this change installs
 the tunnel. "held", which apply may be given: hostnames whose new route isn't taken. Each keeps the route it had, or has none, so it
-is new again the next time. "had" in check says which.
+is new again the next time. "had" in check says which. "instances", each instance's address by its name, as main has them: a route that
+is kept goes to its instance's own address there, and is dropped when that isn't known, as it could be another's by now.
+
+"before", which both may be given: the routes that the console last read here, used when there is no record and no configuration. A
+rebuilt instance is then told a route that was never served from one that was, and plan says "rebuilt": the role holds back there, as
+stopping would leave every hostname down. null: not known, and every route counts as served before.
 
 renamed: the console's renames of instances, oldest first, [{"at", "from", "to"}], or null from a laptop. The names here are
 those of the last run, and one may be another instance's since: the file keeps the time of the last rename it has taken
@@ -184,10 +190,18 @@ def with_renames(state, renamed):
     return {**state, "maintenance": sorted(names), "answers": answers, "routes": [{**route, "vm": vm} for route, vm in zip(state["routes"], vms)], "renamed": last}
 
 
+def record_before(old, config, given):
+    """What was served before this run, as far as routes go: the file's, with the renames in, or on a rebuilt instance what the console
+    last read. None when neither is there."""
+    if old is not None:
+        return with_renames(old, given.get("renamed"))
+    return {"routes": given["before"]} if config is None and given.get("before") is not None and not given.get("new") else None
+
+
 def fresh(old, config, routes, new=False):
-    """The https routes that are new, or go somewhere else than on the last run: to another instance or port, or from http. old: the
-    file, with the renames in. Without one, what the configuration has; and without that either, none, as on a rebuilt instance: its
-    routes served before. new: this change installs the tunnel, so there every route is new."""
+    """The https routes that are new, or go somewhere else than on the last run: to another instance or port, or from http. old:
+    record_before's. Without one, what the configuration has; and without that either, none, as on a rebuilt instance that nothing is
+    known of. new: this change installs the tunnel, so there every route is new."""
     if old is not None:
         known = {r["hostname"]: (r["vm"], r["port"], r["scheme"]) for r in old["routes"]}
         return [r for r in routes if r["scheme"] == "https" and known.get(r["hostname"]) != (r["vm"], r["port"], r["scheme"])]
@@ -254,9 +268,10 @@ def put_answers(state, until=None):
 def applied(old, given, config):
     """The file as a services run leaves it: main's routes, and the names as they were."""
     routes = [{key: route[key] for key in ("hostname", "vm", "port", "scheme", "origin")} for route in given["routes"]]
+    before = record_before(old, config, given)
     if given.get("held"):
-        names = {r["vm"]: r["origin"] for r in routes}  # a renamed instance is reached by its new one
-        had = {r["hostname"]: {**r, "origin": names.get(r["vm"], r["origin"])} for r in (with_renames(old, given.get("renamed"))["routes"] if old else [])}
+        instances = given.get("instances") or {}
+        had = {r["hostname"]: {**r, "origin": instances[r["vm"]]} for r in (before or {"routes": []})["routes"] if r["vm"] in instances}
         routes = [r for r in (had.get(r["hostname"]) if r["hostname"] in given["held"] else r for r in routes) if r]
     copy = set(given.get("copy") or [])
     copied = {name: answer_given(answer) for name, answer in (given.get("answers") or {}).items() if name in copy}
@@ -275,7 +290,7 @@ def applied(old, given, config):
         first = {r["vm"] for r in routes if r["vm"] not in routed and r["vm"] in copy} - names
         names |= first
         answers = {**old["answers"], **{name: answer for name, answer in copied.items() if name in first}}
-    later = {r["hostname"] for r in fresh(old, config, routes, given.get("new"))} | set((old or {}).get("unchecked", []))
+    later = {r["hostname"] for r in fresh(before, config, routes, given.get("new"))} | set((old or {}).get("unchecked", []))
     return {**unchecked(names, later, routes), "version": VERSION, "tunnel": given["tunnel"], "routes": routes, "maintenance": sorted(names), "renamed": last,
             "answers": {name: answer for name, answer in answers.items() if name in names}}
 
@@ -418,9 +433,10 @@ def plan(given):
     new = applied(old, given, config)
     # A rename alone isn't drift: the record takes it in at its next write.
     known = old and with_renames(old, given.get("renamed"))
-    had = {r["hostname"] for r in (known or {"routes": []})["routes"]}
-    check = [{**route, "had": route["hostname"] in had} for route in fresh(known, config, new["routes"], given.get("new")) if route["vm"] not in new["maintenance"]]
-    return {"check": check, "changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
+    before = record_before(old, config, given)
+    had = {r["hostname"] for r in (before or {"routes": []})["routes"] if r["vm"] in (given.get("instances") or {})}
+    check = [{**route, "had": route["hostname"] in had} for route in fresh(before, config, new["routes"], given.get("new")) if route["vm"] not in new["maintenance"]]
+    return {"check": check, "rebuilt": old is None and before is not None, "changed": differs(known, new) or config != render(new) or answers_differ(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
 
 
 def apply(given):
@@ -521,6 +537,17 @@ def read():
             "wrong": sorted({vms[hostname] for hostname, answer in by_hostname(state).items() if not sends(hostname, answer)}) if page else []}
 
 
+def routes():
+    """The file's routes, with the instances' names as it has them, and those whose app nobody has looked at yet. null without a file."""
+    try:
+        state = load()
+    except Stop:
+        state = None
+    if state is None:
+        return {"routes": None}
+    return {"routes": [{key: r[key] for key in ("hostname", "vm", "port", "scheme")} for r in state["routes"]], "unchecked": state.get("unchecked", []), "renamed": state["renamed"]}
+
+
 def serves(given):
     """Before a hostname's DNS record moves to this tunnel: cloudflared here has its route loaded, and is connected."""
     state = load()
@@ -537,7 +564,7 @@ def serves(given):
 def main(argv):
     commands = {"plan": plan, "apply": apply, "look": look, "turn": turn, "serves": serves}
     try:
-        found = read() if argv[1:] == ["read"] else {"stale": not loaded()} if argv[1:] == ["stale"] else commands[argv[1]](json.loads(argv[2]))
+        found = read() if argv[1:] == ["read"] else routes() if argv[1:] == ["routes"] else {"stale": not loaded()} if argv[1:] == ["stale"] else commands[argv[1]](json.loads(argv[2]))
     except Stop as stop:
         found = {"outcome": stop.outcome, "why": str(stop)}
     print(json.dumps(found))

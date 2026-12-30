@@ -51,3 +51,7 @@ cloudflare_tunnel_new: false
 # From the console's worker only: hold a new route back whose app cloudflared wouldn't take, in place of stopping. For a change that only
 # removes routes, and for a rename: neither is about that route, nor may it stop them.
 cloudflare_tunnel_hold: false
+
+# From the console's worker only: the routes that it last read on this instance, [{hostname, vm, port, scheme}], for one with no record of
+# them, as after a rebuild. null when it doesn't know.
+cloudflare_tunnel_before: null

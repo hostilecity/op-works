@@ -29,7 +29,7 @@ PLACES = {COMMAND: {"stdin"}, COPY: {"content"}, SET_FACT: None, ASSERT: {"that"
 # Tasks that are given no secret, or only its length, and have no_log all the same: what they return may hold one.
 HIDDEN = {
     "runner_read.yml": {"Read each runner's lines about its jobs", "Read the runners' version"},
-    "tunnel_read.yml": {"Read cloudflared's metrics", "Read whether the tunnel is ready", "Read the tunnel's configuration", "Read what is in maintenance",
+    "tunnel_read.yml": {"Read cloudflared's metrics", "Read whether the tunnel is ready", "Read the tunnel's configuration", "Read what is in maintenance", "Read which routes are served",
                         "Read the journal's last lines", "Fetch the report to the worker"},
     "roles/postgres/tasks/main.yml": {"Check the password is set"},
     "roles/backup_agent/tasks/main.yml": {"Check the worker gave the bucket's settings"},

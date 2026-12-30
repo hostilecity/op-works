@@ -398,7 +398,7 @@ class ServicesRequest
   def self.tunnel_on_main(tenant, name)
     values = tunnel_change_on_main(tenant, name)&.tunnel_values or return
     zones = values["zones"].to_h.slice(*values["routes"]) # but one of a record it let go
-    values.except("routes", "install", "taking", "leaving", "settled", "zones").merge({ "zones" => zones }.compact_blank)
+    values.except("routes", "install", "taking", "leaving", "settled", "zones", "routes_before").merge({ "zones" => zones }.compact_blank)
   end
 
   def self.tunnel_change_on_main(tenant, name)

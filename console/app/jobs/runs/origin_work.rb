@@ -13,6 +13,7 @@ module Runs
   # A route that isn't the change's own can be in trouble too: one whose change stopped after its merge and was rejected is still on main,
   # and a play would serve it. So it stops the change as well, and he is told that he can remove it. A change that only removes routes is
   # never stopped, or two such routes would keep each other there: the role holds back what cloudflared wouldn't take, and does the rest.
+  # So it does for any change on a rebuilt instance, where stopping would leave every hostname of the tunnel down.
   #
   # The report has a word for each route and nothing of what the app sent. The sentences are made here, from the names the worker gave.
   module OriginWork
@@ -23,8 +24,12 @@ module Runs
     TRIES_AFTER_RULES = 12
     HOLD = { "cloudflare_tunnel_hold" => true }.freeze
 
-    Problem = Data.define(:hostname, :vm, :port, :word, :had) do
-      def initialize(had: false, **rest) = super
+    # had: its hostname has a route that stays when this one is held back. rebuilt: the instance has no record of its routes, so the
+    # role holds back there, but for an app that doesn't answer.
+    Problem = Data.define(:hostname, :vm, :port, :word, :had, :rebuilt) do
+      def initialize(had: false, rebuilt: false, **rest) = super
+
+      def held? = !(rebuilt && passing?)
 
       def passing? = PASSING.include?(word)
 
@@ -48,7 +53,9 @@ module Runs
       end
 
       # Of a route that the change isn't about: both ways out of it.
-      def words_of_another = "Another route on this tunnel, #{hostname}, isn't ready. #{words.sub(', then try again.', ', or remove that route, then try again.')}"
+      def words_of_another = "Another route on this tunnel, #{hostname}, isn't ready. #{words_or_remove}"
+
+      def words_or_remove = words.sub(", then try again.", ", or remove that route, then try again.")
     end
 
     private
@@ -59,21 +66,41 @@ module Runs
       return [] if routes.empty?
 
       after = @run.log_lines.maximum(:position) || 0
-      playbook(log, workspace, host, {}, check: true, file: "tunnel_origins.yml", extra_vars: Maintenance.playbook_vars(routes.map { _1["vm"] }).merge(new_tunnel(change), told.stringify_keys))
+      playbook(log, workspace, host, {}, check: true, file: "tunnel_origins.yml", extra_vars: Maintenance.playbook_vars(routes.map { _1["vm"] }).merge(new_tunnel(change), routes_read(change.root, change.instance_name, routes_in(YAML.safe_load(content))), told.stringify_keys))
       reported_origins(@run, routes, after:)
     end
 
     # What the role and tunnel_origins.yml are told of a tunnel that this change installs: with no record there, its routes would pass for a rebuilt instance's.
     def new_tunnel(change) = change.tunnel_values&.fetch("install", false) == true ? { "cloudflare_tunnel_new" => true } : {}
 
-    def role_told(change, content) = new_tunnel(change).merge(only_removes_routes?(change, content) ? HOLD : {})
+    def role_told(change, content) = new_tunnel(change).merge(routes_read(change.root, change.instance_name, routes_in(YAML.safe_load(content.to_s))), only_removes_routes?(change, content) ? HOLD : {})
+
+    # What the last read found served there, for an instance that has no record of it, as after a rebuild; none when that isn't known.
+    # The instance said it, and whoever had it could have made it say anything: so only main's hostnames count, and only where main, or
+    # a merged change, has led that hostname to the same instance, port and scheme.
+    def routes_read(tenant, name, routes)
+      names = InstanceNames.new
+      live = TunnelRead.find_by(tenant:, name:)&.live(names) or return {}
+
+      { "cloudflare_tunnel_before" => live.select { |one| !one["unchecked"] && routes.any? { _1["hostname"] == one["hostname"] } && (routes.include?(one) || once_on_main?(one, names)) } }
+    end
+
+    def once_on_main?(route, names)
+      led = route.slice("hostname", "port", "scheme")
+      merged = ChangeRequest.where.not(merge_sha: nil).where("files @> ?", [ { services: { services: { ServiceCatalog::TUNNEL => { routes: [ led ] } } } } ].to_json)
+      merged.any? do |change|
+        routes = change.files.filter_map { _1["services"] }.flat_map { routes_in(_1["services"]) }
+        routes.any? { _1.slice(*led.keys) == led && names.current(_1["vm"], since: change.merged_at || change.created_at) == route["vm"] }
+      end
+    end
 
     # Only routes that were asked about, and only words known here.
     def reported_origins(run, routes, after: 0)
       message = play_messages(run, ORIGINS, after:).last or return
-      JSON.parse(message.delete_prefix(ORIGINS)).fetch("problems").map do |found|
+      report = JSON.parse(message.delete_prefix(ORIGINS))
+      report.fetch("problems").map do |found|
         route = routes.find { _1["hostname"] == found["hostname"] } or return
-        Problem.new(hostname: route["hostname"], vm: route["vm"], port: route["port"], word: found["problem"], had: found["had"] == true)
+        Problem.new(hostname: route["hostname"], vm: route["vm"], port: route["port"], word: found["problem"], had: found["had"] == true, rebuilt: report["rebuilt"] == true)
       end
     rescue JSON::ParserError, KeyError, NoMethodError, TypeError
       nil
@@ -84,12 +111,12 @@ module Runs
     def routes_in(services) = services.is_a?(Hash) ? Array(services.dig(ServiceCatalog::TUNNEL, "routes")).grep(Hash) : []
 
     # Main's routes before the change, or nil when that isn't known: from its file, as the change is written (@main_before), and then
-    # from what the change's first check kept. Check and approve's change has none of its own.
+    # from what that check kept with the change's routes, or in its summary. Check and approve's change has none of its own.
     def routes_before(change, content)
       return routes_in(YAML.safe_load(content.to_s)) if change.checks_main?
       return routes_in(YAML.safe_load(@main_before)) if @main_before
 
-      change.plan_summary.to_h["services_before"]&.then { routes_in(_1) }
+      change.tunnel_values.to_h["routes_before"] || change.plan_summary.to_h["services_before"]&.then { routes_in(_1) }
     rescue Psych::Exception
       nil
     end
@@ -99,19 +126,29 @@ module Runs
       before.present? && (now - before).empty? && (before - now).any?
     end
 
-    # The change's own first.
+    # The change's own first. When it isn't known which those are, each with both ways out.
     def origin_words(change, content, problems)
-      others = routes_before(change, content).to_a & https_routes(content)
+      before = routes_before(change, content) or return problems.first(3).map(&:words_or_remove).join(" ")
+      others = before & https_routes(content)
       problems.partition { |problem| others.none? { _1["hostname"] == problem.hostname } }.then { |own, rest| [ *own.map(&:words), *rest.map(&:words_of_another) ] }.first(3).join(" ")
+    end
+
+    # Those that stop the change. On a rebuilt instance only its own do, as far as they are known: the role holds the others back.
+    def stopping(change, content, problems)
+      before = routes_before(change, content)
+      problems.reject { |problem| problem.rebuilt && (before.nil? || (before & https_routes(content)).any? { _1["hostname"] == problem.hostname }) }
     end
 
     # In the change's check. Returns what its summary adds, or nil. An instance that can't be reached is the check's own to say.
     def check_origins!(change, log, workspace, host, content)
       return if only_removes_routes?(change, content)
 
-      problems = origin_problems(change, log, workspace, host, content).to_a
+      found = origin_problems(change, log, workspace, host, content).to_a
+      problems = stopping(change, content, found)
       wrong = problems.reject(&:passing?)
       raise Runs::Failure.new("refused", "#{origin_words(change, content, wrong)} Nothing was changed", plan_again: true) if wrong.any?
+      held = (found - problems).select(&:held?)
+      return "#{origin_words(change, content, held)} #{held.one? ? 'It' : 'They'} will be held back." if held.any?
       return if problems.empty?
 
       apps = problems.map(&:vm).uniq
@@ -131,6 +168,7 @@ module Runs
         file.write(content)
         problems = origin_problems(change, log, workspace, ansible_host(log, workspace, change.root, change.instance_name), content)
         refuse_unmerged!(change, "#{unlooked(change)} Nothing was merged") if problems.nil?
+        problems = stopping(change, content, problems)
         problems = problems.reject(&:passing?) if change.opens_reach?
         refuse_unmerged!(change, "#{origin_words(change, content, problems)} Nothing was merged") if problems.any?
       end
@@ -141,13 +179,13 @@ module Runs
       return if only_removes_routes?(change, content)
 
       problems = origin_problems(change, log, workspace, host, content, **(change.reach_opened? ? { cloudflare_tunnel_tries: TRIES_AFTER_RULES } : {}))
-      why = problems.nil? ? unlooked(change) : origin_words(change, content, problems)
+      why = problems.nil? ? unlooked(change) : origin_words(change, content, stopping(change, content, problems))
       raise Runs::Failure.new("refused", "#{why} No route or DNS record was changed") if why.present?
     end
 
     # Whatever the role held back in its last play, for the change's page.
     def note_held!(change, tunnel, routes, log, after:)
-      problems = reported_origins(@run, routes, after:).to_a
+      problems = reported_origins(@run, routes, after:).to_a.select(&:held?)
       return if problems.empty?
 
       problems.each { log.console(_1.words_held(tunnel)) }
@@ -164,7 +202,7 @@ module Runs
     def refuse_reported_origins!(change, run, content, after:)
       return if only_removes_routes?(change, content) # they stopped nothing
 
-      problems = reported_origins(run, https_routes(content), after:)
+      problems = reported_origins(run, https_routes(content), after:).to_a.reject(&:rebuilt) # nor did those on a rebuilt instance
       raise Runs::Failure.new("refused", "#{origin_words(change, content, problems)} The tunnel's routes are as they were") if problems.present?
     end
   end

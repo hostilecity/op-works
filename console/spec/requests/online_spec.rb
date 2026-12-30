@@ -161,6 +161,21 @@ RSpec.describe "Putting an app online", :signed_in, type: :request do
     expect(row).to eq([ [ "docs.example.net", "No sign-in, through edge-1" ], [ "shop.example.net", "Sign-in by email, through edge-1" ] ])
   end
 
+  # TUNNEL-ORIGIN-CERT: main can have a route that the tunnel holds back.
+  it "says that a hostname isn't online when the tunnel doesn't serve its route, or still leads it elsewhere" do
+    routes = %w[docs shop].map { { "hostname" => "#{_1}.example.net", "vm" => "web-1", "port" => 443, "scheme" => "https" } }
+    InstanceService.find_by!(name: "edge-1").update!(services: { ServiceCatalog::TUNNEL => { "tunnel_name" => "edge", "routes" => routes } })
+    edge = TunnelRead.find_or_initialize_by(tenant: "edge", name: "edge-1")
+    lives = ->(*served) { edge.update!(vm: edge.vm.to_h.merge("live" => { "routes" => served, "unchecked" => [], "renamed" => "", "at" => Time.current.utc.iso8601(6) })) }
+    lives.(routes.first)
+    expect(row).to eq([ [ "docs.example.net", "No sign-in, through edge-1" ], [ "shop.example.net", "Not online: its route isn't in place" ] ])
+    lives.(routes.first.merge("port" => 8443), routes.last.merge("vm" => "db-1"))
+    expect(row).to eq([ [ "docs.example.net", "No sign-in, through edge-1" ], [ "shop.example.net", "Still goes to db-1: its new route isn't in place" ] ])
+    travel 1.minute
+    Run.create!(job_type: "service_apply", parameters: {}, root: "edge", state: "succeeded", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+    expect(row.last.last).to eq("No sign-in, through edge-1") # served since, for all that is known
+  end
+
   describe "a hostname that main has, whose change isn't done" do
     let(:change) do
       put(tunnel: "edge/edge-1", allow: "owner-only")

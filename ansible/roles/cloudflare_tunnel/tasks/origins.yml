@@ -1,7 +1,7 @@
 ---
 # What cloudflared would find at each of these routes' apps (TUNNEL-ORIGIN-CERT), for the role, tunnel_origins.yml and
 # maintenance.yml. cloudflare_tunnel_check: the routes, as files/tunnel_state.py gives them. It changes nothing. Prints one line that
-# the worker reads, OP_WORKS_ORIGINS {"problems": [...]}, a word for each (files/origins.py), and then stops the play when there is
+# the worker reads, OP_WORKS_ORIGINS {"problems": [...], "rebuilt": ...}, a word for each (files/origins.py), and then stops the play when there is
 # one, unless cloudflare_tunnel_check_only is set. cloudflare_tunnel_tries: how often an app that doesn't answer is asked, when not three times.
 - name: Look at what each app answers with
   ansible.builtin.script:
@@ -14,7 +14,7 @@
 
 - name: Say what cloudflared would find
   ansible.builtin.debug:
-    msg: OP_WORKS_ORIGINS {{ cloudflare_tunnel_origins.stdout | from_json | to_json }}
+    msg: OP_WORKS_ORIGINS {{ cloudflare_tunnel_origins.stdout | from_json | combine(dict(rebuilt=cloudflare_tunnel_rebuilt)) | to_json }}
 
 - name: Stop before a route that cloudflared would answer 502 for
   ansible.builtin.assert:

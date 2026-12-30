@@ -61,11 +61,12 @@ module Runs
       if tenant == change.root && [ change.renamed_from, change.instance_name ].include?(name) then host = connect!(change, log, workspace, name, vsphere_names: [ change.instance_name, change.renamed_from ], pinned: true)
       else host = ansible_host(log, workspace, tenant, name)
       end
+      routes = Array(@hostvars["cloudflare_tunnel_routes"]).map { _1.except("origin") }
       after = @run.log_lines.maximum(:position) || 0
-      recap = playbook(log, workspace, host, {}, check:, tags: [ ServiceCatalog::TUNNEL ], extra_vars: OriginWork::HOLD)
+      recap = playbook(log, workspace, host, {}, check:, tags: [ ServiceCatalog::TUNNEL ], extra_vars: OriginWork::HOLD.merge(routes_read(tenant, name, routes)))
       return reason(recap, name) unless recap&.finished?
 
-      note_held!(change, name, Array(@hostvars["cloudflare_tunnel_routes"]), log, after:) unless check
+      note_held!(change, name, routes, log, after:) unless check
       nil
     end
 
