@@ -631,6 +631,21 @@ RSpec.describe "Changes that open what a service must reach" do
       expect(PostgresUse.new(instance: instance.reload, to: "other_instances").submit!(actor: operator).reach_rules.size).to eq(1)
     end
 
+    it "forgets a taking back that main dropped before its rule went, which is there as it was" do
+      installed!(had.merge("used_by" => "other_instances"))
+      instance.port_exposures.create!(name: "postgres", ports: [ "5432" ], protocol: "TCP")
+      rules_on_main!(payments, vms: { "db-1" => { "host" => "db-1.example.net", "rail" => "payments/private", "ports" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } } } },
+                               openings: [ { "id" => "o00000a", "from" => "payments/protected", "vm" => "db-1", "port" => "postgres" } ])
+      fake.join("files/tf-config/projects/network/access_tenant_payments.tf").write(ChangeRequest.last.file_operations.sole.last.content)
+      change = PostgresUse.new(instance:, to: "").submit!(actor: operator)
+      change.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: Time.current)
+      expect(ChangeRequest.tenant_access_state("payments")).to be_nil
+      change.plan_again!(actor: operator)
+      propose(change)
+      expect(change.failure).to eq("Main no longer has it, so it ended. Nothing more was done.")
+      expect(ChangeRequest.tenant_access_state("payments")["openings"].sole["id"]).to eq("o00000a")
+    end
+
     it "says where to close a port that was exposed after its taking back was merged" do
       installed!(had.merge("used_by" => "other_instances"))
       change = PostgresUse.new(instance:, to: "").submit!(actor: operator)

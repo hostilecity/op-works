@@ -302,6 +302,13 @@ RSpec.describe PostgresUse do
     expect(choose("").tap { |form| form.submit!(actor: operator) }.errors.full_messages).to eq([ "These are the services main has already: nothing to change." ])
   end
 
+  it "leaves an opening of an app put online between its rails to be said as that" do
+    rule = { "id" => "o00000a", "opening" => true, "tenant" => "payments", "from" => "payments/protected", "to" => "db-1", "vm" => "db-1", "port" => "https", "ports" => [ "443" ], "protocol" => "TCP" }
+    change = ChangeRequest.new(kind: "services", root: payments.key, reach: { "rules" => [ rule ] })
+    expect(change.use_openings).to eq([])
+    expect(ApplicationController.helpers.reach_lines(change).size).to eq(1)
+  end
+
   it "says why its rules can't be written, found under the lock" do
     installed!
     form = choose("other_instances")
