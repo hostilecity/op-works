@@ -104,3 +104,32 @@ run "with_rails" {
     error_message = "The longest name fits, with nothing under the tenant's own name."
   }
 }
+
+# The VPN's interface (ADR 0024 as amended 2026-12-30).
+run "vpn_on_its_own_interface" {
+  command = plan
+  variables {
+    network_interfaces = { public = "opt1", protected = "lan", private = "opt2", vpn = "opt12" }
+  }
+
+  assert {
+    condition     = var.network_interfaces["vpn"] == "opt12"
+    error_message = "The VPN's own interface is taken."
+  }
+}
+
+run "vpn_on_a_group" {
+  command = plan
+  variables {
+    network_interfaces = { public = "opt1", vpn = "wireguard" }
+  }
+  expect_failures = [var.network_interfaces]
+}
+
+run "vpn_on_another_networks_interface" {
+  command = plan
+  variables {
+    network_interfaces = { public = "opt1", vpn = "opt1" }
+  }
+  expect_failures = [var.network_interfaces]
+}

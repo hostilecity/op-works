@@ -20,9 +20,15 @@ variable "opnsense_api_secret" {
 # owner keeps (docs/runbooks/console-setup.md). The access files use them for every rule.
 
 variable "network_interfaces" {
-  description = "OPNsense's interface for each network: public, protected and private."
+  description = "OPNsense's interface for each network: public, protected and private, and vpn, the owner's VPN, which rules may come from."
   type        = map(string)
   default     = {}
+  # A group's net, such as wireguard's or openvpn's, isn't one to rely on (OPNsense's docs), and another network's interface would let
+  # that network in under the VPN's name.
+  validation {
+    condition     = can(regex("^opt[0-9]+$", lookup(var.network_interfaces, "vpn", "opt0"))) && !contains([for name, on in var.network_interfaces : on if name != "vpn"], lookup(var.network_interfaces, "vpn", ""))
+    error_message = "network_interfaces.vpn is the VPN's own interface (Interfaces, Assignments: opt and a number), not a group's, and no other network's."
+  }
 }
 
 variable "wan_interface" {

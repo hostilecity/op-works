@@ -65,6 +65,8 @@ module Runs
 
       # [who to whom, its ports, pass or block], and each setting's words, for vouched?.
       def filter_words(action, side)
+        return vpn_words(action, side) if vpn_reaches(action, side)
+
         on = Array(action.public_send(side, "interface", "interface")).map { network_on(_1, action) }.to_sentence
         source = action.public_send(side, "filter", "source", "net")
         any = source.blank? || source == "any"
@@ -74,6 +76,27 @@ module Runs
         line = "Block #{line}" if action.public_send(side, "filter", "action") == "block"
         say(action, side, "filter", "action") { |found| %w[pass block].include?(found) ? line : nil }
         [ [ line, *(arriving unless arriving == from) ].join(", "), protocol_and_ports(action, side), action.public_send(side, "filter", "action") ]
+      end
+
+      # The instance that a rule lets every device on the VPN reach, or nil for any other rule.
+      def vpn_reaches(action, side)
+        vpn = plan_of(action).variable("network_interfaces").to_h[VpnNetwork::KEY]
+        return unless vpn && action.public_send(side, "filter", "source", "net") == vpn && Array(action.public_send(side, "interface", "interface")) == [ vpn ]
+        return unless action.public_send(side, "filter", "action") == "pass" && action.public_send(side, "filter", "destination", "invert") != true
+
+        aliases(action, side)[action.public_send(side, "filter", "destination", "net")].to_h[:address].to_s[/\.opnsense_firewall_alias\.hosts\["([^"]+)"\]\z/, 1]
+      end
+
+      # "VPN can reach web-1 on 443", and by which name OPNsense finds web-1.
+      def vpn_words(action, side)
+        from = say(action, side, "filter", "source", "net") { VpnNetwork::LABEL }
+        tell(action, side, "interface", "interface", from)
+        to = say(action, side, "filter", "destination", "net") { vpn_reaches(action, side) }
+        on = say(action, side, "filter", "destination", "port") { ports(_1, action, side) }
+        line = "#{from} can reach #{to} on #{on}"
+        tell(action, side, "filter", "action", line)
+        host = aliases(action, side)[action.public_send(side, "filter", "destination", "net")][:content]
+        [ line, [ *host, say(action, side, "filter", "protocol") { protocol(_1) } ].join(", "), "pass" ]
       end
 
       # Where a rule leads, or with the match inverted, where it doesn't. An inverted "anywhere" is left to be listed.
@@ -147,7 +170,7 @@ module Runs
         settings = plan_of(action)
         return "the internet" if value == settings.variable("wan_interface")
 
-        name = settings.variable("network_interfaces").to_h.key(value) and return "the #{name} network"
+        name = settings.variable("network_interfaces").to_h.key(value) and return name == VpnNetwork::KEY ? VpnNetwork::LABEL : "the #{name} network"
         tenant = tenant_on(value, action)
         tenant ? "tenant #{TenantRail.label(tenant)}" : value.to_s
       end

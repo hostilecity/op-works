@@ -505,6 +505,25 @@ RSpec.describe Runs::ChangeSummary do
       expect(rows(describe_rules(rule("t7", "create", after: firewall_rule(on: "opt5")))).first[1]).to eq("anything from tenant lab → anywhere")
     end
 
+    # VPN-NETWORK.
+    it "says plainly what the VPN can reach, and lists a rule from it that isn't quite that" do
+      variables["network_interfaces"]["vpn"] = "opt12"
+      from_vpn = ->(**said) { firewall_rule(source: "opt12", on: "opt12", to: "opw_web", port: "443", **said).tap { _1["source_routing"]["disable_reply_to"] = true } }
+      facts = describe_rules(rule("t1", "create", after: from_vpn.()), rule("t2", "create", after: from_vpn.(port: "opw_https", protocol: "UDP")), rule("t3", "delete", before: from_vpn.()), rule("t4", "update", before: from_vpn.(), after: from_vpn.(port: "80")))
+      expect(rows(facts)).to eq([ [ "New rule", "VPN can reach web-1 on 443", "web-1-vm.example.net, TCP" ], [ "New rule", "VPN can reach web-1 on 443, 8443", "web-1-vm.example.net, UDP" ], [ "Rule removed", "VPN can reach web-1 on 443", "web-1-vm.example.net, TCP" ],
+                                  [ "Rule changed", "VPN can reach web-1 on 443, web-1-vm.example.net, TCP", "VPN can reach web-1 on 80, web-1-vm.example.net, TCP" ] ])
+      expect(facts["complete"]).to be(true)
+      made = { hosts: [ 'hosts["web-1"]', aliases.values.first ], ports: [ 'ports["web-1/https"]', firewall_alias("opw_https", %w[443], type: "port") ] }.values.map { |name, values| planned("module.access_tenant_shop.opnsense_firewall_alias.#{name}", "create", after: values, unknown: { "id" => true }) }
+      expect(summary(access, plan_of(*made, rule("t1", "create", after: from_vpn.(port: "opw_https")), variables:))).to include("complete" => true, "also" => []) # with the aliases that the first rule makes
+      { from_vpn.(on: %w[opt12 lan]) => "VPN → web-1 (web-1-vm.example.net), arriving from VPN and the protected network", from_vpn.(on: "opt5") => "VPN → web-1 (web-1-vm.example.net), arriving from tenant lab",
+        from_vpn.(to: "Stripe") => "VPN → Stripe", from_vpn.(action: "block") => "Block VPN → web-1 (web-1-vm.example.net)", from_vpn.().tap { _1["filter"]["destination"]["invert"] = true } => "VPN → anywhere but web-1 (web-1-vm.example.net)" }
+        .each { |odd, words| expect(rows(describe_rules(rule("t1", "create", after: odd))).first.second).to eq(words) }
+      # Its answers go by its gateway: listed, as is a rule for anyone else that has them not to.
+      [ from_vpn.().tap { _1["source_routing"]["disable_reply_to"] = false }, firewall_rule(source: "opw_lab", to: "opw_web", port: "443").tap { _1["source_routing"]["disable_reply_to"] = true } ].each do |odd|
+        expect(describe_rules(rule("t1", "create", after: odd))["complete"]).to be(false)
+      end
+    end
+
     it "says what a removed, changed or renamed rule did, and lists one that isn't how the console makes them" do
       old = firewall_rule(source: "opw_lab", to: "opw_web", port: "443")
       facts = describe_rules(rule("t1", "delete", before: old), rule("t2", "update", before: old, after: firewall_rule(source: "opw_lab", to: "opw_web", port: "80")),
