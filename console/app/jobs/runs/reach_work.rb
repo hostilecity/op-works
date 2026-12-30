@@ -91,10 +91,10 @@ module Runs
 
     # Whether main's file of its tenant's rules is without what it opens, or still has what it closes.
     def rules_off_main?(change, workspace)
-      return false if change.reach_rules.empty?
+      return false if change.use_openings.empty?
 
-      file = workspace.join("repo", Generated::TenantAccessFile.path_for(change.reach_rules.first["tenant"]))
-      has = change.reach_rules.any? { |rule| file.file? && file.read.include?(%("#{rule['id']}")) }
+      file = workspace.join("repo", Generated::TenantAccessFile.path_for(change.use_openings.first["tenant"]))
+      has = change.use_openings.any? { |rule| file.file? && file.read.include?(%("#{rule['id']}")) }
       change.closes_reach? ? has : !has
     end
 

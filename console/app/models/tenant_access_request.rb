@@ -155,10 +155,11 @@ class TenantAccessRequest
 
   # Its file with these openings (RailOpenings#opening), for a change that lists them. Nothing else in it is touched. The file's
   # entry for the change, or ArgumentError with why it can't be written now.
-  def opening(asked)
+  # onto: the file as the same change has it already.
+  def opening(asked, onto: nil)
     why = own_rules_refusal and raise ArgumentError, why.delete_suffix(".")
 
-    state = base.deep_dup.except("moved")
+    state = (onto || base).deep_dup.except("moved")
     asked.each do |one|
       state["vms"] = state["vms"].deep_merge(one["vm"] => { "host" => one["host"], "rail" => one["rail"], "ports" => { one["port"] => one.slice("ports", "protocol") } })
       state["openings"] = state["openings"].to_a + [ { "id" => Generated::TenantAccessFile.new_id("o"), **one.slice("from", "vm", "port") } ]

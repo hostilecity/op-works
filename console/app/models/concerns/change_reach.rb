@@ -42,8 +42,9 @@ module ChangeReach
   # Those of its rules that open PostgreSQL's port, or close it. An app's between rails is an "opening" too (OnlineReach).
   def use_openings = use || reach.to_h["port"] ? reach_rules.select { _1["opening"] } : []
 
-  # Main lets others use PostgreSQL, and it isn't done: it is tried again, or taken back (PostgresUse#ending).
-  def use_to_take_back? = use == PostgresUse::OTHERS && merged? && (failed? || waiting_for_approval?)
+  # Main lets others use PostgreSQL, and it isn't done: it is tried again, or taken back (PostgresUse#ending). Not while rules for what
+  # an install must reach are left to apply, which only it would.
+  def use_to_take_back? = use == PostgresUse::OTHERS && merged? && (failed? || waiting_for_approval?) && (!opens_reach? || reach_rules == use_openings)
 
   # Main no longer says what this one, merged, was to do: it was changed back on GitHub, or by a change merged there. Nothing of it is
   # left to finish, and it would hold the instance's other changes for good. What main says then is the next one's to say (PostgresUse.unsaid?).

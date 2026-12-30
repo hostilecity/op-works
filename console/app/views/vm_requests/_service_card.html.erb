@@ -26,6 +26,7 @@
         <div class="rs-g2"><% required.each do |input, spec| %><%= render "service_input", entry:, input:, spec:, errors: on.(input) %><% end %></div>
       <% end %>
       <% if password.any? %><%= render "shared/password_choice", scope: "vm_request[inputs][#{entry.name}]", id: "vm_request_inputs_#{entry.name}_#{MadePassword::INPUT}", value: @request.typed(entry.name, MadePassword::INPUT), errors: on.(MadePassword::INPUT) %><% end %>
+      <% if entry.name == PostgresUse::ROLE && @request.use_offered? %><%= render "shared/postgres_use", scope: "vm_request[inputs][#{entry.name}]", id: "vm_request_postgres_use", name: @request.name.presence || "this instance", opens: @request.use_opens, others: @request.others_chosen? %><% end %>
       <% asked.each do |input| %>
         <% placed = @request.placed(entry.name, input) %>
         <% errors = on.(input) %>

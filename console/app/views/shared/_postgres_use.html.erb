@@ -1,0 +1,8 @@
+<%# Who uses PostgreSQL, at its install and in a request (POSTGRES-LISTEN; mockup listen-install.html). scope: the inputs' field name.
+    name: the instance's. opens: what others' choice opens, in words (PostgresUse). others: whether it is chosen. %>
+<%# locals: (scope:, id:, name:, opens:, others:) %>
+<fieldset class="flex flex-col gap-2" id="<%= id %>">
+  <legend class="mb-1.5 text-[13px] font-medium text-ink">Who uses it?</legend>
+  <label class="svc-opt"><%= radio_button_tag "#{scope}[#{PostgresUse::INPUT}]", "", !others, id: "#{id}_own" %><b>Apps on <%= name %></b><span>No other instance can connect.</span></label>
+  <label class="svc-opt"><%= radio_button_tag "#{scope}[#{PostgresUse::INPUT}]", PostgresUse::OTHERS, others, id: "#{id}_others" %><b>Apps on other instances too</b><span><%= opens %></span></label>
+</fieldset>

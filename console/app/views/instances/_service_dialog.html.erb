@@ -56,7 +56,8 @@
           <% values = form.services[shown.name].to_h %>
           <% values = { "tunnel_name" => Tenants::Roots.name_of(instance.tenant) }.merge(values) if shown.tunnel? && operation == "install" %>
           <% if shown.agent? %><p class="text-[13px]">Adds the fleet agent to <%= instance.name %>. fleet-cmdb upgrades it after that.</p><% end %>
-          <%= render "service_inputs", entry: shown, values:, releases: (releases if shown.agent?), makes_password: operation == "install" && shown.name == MadePassword::ROLE, password: (values[MadePassword::INPUT].to_h["secret"].to_s if refused && !form.makes_password?) %>
+          <%= render "service_inputs", entry: shown, values:, releases: (releases if shown.agent?), makes_password: operation == "install" && shown.name == MadePassword::ROLE, password: (values[MadePassword::INPUT].to_h["secret"].to_s if refused && !form.makes_password?),
+                                       use: (form.postgres_use.then { _1 if _1.offered? } if operation == "install" && shown.name == PostgresUse::ROLE) %>
         <% end %>
       <% end %>
       <% if placing.any? %>

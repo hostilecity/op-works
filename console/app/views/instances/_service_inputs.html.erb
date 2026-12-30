@@ -4,7 +4,8 @@
 <%# A release input (the fleet agent's) offers fleet-cmdb's releases, the latest first and chosen unless another is
     (releases: an Integrations::FleetReleases::Offer); with none, it says why and can't be chosen. %>
 <%# makes_password: at PostgreSQL's install, where its password can be made (shared/password_choice, whose value is password). %>
-<%# locals: (entry:, values:, releases: nil, makes_password: false, password: nil) %>
+<%# use: at PostgreSQL's install, who uses it (PostgresUse), where that can be chosen. %>
+<%# locals: (entry:, values:, releases: nil, makes_password: false, password: nil, use: nil) %>
 <% field_for = lambda do |input, spec|
      id = "services_request_inputs_#{entry.name}_#{input}"
      name = "services_request[inputs][#{entry.name}][#{input}]"
@@ -32,6 +33,7 @@
   <div class="svc-grid2"><% required.each do |input, spec| %><%= field_for.(input, spec) %><% end %></div>
 <% end %>
 <% if makes_password %><%= render "shared/password_choice", scope: "services_request[inputs][#{entry.name}]", id: "services_request_inputs_#{entry.name}_#{MadePassword::INPUT}", value: password %><% end %>
+<% if use %><%= render "shared/postgres_use", scope: "services_request[inputs][#{entry.name}]", id: "postgres_use", name: use.instance.name, opens: use.opens, others: use.others? %><% end %>
 <% if optional.any? %>
   <details <%= "open" if optional.any? { |input, _| values[input].present? } %>>
     <summary class="cursor-pointer text-[12.5px] text-primary">Optional settings</summary>

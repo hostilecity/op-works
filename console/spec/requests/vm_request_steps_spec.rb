@@ -146,7 +146,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     press("services", cards("postgres", inputs: { postgres: { app_user: "shop", app_databases: "shop", app_password: "SHOP_DB" } }, backups: { choice: "none" }))
     follow
     expect(step).to eq("review")
-    expect(page.css("#review_postgres .t span").map(&:text)).to eq([ "Application user: shop", "Databases: shop", "Password from SHOP_DB", "No backups" ])
+    expect(page.css("#review_postgres .t span").map(&:text)).to eq([ "Application user: shop", "Databases: shop", "Password from SHOP_DB", "Only apps on web-1 can use it", "No backups" ])
   end
 
   it "keeps only the fields it knows, and refuses more text than it holds" do

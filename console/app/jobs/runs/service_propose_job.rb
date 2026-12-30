@@ -47,9 +47,9 @@ module Runs
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           before = main_file(change, repo) # before the change writes over it
           refuse_console_restart!(change, change.files.first.dig("services", "services").to_h, before: YAML.safe_load(before) || {})
-          write_files(change, repo, log)
+          written = write_files(change, repo, log)
           locked = change.tunnel_values ? lock_providers!(change, workspace, log) : []
-          git(log).run([ "git", "add", "--", *change.paths, *locked ], env: base_env(workspace), chdir: repo.to_s)
+          git(log).run([ "git", "add", "--", *paths_written(change, written), *locked ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
           remote_git(log, workspace, [ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], chdir: repo.to_s, push: true)

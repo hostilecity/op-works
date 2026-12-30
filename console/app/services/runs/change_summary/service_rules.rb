@@ -63,7 +63,9 @@ module Runs
       def installs(role, inputs)
         entry = @services.catalog.fetch(role)
         shown = inputs.except("routes")
+        shown = shown.except(ServiceCatalog::USED_BY.last) if role == ServiceCatalog::USED_BY.first
         row("Installs", entry.title, lines: shown.map { |key, value| input_line(entry, key, value) }.presence)
+        used_by(inputs[ServiceCatalog::USED_BY.last]) if role == ServiceCatalog::USED_BY.first && PostgresUse.others?(role => inputs)
         Array(inputs["routes"]).each { row(_1["hostname"], route_words(_1)) }
       end
 
@@ -114,6 +116,8 @@ module Runs
           opened.each { gone("Can reach it", _1) }
           port = @change.reach.to_h["port"] and gone("Exposed port", "#{port['name']}, #{port['ports'].map { |range| range.tr(':', '-') }.join(', ')}")
         end
+        return if @services.before.to_h[ServiceCatalog::USED_BY.first].nil? # an install restarts nothing
+
         row("Restarts", "PostgreSQL on #{@name}", note: "Its apps lose their connection for some seconds")
       end
 
