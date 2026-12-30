@@ -62,6 +62,7 @@ RSpec.describe "Cloudflare Access runs" do
     plan = tool_calls("terraform", "plan").sole
     expect(JSON.parse(plan["env"]["TF_VAR_access_allow_lists"])).to eq("owner-only" => [ "owner@example.com" ])
     expect(plan["env"]["TF_VAR_access_otp_idp_id"]).to eq("idp-otp-1")
+    expect(plan["args"].grep(/\A-target/)).to eq([ "-target=module.access_control_shadetree" ])
     expect(plan["env"]["TF_VAR_cloudflare_api_token"]).to start_with("cf-token-")
     expect(lines(run).join("\n")).to include("[allow list address]")
     expect(lines(run).join("\n")).not_to include("owner@example.com")
@@ -281,6 +282,17 @@ RSpec.describe "Cloudflare Access runs" do
     stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json([ { domain: "shadetree.example.com/status" } ]))
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
     expect(change.reload.failure).to start_with("Cloudflare already has an Access application for shadetree.example.com/status, made outside op-works.")
+  end
+
+  it "plans each of its instances' modules alone, in each root, and calls a plan of a part whole" do
+    files = [ %w[shadetree shadetree], %w[shadetree web-2], %w[other web-3] ].map { |tenant, name| { "access_control" => { "tenant" => tenant, "name" => name, "hostnames" => [] } } }
+    change = ChangeRequest.new(root: "shadetree", kind: "access_control", files: [ *files, { "delete" => "tf-config/tenants/other/access_control_web-4.tf" } ])
+    expect(AccessControl.modules(change)).to eq("shadetree" => %w[module.access_control_shadetree module.access_control_web-2], "other" => %w[module.access_control_web-3 module.access_control_web-4])
+
+    plan_json(access_plan.merge("complete" => false))
+    change = protect!
+    Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
+    expect(change.reload.plan_facts["also"].to_a.map { _1["address"] }).not_to include("The plan")
   end
 
   it "saves an emptied list once the change removing its hostnames' protection is applied" do

@@ -270,7 +270,7 @@ module Runs
 
     # init, then plan to root/plan.tfplan. lock: false for a read-only plan, which must not wait on an apply's state lock.
     # Returns the parsed plan.
-    # target: one resource address to plan alone (-target), for a move's DNS record (Runs::ApplyJob).
+    # target: what to plan alone (-target), one address or several: a move's DNS record (Runs::ApplyJob), or sign-ins' modules.
     # record_settings: the checkout is main's head (a plan of main, or of the merged commit), whose network project's
     # tenant settings the Access tabs show (NetworkSetting, ACCESS-V3); never a pull request's head, which may stand on an
     # older main or hold unmerged values. Also on for every plan inside on_main.
@@ -280,7 +280,7 @@ module Runs
       tool = terraform_tool(log)
       terraform_init(log, root, env)
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
-                          *("-target=#{target}" if target), *var_files(workspace, root), *console_key_vars(log, workspace, root), *destination_vars(key) ],
+                          *Array(target).map { "-target=#{_1}" }, *var_files(workspace, root), *console_key_vars(log, workspace, root), *destination_vars(key) ],
                         env:, chdir: root.to_s, allow_failure: true)
       raise Runs::Failure.new("exit_status", "terraform plan exited with status #{status}", exit_status: status) unless [ 0, 2 ].include?(status)
 

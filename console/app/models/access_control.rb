@@ -61,6 +61,22 @@ class AccessControl
     end
   end
 
+  # The Terraform modules of those files, by the root that has them: { tenant's key => ["module.access_control_<vm>"] }.
+  def self.modules(change)
+    entries(change).map { owner(_1.first) }.group_by(&:first).transform_values { |owners| owners.map { "module.access_control_#{_1.last}" } }
+  end
+
+  # The hostnames that a change takes the sign-in away from, as main had them before it.
+  def self.taken_out(change)
+    entries(change).flat_map do |path, hostnames|
+      earlier = changes_for(*owner(path)).where.not(id: change.id).where.not(merged_at: nil)
+      earlier = earlier.where(merged_at: ...change.merged_at) if change.merged_at
+      last = earlier.order(merged_at: :desc, id: :desc).first
+      had = last && entries(last).find { _1.first == path }&.last
+      Array(had).pluck("hostname") - Array(hostnames).pluck("hostname")
+    end
+  end
+
   # Every access-control file as main has it: { path => hostnames }, files deleted since left out.
   def self.on_main
     ChangeRequest.where(kind: KINDS).where.not(merged_at: nil).order(:merged_at, :id)

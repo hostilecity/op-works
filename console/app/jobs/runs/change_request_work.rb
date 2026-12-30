@@ -193,12 +193,21 @@ module Runs
       @root_workspaces = root_workspaces(workspace, keys)
       roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
-      roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
+      roots.to_h { |key, root| [ key, own_plan(log, change, key, @root_workspaces[key], root, lock:) ] }
     rescue Runs::Failure => e
       why = change.unfinished_takeover_refusal if e.reason == "exit_status"
       raise unless why
 
       raise Runs::Failure.new("refused", "#{why}. Nothing was changed", exit_status: e.exit_status, plan_again: true)
+    end
+
+    # A root's plan. A change of Cloudflare Access plans its own instances' modules alone (-target), as an app put online does its
+    # sign-in (Runs::SignInWork): whatever else main has for the root that isn't applied, such as the route of the very hostname, waits
+    # for the sign-in and never holds it up.
+    def own_plan(log, change, key, workspace, root, lock:)
+      return terraform_plan(log, workspace, root, lock:) unless change.kind == "access_control"
+
+      terraform_plan(log, workspace, root, lock:, target: AccessControl.modules(change).fetch(key)).of_part
     end
 
     def checked_plan(log, change, plans)
@@ -562,7 +571,7 @@ module Runs
     ACCESS_LIST_POLICY = /\Amodule\.access_control_[a-z0-9-]+\.cloudflare_zero_trust_access_policy\.allow\["(?<list>[a-z][a-z0-9-]*)"\]\z/
 
     def refuse_access_control_plan!(plan, change)
-      own = AccessControl.entries(change).map { "module.access_control_#{AccessControl.owner(_1.first).last}." }
+      own = AccessControl.modules(change).values.flatten.map { "#{_1}." }
       wrong = plan.managed_changes.filter_map do |resource|
         actions, address = resource.dig("change", "actions"), resource["address"].to_s
         fits = if change.kind == "access_list" then actions == [ "update" ] && ACCESS_LIST_POLICY.match(address)&.[](:list) == change.access_list["name"]

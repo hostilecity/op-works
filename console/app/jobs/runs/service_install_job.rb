@@ -38,7 +38,7 @@ module Runs
 
     def secrets_for(run)
       change = ChangeRequest.find(run.parameters.fetch("change_request"))
-      super.merge(fleet_secrets, tunnel_secrets(change.root, change.instance_name), cloudflare_secrets(change.root, change.instance_name), "vsphere_password" => @credentials["vsphere"])
+      super.merge(fleet_secrets, tunnel_secrets(change.root, change.instance_name), "vsphere_password" => @credentials["vsphere"])
     end
 
     def execute(run, log)

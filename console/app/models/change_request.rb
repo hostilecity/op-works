@@ -901,11 +901,12 @@ class ChangeRequest < ApplicationRecord
   # Why it can't be rejected any more, as main has it, or nil: a move or rename has only its own ways out (Resume, Revert,
   # Abandon; a rename is finished, then renamed back), a Detach is finished, moved data is tried again or moved back
   # (MountMoveRequest), rules that aren't applied would be opened by another change, listed nowhere, and a hostname whose
-  # sign-in isn't there would come online without it (Runs::SignInFirst).
+  # sign-in isn't there would come online without it (Runs::SignInFirst). So one of Cloudflare Access is finished too: its own part is
+  # planned alone, so it always can be.
   def merged_reject_refusal
     return unless merged?
 
-    "It has started, so it can't be rejected." if %w[move rename volume_detach].include?(kind) || moves_data? || opens_reach? || sign_in_left?
+    "It has started, so it can't be rejected." if %w[move rename volume_detach access_control].include?(kind) || moves_data? || opens_reach? || sign_in_left?
   end
 
   def reject!(actor:)

@@ -10,18 +10,6 @@ module Runs
   module SignInFirst
     private
 
-    # Cloudflare's token, for a play on an instance with a tunnel (as Runs::TunnelCredential), when the run hasn't opened it.
-    def cloudflare_secrets(tenant, name)
-      cloudflare = Integration.for("cloudflare")
-      return {} if @credentials.key?("cloudflare") || !cloudflare.set_up?
-      return {} unless InstanceService.find_by(tenant:, name:)&.services.to_h.key?(ServiceCatalog::TUNNEL)
-
-      @credentials = @credentials.merge("cloudflare" => cloudflare.credential)
-      { "cloudflare_api_token" => @credentials["cloudflare"] }
-    rescue CredentialBox::Unreadable, CredentialBox::NoKey
-      raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
-    end
-
     # plans: { root key => its plan }.
     def refuse_unsigned_records!(plans, change)
       plans.each do |key, plan|
@@ -41,14 +29,29 @@ module Runs
       hostnames -= [ change.online["hostname"] ] if change&.signs_in?
       signed = signed_on_main(workspace).slice(*hostnames)
       return if signed.empty?
-      unless @credentials.key?("cloudflare")
+      unless cloudflare_opened?
         raise Runs::Failure.new("refused", "main has a sign-in for #{signed.keys.to_sentence}, and the console can't ask Cloudflare whether it is in place: set Cloudflare up in Settings, Integrations, then try again. Nothing was changed", plan_again: true)
       end
 
       host, (tenant, name) = signed.except(*access_read { cloudflare_access(workspace).app_domains }).first
       return unless host
 
-      raise Runs::Failure.new("refused", "main has a sign-in for #{host} that isn't in place in Cloudflare, so it isn't brought online: #{sign_in_way(tenant, name, yield(tenant))}, then try again. Nothing was changed", plan_again: true)
+      raise Runs::Failure.new("refused", "main has a sign-in for #{host} that isn't in place in Cloudflare, so it isn't brought online: #{sign_in_way(host, tenant, name, yield(tenant))}, then try again. Nothing was changed", plan_again: true)
+    end
+
+    # Cloudflare's token, for a play: opened, and masked, only once main has a sign-in to ask about.
+    def cloudflare_opened?
+      return true if @credentials.key?("cloudflare")
+
+      cloudflare = Integration.for("cloudflare")
+      return false unless cloudflare.set_up?
+
+      token = cloudflare.credential
+      @run_log.add_secret("cloudflare_api_token", token)
+      @credentials = @credentials.merge("cloudflare" => token)
+      true
+    rescue CredentialBox::Unreadable, CredentialBox::NoKey
+      raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
     end
 
     # Each hostname that main's files protect: { hostname => [tenant, instance] }.
@@ -60,11 +63,12 @@ module Runs
       end
     end
 
-    # The change that is to apply it, where there is one; else what does.
-    def sign_in_way(tenant, name, together)
+    # The change that is to apply it, where there is one; else what does. Putting a root back that has both would make them in no order,
+    # so there it is a change of the sign-in, which applies that alone.
+    def sign_in_way(host, tenant, name, together)
       open = AccessControl.changes_for(tenant, name).pending.where.not(merge_sha: nil).order(:id).first
       return "finish change ##{open.id} first" if open
-      return "set the sign-in up first, with tf-config/bin/tf tenants/#{tenant} apply -target=module.access_control_#{name}" if together
+      return "edit #{host}'s policy on #{name}'s Access Control tab first, which sets it up" if together
 
       "put #{Tenants::Roots.label(tenant)} back as it should be first"
     end
