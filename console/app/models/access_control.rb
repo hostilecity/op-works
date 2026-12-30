@@ -126,6 +126,16 @@ class AccessControl
 
   def hosts = Array(main).map { Host.from(_1) }
 
+  # Whether a hostname's sign-in was ever applied, as far as the console knows without asking Cloudflare: by a change that wrote it, by
+  # its tenant being put back since, or as Cloudflare's last test found it. Main having it says nothing of that.
+  def in_place?(hostname)
+    wrote = changes.where.not(merged_at: nil).order(merged_at: :desc, id: :desc).take_while { |change| Array(self.class.entries(change).find { _1.first == path }&.last).any? { _1["hostname"] == hostname } }
+    return false if wrote.empty?
+
+    wrote.any? { _1.applied? || _1.signed_in? } || Integrations::Cloudflare.access&.app_domains.to_a.include?(hostname) ||
+      ChangeRequest.where(state: "applied", updated_at: wrote.last.merged_at..).putting_back(instance.tenant).exists?
+  end
+
   def host(hostname) = hosts.find { _1.hostname == hostname }
 
   def pending_hosts = Array(pending_state).map { Host.from(_1) }

@@ -227,14 +227,14 @@ RSpec.describe "Changes that put an app online" do
     change = put_online
     propose(change)
     expect(change.plan_facts["rows"].map { _1.values_at("label", "value", "note") }).to eq([ [ "Goes online", "shop.example.net", "To web-1, 443" ], [ "Sign-in", "By email, owner-only", "1 address, asked again after 24 hours" ], [ "Tunnel", "edge, on edge-1", nil ] ])
-    expect(change.plan_facts["also"]).to be_empty
+    expect(change.plan_facts.values_at("also", "effects")).to all(be_empty)
     expect(ChangePage.new(change)).to have_attributes(headline: "Put shop.example.net online", tenant: "payments", tenants: contain_exactly("payments", "edge"))
 
     change.update_columns(state: "rejected")
     change = put_online(app!("payments", "jobs-1"), hostname: "jobs", tunnel: "new/jobs-1", sign_in: "none", scheme: "http", port: "80")
     propose(change)
     expect(change.plan_facts["rows"].map { _1.values_at("label", "value", "note") }).to eq([ [ "Goes online", "jobs.example.net", "To jobs-1, 80 over HTTP" ], [ "Sign-in", "None", nil ], [ "Tunnel", "A new one, on jobs-1", "Named payments in Cloudflare" ] ])
-    expect(change.plan_facts["effects"].first).to eq("level" => "warn", "text" => "Anyone on the internet can open it.")
+    expect(change.plan_facts["effects"]).to eq([ { "level" => "warn", "text" => "Anyone on the internet can open it." } ])
     expect(change.plan_facts["also"]).to be_empty
   end
 
