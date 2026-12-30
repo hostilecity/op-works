@@ -1,4 +1,4 @@
-# Turns a Google OAuth callback into a signed-in operator, or refuses it (FR-S.3, ADR 0006, P1-ACCESS; ported from fleet-cmdb).
+# Turns a Google OAuth callback into a signed-in operator, or refuses it (FR-S.3, ADR 0006, P1-ACCESS; ported from Fleet Security).
 #
 # OmniAuth has already checked the OAuth `state` and exchanged the code over TLS; omniauth-google-oauth2
 # has checked the ID token's issuer, audience, and expiry. Here the ID token must be present, its subject

@@ -1,5 +1,5 @@
 # The operator's second factor (FR-S.2, FR-S.3, ADR 0006, P1-ACCESS): a TOTP authenticator, its recovery codes, and
-# the step-up check every approval requires. Ported from fleet-cmdb (its P3-S09) with its numbers, the constants below
+# the step-up check every approval requires. Ported from Fleet Security (its P3-S09) with its numbers, the constants below
 # (mockups: docs/mockups/console/account.html, Q6).
 #
 # Everything here runs on the server. Controllers reach it through SecondFactorRequired (the step-up check) and

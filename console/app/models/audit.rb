@@ -1,4 +1,4 @@
-# The single entry point for the append-only audit log (FR-S.4, P1-AUDIT), as in fleet-cmdb.
+# The single entry point for the append-only audit log (FR-S.4, P1-AUDIT), as in Fleet Security.
 #
 #   OperatorAllowlistEntry.transaction do
 #     entry = create!(...)

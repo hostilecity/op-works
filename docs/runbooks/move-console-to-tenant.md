@@ -55,7 +55,7 @@ Each line is done before the next is started. Days may pass between them, up to 
 - **The legacy protected /24 (`10.27.0.0/24`, OPNsense's `lan`) still has OPNsense's default "allow LAN to any" rule.** It passes anything that starts on that /24, to every tenant, whatever the console's rules say: the console's rules live in **Firewall → Automation → Filter** and never remove an interface tab's own rules ([console-setup.md](console-setup.md)). So:
   - **Before the move,** the console, on that /24, reaches everything through that rule. None of `op-works`'s outbound rules is exercised until the console has its address in `op-works`: a missing one shows only in [the outbound test](#the-outbound-test), or after the move, when it's too late.
   - **After the move,** lb's tunnel (cloudflared), the deploy runner's SSH and Kamal, image builds' preseed fetch, and you on any host of that /24 still reach the console, through that rule rather than any rule of `op-works`'s. That's why this runbook adds no inbound rule to `op-works`.
-  - **Traffic from `op-works` is the other way round:** it starts on `op-works`'s interface, so the console reaches ESXi, OPNsense, fleet-cmdb and the legacy /24s only through `op-works`'s outbound rules.
+  - **Traffic from `op-works` is the other way round:** it starts on `op-works`'s interface, so the console reaches ESXi, OPNsense, Fleet Security and the legacy /24s only through `op-works`'s outbound rules.
 - **`op-works` is protected: no web egress (ADR 0024).** Protected and private tenants have no built-in HTTP/HTTPS to the internet and no private-range block, only their explicit outbound rules, DNS to their gateway, time, the baseline and SSH from management. Every host the console reaches, on the internet or in the homelab, needs an outbound rule to an OPNsense alias (step 1).
 
 ## The stopping points
@@ -144,7 +144,7 @@ Each row is an outbound rule on `op-works`'s **Network** tab, to an OPNsense ali
 | Destination | What uses it | Alias |
 |---|---|---|
 | Google: `storage.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com` | **Every plan and apply** (Terraform's state bucket is GCS); the Backup bucket's checks, backups and restores; **operator sign-in** (the web role exchanges Google's code and reads the user, server side); the console VM's own backups, if it has a backup policy | `Google_IPv4_Ranges` (exists): URL Table in JSON format of `https://www.gstatic.com/ipranges/goog.json`, path `.prefixes[].ipv4Prefix` |
-| GitHub's API and git: `api.github.com`, `github.com` | Every run's clone, the console's pushes and pull requests, the GitHub integration's test; the fleet agent's release list (fleet-cmdb's `agent-v` tags), read by the install dialog, Request instance and each image build | New, for example `GitHub_api` and `GitHub_git`: URL Table in JSON format of `https://api.github.com/meta`, paths `.api[]` and `.git[]` |
+| GitHub's API and git: `api.github.com`, `github.com` | Every run's clone, the console's pushes and pull requests, the GitHub integration's test; the fleet agent's release list (Fleet Security's `agent-v` tags), read by the install dialog, Request instance and each image build | New, for example `GitHub_api` and `GitHub_git`: URL Table in JSON format of `https://api.github.com/meta`, paths `.api[]` and `.git[]` |
 | GHCR: `ghcr.io` | Every Deploy: Kamal on the console VM pulls the console's image. The Docker tab asks it about once a day whether an image has a newer build | `GHCR` (exists): `https://api.github.com/meta`, path `.packages[]` |
 | GitHub's content hosts: `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com` (release downloads) | GHCR's image layers, a separate range from GHCR's API; Packer's vsphere plugin, if it isn't in the worker's cache yet | `GitHub_content` (exists): `185.199.108.0/22` |
 | Cloudflare's API: `api.cloudflare.com` | Every tenant root's plan (the DNS records); the Cloudflare integration's test | `Cloudflare` (exists), if it holds Cloudflare's IP ranges: check its content in **Firewall → Aliases** |
@@ -163,7 +163,7 @@ Each row is an outbound rule on `op-works`'s **Network** tab, to an OPNsense ali
 |---|---|---|---|
 | ESXi's management address | 443/TCP | Terraform, guest restarts and addresses, OVA uploads for new instances, Packer's builds, test boots | New, for example `homelab_mgmt`, with OPNsense's address |
 | OPNsense's API: the address the OPNsense integration uses | 443/TCP, or the GUI's port | The network project's plans and applies, alias sync, interface assignments | The same `homelab_mgmt` |
-| fleet-cmdb, by its private name (the fleet-cmdb integration's URL), in its own tenant | 443/TCP | Its operator API: pre-registering and retiring hosts, its test, release manifests; and the console VM's own fleet agent (`tenant_baseline` has no fleet entry today) | Not an alias: **An instance's exposed port**, fleet-cmdb's HTTPS. The rule is written in that tenant's file, as its inbound rule from `op-works` |
+| Fleet Security, by its private name (the Fleet Security integration's URL), in its own tenant | 443/TCP | Its operator API: pre-registering and retiring hosts, its test, release manifests; and the console VM's own fleet agent (`tenant_baseline` has no fleet entry today) | Not an alias: **An instance's exposed port**, Fleet Security's HTTPS. The rule is written in that tenant's file, as its inbound rule from `op-works` |
 | The legacy public /24, `10.28.0.0/24` | 22/TCP | Services, **Check now**, PostgreSQL reads and backups, sizes, only if an instance is still on it (none on main today) | New network alias, if needed, for example `legacy_public` |
 | The legacy protected /24, `10.27.0.0/24` | 22/TCP | Packer's SSH into each build VM and the test boot's checks (both boot on Protected Network: `images/debian13.pkr.hcl`, `tf-config/test-boot`); services and checks on lb and the runner | New network alias, for example `legacy_protected` |
 | The legacy private /24, `10.29.0.0/24` | 22/TCP | The same, only if an instance is still on it | New network alias, if needed |
@@ -177,12 +177,12 @@ ssh "$C" "docker exec $WEB sh -c 'printenv SENTRY_DSN | sed -E \"s|^[a-z]+://[^@
 ssh "$C" "grep -rhE '^(deb|URIs:)' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null"
 ```
 
-ESXi's address is the **ESXi host** integration's server (**Settings → Integrations**), OPNsense's the **OPNsense** integration's URL, fleet-cmdb's the **fleet-cmdb** integration's URL (`dig +short` its name).
+ESXi's address is the **ESXi host** integration's server (**Settings → Integrations**), OPNsense's the **OPNsense** integration's URL, Fleet Security's the **Fleet Security** integration's URL (`dig +short` its name).
 
 1. **Make the aliases** in OPNsense (**Firewall → Aliases**). Don't start their names with `opw_`. A URL Table alias fills only once OPNsense has fetched it: check each lists addresses (**Firewall → Diagnostics → Aliases**). Check also that OPNsense's GUI listens on the address in `homelab_mgmt` (**System → Settings → Administration → Listen interfaces**: "All", or one that includes that address's interface), since the console now reaches it across interfaces.
 2. On `op-works`'s page, open the **Network** tab and press **Sync now** (beside "Aliases synced from OPNsense … ago"), so the new aliases are listed.
-3. Under **Outbound rules**, press **Add outbound rule** for each row: destination type **OPNsense alias**, the alias, its port, **TCP**, and a note such as "the console's worker" (for fleet-cmdb, **An instance's exposed port**). The first opens a change (**Open change**); each next one says **Add to change #N**. On the change's page, approve it (**Approve and apply**) once its plan only adds `opw op-works egress …` filter rules, and fleet-cmdb's rule.
-4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw op-works egress <id> to <alias>` rule per row, on `op-works`'s interface, sequence 5000, and one `opw <fleet-cmdb's tenant> rule …` for fleet-cmdb. `tf-config/projects/network/access_tenant_op-works.tf` is on main.
+3. Under **Outbound rules**, press **Add outbound rule** for each row: destination type **OPNsense alias**, the alias, its port, **TCP**, and a note such as "the console's worker" (for Fleet Security, **An instance's exposed port**). The first opens a change (**Open change**); each next one says **Add to change #N**. On the change's page, approve it (**Approve and apply**) once its plan only adds `opw op-works egress …` filter rules, and Fleet Security's rule.
+4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw op-works egress <id> to <alias>` rule per row, on `op-works`'s interface, sequence 5000, and one `opw <Fleet Security's tenant> rule …` for Fleet Security. `tf-config/projects/network/access_tenant_op-works.tf` is on main.
 
 They change nothing anyone reaches today: `op-works` holds no instance yet.
 
@@ -226,7 +226,7 @@ The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from
 
 1. **Request instance** on `op-works`'s page: any name, the smallest size, no services. Approve it.
 2. Sign in to it through lb: `ssh -J "$J" engineer@<its address>`.
-3. **On your laptop,** print the lines only your settings know: mail, Sentry, ESXi, OPNsense and fleet-cmdb. No key is among them:
+3. **On your laptop,** print the lines only your settings know: mail, Sentry, ESXi, OPNsense and Fleet Security. No key is among them:
 
    ```sh
    ssh "$C" "docker exec $WRK bin/rails runner 'at = ->(url) { u = URI(url.to_s); [ u.host, u.port ].join(%q(:)) if u.host }; set = ->(key) { Integration.for(key).settings }; puts [ ENV[%q(SMTP_ADDRESS)].presence && [ ENV[%q(SMTP_ADDRESS)], ENV.fetch(%q(SMTP_PORT), %q(587)) ].join(%q(:)), at.(ENV[%q(SENTRY_DSN)]), set.(:vsphere)[%q(server)].presence && at.(%q(https://) + set.(:vsphere)[%q(server)]), at.(set.(:opnsense)[%q(url)]), at.(set.(:fleet_cmdb)[%q(url)]) ].compact'"
@@ -265,7 +265,7 @@ The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from
    | `(no address)` on one | That name is wrong, or OPNsense's resolver doesn't know it |
    | `FAIL` on an internet host | Its row in step 1: no rule, the wrong port, or an alias that is empty or has other addresses. Look at **Firewall → Diagnostics → Aliases** |
    | `FAIL` on ESXi or OPNsense | `homelab_mgmt` lacks the address, or OPNsense's page doesn't listen on it |
-   | `FAIL` on fleet-cmdb | The rule to its exposed port isn't applied |
+   | `FAIL` on Fleet Security | The rule to its exposed port isn't applied |
    | `FAIL` on lb | The alias for the legacy protected network, port 22 |
    | `FAIL` on shadetree | `tenant_management` (step 3) isn't applied |
    | The last command names a mirror and doesn't reach 200 | Add the mirror's name to the alias for `cdimage.debian.org` |
@@ -500,7 +500,7 @@ The worker is still stopped, so no plan has seen the move. Move the records firs
    ```sh
    docker exec -e ACTOR=<your operator email> -e MERGE_SHA=<the merge commit> $(docker ps -qf label=role=web | head -1) bin/rails 'tenants:move_records[console,op-works]'
    ```
-   It must run before the worker starts: a plan of `legacy/platform` that no longer finds `console` would mark its row removed and clear its fleet-cmdb columns. It refuses unless runs are paused. In one transaction, as a move's step 5 does, it moves the console's instance row (its protection, exposed ports and fleet-cmdb columns with it; the console's own are empty, its agent enrolled by hand), its services and backup policy, and its backup, service and size history and PostgreSQL reads to `op-works`. It records "Move by hand recorded" in the audit log, and proposes the tidy change. Until `console_vm` names `op-works` (step 12), that audit entry is what makes the console still refuse a move of its own instance. Runs and changes keep the tenant they ran in, and backups in the bucket are keyed by the VM's name, so nothing moves there. It prints:
+   It must run before the worker starts: a plan of `legacy/platform` that no longer finds `console` would mark its row removed and clear its Fleet Security columns. It refuses unless runs are paused. In one transaction, as a move's step 5 does, it moves the console's instance row (its protection, exposed ports and Fleet Security columns with it; the console's own are empty, its agent enrolled by hand), its services and backup policy, and its backup, service and size history and PostgreSQL reads to `op-works`. It records "Move by hand recorded" in the audit log, and proposes the tidy change. Until `console_vm` names `op-works` (step 12), that audit entry is what makes the console still refuse a move of its own instance. Runs and changes keep the tenant they ran in, and backups in the bucket are keyed by the VM's name, so nothing moves there. It prints:
    ```
    console's instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are tenant op-works's.
    Change #N deletes import_console.tf and removed_console.tf: its plans run once the worker is back.
@@ -529,7 +529,7 @@ The worker is still stopped, so no plan has seen the move. Move the records firs
    - **State bucket**
    - **Backup bucket**, if set up
    - **Cloudflare**
-   - **fleet-cmdb**: its operator API, by its private name
+   - **Fleet Security**: its operator API, by its private name
    - **Instance access (SSH)**
 4. Press **Refresh** on **Instances**. `op-works`'s plan and `legacy/platform`'s must both end "No changes." That shows the worker cloned from GitHub, read both states from the bucket, and refreshed ESXi and Cloudflare. `console` is listed in `op-works` with its new address.
 5. On an instance's **Services** tab, press **Check now**: on one in another tenant (shadetree, through `tenant_management`), and on lb, still on the legacy protected /24. The worker reaches both over SSH.
@@ -558,7 +558,7 @@ The console can't change these (`MoveRequest::HOLDERS`):
 Once that Deploy has finished:
 
 - **An image build.** Press **Build now** on **Images**. Its run downloads the ISO (`cdimage.debian.org`), reaches the build VM over SSH on the protected /24, serves the preseed, and its test boot must pass.
-- **fleet-cmdb:** **Test the saved settings** on its integration again. The console's agent was enrolled by hand, so the console holds no fleet-cmdb host for it (owner, 2026-12-17: console, fleet and security keep their hand-enrolled agents): its Services tab's Fleet agent card says "Not pre-registered by the console" before and after the move, and nothing about the agent moves with the records. Check the host in fleet-cmdb's own dashboard instead: it shows the new address after the agent's next report.
+- **Fleet Security:** **Test the saved settings** on its integration again. The console's agent was enrolled by hand, so the console holds no Fleet Security host for it (owner, 2026-12-17: console, fleet and security keep their hand-enrolled agents): its Services tab's Fleet agent card says "Not pre-registered by the console" before and after the move, and nothing about the agent moves with the records. Check the host in Fleet Security's own dashboard instead: it shows the new address after the agent's next report.
 
 Delete the step 4 snapshot once everything has run normally for a day, and then `$M` on your laptop (`rm -rf "$M"`): it holds the states, saved plans and the database dump, all with secrets in them.
 

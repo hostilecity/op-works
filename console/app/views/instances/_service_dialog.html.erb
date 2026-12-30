@@ -11,7 +11,7 @@
 <% choice = form.backups || ServicesRequest::BACKUP_DEFAULTS %>
 <% back = operation == "install" ? instance_path(instance, tab: "services", q: params[:q].presence, show: params[:show].presence, category: params[:category].presence) : instance_path(instance, tab: entry.name) %>
 <% refusal = form.refusal %>
-<%# The fleet agent's install chooses a release from fleet-cmdb's, and is refused, before anything is typed, while they
+<%# The fleet agent's install chooses a release from Fleet Security's, and is refused, before anything is typed, while they
     can't be read or anything else stops it (owner, 2026-12-17). %>
 <% releases = form.agent_releases if operation == "install" && entry.agent? %>
 <% refusal ||= form.agent_refusal if releases %>
@@ -55,7 +55,7 @@
           <% if with_inputs.size > 1 %><p class="text-[13px] font-medium"><%= shown.title %></p><% end %>
           <% values = form.services[shown.name].to_h %>
           <% values = { "tunnel_name" => Tenants::Roots.name_of(instance.tenant) }.merge(values) if shown.tunnel? && operation == "install" %>
-          <% if shown.agent? %><p class="text-[13px]">Adds the fleet agent to <%= instance.name %>. fleet-cmdb upgrades it after that.</p><% end %>
+          <% if shown.agent? %><p class="text-[13px]">Adds the fleet agent to <%= instance.name %>. Fleet Security upgrades it after that.</p><% end %>
           <%= render "service_inputs", entry: shown, values:, releases: (releases if shown.agent?), makes_password: operation == "install" && shown.name == MadePassword::ROLE, password: (values[MadePassword::INPUT].to_h["secret"].to_s if refused && !form.makes_password?),
                                        use: (form.postgres_use.then { _1 if _1.offered? } if operation == "install" && shown.name == PostgresUse::ROLE) %>
         <% end %>

@@ -25,7 +25,7 @@ module Runs
       @image_families = Image.where(ova_path: seen.filter_map(&:ovf_path)).pluck(:ova_path, :family).to_h
       Instance.transaction do
         seen.reject { moving.include?(_1.name) }.each { record(_1) }
-        # A removed VM's fleet-cmdb host goes with it (FLEET-AGENT-SERVICE): its retire copied the id already, and a VM
+        # A removed VM's Fleet Security host goes with it (FLEET-AGENT-SERVICE): its retire copied the id already, and a VM
         # requested again under the name, which reuses this row, must never take that host for its own.
         Instance.where(tenant: @tenant, removed_at: nil).where.not(name: seen.map(&:name) + moving)
                 .update_all(removed_at: @now, updated_at: @now, **FLEET_HOST_CLEARED)

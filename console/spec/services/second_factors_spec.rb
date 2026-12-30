@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# The second factor (FR-S.2, ADR 0006; ported from fleet-cmdb) with its numbers: the step-up check, setting up,
+# The second factor (FR-S.2, ADR 0006; ported from Fleet Security) with its numbers: the step-up check, setting up,
 # new recovery codes, and the console reset.
 RSpec.describe SecondFactors do
   let(:now) { Time.zone.parse("2026-11-08 14:00:10 UTC") }

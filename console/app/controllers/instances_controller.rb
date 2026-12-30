@@ -97,7 +97,7 @@ class InstancesController < ApplicationController
   end
 
   # Remove asks for the VM's name when the service has parts that stop with it (PostgreSQL's backups), or when it really
-  # uninstalls (the fleet agent, FLEET-AGENT-SERVICE, whose host is retired in fleet-cmdb too), but the GitHub runner's
+  # uninstalls (the fleet agent, FLEET-AGENT-SERVICE, whose host is retired in Fleet Security too), but the GitHub runner's
   # (RUNNER-REGISTRATION-SCOPE, as its mockup has it), whose runners are deregistered, not the instance. The fleet agent has no tab:
   # its dialog is on the Services tab.
   def remove_service

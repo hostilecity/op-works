@@ -102,13 +102,13 @@ RSpec.describe ServiceReach do
     end
   end
 
-  describe "fleet-cmdb, on an instance here" do
+  describe "Fleet Security, on an instance here" do
     let!(:fleet) do
       new_tenant!("fleet", posture: "protected", root_written: true, interface_identifier: "opt9")
       Instance.create!(tenant: "fleet", name: "fleet-1", address: "module.fleet-1", in_git: true, in_state: true, network: "tenant", dns_name: "fleet-1.example.net", observed_at: Time.current)
     end
 
-    def row(tenant = "shop") = reach(tenant, { "fleet_agent" => {} }).needed.find { _1.to == "fleet-cmdb" }
+    def row(tenant = "shop") = reach(tenant, { "fleet_agent" => {} }).needed.find { _1.to == "Fleet Security" }
 
     before { Integration.new(provider: "fleet_cmdb", settings: { "url" => "https://FLEET-1.example.net", "dashboard_url" => "https://fleet.example.com" }).save!(validate: false) }
 
@@ -120,7 +120,7 @@ RSpec.describe ServiceReach do
       files, record = reach("shop", { "fleet_agent" => {} }, form: { row.key => { "on" => "1" } }).change_parts
       state = files.sole["tenant_access"]
       expect([ state["tenant"], state["state"]["rules"].sole.values_at("from", "source"), state["state"]["vms"].keys ]).to eq([ "fleet", %w[tenant shop], [ "fleet-1" ] ])
-      expect(record["rules"]).to eq([ { "id" => state["state"]["rules"].sole["targets"].sole["id"], "tenant" => "fleet", "to" => "fleet-cmdb", "from" => "shop", "vm" => "fleet-1", "port" => "https", "ports" => [ "443" ], "protocol" => "TCP" } ])
+      expect(record["rules"]).to eq([ { "id" => state["state"]["rules"].sole["targets"].sole["id"], "tenant" => "fleet", "to" => "Fleet Security", "from" => "shop", "vm" => "fleet-1", "port" => "https", "ports" => [ "443" ], "protocol" => "TCP" } ])
       access!("fleet", state["state"])
       expect([ row.state, row("web").state ]).to eq(%i[in_place missing])
     end

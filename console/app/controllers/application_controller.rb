@@ -1,6 +1,6 @@
 # Base for every console controller. Sign-in is required by default (FR-S.3, ADR 0006, P1-ACCESS): a controller that
 # must be public opts out with allow_unauthenticated_access. The allowlist is re-checked on every request, and sessions
-# end after an idle timeout and an absolute timeout. Ported from fleet-cmdb.
+# end after an idle timeout and an absolute timeout. Ported from Fleet Security.
 class ApplicationController < ActionController::Base
   # The code dialog's script (CODE-DIALOG): before SecondFactorRequired, which answers through it.
   include AnswersScript

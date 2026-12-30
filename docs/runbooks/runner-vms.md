@@ -42,7 +42,7 @@ The runner has a VLAN of its own, so everything it reaches crosses OPNsense, the
 | DNS and time | Built in | Built in |
 | The internet, 80 and 443 | Built in | An outbound rule to an alias for each host below |
 | The console's instance: 22 (Kamal) and 443 (`bin/deploy-pause`, R118-4) | **While the console is on a legacy /24:** an outbound rule for each port, to an OPNsense alias you make with its address | The same |
-| The fleet agent's API (R118-7) | An outbound rule to fleet-cmdb's exposed HTTPS | The same |
+| The fleet agent's API (R118-7) | An outbound rule to Fleet Security's exposed HTTPS | The same |
 | No other private address: ESXi, OPNsense, other instances | Built in: blocked after the rules above | Built in |
 
 Once the console is in a tenant of its own: expose its HTTPS and add an inbound rule from the runner's tenant there, and add the runner's tenant to `tenant_management` (`tf-config/projects/network/networks.auto.tfvars`), which gives it SSH to every tenant.

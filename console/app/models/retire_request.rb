@@ -2,7 +2,7 @@
 # so applying main destroys the VM and its disk. Its volumes are kept (VOLUME-DISKS, ADR 0017): the same change writes
 # them, unattached, into volumes_<name>.tf in its root, which the Disks screen lists. Typing the name is checked by the controller (ConfirmsName). A
 # protected instance is never retired (FR-1.2; the plan check refuses it again), and only a file the console generated
-# is deleted. Once it is applied, the worker retires its fleet-cmdb host, if the console pre-registered it (ADR 0015).
+# is deleted. Once it is applied, the worker retires its Fleet Security host, if the console pre-registered it (ADR 0015).
 class RetireRequest
   include ActiveModel::Model
   include BlocksSetting
@@ -53,7 +53,7 @@ class RetireRequest
       files = [ { "delete" => instance.instance_file }, *([ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if tunnel?), *AccessControl.new(instance).retire_files,
                 *([ { "volumes" => { "name" => instance.name, "volumes" => kept_volumes } } ] if volumes.any?) ]
       change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files:, actor:, kind: "retire")
-      # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015),
+      # The host the console pre-registered for this VM, if it did: the one host its Fleet Security run may retire (ADR 0015),
       # stored on the instance by the services apply that installed the agent (FLEET-AGENT-SERVICE).
       change.update!(fleet_host_id: instance.fleet_host_id)
       remove_access(actor)

@@ -77,7 +77,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       expect(planned("request", files: [ { "write" => write }, services ])).to eq([ "Create db-1", "Install its services", "Check its volumes" ])
       expect(planned("resize")).to eq([ "Resize db-1" ])
       expect(planned("resize", title: "Grow the system disk")).to eq([ "Grow the system disk", "Grow the filesystem" ])
-      expect(planned("retire")).to eq([ "Delete db-1", "Retire its host in fleet-cmdb" ])
+      expect(planned("retire")).to eq([ "Delete db-1", "Retire its host in Fleet Security" ])
       expect(planned("rebuild")).to eq([ "Shut down db-1", "Replace db-1", "Check its volumes" ])
       InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
       expect(planned("rebuild").last).to eq("Install its services")
@@ -105,7 +105,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       expect(planned("services", files: files.(nil, { "tunnel" => {} }))).to eq([ "Update the tunnel in Cloudflare", "Update db-1's services" ])
       expect(planned("services", files: files.([ ServiceCatalog::TUNNEL ], { "delete" => "x" }))).to eq([ "Stop the tunnel", "Delete it in Cloudflare", "Update db-1's services" ])
       expect(planned("services", files: files.([ ServiceCatalog::RUNNER ]))).to eq([ "Remove the runner", "Update db-1's services" ])
-      expect(planned("services", files: files.([ ServiceCatalog::FLEET_AGENT ]))).to eq([ "Uninstall the agent", "Retire its host in fleet-cmdb", "Update db-1's services" ])
+      expect(planned("services", files: files.([ ServiceCatalog::FLEET_AGENT ]))).to eq([ "Uninstall the agent", "Retire its host in Fleet Security", "Update db-1's services" ])
     end
 
     it "are the spec's for the network, Cloudflare Access and a tenant" do
@@ -677,15 +677,15 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(page.at_css("#follow_up")).to be_nil
   end
 
-  it "shows fleet-cmdb's part from what the change says of it" do
+  it "shows Fleet Security's part from what the change says of it" do
     retire = applying!("retire")
     %w[final_checks delete_instance].each { step!(retire, _1) }
     run = run!(retire, "fleet_retire", state: "queued")
     ends!(retire, "applied", fleet_state: "retiring", fleet_run_id: run.id)
-    expect(listed(retire).last).to eq("Waiting: Retire its host in fleet-cmdb")
+    expect(listed(retire).last).to eq("Waiting: Retire its host in Fleet Security")
     expect(text("#change_status")).to eq("In progress")
-    { "retired" => [ "Done: Retire its host in fleet-cmdb", "Done" ], "by_hand" => [ "Done: Retire its host in fleet-cmdbRetire it there yourself", "Done" ],
-      "retire_failed" => [ "Failed: Retire its host in fleet-cmdb", "Needs attention" ] }.each do |state, (line, status)|
+    { "retired" => [ "Done: Retire its host in Fleet Security", "Done" ], "by_hand" => [ "Done: Retire its host in Fleet SecurityRetire it there yourself", "Done" ],
+      "retire_failed" => [ "Failed: Retire its host in Fleet Security", "Needs attention" ] }.each do |state, (line, status)|
       run.update!(state: "succeeded")
       retire.update_columns(fleet_state: state)
       expect(listed(retire).last).to eq(line)
@@ -694,15 +694,15 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     retire.update_columns(fleet_state: "retiring") # its run ended without saying
     expect(listed(retire).last).to start_with("Failed")
     expect(text("#change_status")).to eq("Needs attention")
-    expect(text("#fleet_cmdb .now")).to eq("db-1 is gone. Its host may not be retired in fleet-cmdb.")
+    expect(text("#fleet_cmdb .now")).to eq("db-1 is gone. Its host may not be retired in Fleet Security.")
     expect(page.at_css("#retire_fleet_host")).to be_present
     retire.update_columns(fleet_state: "retire_failed")
     # Its own row, listed until the next plan, isn't its name in use: it can be tried again at once.
     row = Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, observed_at: 1.hour.ago)
-    expect(listed(retire).last).to eq("Failed: Retire its host in fleet-cmdb")
+    expect(listed(retire).last).to eq("Failed: Retire its host in Fleet Security")
     expect([ text("#change_status"), page.at_css("#retire_fleet_host").present? ]).to eq([ "Needs attention", true ])
     row.update!(observed_at: Time.current) # seen since: another instance has the name
-    expect(listed(retire).last).to eq("Failed: Retire its host in fleet-cmdb")
+    expect(listed(retire).last).to eq("Failed: Retire its host in Fleet Security")
     expect([ text("#change_status"), page.at_css("#retire_fleet_host") ]).to eq([ "Needs attention", nil ])
     expect(text("#fleet_cmdb")).to include("db-1 is in use again, so the console won't retire this host.")
     row.destroy!

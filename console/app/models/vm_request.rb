@@ -25,7 +25,7 @@
 # Its Services step (SERVICES-MARKETPLACE) picks any catalog service Ansible installs, with its inputs, and adds what each
 # needs (locked, with the reason). They are written to the VM's services file in the same change, checked with the catalog
 # like any services file, and installed after the apply creates the VM (Runs::ServiceInstallJob). The fleet agent is a card
-# like the others (FLEET-AGENT-SERVICE), installed by the same run with a one-time token the worker gets from fleet-cmdb
+# like the others (FLEET-AGENT-SERVICE), installed by the same run with a one-time token the worker gets from Fleet Security
 # then; it isn't offered where the image family has no agent release.
 #
 # Each placeable path (VOLUME-ROLES) of each service the request has, one added for another too, needs its disk chosen
@@ -255,7 +255,7 @@ class VmRequest
   end
 
   # The fleet agent releases the step offers, the latest first (Integrations::FleetReleases, owner 2026-12-17), read once;
-  # none, saying why, while fleet-cmdb isn't set up.
+  # none, saying why, while Fleet Security isn't set up.
   def agent_releases = (@agent_releases ||= Integrations::FleetReleases.for_install(family: family.presence))
 
   def name = super.to_s.strip.downcase
@@ -723,9 +723,9 @@ class VmRequest
     service_problem(role, "Type the backups' time as HH:MM", input: "backups")
   end
 
-  # The worker gets the agent's token from fleet-cmdb when it installs it (FLEET-AGENT-SERVICE, ADR 0015).
+  # The worker gets the agent's token from Fleet Security when it installs it (FLEET-AGENT-SERVICE, ADR 0015).
   def agent_fits(inputs)
-    return service_problem(ServiceCatalog::FLEET_AGENT, "The fleet agent needs fleet-cmdb", fix: :fleet_cmdb) unless Integrations::FleetCmdb.ready?
+    return service_problem(ServiceCatalog::FLEET_AGENT, "The fleet agent needs Fleet Security", fix: :fleet_cmdb) unless Integrations::FleetCmdb.ready?
 
     problem = ServicesRequest.release_refusal(agent_releases, inputs["version"])
     service_problem(ServiceCatalog::FLEET_AGENT, problem, input: "version") if problem

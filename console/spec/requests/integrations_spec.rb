@@ -37,7 +37,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     get integrations_path
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
-    expect(page.css(".tn strong").map(&:text)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
+    expect(page.css(".tn strong").map(&:text)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "Fleet Security", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
     expect(page.at_css("h1 + p").text).to eq("1 of 9 set up, 1 not working")
     expect(row("cloudflare")).to eq([ "Cloudflare", "Names, tunnels and access", "example.net", "2 December", "Less than a minute", "Not working Can also write to x/y" ])
     expect(page.at_css("#integration_cloudflare time")["title"]).to eq("2 Dec 09:15 UTC")
@@ -207,7 +207,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(saved.credential).to eq("fleet-svc-#{'b' * 20}")
   end
 
-  it "keeps a fleet-cmdb credential saved before its fingerprint field existed: set up, and it still opens (R100-1)" do
+  it "keeps a Fleet Security credential saved before its fingerprint field existed: set up, and it still opens (R100-1)" do
     integration = Integration.for("fleet_cmdb")
     integration.update!(settings: { "url" => "https://fleet.lan", "dashboard_url" => "https://fleet.example.com" }, credential_set_at: Time.current,
                         credential_box: CredentialBox.seal("fleet-svc-#{'c' * 20}", context: "integration:fleet_cmdb|url=https://fleet.lan"))
@@ -217,9 +217,9 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(page.at_css("form[action='#{test_integration_path('fleet_cmdb')}']")).to be_present
   end
 
-  # Owner, 2026-12-17: fleet-cmdb's public dashboard address moved from config/console.yml into the integration, as a
+  # Owner, 2026-12-17: Fleet Security's public dashboard address moved from config/console.yml into the integration, as a
   # required field. One saved before it isn't set up, says what to add, and keeps its credential.
-  it "shows a fleet-cmdb integration saved without the public dashboard address as not set up, saying to add it" do
+  it "shows a Fleet Security integration saved without the public dashboard address as not set up, saying to add it" do
     integration = Integration.for("fleet_cmdb")
     integration.update!(settings: { "url" => "https://fleet.lan", "certificate_sha256" => nil }, credential_set_at: Time.current,
                         credential_box: CredentialBox.seal("fleet-svc-#{'c' * 20}", context: "integration:fleet_cmdb|url=https://fleet.lan"))
@@ -229,13 +229,13 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     get integrations_path
     expect(row("fleet_cmdb").last).to eq("Not set up Add the public dashboard address, which it was saved without. The saved credential is kept.")
     get edit_integration_path("fleet_cmdb")
-    ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "fleet-cmdb-integration.html"), response.body)
+    ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "fleet-security-integration.html"), response.body)
     expect(page.at_css("main [role=status]").text.squish).to eq(hint)
-    expect(page.at_css("#integration_settings_dashboard_url_hint").text).to start_with("fleet-cmdb's public dashboard name, https://")
+    expect(page.at_css("#integration_settings_dashboard_url_hint").text).to start_with("Fleet Security's public dashboard name, https://")
     expect(page.at_css("form[action='#{test_integration_path('fleet_cmdb')}']")).to be_nil # nothing to test until it is set up
 
     save("fleet_cmdb", settings: { url: "https://fleet.lan", dashboard_url: "https://fleet.lan" }, secret: "") # the guard: never the API's name
-    expect(page.at_css("#integration_settings_url_error").text).to eq("API address must be fleet-cmdb's private agent hostname, not its public dashboard name")
+    expect(page.at_css("#integration_settings_url_error").text).to eq("API address must be Fleet Security's private agent hostname, not its public dashboard name")
     expect(integration.reload.set_up?).to be(false)
     save("fleet_cmdb", settings: { url: "https://fleet.lan", dashboard_url: "https://fleet.example.com" }, secret: "") # the credential isn't typed again
     expect(integration.reload).to have_attributes(set_up?: true, settings: include("dashboard_url" => "https://fleet.example.com"))

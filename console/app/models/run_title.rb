@@ -13,7 +13,7 @@ class RunTitle
     "tunnel_read" => [ "Tunnel read", "Read the tunnel on %{on}" ], "postgres_read" => [ "PostgreSQL read", "Read PostgreSQL on %{on}" ],
     "tenant_assign" => [ "Interface assignment", "Assign %{tenant}'s interface" ], "tenant_unassign" => [ "Interface removal", "Unassign %{tenant}'s interface" ],
     "propose" => [ "Change check", "Check %{change}" ], "service_propose" => [ "Services change check", "Check %{change}" ], "apply" => [ "Change", "Carry out %{change}" ], "service_apply" => [ "Services change", "Carry out %{change}" ],
-    "service_install" => [ "Services install", "Install services for %{change}" ], "fleet_retire" => [ "Host retirement", "Retire a host in fleet-cmdb for %{change}" ],
+    "service_install" => [ "Services install", "Install services for %{change}" ], "fleet_retire" => [ "Host retirement", "Retire a host in Fleet Security for %{change}" ],
     "reboot" => [ "Reboot", "Reboot %{on}" ], "power" => [ "Stop or start", "Stop %{on}" ], "maintenance" => [ "Maintenance", "Turn %{turn} maintenance for %{app}" ], "docker_read" => [ "Docker read", "Read Docker on %{on}" ],
     "docker_prune" => [ "Image clean-up", "Remove unused images on %{on}" ], "container_logs" => [ "Container logs", "Show %{container}'s logs on %{on}" ], "ssh_keys" => [ "SSH keys", "Update the SSH keys on %{tenant}'s instances" ], "ssh_keys_read" => [ "SSH keys read", "Read the SSH keys on %{tenant}'s instances" ], "console_key" => [ "Console's SSH key", "Sign in with the console's new SSH key" ], "pull_close" => [ "Close a change", "Close the pull request of %{change}" ], "abandon" => [ "Abandoned move", "Abandon %{change}" ]
   }.freeze

@@ -1,7 +1,7 @@
 require "rails_helper"
 require Rails.root.join("db/migrate/20261217030000_add_fleet_agent_service.rb").to_s
 
-# FLEET-AGENT-SERVICE's columns, both ways, against the real PostgreSQL: each instance's fleet-cmdb host id is copied from
+# FLEET-AGENT-SERVICE's columns, both ways, against the real PostgreSQL: each instance's Fleet Security host id is copied from
 # the request that created it, as ChangeRequest.creating_request finds it, and the request's sealed token goes. The
 # example's transaction undoes it all.
 RSpec.describe AddFleetAgentService do

@@ -80,7 +80,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).to include("Not recorded", "a" * 40, "Not in this build")
     built.update!(gates: built.gates.merge("agent" => Runs::ImageBuildJob::SKIPPED)) # no release could be read (review of #337)
     get image_path(built)
-    expect(page.text.squish).to include("Agent release verifies Skipped No release to verify: fleet-cmdb's releases couldn't be read")
+    expect(page.text.squish).to include("Agent release verifies Skipped No release to verify: Fleet Security's releases couldn't be read")
     expect(page.text).not_to include("Applied")
   end
 

@@ -388,10 +388,10 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(ChangeRequest.where(kind: "retire")).to be_empty
     end
 
-    it "says what else goes: the tunnel's hostnames, rules, the tenant's access out, and a host in fleet-cmdb" do
+    it "says what else goes: the tunnel's hostnames, rules, the tenant's access out, and a host in Fleet Security" do
       fleet_cmdb_dashboard!
       settings(web, dialog: "retire")
-      expect(text("#retire_fleet")).to start_with("If web-1 is listed in fleet-cmdb, retire it there")
+      expect(text("#retire_fleet")).to start_with("If web-1 is listed in Fleet Security, retire it there")
       expect(dialog.at_css("#retire_kept")).to be_nil
       services = services!("web-1", { "fleet_agent" => {}, "cloudflare_tunnel" => { "routes" => [ { "hostname" => "app.example.com" } ] } })
       access!("web-1", egress: [ egress("e000001", "smtp_relay", "587") ])
@@ -403,11 +403,11 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       dump("dialog-retire-more")
       expect(lines("#retire_removed")).to eq([ "Its Cloudflare Tunnel: app.example.com stops working", "fleet's rule for tenant shop, left with no instance", "Its place in fleet's rule for tenant ci",
                                                "fleet's access out to smtp_relay on 587, for every instance in it; add it to another one afterwards" ])
-      expect(text("#retire_fleet")).to start_with("web-1 stays listed in fleet-cmdb: retire it there")
+      expect(text("#retire_fleet")).to start_with("web-1 stays listed in Fleet Security: retire it there")
       services.update!(services: { "fleet_agent" => {}, "cloudflare_tunnel" => { "routes" => [ { "hostname" => "b.example.com" }, { "hostname" => "a.example.com" } ] } })
       web.update!(fleet_host_id: 7) # the console enrolled it, so the console retires it
       settings(web, dialog: "retire")
-      expect(lines("#retire_removed")).to include("Its Cloudflare Tunnel: a.example.com and b.example.com stop working", "Its host in fleet-cmdb")
+      expect(lines("#retire_removed")).to include("Its Cloudflare Tunnel: a.example.com and b.example.com stop working", "Its host in Fleet Security")
       expect(dialog.at_css("#retire_fleet")).to be_nil
     end
 

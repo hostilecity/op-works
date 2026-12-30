@@ -261,7 +261,7 @@ for t in $targets; do timeout 5 bash -c "</dev/tcp/${t%:*}/${t##*:}" 2>/dev/null
 | Debian, Docker | Install Docker and PostgreSQL (step 5) | `Debian` (80), `Docker_apt`, `Docker_Hub` |
 | `cdimage.debian.org` | Build images | `Debian_ISO` |
 | ESXi, OPNsense | Do anything to an instance or a rule | `homelab_mgmt` |
-| fleet-cmdb | Use its fleet agents | In `access_tenant_fleet-security.tf`, from `op-works` |
+| Fleet Security | Use its fleet agents | In `access_tenant_fleet-security.tf`, from `op-works` |
 | lb | Reach lb, and build images | `legacy_protected` (22) |
 | shadetree | Reach instances in other tenants | `op-works` in `tenant_management`, `networks.auto.tfvars` |
 | The mail server | Send alerts | `AWS_SES_SMTP_USE2` (587) |
@@ -448,7 +448,7 @@ Then [After either part](#after-either-part).
    Only then, in part A: **Images**, **Build now**, and promote the new build.
 6. **Maintenance.** Look at each instance in maintenance before you apply services to a tunnel: a rename newer than the backup isn't known here, and applying can bring its app back.
 7. **Turn the backup on again.** Part A: the services are in git, but the bucket's keys on the instance aren't. On its Services tab, **Check now**, then **Check and approve** what it finds. It leaves Docker and PostgreSQL alone there: the console runs on them. Then **Back up now** on the PostgreSQL tab. **You see** a new file in the bucket.
-8. **The fleet agent.** The old one was enrolled by hand, so retire its host in fleet-cmdb yourself. Then install it from the console's Services tab.
+8. **The fleet agent.** The old one was enrolled by hand, so retire its host in Fleet Security yourself. Then install it from the console's Services tab.
 9. **Autostart.** In part A, turn it on for the new instance in ESXi (**Actions**, **Autostart**, **Enable**), or the console stays off when the host restarts.
 10. **An image on your laptop,** if you used the last one: [Before a disaster](#before-a-disaster).
 11. After a normal day: delete `console-old`, the `_broken` databases, `data.broken` or `postgres.broken`, and `$SAFE`. Add how long this took, and what was wrong here, to #174.

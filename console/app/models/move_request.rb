@@ -12,7 +12,7 @@ class MoveRequest
   include BlocksSetting
 
   # What may still hold a moved VM's old address, which the console can't change (the move's page and its run say so).
-  HOLDERS = [ "fleet-cmdb's host record (it follows when the agent next reports)", "SSH known_hosts on machines that reach it by address",
+  HOLDERS = [ "Fleet Security's host record (it follows when the agent next reports)", "SSH known_hosts on machines that reach it by address",
               "Kamal hosts, and the GitHub variables TRUSTED_PROXIES and IMAGE_BUILD_HTTP, if they name it" ].freeze
   # How the console's own VM moves: by hand, with the same files and steps (CONSOLE-MOVE-RUNBOOK, ConsoleMove).
   RUNBOOK = "docs/runbooks/move-console-to-tenant.md".freeze

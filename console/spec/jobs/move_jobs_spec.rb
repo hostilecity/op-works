@@ -282,7 +282,7 @@ RSpec.describe "Move jobs" do
                              "Step 1 done: sandbox and its DNS record are in ci's state, and its card is on t_ci.",
                              "Step 2 done: shadetree (Legacy)'s root forgot sandbox; nothing was destroyed.", "Step 3 done: sandbox's egress rules are tenant ci's.",
                              "Restarting sandbox so it asks the tenant's DHCP for an address.", "sandbox has 10.27.192.3 on tenant ci's 10.27.192.0/28.", "Applied sandbox's DNS record.")
-      expect(log.join("\n")).to include("Update anything that still holds 10.28.0.22: fleet-cmdb's host record", "Step 5 done: sandbox's instance, services, backup policy and history")
+      expect(log.join("\n")).to include("Update anything that still holds 10.28.0.22: Fleet Security's host record", "Step 5 done: sandbox's instance, services, backup policy and history")
       expect(Run.where(job_type: "plan").pluck(:root)).to contain_exactly("ci", "legacy/shadetree")
       expect(Run.where(job_type: "services_restart")).to be_empty # its services file lists no docker (MOVE-RESTARTS-SERVICES)
 

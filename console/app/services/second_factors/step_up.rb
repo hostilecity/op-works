@@ -1,5 +1,5 @@
 module SecondFactors
-  # One step-up check (FR-S.2, ADR 0006; ported from fleet-cmdb). See SecondFactors.step_up and SecondFactorRequired.
+  # One step-up check (FR-S.2, ADR 0006; ported from Fleet Security). See SecondFactors.step_up and SecondFactorRequired.
   #
   # A code is a 6-digit TOTP code for the current 30-second step or one step either side, accepted once (a step at or
   # before the last accepted one is refused as reused), or an unused recovery code. Wrong, reused, and malformed

@@ -7,7 +7,7 @@ This runbook moves every OPNsense interface's DHCPv4 from ISC to Kea in one wind
 
 You do the whole move by hand in the GUI. Terraform and the console never touch these interfaces' DHCP.
 
-**What could go wrong:** a VM's address changes. Every op-works VM gets its address by DHCP, and its DNS record holds the address it had at its last apply. If the console, lb, fleet-cmdb or an app VM comes back with a new address, its name points at the old one: deploys, Kamal, SSH from the worker, OPNsense host aliases and the console itself can break. So every VM gets a Kea reservation for its current address before the switch (step 4). Cameras and Wi-Fi clients changing address is harmless unless something points at a camera's address, and step 2 covers that.
+**What could go wrong:** a VM's address changes. Every op-works VM gets its address by DHCP, and its DNS record holds the address it had at its last apply. If the console, lb, Fleet Security or an app VM comes back with a new address, its name points at the old one: deploys, Kamal, SSH from the worker, OPNsense host aliases and the console itself can break. So every VM gets a Kea reservation for its current address before the switch (step 4). Cameras and Wi-Fi clients changing address is harmless unless something points at a camera's address, and step 2 covers that.
 
 **Timing:** about an hour of preparation the day before, plus a 30–45 minute window. Some steps happen a day ahead:
 
@@ -69,7 +69,7 @@ Download a second backup (**System → Configuration → Backups**). This is the
 Check step 2's live leases again on **Services → ISC DHCPv4 → Leases** and on the console's **Instances** page: a VM made or rebuilt since then has a new MAC or address. Then, from `isc-inventory.md` and the live leases, list for each interface every host that must keep its address:
 
 - every ISC static mapping (MAC, address, hostname);
-- every op-works VM: console, lb, fleet-cmdb, runner, app VMs, anything else on the protected, public or private networks.
+- every op-works VM: console, lb, Fleet Security, runner, app VMs, anything else on the protected, public or private networks.
 
 ### 5. Build Kea, still disabled
 

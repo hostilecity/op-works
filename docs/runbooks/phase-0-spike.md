@@ -40,7 +40,7 @@ Every line should say `ok`, and the agent line `skip`. If the `engineer` login f
 
 ## 3. Two VMs with agents (#14, AC-0.2)
 
-Done in Phase 0 with first-boot enrollment. Since FLEET-AGENT-SERVICE the spike VMs no longer enroll at first boot (the cloud-init module has no token), so to repeat it, enroll each by hand after it boots, with fleet-cmdb's own steps (`docs/operations/install-agent.md`, "Install unattended"), or play `ansible/roles/fleet_agent` against it with a one-time token in `OP_WORKS_FLEET_TOKEN`:
+Done in Phase 0 with first-boot enrollment. Since FLEET-AGENT-SERVICE the spike VMs no longer enroll at first boot (the cloud-init module has no token), so to repeat it, enroll each by hand after it boots, with Fleet Security's own steps (`docs/operations/install-agent.md`, "Install unattended"), or play `ansible/roles/fleet_agent` against it with a one-time token in `OP_WORKS_FLEET_TOKEN`:
 
 1. Remove the first spike (`tf-config/bin/tf platform apply` with no `spike_image_ovf`), so both VMs boot fresh.
 2. In `tf-config/terraform.tfvars`: `spike_names = ["spike-01", "spike-02"]`.
@@ -51,10 +51,10 @@ Done in Phase 0 with first-boot enrollment. Since FLEET-AGENT-SERVICE the spike 
    for h in spike-01 spike-02; do scp images/check-clone.sh engineer@$h-vm.hostilecity.net: && ssh engineer@$h-vm.hostilecity.net 'sudo sh check-clone.sh 60'; done
    ```
 
-4. In fleet-cmdb, **Fleet > Pre-register host** for each, enroll each as above, and check both hosts move from **Pending** to **Online**, with **different machine IDs**.
+4. In Fleet Security, **Fleet > Pre-register host** for each, enroll each as above, and check both hosts move from **Pending** to **Online**, with **different machine IDs**.
 
 ## 4. Record and clean up (#16)
 
 - Paste the two `check-clone.sh` outputs and a screenshot of both hosts Online into #16, with the build time from step 1.
-- Remove the spike VMs: `tf-config/bin/tf platform apply` (no `spike_image_ovf`), then delete the `spike_*` lines from `terraform.tfvars`, and retire both hosts in fleet-cmdb.
+- Remove the spike VMs: `tf-config/bin/tf platform apply` (no `spike_image_ovf`), then delete the `spike_*` lines from `terraform.tfvars`, and retire both hosts in Fleet Security.
 - Keep the OVA and its `.sha256` in `images/output/`; it is the first image Phase 3 will replace.

@@ -257,8 +257,8 @@ RSpec.describe "Instance page", :signed_in, type: :request do
 
     it "shows an installed fleet agent as the worker last read it, at the anchor the bell leads to" do
       InstanceService.for(fleet).update!(services: installed.merge("fleet_agent" => {}))
-      { "offline" => [ :fail, "Offline in fleet-cmdb (needs attention)" ], "stale" => [ :warn, "Stale in fleet-cmdb (needs attention)" ], "online" => [ :ok, "Online in fleet-cmdb" ],
-        "pending" => [ :none, "Pending in fleet-cmdb" ], "active" => [ :none, "Enrolled, no heartbeat yet" ] }.each do |liveness, words|
+      { "offline" => [ :fail, "Offline in Fleet Security (needs attention)" ], "stale" => [ :warn, "Stale in Fleet Security (needs attention)" ], "online" => [ :ok, "Online in Fleet Security" ],
+        "pending" => [ :none, "Pending in Fleet Security" ], "active" => [ :none, "Enrolled, no heartbeat yet" ] }.each do |liveness, words|
         fleet.update!(fleet_host_id: 7, fleet_liveness: liveness, fleet_read_at: 1.hour.ago)
         get instance_path(fleet)
         expect(health[:agent].first(2)).to eq(words)

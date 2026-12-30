@@ -63,7 +63,7 @@ module ServicesHelper
   def service_summary_line(entry) = entry.description.to_s[/\A.+?[.!?](?=\s|\z)/m] || entry.description
 
   # A service's row: [its tile's colour, its status's kind, the status, a detail]. What the Ansible check found is said once,
-  # above the list, as it is of all of them; the fleet agent's detail is its host's in fleet-cmdb.
+  # above the list, as it is of all of them; the fleet agent's detail is its host's in Fleet Security.
   SERVICE_ROWS = { installed: %i[grn ok], installing: %i[blu run], removing: %i[blu run], failed: %i[red bad], not_offered: %i[gry idle], available: %i[gry off] }.freeze
   SERVICE_WORDS = { installed: "Installed", installing: "Installing", removing: "Removing", failed: "Install failed", not_offered: "Not offered", available: "Available" }.freeze
   AGENT_ROWS = { "online" => %i[grn ok], "stale" => [ :amb, :warn, "Stale" ], "offline" => [ :red, :bad, "Offline" ] }.freeze
@@ -76,7 +76,7 @@ module ServicesHelper
       if card.entry.agent?
         color, kind, away = AGENT_ROWS[marketplace.instance.fleet_liveness] || [ color, kind ]
         words = away || words
-        away ? "In fleet-cmdb" : fleet_liveness_words(marketplace.instance)
+        away ? "In Fleet Security" : fleet_liveness_words(marketplace.instance)
       end
     when :installing then card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : nil
     when :removing then "Change ##{card.change.id} #{service_change_words(card.change)}"
@@ -182,16 +182,16 @@ module ServicesHelper
     end
   end
 
-  # Where the VM's host stands in fleet-cmdb, as the worker last read it (FLEET-AGENT-SERVICE): its liveness for an active
+  # Where the VM's host stands in Fleet Security, as the worker last read it (FLEET-AGENT-SERVICE): its liveness for an active
   # host, else its enrollment state.
-  FLEET_LIVENESS = { "online" => "Online in fleet-cmdb", "stale" => "Stale in fleet-cmdb", "offline" => "Offline in fleet-cmdb", "pending" => "Pending in fleet-cmdb",
-                     "active" => "Enrolled, no heartbeat yet", "revoked" => "Revoked in fleet-cmdb", "retired" => "Retired in fleet-cmdb" }.freeze
+  FLEET_LIVENESS = { "online" => "Online in Fleet Security", "stale" => "Stale in Fleet Security", "offline" => "Offline in Fleet Security", "pending" => "Pending in Fleet Security",
+                     "active" => "Enrolled, no heartbeat yet", "revoked" => "Revoked in Fleet Security", "retired" => "Retired in Fleet Security" }.freeze
 
   def fleet_liveness_words(instance)
     return "Not pre-registered by the console" unless instance.fleet_host_id
-    return "Not read from fleet-cmdb yet" unless instance.fleet_read_at
+    return "Not read from Fleet Security yet" unless instance.fleet_read_at
 
-    FLEET_LIVENESS.fetch(instance.fleet_liveness, "Unknown in fleet-cmdb")
+    FLEET_LIVENESS.fetch(instance.fleet_liveness, "Unknown in Fleet Security")
   end
 
   # The services check on its way for the instance (ServiceCheck.run_in_progress), read once a page.

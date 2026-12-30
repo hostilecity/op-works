@@ -448,7 +448,7 @@ RSpec.describe "Changes that open what a service must reach" do
     end
   end
 
-  # fleet-cmdb's API is on an instance in another tenant, which takes traffic from this one (owner, 2026-12-27).
+  # Fleet Security's API is on an instance in another tenant, which takes traffic from this one (owner, 2026-12-27).
   describe "one rule in the network project's plan" do
     # Real changes: what the console records, against what the files they write would make.
     let(:change) { install(ticked: %w[docker-hub-443-tcp]) }
@@ -458,7 +458,7 @@ RSpec.describe "Changes that open what a service must reach" do
       PortExposure.create!(instance: fleet, name: "https", ports: [ "443", "8000:9000" ], protocol: "TCP/UDP")
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet-1.example.net", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       stub_fleet_releases(url: "https://fleet-1.example.net", tags: %w[0.3.0])
-      ServicesRequest.install(instance:, service: "fleet_agent", reach: { "fleet-cmdb-443-tcp" => { "on" => "1" }, "debian-80-tcp" => { "on" => "1" } }).submit!(actor: operator)
+      ServicesRequest.install(instance:, service: "fleet_agent", reach: { "fleet-security-443-tcp" => { "on" => "1" }, "debian-80-tcp" => { "on" => "1" } }).submit!(actor: operator)
     end
 
     def rule_of(change, tenant) = change.reach_rules.find { _1["tenant"] == tenant }.then { Runs::ReachWork::ReachRule.new(_1, change.tenant_access_for(tenant)) }

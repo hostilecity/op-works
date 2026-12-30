@@ -154,7 +154,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       InstanceService.for(fleet).update!(services: { "docker" => {}, ServiceCatalog::FLEET_AGENT => {} })
       Runs.check_services!(tenant: "legacy/fleet", name: "fleet", actor: operator)
       expect(health.text).to eq("Checking now")
-      expect(page.at_css("#health_agent .ht small").text).to eq("Stale in fleet-cmdb (needs attention)")
+      expect(page.at_css("#health_agent .ht small").text).to eq("Stale in Fleet Security (needs attention)")
       get instances_path
       expect(page.text).to include("Services couldn't be checked")
     end

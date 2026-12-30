@@ -126,7 +126,7 @@ RSpec.describe ServiceCatalog do
   # SERVICE-REACH: each role's own files name what it reaches, so a host added there is added to its list too.
   it "lists every host that a role's files name, with a port and an alias" do
     named = ->(role) { repo.join("ansible/roles", role).glob("{tasks,templates,defaults,vars}/**/*").select(&:file?).flat_map { |file| file.readlines.grep_v(/\A\s*#/).join.scan(%r{\bhttps://([a-z0-9.-]+\.[a-z]{2,})(?=[/"'\s])}).flatten } }
-    elsewhere = { "backup_agent" => %w[www.googleapis.com], "fleet_agent" => %w[fleet-vm.hostilecity.net] } # the name of a permission, never asked; and fleet-cmdb itself
+    elsewhere = { "backup_agent" => %w[www.googleapis.com], "fleet_agent" => %w[fleet-vm.hostilecity.net] } # the name of a permission, never asked; and Fleet Security itself
     catalog.entries.each do |role, entry|
       listed = entry.reach.flat_map { _1.hosts.values.flatten }
       expect(named.(role).uniq - listed - elsewhere.fetch(role, [])).to be_empty, "#{role}: #{named.(role).uniq - listed}"

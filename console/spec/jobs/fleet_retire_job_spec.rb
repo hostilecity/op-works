@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Retiring an applied retire's host in fleet-cmdb (ADR 0015, FR-2.3), against its operator API, stubbed. The VM is gone
+# Retiring an applied retire's host in Fleet Security (ADR 0015, FR-2.3), against its operator API, stubbed. The VM is gone
 # already: whatever happens here leaves the change applied. Only the host the console pre-registered for this VM is
 # retired, by the id its request stored (review R107-B1).
 RSpec.describe Runs::FleetRetireJob do
@@ -88,25 +88,25 @@ RSpec.describe Runs::FleetRetireJob do
     expect(stub).to have_been_made.once
     expect(a_request(:get, %r{/hosts\?})).not_to have_been_made # never chosen by name
     expect(run.reload.state).to eq("succeeded")
-    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in fleet-cmdb (#245); its agent credential is revoked.")
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in Fleet Security (#245); its agent credential is revoked.")
     expect(lines.join).not_to include(credential)
   end
 
-  # INSTANCE-RENAME: the console doesn't rename fleet-cmdb's host, so it still has the instance's first name, or the owner's.
-  it "retires a renamed instance's host under the name fleet-cmdb has for it" do
+  # INSTANCE-RENAME: the console doesn't rename Fleet Security's host, so it still has the instance's first name, or the owner's.
+  it "retires a renamed instance's host under the name Fleet Security has for it" do
     path = ->(name) { "tf-config/projects/fleet/instance_#{name}.tf" }
     ChangeRequest.new(root: "legacy/fleet", title: "Rename web-1 to sandbox", kind: "rename", state: "applied", renamed_from: "web-1", rename_step: "done", target_path: path.("sandbox"), files: [], **ChangeRequest.requested_by(operator)).save!(validate: false)
     stub_request(:get, "#{api}/hosts/245").to_return(json({ host: host(245, managed: true).merge(hostname: "web-1") }))
     stub = stub_request(:post, "#{api}/hosts/245/retire").with(body: { hostname: "web-1" }.to_json).to_return(json({ host: host(245, managed: true, state: "retired") }))
     described_class.perform_now(run.id)
     expect(stub).to have_been_made.once
-    expect(change.reload).to have_attributes(fleet_state: "retired", fleet_note: "Retired web-1 in fleet-cmdb (#245); its agent credential is revoked.")
+    expect(change.reload).to have_attributes(fleet_state: "retired", fleet_note: "Retired web-1 in Fleet Security (#245); its agent credential is revoked.")
   end
 
   it "counts a host retired meanwhile as retired, and leaves one that isn't the console's any more, or was renamed, to the operator" do
     retiring(245).to_return(json({ error: { code: "host_retired" } }, status: 409))
     described_class.perform_now(run.id)
-    expect(change.reload).to have_attributes(fleet_state: "retired", fleet_note: "fleet-cmdb's host #245 for sandbox was retired already.")
+    expect(change.reload).to have_attributes(fleet_state: "retired", fleet_note: "Fleet Security's host #245 for sandbox was retired already.")
 
     { "not_found" => [ 404, "isn't the console's to retire any more" ], "hostname_mismatch" => [ 422, "isn't named sandbox any more, so nothing was retired" ] }.each do |code, (status, note)|
       retiring(245).to_return(json({ error: { code: } }, status:))
@@ -123,26 +123,26 @@ RSpec.describe Runs::FleetRetireJob do
       hosts(host(900, managed: true), host(901, managed: false))
       described_class.perform_now(run.id)
       expect(a_request(:post, %r{/retire})).not_to have_been_made
-      expect(change.reload).to have_attributes(fleet_state: "by_hand", fleet_note: include("fleet-cmdb has #900 and #901 with that hostname"))
+      expect(change.reload).to have_attributes(fleet_state: "by_hand", fleet_note: include("Fleet Security has #900 and #901 with that hostname"))
     end
 
     it "warns, rather than reassures, when no host has the hostname" do
       hosts
       described_class.perform_now(run.id)
       expect(change.reload).to have_attributes(fleet_state: "absent",
-                                               fleet_note: "fleet-cmdb has no host with the hostname sandbox. If its agent was enrolled under another name, retire that host in fleet-cmdb.")
+                                               fleet_note: "Fleet Security has no host with the hostname sandbox. If its agent was enrolled under another name, retire that host in Fleet Security.")
       expect(change.fleet_retire_again?).to be(false)
     end
   end
 
-  it "fails the fleet-cmdb part only, keeping the change applied, and offers to try again" do
+  it "fails the Fleet Security part only, keeping the change applied, and offers to try again" do
     stub_request(:post, "#{api}/hosts/245/retire").to_timeout
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
-    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retire_failed", fleet_note: "fleet-cmdb couldn't be reached: fleet.example.lan didn't answer within 10 seconds")
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retire_failed", fleet_note: "Fleet Security couldn't be reached: fleet.example.lan didn't answer within 10 seconds")
     expect(change.fleet_retire_again?).to be(true)
 
-    { [ 500, "internal_error" ] => "fleet-cmdb answered HTTP 500 (internal_error)", [ 401, "unauthorized" ] => "fleet-cmdb refused the console's service credential",
+    { [ 500, "internal_error" ] => "Fleet Security answered HTTP 500 (internal_error)", [ 401, "unauthorized" ] => "Fleet Security refused the console's service credential",
       [ 403, "scope_required" ] => "Replace keeps a credential's scopes" }.each do |(status, code), message|
       change.retire_fleet_host!(actor: operator, again: true)
       retiring(245).to_return(json({ error: { code: } }, status:))
@@ -153,15 +153,15 @@ RSpec.describe Runs::FleetRetireJob do
     change.retire_fleet_host!(actor: operator, again: true)
     retiring(245).to_return(json({ error: { code: "overloaded" } }, status: 503).merge(headers: { "Content-Type" => "application/json", "Retry-After" => "120" }))
     described_class.perform_now(change.reload.fleet_run_id)
-    expect(change.reload.fleet_note).to eq("fleet-cmdb is busy (it asked to wait 120 seconds): try again")
+    expect(change.reload.fleet_note).to eq("Fleet Security is busy (it asked to wait 120 seconds): try again")
 
     change.retire_fleet_host!(actor: operator, again: true)
     Integration.for("fleet_cmdb").update_columns(credential_box: "not a box".b)
     described_class.perform_now(change.reload.fleet_run_id)
-    expect(change.reload.fleet_note).to eq("fleet-cmdb's saved credential can't be opened by this worker: save it again in Settings, Integrations")
+    expect(change.reload.fleet_note).to eq("Fleet Security's saved credential can't be opened by this worker: save it again in Settings, Integrations")
   end
 
-  # The reviewer's case (R107-B1): sandbox is retired, its fleet-cmdb step fails, sandbox is requested again and enrolls
+  # The reviewer's case (R107-B1): sandbox is retired, its Fleet Security step fails, sandbox is requested again and enrolls
   # as host #900; the old change's retry must never reach #900.
   it "never lets an old retire's retry reach the host of a VM requested again under the name" do
     stub_request(:post, "#{api}/hosts/245/retire").to_timeout
@@ -185,7 +185,7 @@ RSpec.describe Runs::FleetRetireJob do
     expect(a_request(:post, "#{api}/hosts/900/retire")).not_to have_been_made
   end
 
-  it "fails the fleet-cmdb part when the worker stops under it" do
+  it "fails the Fleet Security part when the worker stops under it" do
     run.update_columns(state: "running", heartbeat_at: 5.minutes.ago)
     Runs.recover_interrupted!
     expect(change.reload).to have_attributes(state: "applied", fleet_state: "retire_failed", fleet_note: include("Interrupted"))
@@ -196,6 +196,6 @@ RSpec.describe Runs::FleetRetireJob do
     retiring(245).to_return(json({ host: host(245, managed: true, state: "retired") }))
     change.update_columns(fleet_state: "retired")
     described_class.perform_now(run.id)
-    expect(lines.last).to eq("Failed: the change moved on while fleet-cmdb answered")
+    expect(lines.last).to eq("Failed: the change moved on while Fleet Security answered")
   end
 end

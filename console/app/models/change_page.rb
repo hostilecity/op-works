@@ -47,8 +47,8 @@ class ChangePage
     self.for(ids.order(:id).to_a).select { _1.group == "needs_attention" }
   end
 
-  # What went wrong, for a change that needs attention: the page's headline, or its part in fleet-cmdb.
-  def trouble = change.applied? && stopped.nil? ? "Its host may not be retired in fleet-cmdb" : headline
+  # What went wrong, for a change that needs attention: the page's headline, or its part in Fleet Security.
+  def trouble = change.applied? && stopped.nil? ? "Its host may not be retired in Fleet Security" : headline
 
   # When it did.
   def troubled_at = (stopped&.run || (stopped ? change.apply_run : change.fleet_run) || change.apply_run)&.finished_at || change.updated_at
@@ -135,7 +135,7 @@ class ChangePage
   # Whether it may be put aside: one that is half done, or whose instance may be off, stays until it is made again.
   def dismissable? = unanswered? && change.left_nothing?
 
-  # A host in fleet-cmdb the console can try again to retire. One it never had, or that is the operator's to retire, is
+  # A host in Fleet Security the console can try again to retire. One it never had, or that is the operator's to retire, is
   # done with a note (owner, 2026-12-21).
   FLEET_ATTENTION = %w[unchecked retire_failed].freeze
 

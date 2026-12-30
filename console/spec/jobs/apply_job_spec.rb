@@ -458,10 +458,10 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to include("Couldn't start a plan to refresh the instances")
   end
 
-  it "retires the VM's host in fleet-cmdb in a run of its own once the retire is applied, or says to do it by hand (ADR 0015)" do
+  it "retires the VM's host in Fleet Security in a run of its own once the retire is applied, or says to do it by hand (ADR 0015)" do
     approve
     described_class.perform_now(run.id)
-    expect(change.reload).to have_attributes(state: "applied", fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up in Settings, Integrations, so the console couldn't retire"))
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "unchecked", fleet_note: include("Fleet Security isn't set up in Settings, Integrations, so the console couldn't retire"))
     expect(Run.where(job_type: "fleet_retire")).to be_empty
 
     Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
@@ -471,7 +471,7 @@ RSpec.describe Runs::ApplyJob do
     retire = Run.find_by!(job_type: "fleet_retire")
     expect(change.reload).to have_attributes(state: "applied", fleet_state: "retiring", fleet_run: retire)
     expect(retire).to have_attributes(parameters: { "tenant" => "legacy/fleet", "change_request" => change.id }, started_by_id: operator.id)
-    expect(lines(run).last).to eq("Retiring old's host in fleet-cmdb in a run of its own.")
+    expect(lines(run).last).to eq("Retiring old's host in Fleet Security in a run of its own.")
   end
 
   it "ends the move of its data that never finished, with it (MOUNT-MOVE)" do
@@ -504,13 +504,13 @@ RSpec.describe Runs::ApplyJob do
     expect(AuditEvent.where(action: "maintenance.ended").sole).to have_attributes(target_id: web.id, changeset: { "tunnel" => "old", "why" => "the tunnel was removed" })
   end
 
-  it "keeps a successful retire applied when its fleet-cmdb run can't start" do
+  it "keeps a successful retire applied when its Fleet Security run can't start" do
     allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_raise(ActiveRecord::ConnectionTimeoutError)
     approve
     described_class.perform_now(run.id)
     expect(run.reload.state).to eq("succeeded")
     expect(change.reload.state).to eq("applied")
-    expect(lines(run).last).to eq("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
+    expect(lines(run).last).to eq("Couldn't start retiring the host in Fleet Security (ConnectionTimeoutError); the change's page offers it again.")
   end
 
   it "applies a requested VM with no fleet agent token anywhere: the agent is a service now (FLEET-AGENT-SERVICE)" do

@@ -14,7 +14,7 @@ RSpec.describe Runs::IntegrationCheckJob do
   end
 
   let(:passed) do
-    [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister, hosts:retire, and hosts:reenroll, to pre-register, retire and re-enroll its own hosts" ]
+    [ "Reads hosts through Fleet Security's operator API", "Holds hosts:preregister, hosts:retire, and hosts:reenroll, to pre-register, retire and re-enroll its own hosts" ]
   end
 
   # As Settings starts one: the run becomes the integration's latest test.
@@ -36,7 +36,7 @@ RSpec.describe Runs::IntegrationCheckJob do
     expect(run.reload.state).to eq("succeeded")
     expect(integration.reload).to have_attributes(last_check_run: run, last_check_state: "passed", status: :passed,
                                                   check_results: passed.map { { "ok" => true, "text" => _1 } })
-    expect(lines(run)).to eq([ "Testing fleet-cmdb", *passed.map { "OK: #{_1}" } ])
+    expect(lines(run)).to eq([ "Testing Fleet Security", *passed.map { "OK: #{_1}" } ])
   end
 
   it "fails the run as check_failed when a check fails, keeping the credential out of the log and the results" do
@@ -61,7 +61,7 @@ RSpec.describe Runs::IntegrationCheckJob do
     run = start
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
-    expect(integration.reload.check_results).to eq([ { "ok" => false, "text" => "fleet-cmdb has no saved credential" } ])
+    expect(integration.reload.check_results).to eq([ { "ok" => false, "text" => "Fleet Security has no saved credential" } ])
 
     integration.update_columns(credential_box: CredentialBox.seal(token, context: "integration:github"), credential_set_at: Time.current)
     run = start

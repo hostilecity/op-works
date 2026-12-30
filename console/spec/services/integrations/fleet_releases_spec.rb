@@ -1,21 +1,21 @@
 require "rails_helper"
 
-# The fleet agent releases an install may choose (owner, 2026-12-17): fleet-cmdb's agent-v tags on GitHub, the newest
-# first, kept to those fleet-cmdb serves; stubbed with WebMock.
+# The fleet agent releases an install may choose (owner, 2026-12-17): Fleet Security's agent-v tags on GitHub, the newest
+# first, kept to those Fleet Security serves; stubbed with WebMock.
 RSpec.describe Integrations::FleetReleases do
   let(:settings) { { "url" => "https://fleet.example.lan", "certificate_sha256" => nil } }
   let(:tags) { Integrations::FleetReleases::TAGS }
 
   def offer(**options) = described_class.offer(settings:, **options)
 
-  it "offers the releases fleet-cmdb serves, newest first, leaving out pre-releases and other tags" do
+  it "offers the releases Fleet Security serves, newest first, leaving out pre-releases and other tags" do
     stub_fleet_releases(tags: %w[0.1.1 0.10.0 0.2.0 0.9.1], served: %w[0.1.1 0.2.0 0.10.0])
     stub_request(:get, tags).to_return(status: 200, body: [ "0.1.1", "0.10.0", "0.2.0", "0.9.1", "1.3.0-rc.1" ].map { { ref: "refs/tags/agent-v#{_1}" } }
                                                          .push({ ref: "refs/tags/agent-vx" }, "not a ref").to_json)
     found = offer
     expect(found).to have_attributes(versions: %w[0.10.0 0.2.0 0.1.1], problem: nil, latest: "0.10.0")
     expect(found.include?("0.2.0")).to be(true)
-    expect(found.include?("0.9.1")).to be(false) # tagged, but fleet-cmdb hasn't imported it
+    expect(found.include?("0.9.1")).to be(false) # tagged, but Fleet Security hasn't imported it
     expect(a_request(:get, %r{/releases/1\.3\.0-rc\.1/})).not_to have_been_made
   end
 
@@ -27,11 +27,11 @@ RSpec.describe Integrations::FleetReleases do
     allow(ImageFamilies).to receive(:[]).with("debian13").and_return(ImageFamilies["debian13"].with(fleet_agent_since: "0.6.0"))
     expect(offer(family: "debian13").versions).to eq(%w[0.7.0 0.6.0])
     allow(ImageFamilies).to receive(:[]).with("debian13").and_return(ImageFamilies["debian13"].with(fleet_agent_since: "0.8.0"))
-    expect(offer(family: "debian13")).to have_attributes(versions: [], problem: "fleet-cmdb serves no agent release that supports Debian 13")
+    expect(offer(family: "debian13")).to have_attributes(versions: [], problem: "Fleet Security serves no agent release that supports Debian 13")
   end
 
   it "says why there are none when the releases can't be read, never guessing" do
-    expect(described_class.offer(settings: {}).problem).to eq("fleet-cmdb's API address isn't saved in Settings, Integrations")
+    expect(described_class.offer(settings: {}).problem).to eq("Fleet Security's API address isn't saved in Settings, Integrations")
     stub_request(:get, tags).to_return(status: 403, body: "{}")
     expect(offer.problem).to eq("GitHub answered HTTP 403 for hostilecity/fleet-security's release tags")
     stub_request(:get, tags).to_return(status: 200, body: "{}")
@@ -41,12 +41,12 @@ RSpec.describe Integrations::FleetReleases do
     stub_request(:get, tags).to_return(status: 200, body: [].to_json)
     expect(offer.problem).to eq("hostilecity/fleet-security on GitHub has no agent release tag")
     stub_fleet_releases(tags: %w[0.1.1 0.2.0], served: [])
-    expect(offer.problem).to eq("fleet-cmdb serves none of the newest agent releases (0.2.0, 0.1.1): import one on its Agents page")
+    expect(offer.problem).to eq("Fleet Security serves none of the newest agent releases (0.2.0, 0.1.1): import one on its Agents page")
     stub_request(:get, "https://fleet.example.lan/api/v1/releases/0.2.0/manifest").to_return(status: 429, body: "{}")
-    expect(offer.problem).to eq("fleet-cmdb answered HTTP 429 for release 0.2.0") # one it couldn't tell about: no list that might skip the latest
+    expect(offer.problem).to eq("Fleet Security answered HTTP 429 for release 0.2.0") # one it couldn't tell about: no list that might skip the latest
     stub_request(:get, "https://fleet.example.lan/api/v1/releases/0.2.0/manifest").to_timeout
-    expect(offer).to have_attributes(versions: [], problem: start_with("Couldn't reach fleet-cmdb ("))
-    expect { described_class.versions(settings:) }.to raise_error(described_class::Unreadable, /Couldn't reach fleet-cmdb/)
+    expect(offer).to have_attributes(versions: [], problem: start_with("Couldn't reach Fleet Security ("))
+    expect { described_class.versions(settings:) }.to raise_error(described_class::Unreadable, /Couldn't reach Fleet Security/)
   end
 
   # Review of #337: unauthenticated, GitHub allows 60 an hour per address.
@@ -74,7 +74,7 @@ RSpec.describe Integrations::FleetReleases do
     expect(a_request(:get, tags)).to have_been_made.twice
   end
 
-  it "sends no credential, and checks fleet-cmdb's certificate against the integration's pin" do
+  it "sends no credential, and checks Fleet Security's certificate against the integration's pin" do
     pin = ([ "AB" ] * 32).join(":")
     stub_fleet_releases(tags: %w[0.2.0])
     unpinned = Integrations::Http.new(timeout: 4)

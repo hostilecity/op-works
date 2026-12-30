@@ -1,4 +1,4 @@
-# Encryption at rest for operator second-factor keys (P1-ACCESS, ADR 0006), as in fleet-cmdb. Active Record encryption
+# Encryption at rest for operator second-factor keys (P1-ACCESS, ADR 0006), as in Fleet Security. Active Record encryption
 # with a key from SECOND_FACTOR_KEY, used only by the second-factor attributes (SecondFactorKeyProvider), so a database dump or backup alone does not reveal any TOTP key, and recovery
 # codes are stored as HMACs keyed from it, so a dump cannot be brute forced offline either.
 #

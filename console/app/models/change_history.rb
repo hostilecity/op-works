@@ -51,7 +51,7 @@ class ChangeHistory
     current.any? { _1.name == change.instance_name && !retired_row?(_1, change) } || holders.fetch(change.instance_name, []).any? { _1 != change.id }
   end
 
-  # Whether the change's instance is still there with the host in fleet-cmdb that the change is to retire.
+  # Whether the change's instance is still there with the host in Fleet Security that the change is to retire.
   def same_host?(change) = change.fleet_host_id.present? && current.any? { [ _1.tenant, _1.name, _1.fleet_host_id ] == [ change.root, change.instance_name, change.fleet_host_id ] }
 
   private

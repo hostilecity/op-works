@@ -147,7 +147,7 @@ module InstanceSettingsHelper
       *gone.map { |r| safe_join([ "#{tenant}'s ", rule.(r), ", left with no instance" ]) },
       *(retire.rules_losing - gone).map { |r| safe_join([ "Its place in #{tenant}'s ", rule.(r) ]) },
       ("#{tenant}'s access out to #{egress_list(retire.tenant_egress)}, for every instance in it; add it to another one afterwards" if retire.tenant_egress.any?),
-      ("Its host in fleet-cmdb" if instance.fleet_host_id) ].compact
+      ("Its host in Fleet Security" if instance.fleet_host_id) ].compact
   end
 
   private

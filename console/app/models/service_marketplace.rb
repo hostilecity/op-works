@@ -12,7 +12,7 @@
 #   not_offered  not on main, and not for this VM: its image family has no fleet agent release (the catalog's family_gate,
 #                ADR 0020), the GitHub runner without a passing GitHub App integration, or a role Ansible doesn't install
 #
-# The fleet agent (FLEET-AGENT-SERVICE) is a card like the others, without a tab: installed, it says whether fleet-cmdb
+# The fleet agent (FLEET-AGENT-SERVICE) is a card like the others, without a tab: installed, it says whether Fleet Security
 # has the host online and links to it; Remove is on the card.
 #
 # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025) is a card too, though no Ansible role: generated Terraform in

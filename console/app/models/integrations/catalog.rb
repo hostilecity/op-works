@@ -119,14 +119,14 @@ module Integrations
         checks: [ "Lists state under each prefix, and writes and deletes a probe object there", "Refused a listing outside them all" ]
       ),
       Provider.new(
-        key: "fleet_cmdb", label: "fleet-cmdb", purpose: "Tracks each instance's security", checker_name: "Integrations::Checks::FleetCmdb",
+        key: "fleet_cmdb", label: "Fleet Security", purpose: "Tracks each instance's security", checker_name: "Integrations::Checks::FleetCmdb",
         fields: [
           Field.new(name: "url", label: "API address", kind: :url, destination: true,
-                    hint: "fleet-cmdb's private agent hostname, https://. Never its public dashboard name below: the credential would go through the tunnel"),
-          # Not where the credential goes, so not a destination: the guard on the API address, and where Open in fleet-cmdb
+                    hint: "Fleet Security's private agent hostname, https://. Never its public dashboard name below: the credential would go through the tunnel"),
+          # Not where the credential goes, so not a destination: the guard on the API address, and where Open in Fleet Security
           # links go (owner, 2026-12-17: it was fleet_cmdb_dashboard_url in config/console.yml).
           Field.new(name: "dashboard_url", label: "Public dashboard address", kind: :origin,
-                    hint: "fleet-cmdb's public dashboard name, https:// (for example https://fleet.example.com): where Open in fleet-cmdb links go. " \
+                    hint: "Fleet Security's public dashboard name, https:// (for example https://fleet.example.com): where Open in Fleet Security links go. " \
                           "Saving refuses an API address with this name"),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
                     bound_when_blank: false,
@@ -135,9 +135,9 @@ module Integrations
                           "the certificate on the server. A new certificate needs a new pin, and the credential typed again.")
         ],
         secret: Secret.new(name: "api_token", label: "Service credential",
-                           hint: "From fleet-cmdb's Settings, Service credentials, with the scopes hosts:read, hosts:preregister, hosts:retire and hosts:reenroll. " \
+                           hint: "From Fleet Security's Settings, Service credentials, with the scopes hosts:read, hosts:preregister, hosts:retire and hosts:reenroll. " \
                                  "When it is replaced or expires, save the new one here"),
-        checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister, hosts:retire and hosts:reenroll" ]
+        checks: [ "Reads hosts through Fleet Security's operator API", "Holds hosts:preregister, hosts:retire and hosts:reenroll" ]
       ),
       Provider.new(
         key: "opnsense", label: "OPNsense", purpose: "Networks and firewall rules", checker_name: "Integrations::Checks::Opnsense",
@@ -196,13 +196,13 @@ module Integrations
       [ values, errors ]
     end
 
-    # fleet-cmdb's API address is refused when its host is the public dashboard's, typed beside it, so the service
+    # Fleet Security's API address is refused when its host is the public dashboard's, typed beside it, so the service
     # credential never goes through the tunnel (ADR 0015, review R107-S4).
     def public_name_guard(provider, values, errors)
       return unless provider.key == "fleet_cmdb" && values["url"] && public_dashboard?(values["url"], values["dashboard_url"])
 
       values.delete("url")
-      errors["url"] = "must be fleet-cmdb's private agent hostname, not its public dashboard name"
+      errors["url"] = "must be Fleet Security's private agent hostname, not its public dashboard name"
     end
 
     def check(field, value)
@@ -236,7 +236,7 @@ module Integrations
       [ nil, "must be an https:// address with no user, query or fragment" ]
     end
 
-    # An https:// address with no path, as a link's base: fleet-cmdb's public dashboard.
+    # An https:// address with no path, as a link's base: Fleet Security's public dashboard.
     def origin(value)
       clean, error = url(value)
       return [ nil, error ] if error
@@ -253,8 +253,8 @@ module Integrations
       false
     end
 
-    # The public dashboard's host in fleet-cmdb's settings, or nil when it isn't saved (an integration saved before the
-    # field existed) or unreadable. Without it the guard above can't work, so fleet-cmdb writes stay off until it is
+    # The public dashboard's host in Fleet Security's settings, or nil when it isn't saved (an integration saved before the
+    # field existed) or unreadable. Without it the guard above can't work, so Fleet Security writes stay off until it is
     # saved (the integration isn't set up, Integrations::FleetCmdb.ready?, review R107-N3).
     def public_dashboard_host(settings) = host_of(settings.to_h["dashboard_url"])
 

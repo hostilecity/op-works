@@ -1,5 +1,5 @@
 <%# Retire (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockup settings-tab-dialogs.html#retire): that it can't be undone, what is
-    kept, what else goes, a fleet-cmdb host left to retire by hand, and the name typed. Only what applies. %>
+    kept, what else goes, a Fleet Security host left to retire by hand, and the name typed. Only what applies. %>
 <%# locals: (instance:, retire:) %>
 <% back = setting_card_path(instance, :retire) %>
 <% blocked = setting_reason(:retire, retire) %>
@@ -43,7 +43,7 @@
         <% url = fleet_cmdb_host_url(instance) %>
         <% agent = InstanceService.for(instance)&.services.to_h.key?(ServiceCatalog::FLEET_AGENT) %>
         <% if instance.fleet_host_id.nil? && (agent || url) %>
-          <p id="retire_fleet"><%= agent ? "#{instance.name} stays listed in fleet-cmdb:" : "If #{instance.name} is listed in fleet-cmdb," %> <%= url ? fleet_cmdb_link("retire it there", url) : "retire it there" %>.</p>
+          <p id="retire_fleet"><%= agent ? "#{instance.name} stays listed in Fleet Security:" : "If #{instance.name} is listed in Fleet Security," %> <%= url ? fleet_cmdb_link("retire it there", url) : "retire it there" %>.</p>
         <% end %>
         <%= render "setting_name", instance:, action: :retire %>
       <% end %>
