@@ -16,9 +16,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from tests.test_tunnel_maintenance import APP, ROLE, ROOT, SHOP, TUNNEL, WWW, Instance, flat, route, script, tasks, templated
 
 HOST = "shop.example.net"
+INSTANCES = {"web-1": "web-1-vm.example.net", "web-2": "web-2-vm.example.net"}
 # cloudflared's own, by SHA-256: tlsconfig/cloudflare_ca.go at the version the role pins.
 PINNED = "2026.12.2"
 AUTHORITIES = ["aa63697a22764b67b2134ce14cb5690ea336940b93986113f49545917832d80d", "d3c7e85c91707fc0a12abc5d88266747aa4fa8e7b162f633ffb3c9d989947620",
@@ -294,7 +297,7 @@ class WhichRoutesTest(unittest.TestCase):
         """As when the route that is removed isn't the one in trouble, or two are."""
         self.instance.services([APP, WWW])
         moved = {**APP, "port": 8443}
-        given = {"tunnel": TUNNEL, "routes": [moved, SHOP], "copy": None, "renamed": [], "held": ["app.example.net", HOST]}
+        given = {"tunnel": TUNNEL, "routes": [moved, SHOP], "copy": None, "renamed": [], "held": ["app.example.net", HOST], "instances": INSTANCES}
         self.state.apply(given)
         self.assertEqual(self.instance.file["routes"], [APP])
         self.assertIn("web-1-vm.example.net:443", self.instance.config)
@@ -305,13 +308,46 @@ class WhichRoutesTest(unittest.TestCase):
         self.state.apply({**given, "held": []})
         self.assertEqual(self.instance.file["routes"], [moved, SHOP])
 
+    def test_one_held_back_goes_to_its_instances_own_address_or_nowhere(self):
+        """A later instance may take the name that the route had."""
+        self.instance.services([APP, SHOP])
+        gone = {"tunnel": TUNNEL, "routes": [{**APP, "vm": "web-2", "port": 8443}, SHOP], "copy": None, "renamed": [], "held": ["app.example.net"]}
+        self.assertEqual([r["had"] for r in self.state.plan({**gone, "held": [], "instances": {"web-2": "web-2-vm.example.net"}})["check"]], [False])
+        self.state.apply({**gone, "instances": {"web-2": "web-2-vm.example.net"}})
+        self.assertEqual(self.instance.file["routes"], [SHOP])
+        self.assertNotIn("app.example.net", self.instance.config)
+
     def test_one_held_back_goes_to_its_instances_new_name_after_a_rename(self):
         self.instance.services([APP, SHOP])
         self.instance.renamed = [{"at": "2026-12-20T00:00:00.000000Z", "from": "web-1", "to": "app-1"}]
         named = {"vm": "app-1", "origin": "app-1-vm.example.net"}
-        self.state.apply({"tunnel": TUNNEL, "routes": [{**APP, **named, "port": 8443}, SHOP], "copy": None, "renamed": self.instance.renamed, "held": ["app.example.net"]})
+        self.state.apply({"tunnel": TUNNEL, "routes": [{**APP, "vm": "web-2", "origin": "web-2-vm.example.net"}, SHOP], "copy": None, "renamed": self.instance.renamed, "held": ["app.example.net"],
+                          "instances": {named["vm"]: named["origin"], "web-1": "another-web-1.example.net"}})
         self.assertIn("https://app-1-vm.example.net:443", self.instance.config)
         self.assertNotIn("web-1-vm", self.instance.config)
+
+    def test_a_rebuilt_instance_is_told_what_was_served_by_what_the_console_read(self):
+        served = lambda *routes: [{key: r[key] for key in ("hostname", "vm", "port", "scheme")} for r in routes]
+        moved = {**APP, "port": 8443}
+        self.assertEqual(self.check([moved, SHOP, WWW], before=served(APP, SHOP)), ["app.example.net"])
+        self.assertEqual(self.check([APP, SHOP], before=served(APP)), [HOST])
+        self.assertEqual(self.check([APP, SHOP], before=[]), ["app.example.net", HOST])
+        self.assertEqual(self.check([APP, SHOP], before=served(APP, SHOP), new=True), ["app.example.net", HOST])  # another tunnel's
+        self.state.apply({"tunnel": TUNNEL, "routes": [moved, SHOP], "copy": None, "renamed": [], "before": served(APP), "held": ["app.example.net", HOST], "instances": INSTANCES})
+        self.assertEqual(self.instance.file["routes"], [APP])  # it goes on where it did
+        self.assertEqual(self.check([APP], before=[]), [])  # with a record, that is what counts
+
+    def test_a_rebuilt_instance_keeps_what_nobody_looked_at_in_maintenance(self):
+        self.instance.page = True
+        self.state.apply({"tunnel": TUNNEL, "routes": [APP, SHOP], "copy": ["web-2"], "renamed": [], "before": [{k: APP[k] for k in ("hostname", "vm", "port", "scheme")}]})
+        self.assertEqual(self.instance.file["unchecked"], [HOST])
+
+    def test_it_says_which_routes_are_served_for_the_consoles_read(self):
+        self.assertEqual(self.state.routes(), {"routes": None})
+        self.instance.services([APP])
+        self.assertEqual(self.state.routes(), {"routes": [{"hostname": "app.example.net", "vm": "web-1", "port": 443, "scheme": "https"}], "unchecked": [], "renamed": ""})
+        Path(self.state.state_path()).write_text("{")
+        self.assertEqual(self.state.routes(), {"routes": None})
 
     def test_one_in_maintenance_isnt_looked_at_until_it_comes_back(self):
         self.instance.services([APP])
@@ -363,7 +399,12 @@ class PlaysTest(unittest.TestCase):
         found = {"cloudflare_tunnel_origins": {"stdout": json.dumps({"problems": [{"hostname": HOST}]})}}
         self.assertEqual(templated(hold["ansible.builtin.set_fact"]["cloudflare_tunnel_held"], **found), [HOST])
         write = next(t for t in role if t["name"].startswith("Write the routes"))
-        self.assertEqual(templated(write["vars"]["cloudflare_tunnel_given"]["held"], cloudflare_tunnel_held=[HOST]), [HOST])
+        given = write["vars"]["cloudflare_tunnel_given"]
+        self.assertEqual(templated(given["held"], cloudflare_tunnel_held=[HOST]), [HOST])
+        hosts = {"web-1-vm.example.net": {"instance_name": "web-1"}, "web-2-vm.example.net": {"instance_name": "web-2"}}
+        instances = templated(yaml.safe_load((ROLE / "vars/main.yml").read_text())["cloudflare_tunnel_instances"], groups={"all": list(hosts)}, hostvars=hosts)
+        self.assertEqual(instances, INSTANCES)
+        self.assertEqual([templated(given["instances"], cloudflare_tunnel_hold=hold, cloudflare_tunnel_instances=instances) for hold in (True, False)], [INSTANCES, {}])
 
     def test_it_stops_on_any_problem_but_where_it_is_only_asked(self):
         _run, say, stop = tasks("roles/cloudflare_tunnel/tasks/origins.yml")

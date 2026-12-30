@@ -67,6 +67,17 @@
       check_mode: false
       no_log: true
 
+    # The routes that are served, which may not be all of main's (TUNNEL-ORIGIN-CERT). For the report alone.
+    - name: Read which routes are served
+      ansible.builtin.script:
+        cmd: roles/cloudflare_tunnel/files/tunnel_state.py routes
+        executable: python3
+      register: tunnel_read_routes
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      no_log: true
+
     - name: Read the journal's last lines
       ansible.builtin.command:
         argv: [journalctl, --unit=cloudflared.service, --lines=6, --no-pager, --output=short-iso, --quiet]
@@ -96,6 +107,7 @@
                   'ready': tunnel_read_ready.status | default(0),
                   'tunnel': (tunnel_read_config.content | default('') | b64decode).splitlines() | select('match', '^tunnel: ') | list,
                   'maintenance': (tunnel_read_maintenance.stdout | from_json) if (tunnel_read_maintenance.stdout | default('') | trim).startswith('{') else {},
+                  'live': (tunnel_read_routes.stdout | from_json) if (tunnel_read_routes.stdout | default('') | trim).startswith('{') else {},
                   'journal': tunnel_read_journal.stdout_lines | default([])} | to_json }}
             dest: "{{ tunnel_read_file.path }}"
             owner: root

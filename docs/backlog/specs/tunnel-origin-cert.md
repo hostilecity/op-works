@@ -27,7 +27,7 @@ A test fails when the role's version changes, so that the source is read again.
 | The app ends the handshake | web-1 refuses a secure connection for shop.example.net. Check that it has a certificate for that name, then try again. |
 | Nothing answers | web-1 doesn't answer on port 443. Check that its app is running and that the port is open to the tunnel, then try again. |
 
-**Only https routes that are new, or go to another instance or port, or were http.** The instance tells that from the routes the role last applied there. An old route's certificate never holds up another change. A tunnel installed by the same change has only new ones. A rebuilt instance has no such record, and its routes served before, so none is checked. An http route is left alone.
+**Only https routes that are new, or go to another instance or port, or were http.** The instance tells that from the routes the role last applied there. An old route's certificate never holds up another change. A tunnel installed by the same change has only new ones. A rebuilt instance has no such record: see [Which routes are served](#which-routes-are-served). An http route is left alone.
 
 ## When
 
@@ -40,6 +40,17 @@ A test fails when the role's version changes, so that the source is read again.
 A change that stops at 3 is merged. If he then rejects it, main still has the route, and a play would serve it. So it stops every other change of that tunnel's instance, which says so: "Another route on this tunnel, shop.example.net, isn't ready. web-1's certificate doesn't cover shop.example.net. Add that name to it, or remove that route, then try again."
 
 **Removing a route is never stopped by this,** or two such routes would keep each other there. The role holds back a route that cloudflared wouldn't take: its hostname keeps the route it had on the instance, or has none. The change's page says which hostname was held back, why, and what brings its route. It is looked at again the next time, and the services check says that the instance differs from main. A rename's tunnel step does the same, so it doesn't stop halfway.
+
+A route that is kept goes to its instance's own address, as main's inventory has it, so it follows a rename. When the inventory has no such instance, the hostname has no route: another instance could have that name by now.
+
+A change keeps main's earlier routes in its record from its first check, so a merged removal that is tried again is still known as one. When that isn't known, as for a change from before this, a refusal gives both ways out.
+
+## Which routes are served
+
+They may not be all of main's. `ansible/tunnel_read.yml` reads them from the instance's record every 5 minutes, and the console keeps them (`TunnelRead#live`).
+
+- **A rebuilt instance is told what was served before.** The install looks at the other https routes of main, holds back those that cloudflared wouldn't take, and says so on the rebuild's page. So do Check and approve and a rename there, until the instance has a record again. When no read has told the console, all of main's routes are served, as before.
+- **The app's Overview** says of a hostname whose route isn't served "Not online: its route isn't in place", or "Still goes to db-1: its new route isn't in place". Once services were applied after the last read, it waits for the next one to say so.
 
 The sign-in guard ([ONLINE-ONE-CHANGE](online-one-change.md)) goes by the hostnames in main's file, so it sees one that is held back too.
 

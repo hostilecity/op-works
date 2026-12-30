@@ -48,7 +48,9 @@ module Runs
       end
 
       # Of a route that the change isn't about: both ways out of it.
-      def words_of_another = "Another route on this tunnel, #{hostname}, isn't ready. #{words.sub(', then try again.', ', or remove that route, then try again.')}"
+      def words_of_another = "Another route on this tunnel, #{hostname}, isn't ready. #{words_or_remove}"
+
+      def words_or_remove = words.sub(", then try again.", ", or remove that route, then try again.")
     end
 
     private
@@ -59,14 +61,21 @@ module Runs
       return [] if routes.empty?
 
       after = @run.log_lines.maximum(:position) || 0
-      playbook(log, workspace, host, {}, check: true, file: "tunnel_origins.yml", extra_vars: Maintenance.playbook_vars(routes.map { _1["vm"] }).merge(new_tunnel(change), told.stringify_keys))
+      playbook(log, workspace, host, {}, check: true, file: "tunnel_origins.yml", extra_vars: Maintenance.playbook_vars(routes.map { _1["vm"] }).merge(new_tunnel(change), routes_read(change.root, change.instance_name), told.stringify_keys))
       reported_origins(@run, routes, after:)
     end
 
     # What the role and tunnel_origins.yml are told of a tunnel that this change installs: with no record there, its routes would pass for a rebuilt instance's.
     def new_tunnel(change) = change.tunnel_values&.fetch("install", false) == true ? { "cloudflare_tunnel_new" => true } : {}
 
-    def role_told(change, content) = new_tunnel(change).merge(only_removes_routes?(change, content) ? HOLD : {})
+    def role_told(change, content) = new_tunnel(change).merge(routes_read(change.root, change.instance_name), only_removes_routes?(change, content) ? HOLD : {})
+
+    # What the last read found served there, for an instance that has no record of it, as after a rebuild; none when that isn't known.
+    def routes_read(tenant, name)
+      live = TunnelRead.find_by(tenant:, name:)&.live or return {}
+
+      { "cloudflare_tunnel_before" => live.reject { _1["unchecked"] } }
+    end
 
     # Only routes that were asked about, and only words known here.
     def reported_origins(run, routes, after: 0)
@@ -84,12 +93,12 @@ module Runs
     def routes_in(services) = services.is_a?(Hash) ? Array(services.dig(ServiceCatalog::TUNNEL, "routes")).grep(Hash) : []
 
     # Main's routes before the change, or nil when that isn't known: from its file, as the change is written (@main_before), and then
-    # from what the change's first check kept. Check and approve's change has none of its own.
+    # from what that check kept with the change's routes, or in its summary. Check and approve's change has none of its own.
     def routes_before(change, content)
       return routes_in(YAML.safe_load(content.to_s)) if change.checks_main?
       return routes_in(YAML.safe_load(@main_before)) if @main_before
 
-      change.plan_summary.to_h["services_before"]&.then { routes_in(_1) }
+      change.tunnel_values.to_h["routes_before"] || change.plan_summary.to_h["services_before"]&.then { routes_in(_1) }
     rescue Psych::Exception
       nil
     end
@@ -99,9 +108,10 @@ module Runs
       before.present? && (now - before).empty? && (before - now).any?
     end
 
-    # The change's own first.
+    # The change's own first. When it isn't known which those are, each with both ways out.
     def origin_words(change, content, problems)
-      others = routes_before(change, content).to_a & https_routes(content)
+      before = routes_before(change, content) or return problems.first(3).map(&:words_or_remove).join(" ")
+      others = before & https_routes(content)
       problems.partition { |problem| others.none? { _1["hostname"] == problem.hostname } }.then { |own, rest| [ *own.map(&:words), *rest.map(&:words_of_another) ] }.first(3).join(" ")
     end
 

@@ -22,6 +22,7 @@ module Runs
     UUID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
     VERSION = /\A\d{4}\.\d{1,2}\.\d{1,3}\z/
     RENAMED = /\A\d{4}-\d\d-\d\dT[\d:.]{15}Z\z/ # the last rename that the tunnel's record has taken in (Maintenance.renamed)
+    ROUTE = %w[hostname vm port scheme].freeze
     LOCATION = /\A[a-z]{3}\d{2}\z/
 
     def execute(run, log)
@@ -84,6 +85,15 @@ module Runs
       { "maintenance" => { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => names, "answers" => answers, "wrong" => Array(given["wrong"]) & names, "renamed" => given["renamed"].to_s[RENAMED].to_s, "at" => Time.current.utc.iso8601(6), **holds } }
     end
 
+    # The routes that are served, as the instance's record has them, or nothing when it has none (TunnelRead.record! then keeps the last).
+    def live(report)
+      given = report["live"].to_h
+      return {} unless given["routes"].is_a?(Array)
+
+      routes = given["routes"].grep(Hash).map { _1.slice(*ROUTE) }.select { ServiceCatalog::HOSTNAME.match?(_1["hostname"].to_s) && Generated::InstanceFile::NAME.match?(_1["vm"].to_s) && _1["port"].is_a?(Integer) && ServiceCatalog::SCHEMES.include?(_1["scheme"]) }
+      { "live" => { "routes" => routes, "unchecked" => Array(given["unchecked"]) & routes.pluck("hostname"), "renamed" => given["renamed"].to_s[RENAMED].to_s, "at" => Time.current.utc.iso8601(6) } }
+    end
+
     def reported(file)
       raise Runs::Failure.new("error", "The play fetched no report.") unless file.file?
 
@@ -111,7 +121,7 @@ module Runs
         "version" => metrics.find { _1[:name] == "build_info" }&.then { labels.(_1)["version"] }.to_s[VERSION],
         "tunnel_id" => Array(report["tunnel"]).first.to_s.delete_prefix("tunnel: ").strip[UUID],
         "protocol" => Array(report["journal"]).reverse.map(&:to_s).find { _1.include?("protocol=") }.to_s[/protocol=(quic|http2)\b/, 1],
-        "journal" => journal, **maintenance(report) }
+        "journal" => journal, **maintenance(report), **live(report) }
     end
 
     def journal_line(line)

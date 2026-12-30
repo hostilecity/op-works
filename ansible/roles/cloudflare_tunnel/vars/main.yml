@@ -2,3 +2,5 @@
 # A check of an instance without the package (apt knows no such one yet), or without the unit.
 cloudflare_tunnel_package_later: "{{ ansible_check_mode and not cloudflare_tunnel_package.stat.exists }}"
 cloudflare_tunnel_unit_later: "{{ ansible_check_mode and not cloudflare_tunnel_unit.stat.exists }}"
+# Each instance's address by its name, as the inventory of main has it (TUNNEL-ORIGIN-CERT).
+cloudflare_tunnel_instances: "{{ dict(groups['all'] | map('extract', hostvars, 'instance_name') | zip(groups['all'])) }}"

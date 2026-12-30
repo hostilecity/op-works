@@ -32,6 +32,7 @@
           answers: "{{ cloudflare_tunnel_maintenance_answers | default(none) }}"
           renamed: "{{ cloudflare_tunnel_renamed | default(none) }}"
           new: "{{ cloudflare_tunnel_new | default(false) }}"
+          before: "{{ cloudflare_tunnel_before | default(none) }}"
       register: tunnel_origins_plan
       changed_when: false
       check_mode: false

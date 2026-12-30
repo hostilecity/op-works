@@ -62,7 +62,7 @@ module Runs
       else host = ansible_host(log, workspace, tenant, name)
       end
       after = @run.log_lines.maximum(:position) || 0
-      recap = playbook(log, workspace, host, {}, check:, tags: [ ServiceCatalog::TUNNEL ], extra_vars: OriginWork::HOLD)
+      recap = playbook(log, workspace, host, {}, check:, tags: [ ServiceCatalog::TUNNEL ], extra_vars: OriginWork::HOLD.merge(routes_read(tenant, name)))
       return reason(recap, name) unless recap&.finished?
 
       note_held!(change, name, Array(@hostvars["cloudflare_tunnel_routes"]), log, after:) unless check

@@ -612,6 +612,20 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
           end
         end
 
+        it "holds back in a merged removal that is tried again too, by what its first check kept, or says both ways out when nothing did" do
+          job = Runs::ServiceApplyJob.new
+          change = ChangeRequest.new(kind: "services", root: "apps", merge_sha: "c" * 40, files: [ { "services" => { "name" => "cloudflared" } }, { "tunnel" => { "name" => "cloudflared", "routes_before" => [ route, added ] } } ])
+          left = services_file([ route ]).content
+          expect(job.send(:role_told, change, left)).to include(Runs::OriginWork::HOLD)
+          change.files = change.files.first(1)
+          expect(job.send(:role_told, change, left)).to eq({})
+          problem = Runs::OriginWork::Problem.new(hostname: host, vm: "prod-shadetree", port: 443, word: "name")
+          expect(job.send(:origin_words, change, left, [ problem ])).to eq("prod-shadetree's certificate doesn't cover #{host}. Add that name to it, or remove that route, then try again.")
+
+          main_has("#{root}/instance_cloudflared.tunnel.tf", tunnel_file([]).content)
+          expect(proposed(propose([ services([]), { "tunnel" => tunnel.merge("routes" => [ host ]) } ], title: "Remove")).last.tunnel_values).to include("routes_before" => [ route ])
+        end
+
         # ONLINE-ONE-CHANGE's guard goes by main's file, which has the hostname whether or not its new route is held back.
         it "keeps to the sign-in that main has for a hostname that would be held back" do
           main_has("#{root}/access_control_prod-shadetree.tf", %(  apps = [\n    { hostname = "#{host}" },\n  ]\n))
@@ -1379,7 +1393,7 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       problem = Runs::OriginWork::Problem.new(hostname: "shadetree.hostilecity.net", vm: "prod-shadetree", port: 443, word: "expired")
       allow_any_instance_of(Runs::ServiceApplyJob).to receive(:origin_problems).and_return([], [ problem ])
       _run, change = applied(change)
-      expect(change).to have_attributes(state: "failed", merged?: true, failure: "prod-shadetree's certificate for shadetree.hostilecity.net has expired. Renew it, then try again. No route or DNS record was changed")
+      expect(change).to have_attributes(state: "failed", merged?: true, failure: "prod-shadetree's certificate for shadetree.hostilecity.net has expired. Renew it, or remove that route, then try again. No route or DNS record was changed")
       expect(tool_calls("terraform", "apply") + tool_calls("ansible-playbook", "playbook.yml")).to be_empty
     end
 
@@ -1618,6 +1632,25 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
     def recorded!(services = services([ route ])) = InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services:, commit_sha: main_sha, synced_at: Time.current)
 
     def installed = Runs.install_services!(change: rebuild, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload
+
+    # TUNNEL-ORIGIN-CERT: its record of what it served is gone with its disk, and main may have a route that it never served.
+    it "tells the role what the last read found served, has it hold back the rest, and says what was held back" do
+      served = route.merge("hostname" => "app.example.net")
+      main_has("#{root}/instance_cloudflared.services.yml", services_file([ served, route ]).content)
+      rebuild.update_columns(services_plan_hash: Runs::ServicesPlan.for(services_file([ served, route ]).content, File.read(fake.join("head")).strip, nil).fingerprint)
+      InstanceService.find_or_create_by!(tenant: "apps", name: "cloudflared") { _1.assign_attributes(state: "generated", services: services([ served, route ]), commit_sha: main_sha, synced_at: Time.current) }
+      fake.join("ansible-playbook").write(fake.join("ansible-playbook").read.sub('[ "$1" = tunnel_origins.yml ]', '[ "$1" = playbook.yml ]'))
+      given = -> { tool_calls("ansible-playbook", "playbook.yml").last["args"].each_cons(2).filter_map { |flag, value| JSON.parse(value) if flag == "--extra-vars" && value.start_with?("{") }.reduce({}, :merge) }
+      expect(installed).to have_attributes(state: "succeeded")
+      expect(given.call.keys).not_to include("cloudflare_tunnel_before", "cloudflare_tunnel_hold") # it isn't known: as they were
+      expect(rebuild.reload.held_back).to be_empty
+
+      TunnelRead.create!(tenant: "apps", name: "cloudflared", vm: { "live" => { "routes" => [ served, route.merge("hostname" => "late.example.net") ], "unchecked" => [ "late.example.net" ], "renamed" => "", "at" => Time.current.iso8601 } })
+      origins(route["hostname"] => "name")
+      expect(installed).to have_attributes(state: "succeeded")
+      expect(given.call).to include("cloudflare_tunnel_before" => [ served ], "cloudflare_tunnel_hold" => true)
+      expect(rebuild.reload.held_back).to eq(route["hostname"] => "#{route['hostname']} was held back, so it has no route yet. prod-shadetree's certificate doesn't cover #{route['hostname']}. Add that name to it, then use Check and approve on cloudflared's Services tab.")
+    end
 
     it "gives the play the tunnel's credential in its environment alone, masked in the log, from a root never initialised" do
       recorded!

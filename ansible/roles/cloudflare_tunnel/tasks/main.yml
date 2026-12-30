@@ -189,6 +189,8 @@
           renamed: "{{ cloudflare_tunnel_renamed }}"
           new: "{{ cloudflare_tunnel_new }}"
           held: "{{ cloudflare_tunnel_held | default([]) }}"
+          instances: "{{ cloudflare_tunnel_instances if cloudflare_tunnel_hold else {} }}"
+          before: "{{ cloudflare_tunnel_before }}"
       register: cloudflare_tunnel_plan
       check_mode: false
       changed_when: ansible_check_mode and (cloudflare_tunnel_plan.stdout | from_json).changed | default(false)

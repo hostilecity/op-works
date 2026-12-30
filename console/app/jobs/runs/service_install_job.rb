@@ -10,12 +10,14 @@ module Runs
   # The fleet agent picked at request installs here like any service, with a one-time token the worker gets from
   # fleet-cmdb first (FLEET-AGENT-SERVICE, Runs::FleetEnrollment).
   # A rebuilt instance with Cloudflare Tunnel gets its credential back here, as its new system disk has none
-  # (TUNNEL-REBUILD, Runs::TunnelCredential).
+  # (TUNNEL-REBUILD, Runs::TunnelCredential). Its record of which routes it served is gone too: one of main's that it didn't, as the last
+  # read found, is looked at, and held back when cloudflared wouldn't take its app (TUNNEL-ORIGIN-CERT, Runs::OriginWork).
   class ServiceInstallJob < RunJob
     include AnsibleWork
     include FleetEnrollment
     include TunnelCredential
     include SignInFirst
+    include OriginWork
 
     job_type "service_install"
     # vsphere: it connects at the address the new VM's guest tools report (AnsibleWork#reach_vm!).
@@ -64,11 +66,14 @@ module Runs
         refuse_unreached!(name)
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?
 
-        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content, rebuilt: (change if change.kind == "rebuild"))), check: false)
+        read = https_routes(content).any? ? routes_read(change.root, name) : {}
+        after = run.log_lines.maximum(:position) || 0
+        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content, rebuilt: (change if change.kind == "rebuild"))), check: false, extra_vars: (read.merge(HOLD) if read.any?))
         drop_unused_host(run, log, change.root, name)
         refuse_unreached!(name)
         raise Runs::Failure.new("exit_status", "Ansible didn't finish installing #{name}'s services: #{unfinished(recap)}") unless recap&.finished?
 
+        note_held!(change, name, https_routes(content), log, after:)
         read_liveness(log, change.root, name) if listed?(content)
         run.update_columns(summary: "Installed: #{recap.changed} tasks changed.")
         @content = content

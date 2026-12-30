@@ -7,13 +7,19 @@ module OnlineHelper
   def online_hostnames(instance)
     access, coming = AccessControl.new(instance), ChangeRequest.putting_online(instance).index_by { _1.online["hostname"] }
     InstanceService.where(state: "generated").where("jsonb_exists(services, ?)", ServiceCatalog::TUNNEL).flat_map do |row|
-      Array(row.services.dig(ServiceCatalog::TUNNEL, "routes")).select { _1["vm"] == instance.name }.map { |route| Online.new(hostname: route["hostname"], words: online_words(access, route["hostname"], row.name, coming[route["hostname"]]), change: coming[route["hostname"]]) }
+      live = TunnelRead.find_by(tenant: row.tenant, name: row.name)&.live_now
+      Array(row.services.dig(ServiceCatalog::TUNNEL, "routes")).select { _1["vm"] == instance.name }.map { |route| Online.new(hostname: route["hostname"], words: online_words(access, route["hostname"], row.name, coming[route["hostname"]], live), change: coming[route["hostname"]]) }
     end.sort_by(&:hostname)
   end
 
-  # Main's files say what is to be: a sign-in that wasn't applied isn't one.
-  def online_words(access, hostname, through, change)
+  # Main's files say what is to be: a sign-in that wasn't applied isn't one, nor is a route that the tunnel doesn't serve. live: the
+  # routes that it does, or nil when that isn't known (TunnelRead#live_now).
+  def online_words(access, hostname, through, change, live)
     return "Not online yet" if change
+    return "Not online: its route isn't in place" if live && live.none? { _1["hostname"] == hostname }
+
+    goes = live&.find { _1["hostname"] == hostname }&.fetch("vm")
+    return "Still goes to #{goes}: its new route isn't in place" if goes && goes != access.instance.name
     return "No sign-in, through #{through}" unless access.host(hostname)
 
     access.in_place?(hostname) ? "Sign-in by email, through #{through}" : "Its sign-in isn't in place"
