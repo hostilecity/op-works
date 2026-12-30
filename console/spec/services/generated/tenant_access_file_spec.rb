@@ -160,7 +160,7 @@ RSpec.describe Generated::TenantAccessFile do
       "rule r000001's source must be an instance's name" => -> { file("rules" => [ rule.merge("source" => "LB") ]) },
       "rule r000001's source host must be a DNS name" => -> { file("rules" => [ rule.merge("source_host" => "lb") ]) },
       "rule r000001's source network must be one of public, protected, private" => -> { file("rules" => [ rule.merge("source_network" => "moon") ]) },
-      "rule r000003's source must be one of public, protected, private" => -> { file("rules" => [ state["rules"][2].merge("source" => "moon") ]) },
+      "rule r000003's source must be one of public, protected, private, vpn" => -> { file("rules" => [ state["rules"][2].merge("source" => "moon") ]) },
       "rule r000002's source must be a new tenant's name" => -> { file("rules" => [ state["rules"][1].merge("source" => "legacy/fleet") ]) },
       "rule r000001 needs at least one target" => -> { file("rules" => [ rule.merge("targets" => []) ]) },
       "rule r000001's targets need ids" => -> { file("rules" => [ rule.merge("targets" => [ target.merge("id" => "g1") ]) ]) },

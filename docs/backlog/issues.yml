@@ -2088,3 +2088,20 @@
   - "The instance's Settings replaces it in one change, so the old key comes off as the new one goes on and the instance is never without both, and removes it with a code."
   - "A tenant's key made before the switch stays on each instance that has it until it is replaced there."
   blocked_by: []
+
+- key: VPN-NETWORK
+  title: "FR-6.3, FR-6.7: the owner's VPN is a source of inbound rules"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "area:network"
+  - "security"
+  covers: [FR-6.3, FR-6.7]
+  spec: specs/vpn-network.md
+  goal: "An inbound rule lets the owner's VPN reach an instance's exposed port, in place of a rule made by hand."
+  done:
+  - "Once the VPN's interface is set, VPN is one of the networks of an inbound rule for public and protected instances, and nothing else offers it."
+  - "Another network's interface is refused as the VPN's, a tenant's above all, also one that gets the number later."
+  - "Owner-run: a device on the VPN reaches an exposed port by a rule from the console, with no wide rule left."

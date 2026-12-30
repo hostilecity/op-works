@@ -47,6 +47,31 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(page.at_css("#add_inbound")["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "inbound"))
   end
 
+  # VPN-NETWORK.
+  it "offers the VPN among the networks once its interface is set, and shows its rule by that name" do
+    networks = -> { page.css("#inbound_sources .pick-grp").last.css(".nm").map { _1.text.squish } }
+    tab(drawer: "inbound")
+    expect(networks.().join).not_to include("VPN")
+    NetworkSetting.create!(management: {}, baseline: {}, vpn_interface: "opt20", read_at: Time.current)
+    tab(drawer: "inbound")
+    expect(networks.().last(2)).to eq([ "VPN every device on it", "Internet not for a protected tenant" ])
+    expect(page.at_css("input[value='network:vpn']")["disabled"]).to be_nil
+    rule = { "id" => "r000009", "from" => "network", "source" => "vpn", "targets" => [ { "id" => "t000009", "vm" => "stg-shadetree", "port" => "https" } ] }
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ rule ] })
+    tab(drawer: "inbound")
+    expect(networks.()[-2]).to eq("VPN has a rule: edit it")
+    expect(rows("inbound_heading").first).to eq([ "VPN every device on it", "to stg-shadetree · https 443/tcp", "Active" ])
+    tab(drawer: "edit", rule: "r000009")
+    expect(page.at_css("#edit_rule_drawer .fixed-src").text.squish).to eq("VPN every device on it")
+    get tenant_path("shadetree")
+    expect(page.css("#reached_by .pn2").map { [ _1.at_css("strong").text, _1.at_css(".pt2").text ] }).to eq([ %w[VPN 443] ])
+    get instance_path(stg)
+    expect(page.at_css("[aria-labelledby=network_heading]").text.squish).to include("VPN")
+    private_tenant = new_tenant!("vault", posture: "private")
+    get tenant_path(private_tenant.name, tab: "access", drawer: "inbound")
+    expect(networks.()[-2]).to eq("VPN Private takes only protected tenants")
+  end
+
   it "marks rules an open change adds, edits or removes, and a rule whose source was retired" do
     tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule, fleet_rule ], "egress" => egress })
     gone = legacy_vm!("sandbox")
