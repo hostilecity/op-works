@@ -83,7 +83,7 @@ The fleet agent is a service like the others: Install on an instance's Services 
    - **Service credential:** from Fleet Security's Settings, Service credentials, with `hosts:read`, `hosts:preregister`, `hosts:retire` and `hosts:reenroll` only.
 
    Save, and the test should pass every line. An integration saved before the public dashboard address existed shows "Not set up" until you add it; the saved credential is kept, and saving the address alone doesn't ask for it again.
-2. **Reaching Fleet Security.** Expose Fleet Security's HTTPS on its instance (**Access** tab). An instance in another tenant needs a rule to it, and in a protected or private tenant one to an alias that holds `raw.githubusercontent.com`, 443. The install lists what is missing and adds it in the same change.
+2. **Reaching Fleet Security.** Expose Fleet Security's HTTPS on its instance's Overview, under **Who can reach it**. An instance in another tenant needs a rule to it, and in a protected or private tenant one to an alias that holds `raw.githubusercontent.com`, 443. The install lists what is missing and adds it in the same change.
 3. **Releases.** Nothing to set. The install dialog offers the releases Fleet Security serves (its `agent-v` tags on GitHub that it has imported), the latest chosen; pick another only to hold one back. Fleet Security's rollouts upgrade and roll back the agent after that. To offer a new release, import it on Fleet Security's Agents page.
 
 ## Network access policies (ACCESS-POLICIES)
