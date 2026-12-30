@@ -181,7 +181,7 @@ module Runs
     def plan_change(log, workspace, change, lock: false)
       return plan_several(log, workspace, change, lock:) if change.puts_back_several?
 
-      refuse_off_main!(change, workspace) if change.kind == "access_control" && change.merged?
+      refuse_access_off_main!(change, workspace) if change.kind == "access_control" && change.merged?
       rules = reach_plan(change, log, workspace, lock:)
       plan = checked_plan(log, change, plan_roots(log, workspace, change, lock:))
       rules ? ReachWork::RequestPlan.new(rules, plan, root: change.root) : plan
@@ -203,11 +203,11 @@ module Runs
     end
 
     # Ends a merged change of Cloudflare Access that was changed back on GitHub.
-    def refuse_off_main!(change, workspace)
+    def refuse_access_off_main!(change, workspace)
       now = AccessControl.entries(change).to_h { |path, _| [ path, workspace.join("repo", path).then { Generated::AccessControlFile.read(_1.read) if _1.file? } ] }
       return unless AccessControl.off_main?(change, now)
 
-      change.end_off_main!(now, actor: Audit::SYSTEM)
+      change.end_access_off_main!(now, actor: Audit::SYSTEM)
       raise Runs::Final.new("refused", "main no longer has it: nothing was changed")
     end
 

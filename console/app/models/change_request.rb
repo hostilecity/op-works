@@ -370,6 +370,10 @@ class ChangeRequest < ApplicationRecord
   # The rules a port it exposes or closes has, as Runs::ReachWork compares them, and the file's state with them.
   def exposure_rules = exposure["opens"].map { |opening| { "id" => opening["id"], "opening" => true, "tenant" => TenantRail.tenant_of(opening["from"]), "from" => opening["from"], "to" => exposure["vm"], "vm" => exposure["vm"], "port" => exposure["name"], **exposure.slice("ports", "protocol") } }
 
+  # A port to close whose opening main's file hasn't any more, as it was changed back on GitHub: there is nothing to merge, and the firewall
+  # still has it. It counts as merged where main was then (Runs::ProposeJob#closed_already!), and can only be finished.
+  def closed_on_main? = merged? && pr_number.nil? && exposure.to_h["operation"] == "remove"
+
   def exposure_state = tenant_access_entries.values.first.to_h
 
   def tenant_step = kind == "tenant" ? (files.first.key?("tenant_root") ? "root" : files.first.dig("tenants", "step")) : nil
@@ -608,15 +612,15 @@ class ChangeRequest < ApplicationRecord
   # doesn't fill the disk it was for.
   def drop_first_copy!(actor:) = (Runs.remove_old_copy!(change: self, actor:) if !merged? && Runs::DataMove.left_copy?(self))
 
-  # The stopped move that this one takes back: its place is taken for good only once this one is on main. One change of a
-  # file is open at a time, so while this one is, that one isn't.
-  def takes_back = (self.class.find_by(id: data_move["takes_back"]) if moves_data? && data_move["takes_back"])
+  # The stopped move, or opening of PostgreSQL (PostgresUse), that this one takes back: its place is taken for good only once this
+  # one is on main. One change of a file is open at a time, so while this one is, that one isn't.
+  def takes_back = (data_move || reach).to_h["takes_back"]&.then { self.class.find_by(id: _1) }
 
   # Tried again, it is taken again. False when that isn't possible: it is running itself.
   def take_back_again!(actor:)
     taken = (takes_back || stopped_access)&.lock!
     return true if taken.nil? || merged? || taken.superseded? || taken.applied?
-    return false unless taken.move_to_take_back? || taken.access_to_take_over?
+    return false unless taken.move_to_take_back? || taken.use_to_take_back? || taken.access_to_take_over?
 
     taken.superseded!(by: self, actor:)
     true
@@ -626,7 +630,8 @@ class ChangeRequest < ApplicationRecord
   def stopped_access = (self.class.pending.where(target_path:).where.not(id:).find(&:access_to_take_over?) if kind == "access_control" && !merged?)
 
   # What this one was to take back is open again once this one failed or ended unmerged, whatever may still become of this one:
-  # main names a move's disk, and the data may be on the other; or main has a sign-in that Cloudflare hasn't, or the other way round.
+  # main names a move's disk, and the data may be on the other; or main says that others use PostgreSQL, and the next play opens
+  # it; or main has a sign-in that Cloudflare hasn't, or the other way round.
   # In the transaction that ends this one, so that one of the two is always open.
   def reopen_taken_back!
     return if merged? || self.class.pending.exists?(target_path:)
@@ -635,25 +640,29 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The merged change whose place this one took, or nil.
-  def taken_over = (self.class.where(superseded_by_id: id, state: "superseded", kind:).where.not(merge_sha: nil).find { moves_data? ? _1.moves_data? : kind == "access_control" } if moves_data? || kind == "access_control")
+  def taken_over
+    return unless moves_data? || use || kind == "access_control"
+
+    self.class.where(superseded_by_id: id, state: "superseded", kind:).where.not(merge_sha: nil).find { moves_data? ? _1.moves_data? : _1.kind == "access_control" || _1.use }
+  end
 
   def open_again!(after) = update!(state: "failed", superseded_by: nil, failure: failure.to_s.delete_suffix("Superseded by change ##{after.id}.").strip)
 
-  OFF_MAIN = "Main no longer has it, so it ended. Nothing more was done.".freeze
+  ACCESS_OFF_MAIN = "Main no longer has it, so it ended. Nothing more was done.".freeze
 
-  # Main has nothing of this merged change any more: it was changed back on GitHub (AccessControl.off_main?). Nothing of it is left to
+  # Main has nothing of this merged change of Cloudflare Access any more: it was changed back on GitHub (AccessControl.off_main?). Nothing of it is left to
   # finish. Where main then has what a change had whose place this one took, that one is open again; one in between has ended too.
   # now: { path => its hostnames on main }.
-  def end_off_main!(now, actor:)
+  def end_access_off_main!(now, actor:)
     self.class.transaction do
       lock!
       before = taken_over
       was = state
-      update!(state: "superseded", superseded_by: nil, replan_head_sha: nil, failure: OFF_MAIN)
+      update!(state: "superseded", superseded_by: nil, replan_head_sha: nil, failure: ACCESS_OFF_MAIN)
       Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => [ was, "superseded" ] })
       next unless before
 
-      AccessControl.off_main?(before, now) ? before.end_off_main!(now, actor:) : before.open_again!(self)
+      AccessControl.off_main?(before, now) ? before.end_access_off_main!(now, actor:) : before.open_again!(self)
     end
   end
 
@@ -931,15 +940,15 @@ class ChangeRequest < ApplicationRecord
   # may still be rejected (review of #253).
   def rejectable_while_waiting? = applying? && !merged? && apply_run&.parked?
 
-  # Why it can't be rejected any more, as main has it, or nil: a move or rename has only its own ways out (Resume, Revert,
-  # Abandon; a rename is finished, then renamed back), a Detach is finished, moved data is tried again or moved back
-  # (MountMoveRequest), rules that aren't applied would be opened by another change, listed nowhere, and a hostname whose
-  # sign-in isn't there would come online without it (Runs::SignInFirst). So one of Cloudflare Access is finished too: its own part is
-  # planned alone, and one that Cloudflare never accepts gives way to another of the same instance (access_to_take_over?).
+  # Why it can't be rejected any more, in words for its page, or nil: main has it, and what it began is only ended by finishing it, or by
+  # its own way back (a move's Revert, moving the data back, taking PostgreSQL back, another change of the instance's Cloudflare Access:
+  # access_to_take_over?). Rejected, the rest of it would be done unsaid, by
+  # the next change that applies main: rules that aren't there yet, PostgreSQL's port (PostgresUse), a sign-in or its loss, a hostname whose sign-in isn't there
+  # (Runs::SignInFirst), or what a port that main has closed already still has open (closed_on_main?).
   def merged_reject_refusal
     return unless merged?
 
-    "It has started, so it can't be rejected." if %w[move rename volume_detach access_control].include?(kind) || moves_data? || opens_reach? || sign_in_left?
+    "It has started, so it can't be rejected." if %w[move rename volume_detach access_control].include?(kind) || moves_data? || opens_reach? || use || sign_in_left? || closed_on_main?
   end
 
   def reject!(actor:)
@@ -1079,7 +1088,10 @@ class ChangeRequest < ApplicationRecord
 
   # A tenant's access file (ACCESS-PORTS) as main has it: the state the last merged change that wrote or deleted it left (a
   # migration's, an access change's, or the rename's of an instance its rules name), or nil when it has none.
-  def self.tenant_access_state(key) = touching_tenant_access(key).merged_newest_first.first&.tenant_access_for(key)
+  def self.tenant_access_state(key) = touching_tenant_access(key).on_main_still.merged_newest_first.first&.tenant_access_for(key)
+
+  # Not one whose rules main dropped again before they were applied (ChangeReach#end_off_main!).
+  scope :on_main_still, -> { where("change_requests.reach->>'off_main' IS NULL") }
 
   # Its open change, or one merged and not applied.
   def self.pending_tenant_access(key) = touching_tenant_access(key).holding_rules.first
@@ -1091,14 +1103,14 @@ class ChangeRequest < ApplicationRecord
   def self.touching_tenant_access(key = nil)
     own = key ? tenant_access.where(target_path: Generated::TenantAccessFile.path_for(key)) : tenant_access
     own = own.or(where(kind: [ "rename", "tenant", "rail_move", *ChangeReach::KINDS ]).where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
-    # The drop of a rail that had its last rules (RailDrop).
-    own.or(where(kind: %w[tenant rail_move]).where(key ? [ "files @> ?", [ { delete: Generated::TenantAccessFile.path_for(key) } ].to_json ] : [ "jsonb_path_exists(files, ?::jsonpath)", '$[*].delete ? (@ starts with "tf-config/projects/network/access_tenant_")' ]))
+    # The drop of a rail that had its last rules (RailDrop), or a port's that had (PostgresUse).
+    own.or(where(kind: %w[tenant rail_move services]).where(key ? [ "files @> ?", [ { delete: Generated::TenantAccessFile.path_for(key) } ].to_json ] : [ "jsonb_path_exists(files, ?::jsonpath)", '$[*].delete ? (@ starts with "tf-config/projects/network/access_tenant_")' ]))
   end
 
   # The state this change leaves each tenant's access file in: { tenant => state, or nil when it deletes it }.
   def tenant_access_entries
     written = files.filter_map { _1["tenant_access"] }.to_h { [ _1["tenant"], _1["state"] ] }
-    gone = %w[tenant rail_move].include?(kind) ? files.last["delete"].to_s : target_path.to_s
+    gone = %w[tenant rail_move services].include?(kind) ? files.last["delete"].to_s : target_path.to_s
     written.empty? && (match = Generated::TenantAccessFile::PATH.match(gone)) ? { match[:tenant] => nil } : written
   end
 
@@ -1106,7 +1118,7 @@ class ChangeRequest < ApplicationRecord
 
   # Every tenant's access file as main has it: { tenant => state }, one query.
   def self.tenant_access_states_on_main
-    touching_tenant_access.merged_newest_first.to_a.each_with_object({}) { |change, states| states.reverse_merge!(change.tenant_access_entries) }.compact
+    touching_tenant_access.on_main_still.merged_newest_first.to_a.each_with_object({}) { |change, states| states.reverse_merge!(change.tenant_access_entries) }.compact
   end
 
   # Every tenant's access file as main has it, and as its open change, or one that keeps its rules after a failure, would
@@ -1370,6 +1382,11 @@ class ChangeRequest < ApplicationRecord
 
     plan_summary
   end
+
+  # The routes that its apply held back (TUNNEL-ORIGIN-CERT), each a sentence by its hostname: a rename's tunnels each add theirs.
+  def held_back = plan_summary.to_h["held_back"].to_h
+
+  def held_back!(words) = update_columns(plan_summary: plan_summary.to_h.merge("held_back" => held_back.merge(words)), updated_at: Time.current)
 
   # An apply is about to do something outside the console, for the first time (CHANGE-PAGE): written before it does, so a
   # worker that dies halfway is never taken for one that did nothing.
@@ -1853,7 +1870,7 @@ class ChangeRequest < ApplicationRecord
       next rename_delete_allowed(target.to_s) if kind == "rename"
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
-      next if moves_rail? && target.to_s == Generated::TenantAccessFile.path_for(root)
+      next if (moves_rail? || (kind == "services" && closes_reach?)) && target.to_s == Generated::TenantAccessFile.path_for(root) # its last rules
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
               ([ Generated::ServicesFile, Generated::InstanceKeyFile, Generated::OldKeysFile ].filter_map { _1::PATH.match(target.to_s) }.first if kind == "retire") ||

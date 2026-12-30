@@ -892,7 +892,7 @@ class CommandTest(unittest.TestCase):
                 code = on.state.main(["tunnel_state.py", *argv])
             return code, json.loads(printed.call_args.args[0])
 
-        self.assertEqual(main("plan", given), (0, {"changed": True, "page": False, "maintenance": []}))
+        self.assertEqual(main("plan", given), (0, {"check": [], "changed": True, "page": False, "maintenance": []}))
         self.assertIsNone(on.config)
         self.assertEqual(main("apply", given)[0], 0)
         self.assertEqual(main("stale"), (0, {"stale": True}))
@@ -1059,12 +1059,12 @@ class PlaysTest(unittest.TestCase):
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
         for given, expected in (({}, None), ({"cloudflare_tunnel_maintenance": []}, []), ({"cloudflare_tunnel_maintenance": ["web-1"]}, ["web-1"])):
             found = {"cloudflare_tunnel_id": TUNNEL, "cloudflare_tunnel_routes": ROUTES, "cloudflare_tunnel_maintenance": defaults["cloudflare_tunnel_maintenance"],
-                     "cloudflare_tunnel_renamed": defaults["cloudflare_tunnel_renamed"], "cloudflare_tunnel_maintenance_answers": defaults["cloudflare_tunnel_maintenance_answers"], **given}
+                     "cloudflare_tunnel_renamed": defaults["cloudflare_tunnel_renamed"], "cloudflare_tunnel_maintenance_answers": defaults["cloudflare_tunnel_maintenance_answers"], "cloudflare_tunnel_new": defaults["cloudflare_tunnel_new"], **given}
             found["cloudflare_tunnel_given"] = {k: trust_as_template(v) for k, v in compare["vars"]["cloudflare_tunnel_given"].items()}
             command = Templar(loader=DataLoader(), variables=found).template(trust_as_template(compare["ansible.builtin.script"]["cmd"]))
             words = shlex.split(command)
             self.assertEqual(words[:2], ["tunnel_state.py", "plan"])
-            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "answers": None, "renamed": None})
+            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "answers": None, "renamed": None, "new": False, "held": []})
         write = next(t for t in self.role if t["name"].startswith("Write the routes"))
         self.assertEqual(write["vars"], compare["vars"])
         self.assertIn("not ansible_check_mode", write["when"])
@@ -1139,7 +1139,7 @@ class PlaysTest(unittest.TestCase):
     def test_a_maintenance_run_takes_nothing_from_main_but_the_page(self):
         found = list(flat(tasks("maintenance.yml")))
         self.assertEqual([t["ansible.builtin.include_role"] for t in found if "ansible.builtin.include_role" in t],
-                         [{"name": "cloudflare_tunnel", "tasks_from": "page"}, {"name": "cloudflare_tunnel", "tasks_from": "page_stop"}])
+                         [{"name": "cloudflare_tunnel", "tasks_from": "origins"}, {"name": "cloudflare_tunnel", "tasks_from": "page"}, {"name": "cloudflare_tunnel", "tasks_from": "page_stop"}])
         text = (ROOT / "maintenance.yml").read_text()
         self.assertNotIn("cloudflare_tunnel_routes", text)
         self.assertNotIn("cloudflare_tunnel_maintenance", text)

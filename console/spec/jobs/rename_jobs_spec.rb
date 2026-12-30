@@ -201,6 +201,23 @@ RSpec.describe "Rename jobs" do
       expect(lines(change.apply_run)).to include("web-1's DNS name is store.example.net.")
     end
 
+    # TUNNEL-ORIGIN-CERT: another route of that tunnel, which is no reason to leave the instance's old name on it.
+    it "isn't stopped by a new route whose app cloudflared wouldn't take, and says on its page that it was held back" do
+      %w[old new].each do |which|
+        inventory = JSON.parse(fake.join("inventory_#{which}.json").read)
+        inventory["_meta"]["hostvars"]["edge-1-vm.example.net"]["cloudflare_tunnel_routes"] = [ route("late.example.net", "app-1") ]
+        fake.join("inventory_#{which}.json").write(inventory.to_json)
+      end
+      play = fake.join("play_playbook_edge-1-vm.example.net")
+      play.write(%(    "msg": #{"OP_WORKS_ORIGINS #{{ problems: [ { hostname: "late.example.net", problem: "expired" } ] }.to_json}".to_json}\n) + play.read)
+      change = approved
+      words = "late.example.net was held back, so it has no route yet. app-1's certificate for late.example.net has expired. Renew it, then use Check and approve on edge-1's Services tab."
+      expect(change).to have_attributes(state: "applied", failure: nil, rename_step: "done", held_back: { "late.example.net" => words })
+      plays = tool_calls("ansible-playbook").select { _1["args"].include?("playbook.yml") }
+      expect(plays.map { _1["args"].join(" ") }).to all(include('"cloudflare_tunnel_hold":true'))
+      expect(plays.map { _1["env"]["ANSIBLE_DISPLAY_OK_HOSTS"] }.uniq).to eq([ "True" ]) # or the report isn't printed
+    end
+
     it "changes a name alone, leaving its DNS name, its tunnel and its pinned key" do
       web.update!(file_values: rename_values("web-1", dns_name: "store"), dns_name: "store.example.net")
       main_file("tf-config/tenants/shop/instance_web-1.tf", Generated::InstanceFile.new(tenant: "shop", **web.file_values.symbolize_keys).content)

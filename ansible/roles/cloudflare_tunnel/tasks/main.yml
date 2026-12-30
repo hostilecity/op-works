@@ -187,10 +187,31 @@
           copy: "{{ cloudflare_tunnel_maintenance }}"
           answers: "{{ cloudflare_tunnel_maintenance_answers }}"
           renamed: "{{ cloudflare_tunnel_renamed }}"
+          new: "{{ cloudflare_tunnel_new }}"
+          held: "{{ cloudflare_tunnel_held | default([]) }}"
       register: cloudflare_tunnel_plan
       check_mode: false
       changed_when: ansible_check_mode and (cloudflare_tunnel_plan.stdout | from_json).changed | default(false)
       when: cloudflare_tunnel_id is match('^[0-9a-f-]{36}$')
+
+    # Before anything of the tunnel's changes: cloudflared answers 502 for a certificate it doesn't take (TUNNEL-ORIGIN-CERT).
+    - name: Look at the certificates of new and changed routes
+      ansible.builtin.include_tasks: origins.yml
+      vars:
+        cloudflare_tunnel_check: "{{ (cloudflare_tunnel_plan.stdout | from_json).check }}"
+        cloudflare_tunnel_check_only: "{{ cloudflare_tunnel_hold }}"
+      when:
+        - not ansible_check_mode
+        - cloudflare_tunnel_plan is not skipped
+        - (cloudflare_tunnel_plan.stdout | from_json).check | length > 0
+
+    # The rest goes on, with these routes as they were on the instance.
+    - name: Hold back the routes that cloudflared would answer 502 for
+      ansible.builtin.set_fact:
+        cloudflare_tunnel_held: "{{ (cloudflare_tunnel_origins.stdout | from_json).problems | map(attribute='hostname') | list }}"
+      when:
+        - cloudflare_tunnel_hold
+        - cloudflare_tunnel_origins is defined
 
     # One that doesn't start stops only a hostname that would newly go to it, which the next task sees to: every other
     # change of the tunnel's goes on.

@@ -556,4 +556,18 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect([ text("h1"), text("#change_notice .now") ]).to eq([ "Move db-1 to ci didn't finish", "Every step is done, but the console didn't record it." ])
     end
   end
+
+  # TUNNEL-ORIGIN-CERT: once it is applied, whether or not a plan's summary is there.
+  it "says which routes were held back, and why" do
+    words = "shop.example.net was held back, so it has no route yet. web-1's certificate for shop.example.net has expired. Renew it, then use Check and approve on edge-1's Services tab."
+    removal = change!("services", title: "Remove route app.example.net from edge-1's tunnel", files: [ { "services" => { "name" => "edge-1", "services" => {} } } ], state: "waiting_for_approval", plan_hash: "x")
+    removal.held_back!("shop.example.net" => words)
+    get change_request_path(removal)
+    expect(Nokogiri::HTML(response.body).css("[data-held-back]")).to be_empty # it says so of what was done
+    [ {}, { "plan_hash" => "x", "rows" => [], "effects" => [], "also" => [], "complete" => true } ].each do |facts|
+      removal.update_columns(state: "applied", plan_summary: facts.merge("held_back" => { "shop.example.net" => words }))
+      get change_request_path(removal)
+      expect(Nokogiri::HTML(response.body).css("#change_story [data-held-back]").map { _1.text.squish }).to eq([ words ])
+    end
+  end
 end
