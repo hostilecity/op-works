@@ -1596,9 +1596,9 @@
   - "area:console"
   covers: [FR-4.1]
   spec: specs/plausible-service.md
-  goal: "Plausible Community Edition installs on an instance from the marketplace, with its own databases, opened at a hostname given at install."
+  goal: "Plausible Community Edition installs on an instance from the marketplace, with its own databases, opened at a hostname given at install, or at the instance's own address."
   done:
-  - "Installing it asks for its public hostname and where its data goes, adds Docker, and starts Plausible and its two databases, pinned to one release; a second run changes nothing."
+  - "Installing it asks for its public hostname (optional) and where its data goes, adds Docker, and starts Plausible and its two databases, pinned to one release; a second run changes nothing."
   - "Only Plausible's own port is published, its secret key is made on the instance and is in no file of the repository, and registration is by invitation after the first account."
   - "The role is checked end to end on a Linux host: install, health, the tracking script, an event, and a second run with no changes."
   blocked_by: [SERVICES-MARKETPLACE]

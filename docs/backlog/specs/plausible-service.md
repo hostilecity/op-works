@@ -8,16 +8,24 @@ The owner's request (2026-12-22): web analytics for their sites on Plausible, se
 
 `ansible/roles/plausible` runs [Plausible Community Edition](https://github.com/plausible/community-edition) as one Docker Compose project, `plausible`: the app, its PostgreSQL (accounts, sites, goals) and its ClickHouse (visits). It follows that release's own `compose.yml`. One install tracks any number of sites.
 
-- **Inputs:** the public hostname, and the disk its data is on (VOLUME-ROLES). Nothing else is asked.
+- **Inputs:** the public hostname, or none (below), and the disk its data is on (VOLUME-ROLES). Nothing else is asked.
 - **No new screen.** The marketplace's card, install dialog and tab are drawn from the catalog entry; the `hostname` input type is the one addition (ADR 0009's amendment).
 - **Its databases are its own,** not the postgres role's: Plausible migrates them on each upgrade, and the two never share a container, port or volume folder.
 - **Data** is under one folder, `/opt/plausible` or `/srv/<volume>/plausible`: `postgres`, `clickhouse`, `app` and `secret_key_base`. As with PostgreSQL, it stays where its install put it; to start over somewhere else, stop it, then delete its folder and `docker-compose/plausible.yml` on the instance.
 - **Secret key:** made on the instance at install, readable by the app's user alone, and mounted at `/run/secrets`. It is not a console secret: there is nothing to type, and losing it with the data costs nothing more.
 - **Port 8000** is plain HTTP, for Cloudflare Tunnel or another proxy in front. The databases publish no port. Who reaches 8000 is OPNsense's to decide, as for any port (FR-6.7).
 
+## Without a public hostname
+
+With no hostname (owner, 2026-12-30) it is opened only on the owner's own network, such as over a VPN, at `http://<the instance's DNS name>:8000`. Plausible checks the address it's opened at: with `https` in it, signing in over HTTP fails, and at another name its pages don't update. So the role sets one or the other, never both.
+
+Visitors' browsers can't reach it there. The site passes the script and `/api/event` on to it from its own server, with each visitor's address in `X-Plausible-IP`.
+
+Renaming the instance changes the address, on its next services run. Adding a hostname later, or taking it away, is an edit of its settings.
+
 ## Opening it the first time
 
-1. Route the hostname to port 8000 on the instance (Cloudflare Tunnel's Routes, `http`).
+1. With a hostname, route it to port 8000 on the instance (Cloudflare Tunnel's Routes, `http`).
 2. Open it and make the first account **right away**: until then, whoever opens it first can. After that, only people it invites can register.
 3. Add each site, and put its script on the site.
 

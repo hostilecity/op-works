@@ -50,7 +50,7 @@ services:
       plausible_events_db:
         condition: service_healthy
     environment:
-      BASE_URL: https://{{ plausible_hostname }}
+      BASE_URL: {{ plausible_base_url }}
       HTTP_PORT: "8000"
       # The first person to open it makes the first account; after that, only people it invites can register.
       DISABLE_REGISTRATION: invite_only

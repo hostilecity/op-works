@@ -321,16 +321,26 @@ class PlausibleTest(unittest.TestCase):
     def test_its_hostname(self):
         name = "Check the inputs (the inventory checks them too; a break-glass -e doesn't)"
         self.assertTrue(passes("plausible", name, plausible_hostname="stats.example.com"))
+        self.assertTrue(passes("plausible", name))
         for bad in ("stats.example.com\n", "https://stats.example.com", "stats", "stats.example.com:8000"):
             self.assertFalse(passes("plausible", name, plausible_hostname=bad), bad)
 
-    def test_its_compose_file(self):
-        """Only the app publishes a port, its key is a file and in no environment, and its data is all under its folder."""
-        text = (ROOT / "roles/plausible/templates/plausible-compose.yml.j2").read_text()
+    def compose(self, **given):
+        """The compose file's services, rendered with the role's defaults as Ansible would for web.example.net."""
         loader = DataLoader()
         loader.set_basedir(str(ROOT / "roles/plausible"))
-        rendered = Templar(loader=loader, variables={**role_vars("plausible"), **self.PLACED, "plausible_hostname": "stats.example.com"}).template(trust_as_template(text))
-        services = yaml.safe_load(rendered)["services"]
+        text = (ROOT / "roles/plausible/templates/plausible-compose.yml.j2").read_text()
+        variables = {**role_vars("plausible"), **self.PLACED, "inventory_hostname": "web.example.net", **given}
+        return yaml.safe_load(Templar(loader=loader, variables=variables).template(trust_as_template(text)))["services"]
+
+    def test_its_address(self):
+        """https at its public hostname; without one, the instance's own name and port, over HTTP, or signing in there fails."""
+        self.assertEqual(self.compose(plausible_hostname="stats.example.com")["plausible"]["environment"]["BASE_URL"], "https://stats.example.com")
+        self.assertEqual(self.compose()["plausible"]["environment"]["BASE_URL"], "http://web.example.net:8000")
+
+    def test_its_compose_file(self):
+        """Only the app publishes a port, its key is a file and in no environment, and its data is all under its folder."""
+        services = self.compose(plausible_hostname="stats.example.com")
         self.assertEqual({name: s.get("ports") for name, s in services.items()}, {"plausible_db": None, "plausible_events_db": None, "plausible": ["8000:8000"]})
         self.assertEqual(services["plausible"]["environment"]["BASE_URL"], "https://stats.example.com")
         self.assertNotIn("SECRET_KEY_BASE", services["plausible"]["environment"])

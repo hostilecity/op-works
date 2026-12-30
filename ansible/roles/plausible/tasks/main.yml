@@ -1,13 +1,13 @@
 ---
 # Plausible Community Edition (PLAUSIBLE-SERVICE, FR-4.1): the app, its PostgreSQL and its ClickHouse, as one Docker
-# Compose project of its own, apart from the postgres role's. Inputs: plausible_hostname, and optionally
+# Compose project of its own, apart from the postgres role's. Inputs, each optional: plausible_hostname, and
 # plausible_data_volume with its plausible_data_volume_path (VOLUME-ROLES). Its secret key is made on the instance at
 # install and stays there, beside the data it belongs to: nothing here is a secret the console holds.
 # Idempotent: on a host that has it, a run changes nothing, so --check shows drift only (FR-4.2).
 - name: Check the inputs (the inventory checks them too; a break-glass -e doesn't)
   ansible.builtin.assert:
     that:
-      - plausible_hostname is match('^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}\Z')
+      - plausible_hostname is not defined or plausible_hostname is match('^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}\Z')
     fail_msg: plausible_hostname must be a lowercase hostname, such as stats.example.com.
     quiet: true
 

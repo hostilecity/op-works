@@ -449,7 +449,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       # Every card's own problems at once.
       expect(problem("vm_request_backups")).to eq("Backups need the Backup bucket. Set it up, or choose None")
       expect(problem("vm_request_inputs_postgres_app_password")).to eq("STG_FLEET_DB isn't set. Set it in Settings")
-      expect(problem("vm_request_inputs_plausible_hostname")).to eq("Public hostname is required")
     end
 
     it "writes the services file beside the instance's in one change, with PostgreSQL's backups, and says why it can't" do
