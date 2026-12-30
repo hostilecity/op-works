@@ -115,9 +115,9 @@ RSpec.describe ServiceCatalog do
 
   # PLAUSIBLE-SERVICE: the hostname it is opened at, one lowercase name and nothing that could reach its URL or compose file.
   it "checks a hostname input" do
-    expect(catalog.fetch("plausible")).to have_attributes(depends_on: [ "docker" ], removes: "stop_managing", tab?: true, settings: { "hostname" => include("type" => "hostname", "required" => true) })
+    expect(catalog.fetch("plausible")).to have_attributes(depends_on: [ "docker" ], removes: "stop_managing", tab?: true, settings: { "hostname" => include("type" => "hostname", "required" => false) })
     expect(catalog.check_inputs("plausible", "hostname" => "stats.example.com")).to eq("hostname" => "stats.example.com")
-    expect { catalog.check_inputs("plausible", {}) }.to raise_error(described_class::Invalid, "plausible.hostname is required")
+    expect(catalog.check_inputs("plausible", {})).to eq({}) # opened at the instance's own address
     [ "https://stats.example.com", "stats.example.com/x", "stats.example.com:8000", "Stats.example.com", "stats", "*.example.com", "stats.example.com\nX: y", "stats.example.com\n", 7 ].each do |bad|
       expect { catalog.check_inputs("plausible", "hostname" => bad) }.to raise_error(described_class::Invalid, "plausible.hostname isn't a valid hostname"), bad.inspect
     end

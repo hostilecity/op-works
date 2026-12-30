@@ -9,6 +9,10 @@ plausible_clickhouse_image: clickhouse/clickhouse-server:24.12-alpine
 # The instance's port Plausible answers on, plain HTTP, for a tunnel or a proxy in front of it.
 plausible_port: 8000
 
+# The address it's opened at. Its sign-in cookie and live pages work at this one only, so it says https only behind a public
+# hostname's tunnel or proxy; without one it's the instance's own DNS name (the inventory's), over plain HTTP.
+plausible_base_url: "{{ 'https://' ~ plausible_hostname if plausible_hostname is defined else 'http://' ~ inventory_hostname ~ ':' ~ plausible_port }}"
+
 # Where its data is (VOLUME-ROLES): /srv/<volume>/plausible when it was placed on a volume at install, else the catalog's
 # folder on the system disk.
 plausible_data_dir: "{{ plausible_data_volume_path | default(plausible_catalog_data.default_path) }}"

@@ -259,7 +259,9 @@ class RefusalTest(unittest.TestCase):
         self.assertEqual(found["plausible_data_volume_path"], "/srv/data/plausible")
         for bad in ("https://stats.example.com", "stats.example.com:8000", "Stats.example.com", "stats", "'*.example.com'", '"stats.example.com\\nX: y"', "[stats.example.com]", '"stats.example.com\\n"'):
             self.refused(generated(good.replace("stats.example.com", bad)), "valid hostname")
-        self.refused(generated("docker: {}\nplausible: {}\n"), "plausible.hostname is required")
+        self.path.write_text(generated("docker: {}\nplausible: {}\n"))  # opened at the instance's own address
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertNotIn("plausible_hostname", found)
         self.refused(generated(good.replace("docker: {}\n", "")), "plausible needs docker on the same host")
 
     def test_fleet_agent(self):

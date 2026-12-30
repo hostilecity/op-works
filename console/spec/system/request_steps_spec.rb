@@ -65,6 +65,7 @@ RSpec.describe "Request instance's steps", type: :system do
     find_by_id("services_step_q").send_keys(:enter)
     fill_in "services_step_q", with: ""
     at "Services"
+    find("#card_plausible summary").click
     fill_in "Public hostname", with: "stats.example.net"
     go_on
     expect(page).to have_css("#card_docker .field-error > span", text: "Choose where Docker keeps its files")
@@ -175,6 +176,7 @@ RSpec.describe "Request instance's steps", type: :system do
     go_on
     at "Services"
     check "Plausible"
+    find("#card_plausible summary").click
     fill_in "Public hostname", with: "stats.example.net"
     choose "vm_request_services_plausible_data_volume_row_1"
     go_on
