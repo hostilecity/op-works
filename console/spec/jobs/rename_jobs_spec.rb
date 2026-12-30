@@ -208,13 +208,14 @@ RSpec.describe "Rename jobs" do
         inventory["_meta"]["hostvars"]["edge-1-vm.example.net"]["cloudflare_tunnel_routes"] = [ route("late.example.net", "app-1") ]
         fake.join("inventory_#{which}.json").write(inventory.to_json)
       end
+      TunnelRead.create!(tenant: "ci", name: "edge-1", vm: { "live" => { "routes" => [ route("late.example.net", "app-1") ], "unchecked" => [], "renamed" => "", "at" => Time.current.iso8601 } })
       play = fake.join("play_playbook_edge-1-vm.example.net")
       play.write(%(    "msg": #{"OP_WORKS_ORIGINS #{{ problems: [ { hostname: "late.example.net", problem: "expired" } ] }.to_json}".to_json}\n) + play.read)
       change = approved
       words = "late.example.net was held back, so it has no route yet. app-1's certificate for late.example.net has expired. Renew it, then use Check and approve on edge-1's Services tab."
       expect(change).to have_attributes(state: "applied", failure: nil, rename_step: "done", held_back: { "late.example.net" => words })
       plays = tool_calls("ansible-playbook").select { _1["args"].include?("playbook.yml") }
-      expect(plays.map { _1["args"].join(" ") }).to all(include('"cloudflare_tunnel_hold":true'))
+      expect(plays.map { _1["args"].join(" ") }).to all(include('"cloudflare_tunnel_hold":true', '"cloudflare_tunnel_before":[{'))
       expect(plays.map { _1["env"]["ANSIBLE_DISPLAY_OK_HOSTS"] }.uniq).to eq([ "True" ]) # or the report isn't printed
     end
 

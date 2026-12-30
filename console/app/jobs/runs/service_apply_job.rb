@@ -138,7 +138,7 @@ module Runs
               refuse_reported_origins!(change, run, content, after:)
               raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
             end
-            note_held!(change, change.instance_name, https_routes(content), log, after:) if only_removes_routes?(change, content)
+            note_held!(change, change.instance_name, https_routes(content), log, after:)
             # The hostnames are served here by now, so their records can move (TUNNEL-ROUTE-TAKEOVER).
             refuse_unready_tunnel!(change, log, workspace, host) if taking
             move_records!(change, log, workspace) if taking && terraform

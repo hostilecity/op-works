@@ -49,6 +49,7 @@ module Runs
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           before = main_file(change, repo) # before the change writes over it
           refuse_console_restart!(change, change.files.first.dig("services", "services").to_h, before: YAML.safe_load(before) || {})
+          routes_before(change, nil)&.then { tunnel_values!(change, "routes_before" => _1) } if change.tunnel_values # for a later try, once main has the change
           write_files(change, repo, log)
           locked = change.tunnel_values ? lock_providers!(change, workspace, log) : []
           git(log).run([ "git", "add", "--", *change.paths, *locked ], env: base_env(workspace), chdir: repo.to_s)

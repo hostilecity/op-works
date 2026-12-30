@@ -32,7 +32,7 @@ class TunnelRead < ApplicationRecord
       row = lock.find_or_initialize_by(tenant:, name:)
       row.assign_attributes(run:, state:, read_at: now)
       if vm
-        row.vm = vm
+        row.vm = row.vm.to_h.slice("live").merge(vm) # one with no record yet, as after a rebuild, says nothing of its routes
         row.samples = (row.samples.select { Time.zone.parse(_1.first.to_s)&.>=(now - KEPT) } + [ [ now.utc.iso8601, vm["requests"], vm["errors"] ] ]).last(50)
       end
       row.save!
@@ -50,6 +50,19 @@ class TunnelRead < ApplicationRecord
         row.update!(dns: records.fetch(name, {}).select { |_, state| DNS_STATES.include?(state) }, dns_run: run, dns_read_at: now)
       end
     end
+  end
+
+  # The routes that were served there when it was last read, with their instances' names as they are now, or nil when that isn't known.
+  # "unchecked": of an instance in maintenance, whose app nobody has looked at yet.
+  def live(names = InstanceNames.new)
+    found = vm.to_h["live"] or return
+
+    found["routes"].map { |route| { **route, "vm" => Maintenance.current_names({ "names" => [ route["vm"] ], "renamed" => found["renamed"] }, names).first, **({ "unchecked" => true } if found["unchecked"].include?(route["hostname"])).to_h } }
+  end
+
+  # The same as far as it can be told now: not once services were applied there after it.
+  def live_now(names = InstanceNames.new)
+    live(names) unless vm.to_h["live"].nil? || Run.where(job_type: %w[service_apply service_install], root: tenant).exists?([ "finished_at > ?", vm["live"]["at"] ])
   end
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }

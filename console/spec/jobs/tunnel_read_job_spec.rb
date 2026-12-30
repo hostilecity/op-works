@@ -63,6 +63,28 @@ RSpec.describe Runs::TunnelReadJob do
 
   after { FileUtils.rm_rf([ fake, workspaces ]) }
 
+  # TUNNEL-ORIGIN-CERT: what it serves may not be all that main has.
+  it "keeps which routes are served, each checked, and those of the last read when the instance has no record of them" do
+    good = { "hostname" => "app.example.net", "vm" => "web-1", "port" => 443, "scheme" => "https" }
+    bad = [ good.merge("hostname" => "<b>"), good.merge("vm" => "../x"), good.merge("port" => "443"), good.merge("scheme" => "ftp"), "x" ]
+    answer(report.merge("live" => { "routes" => [ good.merge("origin" => "x"), *bad ], "unchecked" => [ "app.example.net", "other.example.net" ], "renamed" => "x" }))
+    read
+    tunnel = TunnelRead.find_by!(tenant: "apps", name: "cloudflared")
+    kept = { "routes" => [ good ], "unchecked" => [ "app.example.net" ], "renamed" => "", "at" => now.iso8601(6) }
+    expect(tunnel.vm["live"]).to eq(kept)
+    expect(tunnel.live).to eq([ good.merge("unchecked" => true) ])
+    travel 5.minutes
+    answer(report.merge("live" => { "routes" => nil })) # rebuilt, and nothing installed yet
+    read
+    expect(tunnel.reload.vm["live"]).to eq(kept)
+    answer(report.merge("live" => { "routes" => Array.new(501) { good.merge("hostname" => "n#{_1}.example.net") } })) # no tunnel of the console's has so many
+    read
+    expect(tunnel.reload.vm["live"]).to eq(kept)
+    expect(tunnel.live_now).to be_present
+    Run.create!(job_type: "service_apply", parameters: {}, root: "apps", state: "succeeded", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+    expect(tunnel.live_now).to be_nil
+  end
+
   it "keeps what the instance said, the journal redacted, and none of it in the run's log" do
     answer(report)
     run = read
