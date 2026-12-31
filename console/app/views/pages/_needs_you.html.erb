@@ -1,16 +1,20 @@
-<%# What needs the owner, most pressing first (OVERVIEW-V2; mockups overview-v2.html, overview-v2-many.html): the bell's items, in two columns, read down each. %>
-<%# locals: (items:, all:) %>
+<%# What needs the owner in one strip (OVERVIEW-STRIP; mockups overview-v3*.html): the bell's most pressing item with its link, and every other under it, in the same order. A live refresh leaves them open if he opened them. %>
+<%# locals: (items:) %>
 <% if items.any? %>
-  <% shown = all ? items : items.first(OverviewHelper::SHOWN) %>
-  <% more, on_phone = (all ? [ 0, 0 ] : [ items.size - shown.size, items.size - OverviewHelper::SHOWN_ON_PHONE ]) %>
-  <div class="needs<%= ' all' if all %>">
-    <ul class="you<%= ' one' if items.one? %>" id="needs_you">
-      <% shown.each do |item| %>
-        <% title, detail, action = overview_thing(item) %>
-        <li><%= link_to item.href do %><%= overview_mark(item.level) %><span><strong><%= title %></strong><% if detail.present? %><small><%= detail %></small><% end %></span><b class="go"><%= action %></b><% end %></li>
-      <% end %>
-    </ul>
-    <% if more.positive? %><%= link_to "Show #{more} more", root_path(show: "all"), class: "more wide" %><% end %>
-    <% if on_phone.positive? %><%= link_to "Show #{on_phone} more", root_path(show: "all"), class: "more phone" %><% end %>
-  </div>
+  <% first, *rest = items %>
+  <% title, detail, action = overview_thing(first) %>
+  <section class="strip <%= first.level %><%= " rest" if rest.any? %>" id="needs_you" aria-label="Needs you">
+    <div class="bar"><%= overview_mark(first.level) %><div class="say"><strong><%= title %></strong><% if detail.present? %><small><%= detail %></small><% end %><%= link_to action, first.href, "aria-label": "#{action}: #{title}" %></div></div>
+    <% if rest.any? %>
+      <details id="needs_you_rest" data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#keep">
+        <summary><%= rest.size %> more <%= rest.one? ? "needs" : "need" %> you<%= icon(:down, size: 16) %></summary>
+        <ul>
+          <% rest.each do |item| %>
+            <% title, detail, action = overview_thing(item) %>
+            <li><%= link_to item.href, class: "row" do %><%= overview_mark(item.level) %><span class="what"><strong><%= title %></strong><% if detail.present? %><small><%= detail %></small><% end %></span><b class="act"><%= action %></b><% end %></li>
+          <% end %>
+        </ul>
+      </details>
+    <% end %>
+  </section>
 <% end %>

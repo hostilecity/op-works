@@ -274,9 +274,8 @@ RSpec.describe "An instance's operating system", :request_steps, :signed_in, typ
       overview_vm!("app-1", "shop") # unknown
       get root_path
       expect(item).to eq([ "Warning: Support for Debian 13 ends in 60 days db-1 See it" ])
-      mine = page.css("#needs_you a").find { _1.text.include?("Support for Debian 13 ends in 60 days") }
-      expect(mine.at_css("small").text).to eq("db-1")
-      expect(mine["href"]).to eq(instances_path(os: "debian13"))
+      mine = needs_you_things(page).find { _1.first == "Support for Debian 13 ends in 60 days" }
+      expect(mine.values_at(1, 3)).to eq([ "db-1", instances_path(os: "debian13") ])
       %w[db-2 db-3 db-4].each { overview_vm!(_1, "shop", family: "debian13") }
       family!("debian13", support_ends: Date.yesterday)
       get root_path

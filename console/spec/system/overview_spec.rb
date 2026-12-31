@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# The Overview in the browser (OVERVIEW-V2): what its stylesheet alone decides.
+# The Overview in the browser (OVERVIEW-V2, OVERVIEW-STRIP): what its stylesheet and a live refresh decide.
 RSpec.describe "Overview", type: :system do
   before do
     Heartbeat.beat!("worker")
@@ -21,9 +21,10 @@ RSpec.describe "Overview", type: :system do
 
   # From the review of the Tenants list, which was cut off beside the menu.
   it "fits beside the menu at every width" do
-    [ 800, 1000, 1200, 1280, 1366, 1920 ].each do |width|
+    [ 320, 390, 760, 761, 800, 1000, 1200, 1280, 1366, 1920 ].each do |width|
       page.current_window.resize_to(width, 900)
       visit root_path
+      find("#needs_you summary").click
       expect(page).to have_css("#capacity_heading"), width.to_s
       cut = page.evaluate_script(<<~JS)
         (() => {
@@ -38,13 +39,24 @@ RSpec.describe "Overview", type: :system do
     page.current_window.resize_to(1400, 900)
   end
 
-  it "has four things on a phone, with nothing wider than it" do
-    page.current_window.resize_to(390, 900)
-    visit root_path
-    expect(page).to have_css("#needs_you li", count: 4).and have_css(".more", text: "Show 2 more", count: 1)
-    expect(page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")).to be(true)
-    click_on "Show 2 more"
-    expect(page).to have_css("#needs_you li", count: 6).and have_no_css(".more")
+  it "opens what else needs him, with nothing over the first, and a live refresh leaves it open" do
+    [ 390, 761, 1400 ].each do |width|
+      page.current_window.resize_to(width, 900)
+      visit root_path
+      expect(page).to have_css("#needs_you .bar a", count: 1).and have_no_css("#needs_you .row")
+      apart = page.evaluate_script(<<~JS)
+        (() => {
+          const [said, more] = [".say", "summary"].map((css) => document.querySelector(`#needs_you ${css}`).getBoundingClientRect())
+          return said.right <= more.left || said.bottom <= more.top
+        })()
+      JS
+      expect(apart).to be(true), "the words run into the button at #{width}"
+      find("#needs_you summary", text: "5 more need you").click
+      expect(page).to have_css("#needs_you .row", count: 5)
+    end
+    Instance.find_by!(name: "queue-1").update!(in_state: true)
+    page.execute_script("Turbo.session.refresh(location.href)")
+    expect(page).to have_css("#needs_you summary", text: "4 more need you").and have_css("#needs_you .row", count: 4)
   ensure
     page.current_window.resize_to(1400, 900)
   end

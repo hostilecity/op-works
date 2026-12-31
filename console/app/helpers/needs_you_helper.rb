@@ -1,5 +1,5 @@
 # What needs the owner (TOPBAR-BELL, OVERVIEW-V2, FR-1.4, FR-S.6; mockups topbar-bell.html, topbar-bell-empty.html,
-# overview-v2.html): the top bar's bell and the Overview's list, from this one source, so they count the same. It is what
+# overview-v3.html): the top bar's bell and the Overview's list, from this one source, so they count the same. It is what
 # waits on him now, read on each page load from what the console already records. Nothing is stored or marked read: an item goes
 # once what caused it is dealt with. Every tenant's items, each saying its tenant (a legacy one with its Legacy tag). One query for each source, however
 # many items; no worker calls, no Terraform, nothing read from GitHub or Fleet Security.

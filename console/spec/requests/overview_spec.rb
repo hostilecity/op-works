@@ -1,16 +1,19 @@
 require "rails_helper"
 
-# The Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html): what needs the owner, the room left and the newest
+# The Overview (OVERVIEW-V2, OVERVIEW-STRIP, FR-1.4; mockups overview-v3*.html): what needs the owner, the room left and the newest
 # changes, of every tenant.
 RSpec.describe "Overview", :signed_in, type: :request do
   before { Heartbeat.beat!("worker") }
 
   def page = Nokogiri::HTML(response.body)
 
-  def heading = page.css("main h1").map(&:text)
+  # How things are, or how many need him.
+  def state
+    expect(page.css("main h1").map(&:text)).to eq([ "Overview" ])
+    page.at_css("#overview_state")&.text&.delete_suffix(".") || things.size
+  end
 
-  # What needs him as read: [title, the line under it, the link's words, where it goes].
-  def things = page.css("#needs_you a").map { |a| [ a.at_css("strong").text, a.at_css("small")&.text, a.at_css(".go").text, a["href"] ] }
+  def things = needs_you_things(page)
 
   def bell_count = page.at_css(".bell-badge")&.text
 
@@ -26,27 +29,27 @@ RSpec.describe "Overview", :signed_in, type: :request do
     ServiceCheck.create!(tenant:, name:, run:, state:, checked_at: at, **)
   end
 
-  describe "the heading" do
+  describe "how things are" do
     it "says that everything is running well only when all of it was checked, and lately" do
       get root_path
-      expect(heading).to eq([ "Nothing needs you" ]) # there is nothing to run
+      expect(state).to eq("Nothing needs you") # there is nothing to run
       expect(page.at_css("title").text).to eq("Overview · Homelab Cloud")
       overview_tenant!("shop")
       web = overview_vm!("web-1", "shop")
       get root_path
-      expect(heading).to eq([ "Everything is running well" ])
+      expect(state).to eq("Everything is running well")
       expect(page.at_css("#needs_you, #unchecked, .bell-badge")).to be_nil
       expect(page.at_css("main a[href^='#{new_vm_request_path}']")).to be_nil # it is on Instances and on a tenant (owner)
 
       said = lambda do
         get root_path
-        [ *heading, page.at_css("#unchecked")&.text ]
+        [ state, page.at_css("#unchecked")&.text ]
       end
       missed = [ "Nothing needs you", "Not everything was checked lately on web-1." ]
       web.update!(observed_at: nil)
       expect(said.call).to eq(missed)
       web.update!(observed_at: 9.days.ago) # an old reading is no news: something to look into
-      expect(said.call).to eq([ "1 thing needs you", nil ])
+      expect(said.call).to eq([ 1, nil ])
       expect(things.sole).to eq([ "web-1 hasn't been read lately", "Last read 9 days ago", "Look into it", instance_path(web) ])
       web.update!(observed_at: Time.current)
       row = InstanceService.find_by!(name: "web-1")
@@ -75,11 +78,11 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(said.call).to eq(missed)
 
       Heartbeat.beat!("worker", now: 10.minutes.ago)
-      expect(said.call).to eq([ "1 thing needs you", nil ]) # the worker, which the list has
+      expect(said.call).to eq([ 1, nil ]) # the worker, which the list has
       change!("web-1")
-      expect(said.call).to eq([ "2 things need you", nil ])
+      expect(said.call).to eq([ 2, nil ])
       Heartbeat.beat!("worker")
-      expect(said.call).to eq([ "1 thing needs you", missed.last ])
+      expect(said.call).to eq([ 1, missed.last ])
     end
 
     # QA-WORKER-DOWN: /health's limit, which a deploy never reaches.
@@ -90,10 +93,10 @@ RSpec.describe "Overview", :signed_in, type: :request do
       down = [ "The console's worker isn't running", "Nothing runs until you start it on the console's instance", "Open", instances_path ]
       Heartbeat.beat!("worker", now: 179.seconds.ago)
       get root_path
-      expect([ heading.sole, bell_count ]).to eq([ "Everything is running well", nil ])
+      expect([ state, bell_count ]).to eq([ "Everything is running well", nil ])
       Heartbeat.beat!("worker", now: 3.minutes.ago)
       get root_path
-      expect([ heading.sole, bell_count, things ]).to eq([ "1 thing needs you", "1", [ down ] ])
+      expect([ state, bell_count, things ]).to eq([ 1, "1", [ down ] ])
 
       failed = change!("web-1", state: "failed", merge_sha: "c" * 40)
       waiting = change!("web-2")
@@ -101,15 +104,15 @@ RSpec.describe "Overview", :signed_in, type: :request do
       console = overview_vm!("console", "op-works")
       Heartbeat.delete_all # never heard from
       get root_path
-      expect([ heading.sole, bell_count ]).to eq([ "3 things need you", "3" ])
+      expect([ state, bell_count ]).to eq([ 3, "3" ])
       expect(things.map(&:last)).to eq([ instance_path(console), change_request_path(failed), change_request_path(waiting) ])
-      expect(page.at_css("#needs_you .q")["class"]).to eq("q bad")
+      expect(page.at_css("#needs_you")["class"]).to eq("strip fail rest")
       expect(page.at_css("details.bell a.bell-item").text.squish).to eq("Failure: #{down[0]} #{down[1]} Open")
       expect(page.at_css("details.bell .bell-group h3").text).to eq("The console (1)")
 
       Heartbeat.beat!("worker")
       get root_path
-      expect([ heading.sole, bell_count ]).to eq([ "2 things need you", "2" ])
+      expect([ state, bell_count ]).to eq([ 2, "2" ])
       expect(page.text).not_to include("worker isn't running")
     end
 
@@ -120,7 +123,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       said = lambda do
         get root_path
         expect(bell_count).to be_nil
-        [ heading.sole, page.at_css("#unchecked")&.text ]
+        [ state, page.at_css("#unchecked")&.text ]
       end
       check = lambda do |type, state = "failed", root: "shop", **parameters|
         Run.create!(job_type: type, root:, parameters:, state:, failure_reason: ("error" if state == "failed"), finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
@@ -221,7 +224,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       (1..11).each do |i|
         change!("web-#{i}")
         get root_path
-        expect([ heading.sole.to_i, bell_count.to_i, page.css(".bell-item").size ]).to eq([ i, i, i ])
+        expect([ state, bell_count.to_i, page.css(".bell-item").size ]).to eq([ i, i, i ])
       end
     end
   end
@@ -248,8 +251,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
         [ "db-1 has no backup", "Its database isn't copied anywhere", "Set up", instance_path(db, tab: "postgres", anchor: "backups") ],
         [ "web-1 was changed outside the console", "1 difference", "Look into it", instance_path(web, tab: "overview", anchor: "drift_heading") ]
       ])
-      expect(page.css("#needs_you .q").map { _1["class"].split.last }).to eq(%w[bad bad bad wait warn warn warn])
-      expect(page.css("#needs_you .q .sr-only").map(&:text).uniq).to eq([ "Failure: ", "Warning: " ])
+      expect(page.css("#needs_you .sev").map { _1["class"].split.last }).to eq(%w[fail fail fail wait warn warn warn])
+      expect(page.css("#needs_you .bar, #needs_you .row").map { _1.at_css(".sr-only")&.text }).to eq([ *[ "Failure: " ] * 3, nil, *[ "Warning: " ] * 3 ])
     end
 
     # Every trouble an instance can have, alone and shared.
@@ -394,22 +397,23 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(page.at_css("section[aria-labelledby=recent_heading] small").text).to eq("shop")
     end
 
-    it "shows eight and leads to the rest, and four on a phone" do
+    it "has the most pressing in a strip with its link, and every other under it" do
       overview_tenant!("shop")
-      more = -> { page.css(".more").to_h { [ _1["class"].split.last, [ _1.text, _1["href"] ] ] } }
-      changes = Array.new(4) { change!("web-#{_1}") }
-      get root_path
-      expect(more.call).to eq({})
-      changes += Array.new(4) { change!("db-#{_1}") }
-      get root_path
-      expect([ things.size, more.call ]).to eq([ 8, { "phone" => [ "Show 4 more", "/?show=all" ] } ])
-      changes += Array.new(3) { change!("app-#{_1}") }
-      get root_path
-      expect([ things.size, more.call ]).to eq([ 8, { "wide" => [ "Show 3 more", "/?show=all" ], "phone" => [ "Show 7 more", "/?show=all" ] } ])
-      get root_path(show: "all")
-      expect(things.map(&:last)).to eq(changes.map { change_request_path(_1) })
-      expect(more.call).to eq({})
-      expect(page.at_css(".needs.all")).to be_present
+      strip = -> { (get root_path) && page.at_css("#needs_you") }
+      expect(strip.call).to be_nil
+      overview_vm!("db-1", "shop").update!(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
+      expect(strip.call["class"]).to eq("strip warn")
+      expect(page.at_css("#needs_you details")).to be_nil
+      changes = [ change!("web-1") ]
+      expect(strip.call["class"]).to eq("strip wait rest")
+      expect(page.at_css("#needs_you .bar a")["aria-label"]).to eq("Review: Resize web-1")
+      expect(page.at_css("#needs_you summary").text).to eq("1 more needs you")
+      changes += Array.new(10) { change!("app-#{_1}") }
+      strip.call
+      expect(page.at_css("#needs_you summary").text).to eq("11 more need you")
+      expect(page.at_css("#needs_you details")["open"]).to be_nil
+      expect(things.first(11).map(&:last)).to eq(changes.map { change_request_path(_1) })
+      expect(things.size).to eq(12)
     end
   end
 

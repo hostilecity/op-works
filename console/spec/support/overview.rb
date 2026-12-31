@@ -27,6 +27,14 @@ module OverviewHelpers
     end
   end
 
+  # What the Overview says needs the owner (OVERVIEW-STRIP), first to last: [title, what more it says, the link's words, where it goes].
+  def needs_you_things(page)
+    page.css("#needs_you .bar, #needs_you .row").map do |thing|
+      link = thing.name == "a" ? thing : thing.at_css("a")
+      [ thing.at_css("strong").text, thing.at_css("small")&.text, (thing.at_css(".act") || link).text, link["href"] ]
+    end
+  end
+
   # A tenant's rules on main: one for each source, all to one instance's port.
   def inbound!(tenant, vm, ports, *sources, protocol: "TCP")
     rules = sources.each_with_index.map do |(from, source), i|

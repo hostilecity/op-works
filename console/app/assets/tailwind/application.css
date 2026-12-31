@@ -856,7 +856,7 @@
     .tl .disk-cards .bs { display: inline-flex; align-items: center; min-height: 40px; }
   }
 
-  /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
+  /* Overview (OVERVIEW-V2, OVERVIEW-STRIP; mockups overview-v3*.html with overview-v3.css), under .ov. */
   .ov small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .ov strong { font-weight: 500; }
   .ov h2 { font-size: 16px; font-weight: 500; }
@@ -864,21 +864,31 @@
   .ov h1 { font-size: 28px; font-weight: 500; letter-spacing: -.3px; line-height: 1.2; }
   .ov .top p { margin: 4px 0 0; color: #5f6368; }
   .ov .top p a { color: #1967d2; }
-  .ov .needs, .ov .pn { background: #fff; border: 1px solid #dde2e8; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
-  .ov .you { columns: 2; column-gap: 0; column-rule: 1px solid #e9edf1; overflow: hidden; }
-  .ov .you.one { columns: 1; }
-  .ov .you li { break-inside: avoid; box-shadow: 0 -1px #e9edf1; }
-  .ov .you a { display: flex; align-items: center; gap: 14px; padding: 10px 18px; line-height: 1.4; color: #202124; text-decoration: none; }
-  .ov .you a:hover { background: #f8fafd; }
-  .ov .you a:focus-visible, .ov .more:focus-visible, .ov .ac a:focus-visible { outline: 2px solid #1967d2; outline-offset: -3px; border-radius: 10px; }
-  .ov .you a > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .ov .q { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; }
-  .ov .q.wait { background: #e8f0fe; color: #1967d2; }
-  .ov .q.bad { background: #fce8e6; color: #c5221f; }
-  .ov .q.warn { background: #fef3dc; color: #8a5a00; }
-  .ov .go { font-weight: 500; color: #1967d2; white-space: nowrap; }
-  .ov .more { display: flex; align-items: center; justify-content: center; height: 44px; border-top: 1px solid #dde2e8; font-weight: 500; color: #1967d2; }
-  .ov .more.phone { display: none; }
+  .ov .pn { background: #fff; border: 1px solid #dde2e8; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
+  .ov .calm { display: flex; align-items: center; gap: 8px; }
+  .ov .top .calm { margin-top: 8px; color: #3c4043; }
+  .ov .sev { flex: none; }
+  .ov .ac a:focus-visible { outline: 2px solid #1967d2; outline-offset: -3px; border-radius: 10px; }
+  /* What needs the owner: the first thing on a tint, the others in a list that opens under it. */
+  .ov .strip { position: relative; margin-bottom: 20px; }
+  .strip .bar { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; padding: 15px 16px 13px; border-radius: 10px; }
+  .strip.rest .bar { padding-right: 190px; }
+  .strip.fail :is(.bar, summary) { background: #fce8e6; }
+  .strip.warn :is(.bar, summary) { background: #fef3dc; }
+  .strip.wait :is(.bar, summary) { background: #e8f0fe; }
+  .strip .say { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; }
+  .ov .strip .say small { min-width: 0; font-size: inherit; line-height: inherit; color: #3c4043; }
+  .strip .say a { font-weight: 500; color: #174ea6; text-decoration: underline; text-underline-offset: 3px; }
+  .strip summary { position: absolute; top: 7px; right: 8px; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: 6px; font-weight: 500; color: #202124; cursor: pointer; list-style: none; white-space: nowrap; }
+  .strip summary::-webkit-details-marker { display: none; }
+  .strip summary:hover, .strip .row:hover .act { text-decoration: underline; }
+  .strip details[open] summary svg { transform: rotate(180deg); }
+  .strip ul { padding: 6px 16px 0; }
+  .strip li + li { border-top: 1px solid #e9edf1; }
+  .strip .row { display: flex; align-items: flex-start; gap: 12px; padding: 11px 0; line-height: 1.4; color: #202124; text-decoration: none; }
+  .strip .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .strip .act { font-weight: 500; color: #1967d2; white-space: nowrap; }
+  .strip :is(a, summary):focus-visible { outline: 2px solid #1967d2; outline-offset: 2px; border-radius: 6px; }
   .ov .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
   .ov .pn { padding: 18px 20px; margin: 0; }
   .ov .pn .h { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
@@ -896,16 +906,18 @@
   .ov .spin { width: 11px; height: 11px; border: 2px solid #c3d3ea; border-top-color: #1967d2; border-radius: 50%; box-sizing: border-box; }
   .ov .ac strong { overflow-wrap: anywhere; }
   @media (max-width: 1000px) {
-    .ov .you { columns: 1; }
     .ov .pair { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 760px) {
     .ov { padding: 20px 14px 32px; }
     .ov h1 { font-size: 23px; }
-    .ov .needs { margin-bottom: 14px; }
-    .ov .you a { padding: 11px 14px; }
-    .ov .needs:not(.all) .you li:nth-child(n+5), .ov .more.wide { display: none; }
-    .ov .more.phone { display: flex; }
+    .ov .strip { margin-bottom: 14px; }
+    .strip .bar, .strip.rest .bar { padding: 12px 14px; }
+    .strip .say { flex: 1; flex-direction: column; gap: 2px; }
+    .strip .say a { margin: 4px 0 0; padding: 6px 0; }
+    .strip.rest .bar { border-radius: 10px 10px 0 0; padding-bottom: 0; }
+    .strip summary { position: static; height: 48px; padding: 0 14px 4px 46px; border-radius: 0 0 10px 10px; }
+    .strip ul { padding: 6px 14px 0; }
     .ov .pair { gap: 14px; }
   }
 
