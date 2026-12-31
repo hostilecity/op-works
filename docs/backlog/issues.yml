@@ -2105,3 +2105,16 @@
   - "Once the VPN's interface is set, VPN is one of the networks of an inbound rule for public and protected instances, and nothing else offers it."
   - "Another network's interface is refused as the VPN's, a tenant's above all, also one that gets the number later."
   - "Owner-run: a device on the VPN reaches an exposed port by a rule from the console, with no wide rule left."
+
+- key: LISTS-PHONE
+  title: "FR-S.6: Tenants and Instances are compact rows on a phone"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/lists-phone.md
+  goal: "On a phone, what needs a look stands out in Tenants and Instances, and a whole list fits on a screen or two."
+  done:
+  - "Up to 960 px both lists look as the mockup the owner picked, and as before when wider."
+  - "Every status is there with its words; the name opens the row's page, the status goes where it is acted on, and an instance keeps its menu."
+  - "Nothing scrolls sideways from 320 px."
