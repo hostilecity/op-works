@@ -16,7 +16,7 @@ The owner approved the redrawn list on 2026-12-23: "Tenant screen looks great". 
 | Public addresses | The first, and how many more, or "None" |
 | Status | One, the most pressing |
 
-The row opens the tenant. An address opens itself. On a phone each row is a card, with the status under the name.
+The row opens the tenant. An address opens itself, where the row shows it. On a phone the rows are compact ([lists-phone.md](lists-phone.md)).
 
 - **The blocks have words too,** for a screen reader: colour alone says nothing.
 - **A legacy tenant** is a row like any other, with its Legacy tag. It has no /28, so no blocks.

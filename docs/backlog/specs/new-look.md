@@ -50,7 +50,7 @@ Agreed with him too:
 - **Sorting** is on the heads: Instance, Size and Status, which is the order without a choice, the most pressing first.
 - **The row's menu** has Reboot, Resize, Services and Retire, as before.
 - Its lock, and Maintenance, are beside its name and tenant.
-- **Beside the menu there is less room.** From 1300 px down the system goes, from 1160 px the size, and from 960 px rows are cards.
+- **Beside the menu there is less room.** From 1300 px down the system goes, from 1160 px the size, and from 960 px rows are compact ([lists-phone.md](lists-phone.md)); the other lists' are cards.
 - Its DNS name is on its page and on the address, on hover. When it was read is on its page.
 
 ## Disks, as built

@@ -39,8 +39,8 @@ RSpec.describe "Instances list", type: :system do
     page.driver.browser.resize(width: 390, height: 844)
     row = "document.querySelector('.rows .tn:has(a.stt)')"
     expect(page.evaluate_script("[#{UNDER}(#{row}.querySelector('strong')), #{UNDER}(#{row}.querySelector('.stt > span > span')), #{UNDER}(#{row}.querySelector('.why')), #{UNDER}(#{row}.querySelector('.ph'))]")).to eq(%w[hit stt hit hit])
-    expect(find("#instance_#{Instance.find_by!(name: "web-1").id}").text.squish).to eq("web-1 shop · 2 vCPU · 4 GB · 40 GB Not read yet").or eq("web-1 shop · 2 vCPU · 4 GB · 40 GB Healthy")
-    expect(page.evaluate_script("[...document.querySelectorAll('.rows .tn')].every(row => { const name = row.querySelector('strong').getBoundingClientRect(), said = row.querySelector('.stt > span > span').getBoundingClientRect(); return name.right <= said.left && said.right <= row.querySelector('.mr').getBoundingClientRect().left })")).to be(true)
+    expect(find("#instance_#{Instance.find_by!(name: "web-1").id}").text.squish).to eq("web-1 Healthy shop · 2 vCPU · 4 GB · 40 GB")
+    expect([ 390, 320 ].map { rows_apart?(_1) }).to eq([ true, true ])
     expect(find(".ax").text.squish).to eq("Refresh Request")
     page.driver.browser.resize(width: 1400, height: 900)
     expect(page).to have_no_css(".ph").and have_link("Request instance")

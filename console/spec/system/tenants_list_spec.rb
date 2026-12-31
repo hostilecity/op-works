@@ -51,6 +51,7 @@ RSpec.describe "Tenants list", type: :system do
       page.evaluate_script(OUT_OF_PLACE)
     end
     expect(found.reject { |_, wrong| wrong.empty? }).to eq({})
+    expect([ 390, 320 ].map { rows_apart?(_1) }).to eq([ true, true ])
   end
 
   it "has the drawn columns from 1361 px, and what matters most below" do

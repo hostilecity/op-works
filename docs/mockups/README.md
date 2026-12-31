@@ -38,7 +38,7 @@ Every list has the look of [`tenants-v2.html`](console/tenants-v2.html), on a wh
 - **Rows.** The name with one line under it, a few facts, one status. The row opens its page. An action shows only on the row that needs it; the rest are in its menu.
 - **Tiles.** Activity and Settings have one on each row, and so do a tenant's and an instance's own pages. Tenants, Instances, Disks and Images don't, as there it only repeats the row's words (owner, 2026-12-26); their drawings still show it. Green: it works. Blue: it is on its way, or in ordinary use. Red: it failed or is nearly full. Grey: it is off or no longer used. A tenant's tile has its network's colour. Words always say it too.
 - **One status.** The most urgent, in the same words as the bell and Tenants, leading to where it is acted on.
-- **On a phone** each row is a card, with its status under the name.
+- **On a phone** each row is a card, with its status under the name; Tenants' and Instances' are compact rows (`console/lists-phone-b-*.html`).
 
 The page behind a row, as [`tenant-page-v3.html`](console/tenant-page-v3.html) and [`instance-page-v3.html`](console/instance-page-v3.html) draw it (owner, 2026-12-24), with `new-look-pages.css`:
 

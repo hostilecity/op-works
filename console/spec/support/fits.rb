@@ -21,6 +21,17 @@ module Fits
     })()
   JS
 
+  # On a phone a compact row's parts are stacked: its name, its status and its menu or arrow stay beside each other.
+  def rows_apart?(width)
+    page.driver.browser.resize(width:, height: 844)
+    page.evaluate_script(<<~JS)
+      [...document.querySelectorAll(".rows .tn")].every(row => {
+        const [name, said, end] = ["strong", ".stt > span > span", ".mr, .chev"].map(part => row.querySelector(part).getBoundingClientRect())
+        return name.right <= said.left && said.right <= end.left
+      })
+    JS
+  end
+
   def expect_to_fit
     found = WIDTHS.index_with do |width|
       page.driver.browser.resize(width:, height: 900)

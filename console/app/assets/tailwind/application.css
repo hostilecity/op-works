@@ -570,6 +570,8 @@
   @media (max-width: 960px) {
     .tl .btn .wide { display: none; }
     .tl .top.one .only-icon { width: 40px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
+    .tl .only-icon[aria-busy] { opacity: .8; }
+    .tl .only-icon[aria-busy] svg { @apply motion-safe:animate-spin; }
     .tl .list.rows { display: block; background: #fff; border: 1px solid #dde2e8; border-radius: 14px; }
     .tl .rows .tn { --edge: #9aa5b1; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(62%); gap: 1px 10px; align-items: baseline; min-height: 0; padding: 12px 44px 12px 13px; border: 0 !important; border-left: 5px solid var(--edge) !important; border-radius: 0 !important; }
     .tl .rows .tn + .tn { border-top: 1px solid #e3e7ec !important; }
