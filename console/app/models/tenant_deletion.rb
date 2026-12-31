@@ -2,7 +2,8 @@
 # the fallback (Cancel), or a row left creating by a change 1 that failed after its merge, was rejected, or failed
 # unmerged in a way Tenant.release! didn't cover (Clear). Confirmed by typing the tenant's name (ConfirmsName).
 #
-# Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; its root being written
+# Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; a volume left in it by a
+# retired instance, which is deleted on Disks first, also once the deletion began; its root being written
 # (Write its root, TENANT-CREATE); an access file that
 # names it (a VM in it, or a grant from it), on main or in an open change, since those files read its alias and
 # interface from modules/tenant; another tenant being created or deleted, an open change of the tenants file, or a run
@@ -56,6 +57,14 @@ class TenantDeletion
     @refusal = find_refusal
   end
 
+  # What its last step waits for, whatever else does: volumes that retired instances left in it. Or nil.
+  def volumes_refusal
+    names = tenant.volumes_left.map { [ _1.name, _1.volumes_file ].compact.join(" from ") }
+    return if names.empty?
+
+    "#{names.one? ? 'Volume' : 'Volumes'} #{names.to_sentence} #{names.one? ? 'is' : 'are'} left in tenant #{tenant.name}: delete #{names.one? ? 'it' : 'them'} on Disks first."
+  end
+
   # Under the request lock: a stuck change of this tenant is superseded, the tenant marked deleting, and the next step
   # taken. Returns the change or run it started, or :cleared when the row went at once.
   def submit!(actor:)
@@ -96,7 +105,7 @@ class TenantDeletion
       return "Change ##{root.id} is writing tenant #{tenant.name}'s root: #{root.merged? ? 'Plan again it and apply it' : 'approve or reject it'} first."
     end
 
-    nil
+    volumes_refusal
   end
 
   # Another tenant being made or deleted: one at a time.

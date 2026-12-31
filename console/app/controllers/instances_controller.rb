@@ -769,5 +769,5 @@ class InstancesController < ApplicationController
   end
 
   # Refresh's roots: the tenant the list's Tenant filter names, if its root is written, or every tenant's root that is.
-  def roots = helpers.tenant_filter ? Tenants::Roots.vm & [ helpers.tenant_filter ] : Tenants::Roots.vm
+  def roots = helpers.tenant_filter ? Tenants::Roots.refreshed & [ helpers.tenant_filter ] : Tenants::Roots.refreshed
 end

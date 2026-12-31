@@ -840,6 +840,10 @@ module Runs
         raise Runs::Failure.new("refused", "tenant #{tenant.name}'s root state holds #{resources.size} #{resources.one? ? 'resource' : 'resources'} " \
                                            "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
       end
+      # One that main still declares, whatever the state says: its file would be left in a folder that is no root any more.
+      if (left = root.glob("volumes_*.tf").map { "#{tenant.root}/#{_1.basename}" }.sort).any?
+        raise Runs::Failure.new("refused", "#{left.to_sentence} #{left.one? ? 'is' : 'are'} still on main: refresh, then delete the volumes on Disks first; nothing was deleted")
+      end
       log.console("Tenant #{tenant.name}'s root state holds no resource: its files can go.")
     end
 

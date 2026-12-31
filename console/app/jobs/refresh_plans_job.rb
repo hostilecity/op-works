@@ -4,6 +4,6 @@ class RefreshPlansJob < ApplicationJob
   queue_as :default
 
   def perform
-    Runs.refresh_plans!(roots: Tenants::Roots.vm, actor: Audit::SYSTEM)
+    Runs.refresh_plans!(roots: Tenants::Roots.refreshed, actor: Audit::SYSTEM)
   end
 end

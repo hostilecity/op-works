@@ -128,7 +128,7 @@ class ChangeRequest < ApplicationRecord
   # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
   # Checked when the change is made, or its root changes: a change keeps its root once that root's legacy tenant is deleted
   # (LEGACY-TENANT-DELETE), so its later updates (a retire's Fleet Security step, a pull request closed) still save.
-  validates :root, inclusion: { in: ->(change) { (NETWORK_KINDS + %w[ssh_key]).include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
+  validates :root, inclusion: { in: ->(change) { change.roots_allowed } }, if: :roots_checked?
   validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
   validates :volume_path, format: { with: Generated::InstanceFile::VOLUME_PATH }, if: -> { VOLUME_PATH_KINDS.include?(kind) }
@@ -140,6 +140,13 @@ class ChangeRequest < ApplicationRecord
 
   before_validation :render_services_files, on: :create
   before_validation :set_target_path, unless: :legacy?
+
+  # A tenant being deleted takes one kind: an unattached volume's Delete (Tenants::Roots.deleting).
+  def roots_allowed
+    return [ Tenants::Roots::NETWORK ] if (NETWORK_KINDS + %w[ssh_key]).include?(kind)
+
+    kind == "volume_delete" ? Tenants::Roots.vm + Tenants::Roots.deleting : Tenants::Roots.vm
+  end
 
   scope :waiting, -> { where(state: "waiting_for_approval") }
   # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.

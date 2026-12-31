@@ -10,6 +10,15 @@ module RequestLock
   # Takes the lock for the rest of the transaction the caller is in.
   def take = ChangeRequest.connection.execute(ChangeRequest.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", KEY ]))
 
+  # What a change's own checks refuse and the form didn't foresee, as the form's error rather than an error page.
+  def in_words(form)
+    yield
+  rescue ActiveRecord::RecordInvalid, Runs::Refused => e
+    Rails.error.report(e, handled: true, source: "changes")
+    form.errors.add(:base, "Nothing was changed: #{e.message.delete_suffix('.')}.")
+    nil
+  end
+
   # Yields inside the transaction; returns what the block returns, or nil when the form has errors. already: asked first,
   # under the lock: what this same request has made by now, if anything, which is then the answer (REQUEST-STEPS).
   def hold(form, already: nil)

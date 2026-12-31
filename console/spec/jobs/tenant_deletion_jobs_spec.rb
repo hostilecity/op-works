@@ -198,6 +198,61 @@ RSpec.describe "Tenant deletion jobs" do
       expect(remove.failure).to eq(%(tf-config/projects/fleet/providers.tf still passes tenant fleet's port group (var.tenants["fleet"]): move its instances out, then remove the lines by hand in a reviewed pull request; nothing was deleted))
     end
 
+    # The way out for a tenant whose deletion began with a volume of a retired instance left in it.
+    it "waits for a volume left in it, which can be deleted meanwhile, then goes on to its end" do
+      path = "volumes/web-old/stats.vmdk"
+      file = Generated::VolumesFile.new(tenant: "fleet", name: "web-old", volumes: [ { "name" => "stats", "size_gb" => 20, "path" => path } ])
+      on_main = fake.join("files", file.path)
+      on_main.write(file.content)
+      volume = Volume.create!(tenant: "fleet", address: "vsphere_virtual_disk.web-old_stats", path:, name: "stats", volumes_file: "web-old", declared_gb: 20, recorded_gb: 20, real_gb: 20, observed_at: Time.current)
+      allow(VsphereGuestinfo).to receive(:new).and_return(FakeEsxi.new.tap { _1.sizes = [ 20 ] })
+      tenant.update!(interface_identifier: "opt9", unassigned_at: nil)
+
+      # The worker unassigns its interface, and asks for no change that its root's state would refuse.
+      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan))
+      unassign = Tenant.transaction { tenant.advance_deletion!(actor: operator) }
+      Runs::TenantUnassignJob.perform_now(unassign.id)
+      expect(unassign.reload).to have_attributes(state: "succeeded", summary: "t_fleet is unassigned. Volume stats from web-old is left in tenant fleet: delete it on Disks first.")
+      expect(tenant.reload).to have_attributes(delete_change_request: nil, deletion_step: :remove, deletion_stopped?: true)
+      expect(TenantDeletion.new(tenant:).submit!(actor: operator)).to be_nil
+
+      disk = { "address" => volume.address, "mode" => "managed", "type" => "vsphere_virtual_disk" }
+      held = { "vmdk_path" => path, "size" => 20, "type" => "thin" }
+      fake.join("plan_fleet.json").write(root_plan(disk.merge("change" => { "actions" => %w[delete], "before" => held, "after" => nil }))
+        .merge("prior_state" => { "values" => { "root_module" => { "resources" => [ disk.merge("values" => held) ] } } }).to_json)
+      change = propose(VolumeChangeRequest.new(action: "delete", volume_id: volume.id).submit!(actor: operator))
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil, paths: [ file.path ])
+      change = apply(change)
+      expect(change).to have_attributes(state: "applied", failure: nil)
+      expect(tool_calls("terraform", "apply").map { _1["dir"][%r{(?:projects|tenants)/\w+\z}] }).to eq(%w[tenants/fleet])
+
+      # The refresh after it sees the volume gone, and the deletion goes on.
+      expect(TenantDeletion.new(tenant:).refusal).to start_with("Volume stats")
+      on_main.delete
+      fake.join("plan_fleet.json").write(root_plan.to_json)
+      refresh = Run.find_by!(job_type: "plan", root: "fleet")
+      Runs::PlanJob.perform_now(refresh.id)
+      expect(refresh.reload.state).to eq("succeeded")
+      expect(volume.reload.removed_at).to be_present
+      expect(Tenants::Roots.refreshed).not_to include("fleet")
+
+      state
+      answer("head", main_sha)
+      answer("parent", main_sha)
+      remove = propose(TenantDeletion.new(tenant: tenant.reload).submit!(actor: operator))
+      expect(remove).to have_attributes(state: "waiting_for_approval", tenant_step: "remove", failure: nil)
+      expect(apply(remove)).to have_attributes(state: "applied", failure: nil)
+      expect(Tenant.exists?(key: "fleet")).to be(false)
+    end
+
+    it "leaves no volumes file behind, whatever its root's state says" do
+      state
+      fake.join("files/tf-config/tenants/fleet/volumes_web-old.tf").write("# by hand\n")
+      remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
+      expect(remove).to have_attributes(state: "failed", failure: "tf-config/tenants/fleet/volumes_web-old.tf is still on main: refresh, then delete the volumes on Disks first; nothing was deleted")
+      expect(tool_calls("git", "push")).to be_empty
+    end
+
     it "says when its root isn't on main, and refuses a state it can't read" do
       FileUtils.rm_rf(fake.join("files/tf-config/tenants"))
       tenant.update!(root_written: false)

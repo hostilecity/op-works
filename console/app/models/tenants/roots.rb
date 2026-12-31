@@ -26,10 +26,17 @@ module Tenants
     # it would fail, and nothing can go into it meanwhile (its deletion is refused while anything is in it or on its way).
     def vm = Tenant.current.where(root_written: true).where("legacy OR state <> 'deleting'").order(:key).pluck(:key)
 
+    # Those left out of vm for being deleted, while their root's files are there. Nothing goes into one, but a volume that a
+    # retired instance left in it can be deleted (volume_delete), or its deletion could never end: its state must be empty.
+    def deleting = Tenant.current.networked.where(root_written: true, state: "deleting").order(:key).pluck(:key)
+
+    # The roots that a refresh plans: vm, and one being deleted while a volume is known in it, so that the volume's going is seen.
+    def refreshed = (vm + (deleting & Volume.current.distinct.pluck(:tenant))).sort
+
     # Every current tenant's key, root written or not.
     def tenants = Tenant.current.order(:key).pluck(:key)
 
-    def terraform = [ *vm, *SYSTEM ].freeze
+    def terraform = [ *vm, *deleting, *SYSTEM ].freeze
 
     def network?(key) = key == NETWORK
 
