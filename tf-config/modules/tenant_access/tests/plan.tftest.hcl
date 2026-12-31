@@ -202,60 +202,6 @@ run "private_tenant_takes_no_legacy_network" {
   expect_failures = [var.tenants]
 }
 
-# The VPN (ADR 0024 as amended 2026-12-30): a network with an interface of its own.
-run "vpn" {
-  command = plan
-  variables {
-    interfaces = { public = "opt1", vpn = "opt20" }
-    rules = [
-      { id = "r1", from = "network", source = "vpn", targets = [{ id = "t1", vm = "stg-shadetree", port = "https" }] },
-      { id = "r2", from = "network", source = "public", targets = [{ id = "t2", vm = "stg-shadetree", port = "https" }] },
-    ]
-  }
-
-  assert {
-    condition     = opnsense_firewall_filter.targets["t1"].interface.interface == toset(["opt20"]) && opnsense_firewall_filter.targets["t1"].filter.source.net == "opt20" && opnsense_firewall_filter.targets["t1"].filter.destination.net == "opw_stg_shadetree_2bca4a"
-    error_message = "The VPN's target is on its own interface, from that interface's net, to the instance."
-  }
-  assert {
-    condition     = opnsense_firewall_filter.targets["t1"].source_routing.disable_reply_to == true && toset(local.from_vpn) == toset(["t1"])
-    error_message = "Only the VPN's rules turn reply-to off."
-  }
-}
-
-run "vpn_without_interface" {
-  command = plan
-  variables {
-    rules = [{ id = "r1", from = "network", source = "vpn", targets = [{ id = "t1", vm = "stg-shadetree", port = "https" }] }]
-  }
-  expect_failures = [var.interfaces]
-}
-
-run "protected_tenant_takes_the_vpn" {
-  command = plan
-  variables {
-    interfaces = { vpn = "opt20" }
-    tenants    = { shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "protected" } }
-    rules      = [{ id = "r1", from = "network", source = "vpn", targets = [{ id = "t1", vm = "stg-shadetree", port = "https" }] }]
-    egress     = []
-  }
-
-  assert {
-    condition     = length(opnsense_firewall_filter.targets) == 1
-    error_message = "A protected tenant takes a rule from the VPN."
-  }
-}
-
-run "private_tenant_takes_no_vpn" {
-  command = plan
-  variables {
-    interfaces = { vpn = "opt20" }
-    tenants    = { shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "private" } }
-    rules      = [{ id = "r1", from = "network", source = "vpn", targets = [{ id = "t1", vm = "stg-shadetree", port = "https" }] }]
-  }
-  expect_failures = [var.tenants]
-}
-
 run "private_tenant_takes_no_public_tenant" {
   command = plan
   variables {

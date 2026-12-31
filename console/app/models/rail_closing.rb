@@ -55,7 +55,7 @@ class RailClosing
   def self.network(rule)
     case rule["from"]
     when "tenant" then TenantRail.by_key(rule["source"])&.cidr
-    when "network" then (Tenants.legacy_subnet(rule["source"]) unless VpnNetwork.source?(rule))
+    when "network" then Tenants.legacy_subnet(rule["source"])
     when "instance" then Instance.current.find_by(name: rule["source"])&.ipv4
     end
   end

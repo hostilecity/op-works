@@ -33,16 +33,11 @@ class NetworkMap
     @reaches ||= begin
       known = cards.to_set(&:key)
       found = allowed.select { |from, to, _| from != to && known.include?(from) && known.include?(to) }
-      found.group_by { _1.first(2) }.map { |(from, to), all| Reach.new(from:, to:, ports: sorted(all.flat_map(&:last))) }.sort_by { [ _1.from, _1.to ] }
+      found.group_by { _1.first(2) }.map { |(from, to), all| Reach.new(from:, to:, ports: all.flat_map(&:last).uniq.sort_by { |port| [ port.to_i, port ] }) }.sort_by { [ _1.from, _1.to ] }
     end
   end
 
-  # The rest of a tenant's rules on main: the ports open to the VPN and to the internet, and the aliases it reaches.
-  def vpn_ports(key)
-    state = @tenant_files[key].to_h
-    sorted(Array(state["rules"]).select { VpnNetwork.source?(_1) }.flat_map { |rule| ports_in(state, rule) })
-  end
-
+  # The rest of a tenant's rules on main: the ports open to the internet, and the aliases it reaches.
   def internet_ports(key) = rules_of(key).flat_map { |rules, _| rules }.select { _1["from"] == "internet" }.flat_map { |rule| rule["targets"]&.pluck("wan_port") || [ rule["wan_port"] ] }.compact.map(&:to_s).uniq
 
   def aliases(key) = rules_of(key).flat_map { |_, egress| egress.pluck("alias") }.uniq
@@ -69,7 +64,7 @@ class NetworkMap
     @tenant_files.flat_map do |key, state|
       state["rules"].filter_map do |rule|
         from = source(rule) or next
-        [ from, key, ports_in(state, rule) ]
+        [ from, key, rule["targets"].flat_map { |target| ports_of(state.dig("vms", target["vm"], "ports", target["port"])) } ]
       end
     end
   end
@@ -82,12 +77,7 @@ class NetworkMap
     end
   end
 
-  # The ports a rule of a tenant's file opens.
-  def ports_in(state, rule) = rule["targets"].flat_map { |target| ports_of(state.dig("vms", target["vm"], "ports", target["port"])) }
-
-  def sorted(ports) = ports.uniq.sort_by { |port| [ port.to_i, port ] }
-
-  # The card a rule lets in, or nil for the internet. The VPN has none (vpn_ports).
+  # The card a rule lets in, or nil for the internet.
   def source(rule)
     case rule["from"]
     when "tenant" then TenantRail.tenant_of(rule["source"])

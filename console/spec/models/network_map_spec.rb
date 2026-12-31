@@ -36,13 +36,6 @@ RSpec.describe NetworkMap do
     expect([ found.internet_ports("shop"), found.aliases("shop"), found.internet_ports("payments") ]).to eq([ %w[8443 9443], %w[Mail], [] ])
   end
 
-  it "has a tenant's ports open to the VPN, which is no card" do
-    overview_tenant!("shop")
-    vms = { "web-1" => { "host" => "web-1.example.net", "ports" => { "https" => { "ports" => %w[443], "protocol" => "TCP" }, "dns" => { "ports" => [ "53" ], "protocol" => "UDP" } } } }
-    tenant_file!("shop", { "vms" => vms, "rules" => [ { "id" => "r000001", "from" => "network", "source" => "vpn", "targets" => [ { "id" => "t000001", "vm" => "web-1", "port" => "https" }, { "id" => "t000002", "vm" => "web-1", "port" => "dns" } ] } ] })
-    expect([ map.vpn_ports("shop"), map.vpn_ports("payments"), map.cards.map(&:key), map.reaches ]).to eq([ [ "53/udp", "443" ], [], %w[shop], [] ])
-  end
-
   it "takes only what main has, joins every rule of two tenants, and names a legacy network when there are several" do
     overview_tenant!("shop")
     overview_tenant!("payments", posture: "protected")

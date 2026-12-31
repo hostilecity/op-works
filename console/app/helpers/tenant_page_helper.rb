@@ -50,7 +50,7 @@ module TenantPageHelper
   # into: who reaches it; out: what it reaches; addresses: how many OPNsense aliases its outbound rules go to.
   Connections = Data.define(:into, :out, :addresses)
 
-  # From the rules on main (NetworkMap): the tenants beside it, the VPN, the internet (a port forward), the web a public tenant reaches,
+  # From the rules on main (NetworkMap): the tenants beside it, the internet (a port forward), the web a public tenant reaches,
   # and its rules to aliases.
   def tenant_connections
     @tenant_connections ||= begin
@@ -64,8 +64,6 @@ module TenantPageHelper
       reaches = map.reaches
       internet = map.internet_ports(@tenant.key)
       into = reaches.select { _1.to == @tenant.key }.map { beside.(_1.from, _1.ports) }
-      vpn = map.vpn_ports(@tenant.key)
-      into.unshift(Neighbour.new(name: VpnNetwork::LABEL, css: :gry, icon: :network, ports: vpn, path: access)) if vpn.any?
       into.unshift(Neighbour.new(name: "The internet", css: :gry, icon: :internet, ports: internet, path: access)) if internet.any?
       out = reaches.select { _1.from == @tenant.key }.map { beside.(_1.to, _1.ports) }
       out << Neighbour.new(name: "The web", css: :gry, icon: :cloud, ports: %w[80 443], path: access) if @tenant.postures.any? { AccessPosture.web_egress?(_1) }
