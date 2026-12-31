@@ -46,6 +46,14 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
 
   def add(**form) = post disk_volume_path, params: { volume_request: { action: "add" }.merge(form) }
 
+  it "says in the dialog what only the change's own checks refuse" do
+    change = ChangeRequest.new.tap { _1.errors.add(:files, "aren't generated files") }
+    allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordInvalid.new(change))
+    attach(instance_id: web.id)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("dialog .notice-alert").text).to eq("Nothing was changed: Validation failed: Files aren't generated files.")
+  end
+
   def attach(**form) = post disk_volume_path, params: { volume_request: { action: "attach", volume_id: kept.id }.merge(form) }
 
   it "lists attached volumes under their instance and unattached ones last, with use at /srv/<name>, and counts each view" do

@@ -10,7 +10,7 @@ module Generated
 
     # tenant: the root's key. name: the retired instance's. volumes: [{ "name", "size_gb", "path" }], at least one.
     def initialize(tenant:, name:, volumes:)
-      raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
+      raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless (Tenants::Roots.vm + Tenants::Roots.deleting).include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless InstanceFile::NAME.match?(name.to_s)
 
       @tenant = tenant

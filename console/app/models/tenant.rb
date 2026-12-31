@@ -488,6 +488,9 @@ class Tenant < ApplicationRecord
     update!(state: "deleting", note: nil)
   end
 
+  # The volumes that retired instances left in it. Its deletion's last step waits for them (Tenants::Roots.deleting).
+  def volumes_left = Volume.current.where(tenant: key).order(:name, :path)
+
   # The rail whose interface OPNsense still has, first: they are unassigned one after another.
   def rail_to_unassign = all_rails.find { _1.unassigned_at.nil? } || rail
 

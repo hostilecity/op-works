@@ -159,6 +159,87 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
     end
   end
 
+  # A volume that a retired instance left in a tenant whose deletion began: it goes, or the deletion never ends.
+  describe "in a tenant being deleted" do
+    let!(:shop) { overview_tenant!("shop") }
+    let!(:left) { Volume.create!(tenant: "shop", address: "vsphere_virtual_disk.web-old_stats", path: "volumes/web-old/stats.vmdk", name: "stats", volumes_file: "web-old", observed_at: Time.current, declared_gb: 20, recorded_gb: 20, real_gb: 20) }
+
+    before { shop.update!(state: "deleting") }
+
+    it "can only be deleted: its row has Delete and no other action" do
+      get disks_path
+      expect(page.css("#delete_volume_#{left.id}").sole["class"]).to eq("bs")
+      expect(page.css("#attach_#{left.id}, #grow_volume_#{left.id}")).to be_empty
+      expect(page.css("#attach_#{kept.id}, #grow_volume_#{kept.id}, #delete_volume_#{kept.id}").size).to eq(3)
+
+      secret
+      delete(left)
+      change = ChangeRequest.order(:id).last
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change).to have_attributes(kind: "volume_delete", root: "shop", volume_path: left.path)
+      expect(change.file_operations).to eq([ [ :delete, "tf-config/tenants/shop/volumes_web-old.tf" ] ])
+      expect(Run.last).to have_attributes(job_type: "propose", root: "shop")
+    end
+
+    it "is read again by Refresh until the volume is gone" do
+      post refresh_instances_path
+      expect(Run.where(job_type: "plan").pluck(:root)).to include("shop", "legacy/fleet")
+      Run.delete_all
+      left.update!(removed_at: Time.current)
+      post refresh_instances_path
+      expect(Run.where(job_type: "plan").pluck(:root)).not_to include("shop")
+    end
+
+    it "is what the tenant's page asks for first, then Continue deleting" do
+      get tenant_page_path_for_settings
+      expect(page.at_css("#delete").text.squish).to include("Volume stats from web-old is left in tenant shop: delete it on Disks first.")
+      expect(page.at_css("#delete form")).to be_nil
+      left.update!(removed_at: Time.current)
+      get tenant_page_path_for_settings
+      expect(page.at_css("#delete form")["action"]).to eq(delete_tenant_path("shop"))
+    end
+
+    def tenant_page_path_for_settings = tenant_path("shop", tab: "settings")
+
+    it "keeps the others of its file" do
+      logs = Volume.create!(left.attributes.except("id").merge("address" => "vsphere_virtual_disk.web-old_logs", "path" => "volumes/web-old/logs.vmdk", "name" => "logs"))
+      secret
+      delete(left)
+      operation, file = ChangeRequest.order(:id).last.file_operations.sole
+      expect([ operation, file.path, file.volumes ]).to eq([ :write, "tf-config/tenants/shop/volumes_web-old.tf", [ logs.file_values ] ])
+    end
+
+    it "refuses every other change of it" do
+      grow(left, 40)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.text).to include("Tenant shop is being deleted: its volumes can only be deleted.")
+      make = ->(kind, files) { ChangeRequest.propose!(root: "shop", kind:, title: "x", actor: operator, files:, volume_path: left.path) }
+      expect { make.("volume_grow", [ { "volumes" => { "name" => "web-old", "volumes" => [ left.file_values ] } } ]) }.to raise_error(ActiveRecord::RecordInvalid, /Root is not included/)
+      # An attached one's is a change of its instance's file, which takes a tenant that stays.
+      expect { make.("volume_delete", [ { "write" => values.merge("volumes" => []) } ]) }.to raise_error(ActiveRecord::RecordInvalid, /aren't generated files/)
+    end
+
+    it "is refused while the change that takes the tenant's root is open" do
+      last = ChangeRequest.create!(root: "network", kind: "tenant", title: "x", state: "waiting_for_approval", files: shop.deletion_files("remove"), **ChangeRequest.requested_by(operator))
+      shop.update!(delete_change_request: last)
+      secret
+      delete(left)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.text).to include("Change ##{last.id} deletes tenant shop: finish it first.")
+      last.update!(state: "rejected")
+      expect(VolumeChangeRequest.new(action: "delete", volume_id: left.id).refusal).to be_nil
+    end
+  end
+
+  it "says in the dialog what only the change's own checks refuse" do
+    kept.update_columns(tenant: "elsewhere")
+    secret
+    delete(kept)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(dialog.at_css("#volume_change_refused").text).to eq("Nothing was changed: Validation failed: Root is not included in the list.")
+    expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
+  end
+
   describe "Delete" do
     it "opens over the list with the name to type, and asks for a new code even within the 8 hours" do
       secret

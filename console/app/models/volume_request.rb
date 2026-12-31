@@ -74,8 +74,8 @@ class VolumeRequest
   def submit!(actor:)
     return nil unless valid?
 
-    RequestLock.hold(self) do
-      ChangeRequest.propose!(root: instance.tenant, title:, files:, actor:, kind: "volume_#{action}")
+    RequestLock.in_words(self) do
+      RequestLock.hold(self) { ChangeRequest.propose!(root: instance.tenant, title:, files:, actor:, kind: "volume_#{action}") }
     end
   end
 

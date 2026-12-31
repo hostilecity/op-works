@@ -81,6 +81,7 @@ class VolumeChangeRequest
   # Why it can't be changed here at all, or nil. Shown in place of the form and on the row.
   def refusal
     return "That volume is gone." unless volume
+    return tenant_refusal if tenant_refusal
     return "Its instance, #{volume.instance_name}, isn't current: refresh, then #{action} it." if volume.instance_name && instance.nil?
     return instance_refusal if instance
     return "It isn't attached to an instance." if detach?
@@ -104,12 +105,21 @@ class VolumeChangeRequest
   def submit!(actor:)
     return nil unless valid?
 
-    RequestLock.hold(self) do
-      ChangeRequest.propose!(root: volume.tenant, title:, files:, actor:, kind: "volume_#{action}", volume_path: volume.path)
+    RequestLock.in_words(self) do
+      RequestLock.hold(self) { ChangeRequest.propose!(root: volume.tenant, title:, files:, actor:, kind: "volume_#{action}", volume_path: volume.path) }
     end
   end
 
   private
+
+  # Of a tenant being deleted, a volume can only be deleted, and not once the change that takes its root is open.
+  def tenant_refusal
+    tenant = Tenant.current.networked.find_by(key: volume.tenant, state: "deleting") or return
+    return "Tenant #{tenant.name} is being deleted: its volumes can only be deleted." unless action == "delete"
+
+    last = tenant.delete_change_request
+    "Change ##{last.id} deletes tenant #{tenant.name}: finish it first." if last&.tenant_step == "remove" && last.pending?
+  end
 
   def instance_refusal
     refusal = ResizeRequest.new(instance:).refusal(verb: "#{action} a volume")

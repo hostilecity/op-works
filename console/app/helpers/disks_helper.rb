@@ -30,6 +30,9 @@ module DisksHelper
     "#{name}#{', retired' unless there}"
   end
 
+  # Whether deleting it is all an unattached volume is there for: its tenant is being deleted.
+  def volume_only_goes?(volume) = (@roots_deleting ||= Tenants::Roots.deleting).include?(volume.tenant)
+
   # What there is: "1,120 GB on 31 disks, 540 GB of it used". The use is of those measured lately, said when some weren't.
   def disks_facts(rows)
     sizes = rows.filter_map { _1.system? ? _1.instance.disk_gb : _1.size_gb }

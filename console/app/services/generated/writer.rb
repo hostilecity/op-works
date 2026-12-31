@@ -127,6 +127,7 @@ module Generated
       root_file = TenantRoot::PATH.match(path)
       key_file = DeployKeyFile::PATH.match(path)
       unless path == TenantsFile::PATH || path == PersonalKeysFile::PATH || path == RemovedKeysFile::PATH || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (key_file && Tenant.networked.exists?(key: key_file[:tenant])) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
+             (VolumesFile::PATH.match?(path) && Tenants::Roots.deleting.include?(Tenants::Roots.key_at(match[:root]))) ||
              (root_file && Tenant.current.networked.exists?(key: root_file[:name]))
         raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, instance_<name>.deploy.pub, instance_<name>.deploy.old, a move's import_<name>.tf and removed_<name>.tf, " \
                                           "access_control_<name>.tf and volumes_<name>.tf files in a tenant's root, access_<name>.tf and access_tenant_<name>.tf in the network project's, " \

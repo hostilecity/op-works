@@ -53,6 +53,25 @@ RSpec.describe TenantDeletion do
   end
 
   # TENANT-CREATE: Write its root open, or merged and not applied, holds the deletion back; once ended it doesn't.
+  it "names the volumes left in it, before it starts and once it began" do
+    merged_tenants("assign")
+    volume = ->(name, tenant = "fleet") { Volume.create!(tenant:, address: "vsphere_virtual_disk.web-old_#{name}", path: "volumes/web-old/#{name}.vmdk", name:, volumes_file: "web-old", observed_at: Time.current) }
+    volume.call("other", "legacy/fleet")
+    expect(deletion.refusal).to be_nil
+    stats = volume.call("stats")
+    expect(deletion.refusal).to eq("Volume stats from web-old is left in tenant fleet: delete it on Disks first.")
+    refused = deletion
+    expect(refused.submit!(actor: operator)).to be_nil
+    expect(refused.errors[:base]).to eq([ refused.refusal ])
+    expect(tenant.reload.state).to eq("ready")
+    volume.call("logs")
+    expect(deletion.refusal).to eq("Volumes logs from web-old and stats from web-old are left in tenant fleet: delete them on Disks first.")
+    tenant.update!(state: "deleting")
+    expect(deletion.waits).to eq([ "Can't go on deleting it yet", deletion.refusal ])
+    Volume.where(tenant: "fleet").update_all(removed_at: Time.current)
+    expect([ stats.reload.removed_at.present?, deletion.waits ]).to eq([ true, nil ])
+  end
+
   it "looks up what stops it once, and again under the request lock" do
     new_tenant!("mail", state: "creating")
     looked = 0

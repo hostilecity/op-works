@@ -21,9 +21,10 @@
   <div class="ce c-full<%= " hot" if row.nearly_full? && row.filling? %>"><%= full_by || tag.span("—", class: "none") %></div>
   <% if data %><div class="ce c-data"><% if data.any? %><%= data.join(", ") %><% else %><span class="none">—</span><% end %></div><% end %>
   <div class="act c-act"><% if change %><%= link_to "See change", change_request_path(change), class: "bs", "aria-label": "See change to #{name}" %>
+    <% elsif instance.nil? && volume_only_goes?(volume) %><%= link_to "Delete", disks_list_path(filters, delete_volume: volume.id), id: "delete_volume_#{volume.id}", class: "bs", "aria-label": "Delete #{name}" %>
     <% elsif instance.nil? %><%= link_to "Attach", disks_list_path(filters, attach: volume.id), id: "attach_#{volume.id}", class: "bs", "aria-label": "Attach #{name}" %>
     <% elsif row.nearly_full? %><%= link_to "Grow", disks_tab_path(instance, dialog: "grow", volume: volume&.id), class: "bs", "aria-label": "Grow #{name} of #{instance.name}" %><% end %></div>
-  <% if change %><span></span>
+  <% if change || (instance.nil? && volume_only_goes?(volume)) %><span></span>
   <% else %>
     <%= row_menu(instance ? "#{name} on #{instance.name}" : name) do %>
       <% if instance %>

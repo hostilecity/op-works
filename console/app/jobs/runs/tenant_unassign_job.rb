@@ -54,6 +54,12 @@ module Runs
         gone << name
         step = "unassign"
       end
+      # A volume left in it keeps its root's state from being empty: Continue deleting goes on once it is gone.
+      if !drop && (why = TenantDeletion.new(tenant:).volumes_refusal)
+        run.update_columns(summary: "#{gone.to_sentence} #{gone.one? ? 'is' : 'are'} unassigned. #{why}")
+        return log.console(run.summary)
+      end
+
       Tenant.transaction do
         change = drop ? RailDrop.new(tenant:, rail: tenant.rail_for(drop.rail.posture)).advance!(actor: run.starter) : tenant.advance_deletion!(actor: run.starter)
         summary = "#{gone.to_sentence} #{gone.one? ? 'is' : 'are'} unassigned; change ##{change.id} removes #{gone.one? ? 'its VLAN device and port group' : 'their VLAN devices and port groups'}."
