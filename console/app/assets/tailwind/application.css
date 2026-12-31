@@ -871,7 +871,7 @@
   .ov .ac a:focus-visible { outline: 2px solid #1967d2; outline-offset: -3px; border-radius: 10px; }
   /* What needs the owner: the first thing on a tint, the others in a list that opens under it. */
   .ov .strip { position: relative; margin-bottom: 20px; }
-  .strip .bar { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; padding: 13px 16px; border-radius: 10px; }
+  .strip .bar { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; padding: 15px 16px 13px; border-radius: 10px; }
   .strip.rest .bar { padding-right: 190px; }
   .strip.fail :is(.bar, summary) { background: #fce8e6; }
   .strip.warn :is(.bar, summary) { background: #fef3dc; }
