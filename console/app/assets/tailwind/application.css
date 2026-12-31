@@ -823,11 +823,10 @@
   .ov small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .ov strong { font-weight: 500; }
   .ov h2 { font-size: 16px; font-weight: 500; }
-  .ov .top { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+  .ov .top { margin-bottom: 20px; }
   .ov h1 { font-size: 28px; font-weight: 500; letter-spacing: -.3px; line-height: 1.2; }
   .ov .top p { margin: 4px 0 0; color: #5f6368; }
   .ov .top p a { color: #1967d2; }
-  .ov .top .btn { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; border-radius: 8px; white-space: nowrap; }
   .ov .needs, .ov .pn { background: #fff; border: 1px solid #dde2e8; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
   .ov .you { columns: 2; column-gap: 0; column-rule: 1px solid #e9edf1; overflow: hidden; }
   .ov .you.one { columns: 1; }
@@ -866,8 +865,6 @@
   @media (max-width: 760px) {
     .ov { padding: 20px 14px 32px; }
     .ov h1 { font-size: 23px; }
-    .ov .top { flex-wrap: wrap; gap: 12px; }
-    .ov .top .btn { margin: 0; flex: 1 1 100%; justify-content: center; }
     .ov .needs { margin-bottom: 14px; }
     .ov .you a { padding: 11px 14px; }
     .ov .needs:not(.all) .you li:nth-child(n+5), .ov .more.wide { display: none; }

@@ -9,7 +9,6 @@
 <div class="ov">
   <div class="top">
     <div><h1><%= heading %></h1><% if under %><p id="unchecked"><%= under %></p><% end %></div>
-    <%= link_to new_vm_request_path, class: "btn" do %><%= icon(:plus, size: 18) %>Request instance<% end %>
   </div>
   <%= render "pages/needs_you", items: needs_you.by_urgency, all: params[:show] == "all" %>
   <div class="pair">

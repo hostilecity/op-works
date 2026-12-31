@@ -36,6 +36,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       get root_path
       expect(heading).to eq([ "Everything is running well" ])
       expect(page.at_css("#needs_you, #unchecked, .bell-badge")).to be_nil
+      expect(page.at_css("main a[href^='#{new_vm_request_path}']")).to be_nil # it is on Instances and on a tenant (owner)
 
       said = lambda do
         get root_path
