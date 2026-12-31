@@ -35,7 +35,7 @@ RSpec.describe "Console pages", :signed_in do
     expect(header.at_css("a")["href"]).to eq("/")
     expect(header.at_css("details.bell")).to be_present
     nav = page.at_css("nav[aria-label=Main]")
-    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Instances Disks Tenants Images Activity Settings])
+    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Tenants Instances Disks Images Activity Settings])
     expect(nav.css("a").pluck("href")).to all(satisfy { !_1.include?("tenant=") })
     expect(nav.at_css("a[aria-current=page]").text.strip).to eq("Images") # the query string doesn't lose the mark
     # No page outside the lists reads tenant: Images ignores it, and no link carries it on.
@@ -67,7 +67,8 @@ RSpec.describe "Console pages", :signed_in do
   it "shows the Instances actions: Request VM (P2-REQUEST) and Refresh" do
     get "/instances"
 
-    expect(response.body).to include('href="/instances/request"', "Request instance", "Refresh")
+    expect(Nokogiri::HTML(response.body).css(".ax").text.squish).to eq("Refresh Request instance")
+    expect(response.body).to include("href=\"/instances/request\"")
   end
 
   it "sends a strict content security policy with a script nonce" do

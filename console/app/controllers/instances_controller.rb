@@ -56,7 +56,8 @@ class InstancesController < ApplicationController
   require_second_factor "show_container_logs", only: :container_logs, if: -> { ContainerLogs.asks_code? }, words: -> { "see #{params[:container].to_s.first(128)}'s logs on #{@instance.name}" },
                         button: "Show logs", back: -> { instance_path(@instance, tab: "docker") }, carry: %i[container lines]
 
-  # show=stopped is an older address, and the bell's, for the ones that are off.
+  # show=stopped is an older address, and the bell's, for the ones that are off. show=attention and image=older have no
+  # filter on the page (owner, 2026-12-30): the bell, Overview and Images link to them, and Clear ends them.
   def index
     tenant = helpers.tenant_filter
     instances = Instance.current.in_tenant(tenant).to_a
@@ -73,8 +74,6 @@ class InstancesController < ApplicationController
     found = all.select { matches?(_1.instance) }
     @counts = { nil => found.size, "on" => found.count(&:running?), "off" => found.count(&:stopped?) }
     found = found.select { @filters[:power] == "on" ? _1.running? : _1.stopped? } if @filters[:power]
-    @needing_attention = found.count { _1.status.needs_you? }
-    @on_older_image = found.count { helpers.older_image?(_1.instance) }
     found = found.select { _1.status.needs_you? } if @filters[:show]
     @rows = sorted(@filters[:image] ? found.select { helpers.older_image?(_1.instance) } : found)
     @images = Image.where(ova_path: @rows.filter_map { _1.instance.ovf_path }.uniq).index_by(&:ova_path)

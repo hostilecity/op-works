@@ -7,20 +7,19 @@
   <%= render layout: "shared/page_top", locals: { title: "Tenants", facts_id: "tenants_total", beside: true,
         facts: "#{pluralize(@list.instances, "instance")} in #{@list.networks == @list.rows.size ? pluralize(@list.networks, "isolated network") : pluralize(@list.rows.size, "tenant")}" } do %>
     <% if (refusal = TenantRequest.short_refusal) %><%# The page says it in full. %><%= link_to refusal, setup_step_path(first_run.missing(:tenant)) || new_tenant_path, class: "act-why", id: "create_tenant_refused" %>
-    <% else %><%= link_to new_tenant_path, class: "btn" do %><%= icon(:plus, size: 18) %>Create tenant<% end %><% end %>
+    <% else %><%= link_to new_tenant_path, class: "btn" do %><%= icon(:plus, size: 18) %><%= shorter_on_a_phone "Create", "tenant" %><% end %><% end %>
   <% end %>
   <% if @list.rows.empty? %>
     <div class="blank" id="no_tenants"><strong>No tenants yet</strong><small>A tenant is a group of instances with its own network.</small></div>
   <% else %>
-    <%= render "shared/filter_row", url: tenants_path, id: "tenant_filters", keep: @filters.slice(:posture, :show),
+    <%= render "shared/filter_row", url: tenants_path, id: "tenant_filters", keep: @filters.slice(:posture),
           search: { value: @filters[:q], placeholder: "Find a tenant, instance or address", id: "tenant_filter" },
-          segments: { label: "Network", items: [ [ nil, "All" ], *Tenants::POSTURES.map { [ _1, _1.capitalize ] } ].map { |posture, label| [ label, tenants_list_path(@filters, posture:), @counts[posture], @filters[:posture] == posture ] } },
-          toggles: [ { label: "Needs attention", path: tenants_list_path(@filters, show: ("attention" unless @filters[:show])), count: @needing_attention, on: @filters[:show], id: "needs_attention" } ] %>
+          segments: { label: "Network", items: [ [ nil, "All" ], *Tenants::POSTURES.map { [ _1, _1.capitalize ] } ].map { |posture, label| [ label, tenants_list_path(@filters, posture:), @counts[posture], @filters[:posture] == posture ] } } %>
     <% if @rows.empty? %>
       <div class="blank" id="no_match"><strong>Nothing matches</strong><%= link_to "Show all", tenants_path, class: "text-primary" %></div>
     <% else %>
       <%= list_columns "c-tn", "Tenant", "Instances", "Reserved", "Public addresses", "Status" %>
-      <ul class="list" role="list">
+      <ul class="list rows" role="list">
         <% @rows.each do |row| %><%= render "tenants/row", row: %><% end %>
       </ul>
     <% end %>

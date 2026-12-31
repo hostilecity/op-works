@@ -30,6 +30,22 @@ RSpec.describe "Instances list", type: :system do
     page.driver.browser.resize(width: 1400, height: 900)
   end
 
+  # What is under the middle of a part: the row's own link, or its status's.
+  UNDER = <<~JS.freeze # rubocop:disable Lint/ConstantDefinitionInBlock, RSpec/LeakyConstantDeclaration
+    (part => { part.scrollIntoView({ block: "center" }); const at = part.getBoundingClientRect(), found = document.elementFromPoint(at.left + 8, at.top + at.height / 2); return found.closest("a").className.split(" ")[0] })
+  JS
+
+  it "has compact rows on a phone, where the name opens the instance and the status what is wrong (LISTS-PHONE)" do
+    page.driver.browser.resize(width: 390, height: 844)
+    row = "document.querySelector('.rows .tn:has(a.stt)')"
+    expect(page.evaluate_script("[#{UNDER}(#{row}.querySelector('strong')), #{UNDER}(#{row}.querySelector('.stt > span > span')), #{UNDER}(#{row}.querySelector('.why')), #{UNDER}(#{row}.querySelector('.ph'))]")).to eq(%w[hit stt hit hit])
+    expect(find("#instance_#{Instance.find_by!(name: "web-1").id}").text.squish).to eq("web-1 Healthy shop · 2 vCPU · 4 GB · 40 GB")
+    expect([ 390, 320 ].map { rows_apart?(_1) }).to eq([ true, true ])
+    expect(find(".ax").text.squish).to eq("Refresh Request")
+    page.driver.browser.resize(width: 1400, height: 900)
+    expect(page).to have_no_css(".ph").and have_link("Request instance")
+  end
+
   it "opens a row's menu in reach, the last row's too, and closes it with Escape" do
     within("#instance_#{Instance.find_by!(name: "web-1").id}") do
       find("summary").click

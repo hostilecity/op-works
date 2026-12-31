@@ -46,11 +46,11 @@ Agreed with him too:
 5. Not read yet, Off, or Healthy.
 
 - Under it is what more to say, "off" for an instance that is off too, whatever the status is (owner, 2026-12-26), and "2 more" when more is wrong. All of it is on the instance's page. Suspended, or a state nobody knows, comes before another warning.
-- **Needs attention** shows 1, 2 and 4. An instance that is off isn't among them: Off shows it.
+- **The Needs attention and Update available filters** are gone (owner, 2026-12-30). The bell and Overview still link to the instances that need a look (1, 2 and 4), and Images to those on an older image: Clear ends that. An instance that is off isn't among the first: Off shows it.
 - **Sorting** is on the heads: Instance, Size and Status, which is the order without a choice, the most pressing first.
 - **The row's menu** has Reboot, Resize, Services and Retire, as before.
 - Its lock, and Maintenance, are beside its name and tenant.
-- **Beside the menu there is less room.** From 1300 px down the system goes, from 1160 px the size, and from 960 px rows are cards.
+- **Beside the menu there is less room.** From 1300 px down the system goes, from 1160 px the size, and from 960 px rows are compact ([lists-phone.md](lists-phone.md)); the other lists' are cards.
 - Its DNS name is on its page and on the address, on hover. When it was read is on its page.
 
 ## Disks, as built

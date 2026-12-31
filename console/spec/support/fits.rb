@@ -12,7 +12,7 @@ module Fits
       for (const row of document.querySelectorAll(".tl .tn")) {
         const box = row.getBoundingClientRect(), parts = [...row.children].filter((part) => !part.matches(".hit") && seen(part))
         for (const part of parts) for (const inner of [part, ...part.querySelectorAll("*")]) if (seen(inner) && inner.getBoundingClientRect().right > box.right + 1) wrong.push(`${part.className} leaves its row`)
-        if (getComputedStyle(row).display == "grid") parts.slice(1).forEach((part, i) => {
+        if (getComputedStyle(row).display == "grid" && !(row.closest(".rows") && window.innerWidth <= 960)) parts.slice(1).forEach((part, i) => {
           const before = Math.max(...[...parts[i].querySelectorAll("*")].filter(seen).map((each) => each.getBoundingClientRect().right))
           if (before > part.getBoundingClientRect().left + 1) wrong.push(`${parts[i].className} runs into ${part.className}`)
         })
@@ -20,6 +20,17 @@ module Fits
       return [...new Set(wrong)]
     })()
   JS
+
+  # On a phone a compact row's parts are stacked: its name, its status and its menu or arrow stay beside each other.
+  def rows_apart?(width)
+    page.driver.browser.resize(width:, height: 844)
+    page.evaluate_script(<<~JS)
+      [...document.querySelectorAll(".rows .tn")].every(row => {
+        const [name, said, end] = ["strong", ".stt > span > span", ".mr, .chev"].map(part => row.querySelector(part).getBoundingClientRect())
+        return name.right <= said.left && said.right <= end.left
+      })
+    JS
+  end
 
   def expect_to_fit
     found = WIDTHS.index_with do |width|

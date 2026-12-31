@@ -16,14 +16,14 @@ The owner approved the redrawn list on 2026-12-23: "Tenant screen looks great". 
 | Public addresses | The first, and how many more, or "None" |
 | Status | One, the most pressing |
 
-The row opens the tenant. An address opens itself. On a phone each row is a card, with the status under the name.
+The row opens the tenant. An address opens itself, where the row shows it. On a phone the rows are compact ([lists-phone.md](lists-phone.md)).
 
 - **The blocks have words too,** for a screen reader: colour alone says nothing.
 - **A legacy tenant** is a row like any other, with its Legacy tag. It has no /28, so no blocks.
 
 ## Above the list
 
-How many instances and networks there are; Create tenant; a search by tenant, instance or address; All, Public, Protected and Private; Needs attention. Each has its count.
+How many instances and networks there are; Create tenant; a search by tenant, instance or address; All, Public, Protected and Private, each with its count. The Needs attention filter it had is gone (owner, 2026-12-30).
 
 ## What leaves the list
 
@@ -41,7 +41,7 @@ How many instances and networks there are; Create tenant; a search by tenant, in
 4. Not ready yet, then an instance's warning, then an instance last read three days ago or more ("Last read 9 days ago"), then two places left or fewer.
 5. Not read yet, All off, Ready (no instance), or Healthy. An empty legacy tenant says that it can be deleted.
 
-Needs attention shows 1, 2 and 4. **An instance that is off isn't a failure here:** its block and "1 off" say so, as drawn.
+The filter it had, Needs attention, showed 1, 2 and 4. **An instance that is off isn't a failure here:** its block and "1 off" say so, as drawn.
 
 - **Places** count what `Tenant#vm_count` counts, so an instance that is requested or moving here takes one, "on the way", and so does one that a legacy tenant of the same name still has on this network.
 - **Public addresses** are the hostnames in the services files. A tunnel's belong to the tenant of the instance they lead to, not to the tunnel's.
