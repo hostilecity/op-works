@@ -26,8 +26,6 @@
           segments: { label: "Power", items: [ [ nil, "All" ], %w[on Running], %w[off Off] ].map { |power, label| [ label, instances_list_path(@filters, power:), @counts[power], @filters[:power] == power ] } },
           selects: [ { name: :tenant, label: "Tenant", options: tenant_filter_options(tenant, any: "Any tenant"), id: "instance_tenant" },
                      { name: :os, label: "System", options: options_for_select([ [ "Any system", "" ] ] + instance_os_options, @filters[:os].to_s), id: "instance_os" } ],
-          toggles: [ { label: "Needs attention", path: instances_list_path(@filters, show: ("attention" unless @filters[:show])), count: @needing_attention, on: @filters[:show], id: "needs_attention" },
-                     ({ label: "Update available", path: instances_list_path(@filters, image: ("older" unless @filters[:image])), count: @on_older_image, on: @filters[:image], id: "older_image", dot: :off } if @on_older_image.positive? || @filters[:image]) ].compact,
           clear: (instances_path if @filters.slice(:tenant, :q, :os, :power, :show, :image).compact.any?) %>
     <% if @rows.empty? %>
       <div class="blank" id="no_match"><strong>Nothing matches</strong><%= link_to "Show all", instances_path(tenant: (tenant if @filters.slice(:q, :os, :power, :show, :image).compact.any?)), class: "text-primary" %></div>

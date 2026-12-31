@@ -1685,7 +1685,7 @@
   goal: "Tenants says at a glance what each tenant is, how full it is, what it reserves, what is public and what needs you, and leaves out what isn't about a tenant."
   done:
   - "The built list matches tenants-v2.html, which the owner approved on 2026-12-23, at 1400 and 390 px."
-  - "Search finds a tenant by its name, an instance or an address; the network filter and Needs attention narrow the list, without JavaScript too."
+  - "Search finds a tenant by its name, an instance or an address; the network filter narrows the list, without JavaScript too."
   - "It reads only what the console has recorded, in as many queries however many tenants there are; every action the old list had is still reachable, and the room left is on Create tenant."
   blocked_by: [TENANT-RENAME]
 

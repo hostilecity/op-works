@@ -312,7 +312,8 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       dump("list")
       badges = page.css(".tn").to_h { [ _1.at_css("strong").text.squish, _1.at_css(".who small .attention-chip")&.text ] }
       expect(badges).to eq("web-1" => "Maintenance", "db-1" => nil, "tunnel-1" => nil)
-      expect(page.at_css("#needs_attention").text.squish).to eq("Needs attention0")
+      get instances_path(show: "attention")
+      expect(page.css(".tn")).to be_empty
     end
 
     it "is turned off from the tunnel's Routes too, for a retired instance's hostname as well" do

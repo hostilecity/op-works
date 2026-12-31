@@ -23,7 +23,7 @@ The row opens the tenant. An address opens itself. On a phone each row is a card
 
 ## Above the list
 
-How many instances and networks there are; Create tenant; a search by tenant, instance or address; All, Public, Protected and Private; Needs attention. Each has its count.
+How many instances and networks there are; Create tenant; a search by tenant, instance or address; All, Public, Protected and Private, each with its count. The Needs attention filter it had is gone (owner, 2026-12-30).
 
 ## What leaves the list
 

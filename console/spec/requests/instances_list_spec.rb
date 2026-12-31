@@ -62,17 +62,16 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     instance("web-1", ovf_path: current)
     instance("by-hand")
     get instances_path
-    expect(page.at_css("#older_image")).to be_nil # nothing to update to yet
     expect(item("db-1").text.squish).to include("11 weeks old")
 
     Image.find_by!(ova_path: current).update!(promoted_at: Time.current)
     get instances_path
-    expect(text("#older_image")).to eq("Update available1")
+    expect(page.css(".tools .need")).to be_empty # no filter for it (owner, 2026-12-30)
     expect(item("db-1").text.squish).to include("Debian 13 Update available")
     expect(item("web-1").text).to include("This week's image")
-    get page.at_css("#older_image")["href"]
+    get instances_path(image: "older") # as Images links to it
     expect(names).to eq([ "db-1" ])
-    expect([ page.at_css("#older_image")["aria-current"], page.at_css(".tools .clear")["href"] ]).to eq([ "true", instances_path ])
+    expect(page.at_css(".tools .clear")["href"]).to eq(instances_path)
     expect(page.at_css(".tools input[name=image]")["value"]).to eq("older") # a search keeps it
 
     get images_path
@@ -82,7 +81,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(names).to eq([ "db-1" ])
     Instance.find_by!(name: "db-1").update!(ovf_path: current)
     get instances_path(image: "older")
-    expect([ text("#no_match strong"), text("#older_image") ]).to eq([ "Nothing matches", "Update available0" ])
+    expect(text("#no_match strong")).to eq("Nothing matches")
     get images_path
     expect(page.css("a[href*='image=older']")).to be_empty
   end
@@ -96,7 +95,6 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     Image.find_by!(ova_path: newer).update!(promoted_at: 1.day.ago)
     Image.find_by!(ova_path: older).update!(promoted_at: Time.current)
     get instances_path
-    expect(page.at_css("#older_image")).to be_nil
     expect(item("web-1").text + item("by-hand").text).not_to include("Update available")
     get images_path
     expect(page.css("a[href*='image=older']")).to be_empty
@@ -107,7 +105,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
 
     Instance.find_by!(name: "by-hand").update!(guest_id: ImageFamilies.fetch("debian13").guest_id) # its system is known now, its image's date isn't
     get instances_path
-    expect([ text("#older_image"), item("by-hand").text.squish ]).to match([ "Update available1", include("Update available") ])
+    expect(item("by-hand").text).to include("Update available")
     get instance_path(Instance.find_by!(name: "by-hand"), tab: "settings")
     expect(text("#rebuild_image_state")).to eq("Update available")
   end
@@ -143,7 +141,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(item("stats-db").at_css(".ce.mono")["title"]).to eq("stats-db-vm.example.net")
     expect(item("ledger-db").at_css("strong").text.squish).to eq("ledger-db Protected: can't be retired or shrunk")
     expect(segments).to eq([ [ "All7", "true" ], [ "Running5", nil ], [ "Off1", nil ] ])
-    expect(text("#needs_attention")).to eq("Needs attention3")
+    expect(page.css(".tools .need")).to be_empty # no Needs attention filter (owner, 2026-12-30)
     expect(page.at_css("main").text).not_to match(/Terraform|vSphere|git|Not installed/) # its words are about instances
   end
 
@@ -327,7 +325,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     troubled("cache", tenant: "legacy/shadetree")
     get instances_path(show: "attention")
     expect(names).to eq(%w[cache]) # one that is off isn't in trouble for that
-    expect([ page.at_css("#needs_attention")["aria-current"], page.at_css("#needs_attention")["href"] ]).to eq([ "true", instances_path ])
+    expect(page.at_css(".tools .clear")["href"]).to eq(instances_path)
     get instances_path(power: "on", show: "attention")
     expect(page.css("#instance_filters input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to eq("power" => "on", "show" => "attention")
     [ { power: "off" }, { show: "stopped" } ].each do |off|

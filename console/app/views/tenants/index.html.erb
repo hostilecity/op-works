@@ -12,10 +12,9 @@
   <% if @list.rows.empty? %>
     <div class="blank" id="no_tenants"><strong>No tenants yet</strong><small>A tenant is a group of instances with its own network.</small></div>
   <% else %>
-    <%= render "shared/filter_row", url: tenants_path, id: "tenant_filters", keep: @filters.slice(:posture, :show),
+    <%= render "shared/filter_row", url: tenants_path, id: "tenant_filters", keep: @filters.slice(:posture),
           search: { value: @filters[:q], placeholder: "Find a tenant, instance or address", id: "tenant_filter" },
-          segments: { label: "Network", items: [ [ nil, "All" ], *Tenants::POSTURES.map { [ _1, _1.capitalize ] } ].map { |posture, label| [ label, tenants_list_path(@filters, posture:), @counts[posture], @filters[:posture] == posture ] } },
-          toggles: [ { label: "Needs attention", path: tenants_list_path(@filters, show: ("attention" unless @filters[:show])), count: @needing_attention, on: @filters[:show], id: "needs_attention" } ] %>
+          segments: { label: "Network", items: [ [ nil, "All" ], *Tenants::POSTURES.map { [ _1, _1.capitalize ] } ].map { |posture, label| [ label, tenants_list_path(@filters, posture:), @counts[posture], @filters[:posture] == posture ] } } %>
     <% if @rows.empty? %>
       <div class="blank" id="no_match"><strong>Nothing matches</strong><%= link_to "Show all", tenants_path, class: "text-primary" %></div>
     <% else %>

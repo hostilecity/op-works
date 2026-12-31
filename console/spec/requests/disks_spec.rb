@@ -105,7 +105,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
 
   it "is in the main navigation, below Instances" do
     get disks_path
-    expect(page.css("nav[aria-label=Main] a").map(&:text).map(&:strip).first(3)).to eq(%w[Overview Instances Disks])
+    expect(page.css("nav[aria-label=Main] a").map(&:text).map(&:strip).first(4)).to eq(%w[Overview Tenants Instances Disks])
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.strip).to eq("Disks")
   end
 

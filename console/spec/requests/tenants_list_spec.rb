@@ -100,15 +100,11 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
     expect([ blocks("analytics"), blocks("media") ]).to eq([ "ro-----------", "-------------" ])
     expect(page.css(".tn .hit").map { [ _1["href"], _1["aria-label"] ] }.last).to eq([ tenant_path("shop"), "Open shop" ])
     expect(page.css(".segs a").map { _1.text.squish }).to eq(%w[All6 Public3 Protected2 Private1])
-    expect(text("#needs_attention")).to eq("Needs attention3")
+    expect(page.css(".tools .need")).to be_empty # no Needs attention filter (owner, 2026-12-30)
     expect(page.at_css("main").text).not_to match(/Terraform|VLAN|OPNsense|root/) # its words are about tenants
-
-    get tenants_path(show: "attention")
-    dump("attention")
-    expect(names).to eq(%w[analytics build shop])
   end
 
-  it "narrows by a search, a posture and Needs attention, together, and says when nothing matches" do
+  it "narrows by a search and a posture, together, and says when nothing matches" do
     tenant!("shop")
     tenant!("lab", posture: "private")
     vm("web-1", ipv4: "10.28.192.4")
@@ -121,11 +117,10 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
     expect(page.at_css("#tenant_filter")["value"]).to eq("bench.example.net")
     expect(page.css(".segs a").map { _1.text.squish }).to eq(%w[All1 Public0 Protected0 Private1])
     expect(page.css(".segs a").last["href"]).to eq(tenants_path(q: "bench.example.net", posture: "private"))
-    get tenants_path(posture: "private", show: "attention")
+    get tenants_path(posture: "private")
     expect(names).to eq(%w[lab])
-    expect(page.css("#tenant_filters input[type=hidden]").map { [ _1["name"], _1["value"] ] }).to eq([ %w[posture private], %w[show attention] ]) # a search keeps them
-    expect(page.css(".tools [aria-current=true]").map { _1.text.squish }).to eq(%w[Private1] + [ "Needs attention1" ])
-    expect(page.at_css("#needs_attention")["href"]).to eq(tenants_path(posture: "private"))
+    expect(page.css("#tenant_filters input[type=hidden]").map { [ _1["name"], _1["value"] ] }).to eq([ %w[posture private] ]) # a search keeps it
+    expect(page.css(".tools [aria-current=true]").map { _1.text.squish }).to eq(%w[Private1])
     get tenants_path(posture: "bogus", show: "bogus")
     expect(names.size).to eq(6)
     get tenants_path(q: "nowhere")
@@ -262,7 +257,7 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       Run.create!(job_type:, parameters: { "tenant" => "shop", "step" => step }, root: "shop", state:, **(state == "running" ? { heartbeat_at: Time.current } : { failure_reason: "error", finished_at: Time.current }), **Run.starter_columns(operator))
     end
 
-    def attention = text("#needs_attention")[/\d+/].to_i
+    def attention = page.css(".tn .stt").count { _1["class"].split.intersect?(%w[bad wait warn]) }
 
     it "is what its setting up waits for, before Setting up" do
       shop = Tenant.find_by!(key: "shop")
