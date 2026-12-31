@@ -41,7 +41,7 @@ How many instances and networks there are; Create tenant; a search by tenant, in
 4. Not ready yet, then an instance's warning, then an instance last read three days ago or more ("Last read 9 days ago"), then two places left or fewer.
 5. Not read yet, All off, Ready (no instance), or Healthy. An empty legacy tenant says that it can be deleted.
 
-Needs attention shows 1, 2 and 4. **An instance that is off isn't a failure here:** its block and "1 off" say so, as drawn.
+The filter it had, Needs attention, showed 1, 2 and 4. **An instance that is off isn't a failure here:** its block and "1 off" say so, as drawn.
 
 - **Places** count what `Tenant#vm_count` counts, so an instance that is requested or moving here takes one, "on the way", and so does one that a legacy tenant of the same name still has on this network.
 - **Public addresses** are the hostnames in the services files. A tunnel's belong to the tenant of the instance they lead to, not to the tunnel's.

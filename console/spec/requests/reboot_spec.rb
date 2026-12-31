@@ -224,8 +224,9 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       get instances_path
       dump("list")
       expect(page.at_css("#instance_#{web.id} .stt").then { [ _1["class"], _1.text.squish ] }).to eq([ "stt run", "Rebooting" ])
-      expect(page.at_css("#needs_attention")).to be_nil
       expect(page.css("#instance_#{web.id} .mr a").map(&:text)).to eq(%w[Resize Services Retire])
+      get instances_path(show: "attention")
+      expect(page.at_css("#instance_#{web.id}")).to be_nil # it needs no look for that
     end
 
     it "says it waits for a check that reads the instance" do
