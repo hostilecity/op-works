@@ -1,0 +1,20 @@
+/* The Overview with one strip for what needs the owner (OVERVIEW-STRIP). On top of ubi-request.css. */
+.ov .top{margin-bottom:20px}.ov .calm{display:flex;align-items:center;gap:8px;margin:8px 0 0;color:#3c4043}
+.ov .sev{flex:none;display:block;width:20px;height:20px}.ov .pair{margin:0}
+.strip{position:relative;margin-bottom:20px}
+.strip .bar{display:flex;align-items:center;gap:12px;min-height:48px;padding:7px 16px;box-sizing:border-box;border-radius:10px}
+.strip.rest .bar{padding-right:190px}
+.strip.fail :is(.bar,summary){background:#fce8e6}.strip.warn :is(.bar,summary){background:#fef3dc}.strip.wait :is(.bar,summary){background:#e8f0fe}
+.strip .say{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;min-width:0;line-height:1.4;overflow-wrap:anywhere}.strip .say>span{color:#3c4043}
+.strip .say a{margin-left:6px;font-weight:500;color:#174ea6;text-decoration:underline;text-underline-offset:3px}
+.strip summary{position:absolute;top:7px;right:8px;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:6px;font-weight:500;color:#202124;cursor:pointer;list-style:none;white-space:nowrap}
+.strip summary::-webkit-details-marker{display:none}.strip summary:hover{text-decoration:underline}
+.strip details[open] summary svg{transform:rotate(180deg)}
+.strip ul{list-style:none;margin:0;padding:6px 16px 0}.strip li+li{border-top:1px solid #e9edf1}
+.strip .row{display:flex;align-items:flex-start;gap:12px;padding:11px 0;line-height:1.4;color:#202124;text-decoration:none}.strip .row>span:not(.sr-only){flex:1;min-width:0;overflow-wrap:anywhere}
+.strip .act{font-weight:500;color:#1967d2;white-space:nowrap}.strip .row:hover .act{text-decoration:underline}
+.strip :is(a,summary):focus-visible{outline:2px solid #1967d2;outline-offset:2px;border-radius:6px}
+@media(max-width:760px){
+.strip .bar,.strip.rest .bar{align-items:flex-start;padding:12px 14px}.strip .say{flex:1;flex-direction:column;gap:2px}.strip .say a{margin:4px 0 0;padding:6px 0}
+.strip.rest .bar{border-radius:10px 10px 0 0;padding-bottom:0}.strip summary{position:static;height:48px;padding:0 14px 4px 46px;border-radius:0 0 10px 10px}
+.strip ul{padding:6px 14px 0}}

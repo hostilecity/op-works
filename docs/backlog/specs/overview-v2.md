@@ -2,6 +2,8 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-1.4, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21).
 
+**Changed by [OVERVIEW-STRIP](overview-strip.md) (2026-12-31):** the title is "Overview", and what needs him is one strip that opens to the rest, not a counted heading over a box of rows. What counts, its order and its words stay.
+
 ## Approved
 
 The owner approved it on 2026-12-23: "Yeah it's great". Mockups: [`overview-v2.html`](../../mockups/console/overview-v2.html), with [nothing to do](../../mockups/console/overview-v2-clear.html), [two things](../../mockups/console/overview-v2-two.html) and [more than eight](../../mockups/console/overview-v2-many.html). They supersede `overview.html`.
