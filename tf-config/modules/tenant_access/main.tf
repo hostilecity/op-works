@@ -10,9 +10,6 @@
 #   - A target of a rule from a tenant, a legacy /24 or a VM on one is a pass rule on the source's interface, to the
 #     VM's host alias and the port's alias, keyed by the target's id (a migrated target keeps its old grant's id, so its
 #     filter moves instead of being made again). A legacy VM source is a host alias of the target's own.
-#   - The VPN is a network too, with the owner's own interface for it and no VM (ADR 0024 as amended 2026-12-30): its source is
-#     that interface's net, which OPNsense takes from the addresses on it. An interface with a gateway would send the answers
-#     to that gateway (reply-to), so those rules turn it off.
 #   - A target of a rule from the internet (a public tenant only, ADR 0024) is a port forward on WAN from its own WAN
 #     port to the VM and the port's first port, with its pass rule.
 #   - An opening is a pass rule between two of the tenant's own rails (ADR 0026), from the one in front to a port exposed
@@ -49,8 +46,7 @@ locals {
     t.from == "network" ? lookup(var.interfaces, t.source, "") :
     lookup(var.interfaces, coalesce(t.source_network, "-"), "")
   ) }
-  from_vpn = [for id, t in local.filtered : id if t.from == "network" && t.source == "vpn"]
-  egress   = { for e in var.egress : e.id => e }
+  egress = { for e in var.egress : e.id => e }
 }
 
 resource "opnsense_firewall_alias" "hosts" {
@@ -92,14 +88,13 @@ resource "opnsense_firewall_filter" "targets" {
     action    = "pass"
     direction = "in"
     protocol  = local.ports["${each.value.vm}/${each.value.port}"].protocol
-    # A tenant's /28 alias, a legacy network's or the VPN's interface net, or the legacy VM's own alias.
+    # A tenant's /28 alias, a legacy network's interface net, or the legacy VM's own alias.
     source = { net = each.value.from == "tenant" ? try(var.tenants[each.value.source].alias, "") : (each.value.from == "network" ? local.interface[each.key] : opnsense_firewall_alias.sources[each.key].name) }
     destination = {
       net  = opnsense_firewall_alias.hosts[each.value.vm].name
       port = opnsense_firewall_alias.ports["${each.value.vm}/${each.value.port}"].name
     }
   }
-  source_routing = contains(local.from_vpn, each.key) ? { disable_reply_to = true } : null
 }
 
 resource "opnsense_firewall_nat_port_forward" "internet" {

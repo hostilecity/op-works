@@ -78,7 +78,7 @@ The console's pages come through the Cloudflare tunnel (cloudflared on lb). They
 - **OPNsense's GUI,** for Kea's leases, Unbound and the rules. The move doesn't change it.
 - **SSH to the console VM.** Before the move, as you do today (`C` below). After the restart, at its new address, `10.27.192.18` to `10.27.192.30`:
   - from a host on the legacy protected /24, which reaches every tenant through the LAN rule above: `ssh -J "$J" engineer@<new address>`;
-  - from the VPN directly only if your VPN interface's rules in OPNsense pass traffic to `10.27.192.16/28`. The console writes a rule there only when you add an inbound rule from **VPN** (ADR 0024), and never for SSH by itself; if you're not sure, use the jump.
+  - from the VPN directly only if your VPN interface's rules in OPNsense pass traffic to `10.27.192.16/28`. The console never writes rules on the VPN interface; if you're not sure, use the jump.
 - **Your laptop** for every Terraform step. Never the console VM or a shell in its containers.
 
 ## Before you start

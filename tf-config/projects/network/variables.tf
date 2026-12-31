@@ -20,24 +20,9 @@ variable "opnsense_api_secret" {
 # owner keeps (docs/runbooks/console-setup.md). The access files use them for every rule.
 
 variable "network_interfaces" {
-  description = "OPNsense's interface for each network: public, protected and private, and vpn, the owner's VPN, which rules may come from."
+  description = "OPNsense's interface for each network: public, protected and private."
   type        = map(string)
   default     = {}
-  # A group's net, such as wireguard's or openvpn's, isn't one to rely on (OPNsense's docs).
-  validation {
-    condition     = can(regex("^opt[0-9]+$", lookup(var.network_interfaces, "vpn", "opt0")))
-    error_message = "network_interfaces.vpn is the VPN's own interface (Interfaces, Assignments: opt and a number), not a group's."
-  }
-  # Another network's interface would let that network in under the VPN's name: a legacy network's, WAN's, or a tenant's. Checked at
-  # every plan, so also when a tenant is given the number later.
-  validation {
-    condition = !contains(concat(
-      [for name, on in var.network_interfaces : on if name != "vpn"],
-      [for tenant in values(var.tenants) : tenant.interface if tenant.interface != null],
-      [var.wan_interface]
-    ), lookup(var.network_interfaces, "vpn", ""))
-    error_message = "network_interfaces.vpn is another network's interface: a tenant's (tf-config/generated/tenants.tfvars), WAN's or a legacy network's. Set it to the VPN's own (Interfaces, Assignments)."
-  }
 }
 
 variable "wan_interface" {

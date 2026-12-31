@@ -43,7 +43,7 @@ class TenantRules
   def posture = (@posture ||= AccessPosture.new(tenant: legacy? ? nil : tenant))
 
   # Why no rule can be from a source, on any of its rails, or nil. source_tenant: a tenant, or one of its rails.
-  def source_refusal(kind, source_tenant: nil, source: nil) = AccessPosture.refusal(tenant, kind, source_tenant:, source:)
+  def source_refusal(kind, source_tenant: nil) = AccessPosture.refusal(tenant, kind, source_tenant:)
 
   def form = (@form ||= TenantAccessRequest.new(tenant:))
 
@@ -160,10 +160,7 @@ class TenantRules
     when "tenant"
       source = TenantRail.by_key(rule["source"])
       [ :tenant, "Tenant #{TenantRail.label(rule['source'])}", source ? "#{source.posture} · #{source.subnet}/28" : "tenant" ]
-    when "network"
-      return [ :network, VpnNetwork::LABEL, VpnNetwork::DETAIL ] if VpnNetwork.source?(rule)
-
-      [ :network, "Legacy #{rule['source']} /24", Tenants.legacy_subnet(rule["source"]) || "every instance on it" ]
+    when "network" then [ :network, "Legacy #{rule['source']} /24", Tenants.legacy_subnet(rule["source"]) || "every instance on it" ]
     when "instance" then [ :instance, rule["source"].to_s, "legacy instance · #{rule['source_network'] || 'unknown'} /24" ]
     else [ :internet, "Internet", "port forwards from WAN" ]
     end

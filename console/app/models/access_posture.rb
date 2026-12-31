@@ -3,8 +3,8 @@
 # console says it (ADR 0024, amending ADR 0021 section 2; owner, 2026-12-15): TenantAccessRequest, the generated access files
 # and a move into a tenant read it here; modules/access and modules/tenant enforce the same in the network project.
 #
-#   public     takes any tenant, the VPN, the legacy /24s and VMs on them, and the internet (port forwards); HTTP/HTTPS out built in
-#   protected  takes any tenant, the VPN, the legacy /24s and VMs on them, never the internet; outbound by rule only
+#   public     takes any tenant, the legacy /24s and VMs on them, and the internet (port forwards); HTTP/HTTPS out built in
+#   protected  takes any tenant, the legacy /24s and VMs on them, never the internet; outbound by rule only
 #   private    takes only protected tenants; outbound by rule only
 #
 # Whatever the posture, a tenant keeps DNS to its gateway, time (NTP, NTS-KE) to its gateway and to anywhere that is no
@@ -56,8 +56,8 @@ class AccessPosture
 
   # What refuses a source on every rail of a tenant's, so that no rule can be from it, or nil. source_tenant: a Tenant, or one of
   # its rails.
-  def self.refusal(tenant, from, source_tenant: nil, source: nil)
-    refusals = tenant.all_rails.map { |rail| new(tenant:, rail:).source_refusal(from, source_tenant:, source:) }
+  def self.refusal(tenant, from, source_tenant: nil)
+    refusals = tenant.all_rails.map { |rail| new(tenant:, rail:).source_refusal(from, source_tenant:) }
     refusals.first if refusals.all?
   end
 
@@ -75,15 +75,15 @@ class AccessPosture
   # internet), and for a tenant source, from that tenant. A VM on a legacy /24 takes every kind, as before tenants.
   def accepts?(from, source_tenant: nil) = legacy? || self.class.takes?(posture, from, source_posture: source_tenant&.posture)
 
-  # Why a source can't be picked, in one line, or nil when it can. source: a network's key.
-  def source_refusal(from, source_tenant: nil, source: nil)
+  # Why a source can't be picked, in one line, or nil when it can.
+  def source_refusal(from, source_tenant: nil)
     if from.to_s == "tenant" && tenant && source_tenant && TenantRail.tenant_of(source_tenant.key) == tenant.key
       return tenant.several_rails? ? "Same tenant: expose the port instead." : "Same tenant: already allowed."
     end
     return nil if accepts?(from, source_tenant:)
     return internet_refusal if from.to_s == "internet"
     return "#{source_tenant&.posture.to_s.capitalize}: #{posture} never takes traffic from #{source_tenant&.posture} tenants." if from.to_s == "tenant"
-    return "#{posture.capitalize} takes only #{TENANT_SOURCES[posture].join(' or ')} tenants.#{' Move the source into one first.' unless source == VpnNetwork::KEY}" if TENANT_SOURCES.key?(posture)
+    return "#{posture.capitalize} takes only #{TENANT_SOURCES[posture].join(' or ')} tenants. Move the source into one first." if TENANT_SOURCES.key?(posture)
 
     "#{posture.capitalize} doesn't take this kind of source."
   end

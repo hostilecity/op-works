@@ -1,6 +1,6 @@
 # ADR 0024: Tenant postures: web egress for public only, private takes protected tenants
 
-- Status: Accepted (for section 5, see the end of this line). The owner decided the posture rules on 2026-12-15 (ACCESS-V3) and approved this ADR with the pull request that carries them out, #279 (ACCESS-V3 part 2), merged by the owner on 2026-12-16 and applied: tenant shadetree, protected, has no web egress and reaches out only through its rules (#139's audit, 2026-12-21). Section 5 (lb and the runner in public tenants of their own): the owner, 2026-12-23, offered these tenants: "ill do that". LEGACY-TENANT-MOVES (#357) has what is left. Sections 1 to 3 are amended by [ADR 0026](0026-tenant-rails.md) (owner, 2026-12-28: exposed ports are open between a tenant's rails). **Section 1 takes one more source, the owner's VPN** (owner, 2026-12-30; see its end).
+- Status: Accepted (for section 5, see the end of this line). The owner decided the posture rules on 2026-12-15 (ACCESS-V3) and approved this ADR with the pull request that carries them out, #279 (ACCESS-V3 part 2), merged by the owner on 2026-12-16 and applied: tenant shadetree, protected, has no web egress and reaches out only through its rules (#139's audit, 2026-12-21). Section 5 (lb and the runner in public tenants of their own): the owner, 2026-12-23, offered these tenants: "ill do that". LEGACY-TENANT-MOVES (#357) has what is left. Sections 1 to 3 are amended by [ADR 0026](0026-tenant-rails.md) (owner, 2026-12-28: exposed ports are open between a tenant's rails). Section 1's amendment of 2026-12-30, the owner's VPN as a source, is withdrawn (owner, 2026-12-31; see its end).
 - Decision issue: ACCESS-V3 (#270)
 - Requirements: `FR-6.3`, `FR-6.6`, `FR-6.7`, `AC-6.5`
 - Amends: [ADR 0021](0021-tenants-one-vlan-each.md) section 2 ("Grant sources by posture") and the HTTP-and-HTTPS rule of its section 5 (change 2's rules)
@@ -29,12 +29,7 @@ The owner decided on 2026-12-15, with the ACCESS-V3 mockups (`docs/mockups/conso
 - **Private takes only protected tenants, by grant.** A grant from a tenant to itself is still refused as already allowed.
 - **The legacy networks keep today's behaviour.** A VM still on a legacy /24 takes every kind of source, as before tenants.
 
-**Amended 2026-12-30: the VPN is a source.** The owner: "We can add VPN as a network, that'll be useful". Staging stays on the tunnel, "to be similar to production" (owner, the same day).
-
-- An inbound rule may come from his VPN: every device on it, to exposed ports, like a legacy /24's. **Public and protected take it. Private doesn't,** as it takes only protected tenants: that is unchanged, and the owner's to change.
-- It is a source only. No instance is placed on it, and nothing else that lists networks has it.
-- It is `vpn` in `network_interfaces`, which the owner sets: the VPN's own interface in OPNsense (`optN`). A rule's source is that interface's net, which OPNsense takes from the addresses on it, so WireGuard's tunnel address needs its network's mask, and OpenVPN the topology "subnet". A group's net (`wireguard`, `openvpn`) is refused: OPNsense's docs advise against it. So is a tenant's interface, WAN's or a legacy network's, which would let that network in under the VPN's name.
-- Such a rule only allows. Rules made by hand on the VPN's interface stay the owner's, and a wide one there makes it of no effect.
+**Amended 2026-12-30, withdrawn 2026-12-31: the VPN as a source.** The amendment let an inbound rule of a public or protected tenant come from the owner's VPN ("We can add VPN as a network, that'll be useful"). He withdrew it: "we can abandon the vpn for inbound i had you scope out earlier". His VPN reaches everything through his own rules in OPNsense, which the console never changes. No rule ever used it.
 
 ### 2. Egress by posture
 

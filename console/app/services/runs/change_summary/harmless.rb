@@ -74,8 +74,7 @@ module Runs
         "random_bytes" => { "length" => [ "how long the tunnel's secret is", ->(action, leaf) { action.create? && leaf.after == 32 } ] },
         "terraform_data" => { "input" => [ "a number, only for telling Terraform to rebuild", ->(_, _) { true } ] },
         "opnsense_firewall_filter" => {
-          "description" => [ own_words, labelled ], "sequence" => [ "after the owner's rules, as the console's all are", ordered ], "filter.direction" => [ "traffic coming in, as every rule's", ->(action, leaf) { action.create? && leaf.after == "in" } ],
-          "source_routing.disable_reply_to" => [ "answers to the VPN go back as they are routed, as to every other network", ->(action, leaf) { action.create? && leaf.after == vpn_reaches(action, :after).present? } ]
+          "description" => [ own_words, labelled ], "sequence" => [ "after the owner's rules, as the console's all are", ordered ], "filter.direction" => [ "traffic coming in, as every rule's", ->(action, leaf) { action.create? && leaf.after == "in" } ]
         },
         "opnsense_firewall_nat_port_forward" => { "description" => [ own_words, labelled ], "sequence" => [ "after the owner's rules, as the console's all are", ordered ] },
         "opnsense_firewall_alias" => {

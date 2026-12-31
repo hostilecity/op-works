@@ -198,8 +198,7 @@ module Generated
 
         values.merge!(rule.slice("source", "source_host", "source_network"))
       when "network"
-        sources = [ *networks, VpnNetwork::KEY ]
-        raise ArgumentError, "rule #{id}'s source must be one of #{sources.join(', ')}" unless sources.include?(rule["source"])
+        raise ArgumentError, "rule #{id}'s source must be one of #{networks.join(', ')}" unless networks.include?(rule["source"])
 
         values["source"] = rule["source"]
       when "tenant"

@@ -21,7 +21,7 @@ variable "tenants" {
   }
   # The posture's limits (ADR 0024, amending ADR 0021 section 2), enforced here as well as by the console's form and the
   # generated file: a protected tenant takes no rule from the internet, and a private one takes rules only from
-  # protected tenants (never a public or private tenant, a legacy network, the VPN, a VM on one or the internet). One target at a
+  # protected tenants (never a public or private tenant, a legacy network, a VM on one or the internet). One target at a
   # time, by the network its VM is on (ADR 0026).
   validation {
     condition = alltrue(flatten([for r in var.rules : [for t in r.targets : (
@@ -40,7 +40,7 @@ variable "tenants" {
 }
 
 variable "interfaces" {
-  description = "OPNsense's interface for each legacy network, and the VPN's (network_interfaces in the network project's networks.auto.tfvars)."
+  description = "OPNsense's interface for each legacy network (network_interfaces in the network project's networks.auto.tfvars)."
   type        = map(string)
   validation {
     condition     = alltrue([for r in var.rules : can(regex("^[a-z][a-z0-9_]*$", lookup(var.interfaces, coalesce(r.from == "network" ? r.source : r.source_network, "-"), ""))) if contains(["network", "instance"], r.from)])
@@ -84,7 +84,7 @@ variable "vms" {
 }
 
 variable "rules" {
-  description = "Inbound rules: a source (a tenant, a legacy network, the network vpn, a VM on one with its DNS name and network, or the internet) and its targets, each one VM's exposed port, keyed by a stable id; a legacy VM's targets name their source alias, an internet rule's their own WAN port. A note is the owner's, for the reader only."
+  description = "Inbound rules: a source (a tenant, a legacy network, a VM on one with its DNS name and network, or the internet) and its targets, each one VM's exposed port, keyed by a stable id; a legacy VM's targets name their source alias, an internet rule's their own WAN port. A note is the owner's, for the reader only."
   type = list(object({
     id             = string
     from           = string

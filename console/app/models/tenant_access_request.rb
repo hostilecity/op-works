@@ -3,7 +3,7 @@
 # change of the network project, or added to the open one until it is approved (ACCESS-V3's join; owner, 2026-12-23: while
 # it is being prepared too), planned and applied after approval. A file with nothing left in it is deleted.
 #
-#   add_rule     a source (tenant:<name>, network:<legacy /24> or network:vpn, instance:<VM on a legacy /24>, internet:) and its
+#   add_rule     a source (tenant:<name>, network:<legacy /24>, instance:<VM on a legacy /24>, internet:) and its
 #                targets, each "<vm>/<port>", an exposed port of one of the tenant's VMs; an internet target takes its own
 #                WAN port (wan_ports). One rule per source (owner, 2026-12-16): a source that has one is edited instead.
 #   edit_rule    a rule's targets and note; unticking every target removes the rule (owner, 2026-12-16).
@@ -54,7 +54,7 @@ class TenantAccessRequest
   def self.source_label(rule)
     case rule["from"]
     when "tenant" then "tenant #{TenantRail.label(rule['source'])}"
-    when "network" then VpnNetwork.source?(rule) ? VpnNetwork::LABEL : "the legacy #{rule['source']} /24"
+    when "network" then "the legacy #{rule['source']} /24"
     when "internet" then "the internet"
     else rule["source"].to_s
     end
@@ -377,11 +377,7 @@ class TenantAccessRequest
 
       rule["source"] = source_tenant.key
     when "network"
-      if name == VpnNetwork::KEY
-        raise ArgumentError, "the VPN's interface isn't set yet" unless VpnNetwork.offered?
-      else
-        raise ArgumentError, "#{name.presence || 'that'} isn't a legacy /24" unless Generated::InstanceFile.networks.key?(name.to_s)
-      end
+      raise ArgumentError, "#{name.presence || 'that'} isn't a legacy /24" unless Generated::InstanceFile.networks.key?(name.to_s)
 
       rule["source"] = name
     when "instance"
@@ -396,7 +392,7 @@ class TenantAccessRequest
     when "internet" then nil
     else raise ArgumentError, "choose a source"
     end
-    refused = AccessPosture.refusal(tenant, kind, source_tenant:, source: name)
+    refused = AccessPosture.refusal(tenant, kind, source_tenant:)
     raise ArgumentError, refused.delete_suffix(".") if refused
 
     rule
@@ -429,7 +425,7 @@ class TenantAccessRequest
     return unless tenant.several_rails?
 
     rail = tenant.rail_of(vm) or raise ArgumentError, "the console doesn't know yet which rail #{vm.name} is on: refresh it first"
-    refused = AccessPosture.new(tenant:, rail:).source_refusal(rule["from"], source_tenant: (TenantRail.by_key(rule["source"]) if rule["from"] == "tenant"), source: rule["source"])
+    refused = AccessPosture.new(tenant:, rail:).source_refusal(rule["from"], source_tenant: (TenantRail.by_key(rule["source"]) if rule["from"] == "tenant"))
     raise ArgumentError, "instance #{vm.name} is on the #{rail.posture} rail. #{refused.delete_suffix(".")}" if refused
   end
 
