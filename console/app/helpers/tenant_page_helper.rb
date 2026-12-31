@@ -102,8 +102,19 @@ module TenantPageHelper
   def tenant_instance_services(services)
     return tag.span("Not read yet", class: "none") if services.nil?
 
-    names = services.services.to_h.keys.filter_map { |name| (entry = recorded_services[name]) ? (entry.title if entry.card?) : name.humanize }
-    names.any? ? names.join(", ") : tag.span("Nothing", class: "none")
+    names_of_what_runs(services).presence || tag.span("Nothing", class: "none")
+  end
+
+  def names_of_what_runs(services)
+    services.services.to_h.keys.filter_map { |name| (entry = recorded_services[name]) ? (entry.title if entry.card?) : name.humanize }.join(", ")
+  end
+
+  # The same on a phone's row, only when there is something to say: what runs there, or its network in a legacy tenant.
+  def tenant_instance_fact(instance, page, services)
+    return services && names_of_what_runs(services) unless page.legacy?
+    return "Tenant #{page.network_tenant.name}" if page.placed?(instance)
+
+    page.legacy_network(instance)&.then { "Legacy #{_1} /24" }
   end
 
   private

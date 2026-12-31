@@ -7,12 +7,12 @@
   <%= list_columns "c-in", "Instance", "Size", "Address", "Runs", "Status", "" %>
   <% rows_by_rail(@rows).each do |rail, rows| %>
     <h3 class="rail-h"><% if rail %><%= list_tile posture_tile(rail.posture).last, posture_tile(rail.posture).first %><span><%= rail.label %></span><small class="mono"><%= rail.cidr %></small><% else %><span>Rail not read yet</span><% end %></h3>
-    <% if rows.any? %><ul class="list" aria-label="<%= rail&.label || "Rail not read yet" %>"><% rows.each do |row| %><%= render "instances/row", row:, images: @images, page:, services: @services %><% end %></ul>
+    <% if rows.any? %><ul class="list rows" aria-label="<%= rail&.label || "Rail not read yet" %>"><% rows.each do |row| %><%= render "instances/row", row:, images: @images, page:, services: @services %><% end %></ul>
     <% else %><div class="blank low"><strong>No instances yet</strong></div><% end %>
   <% end %>
 <% elsif @rows.any? %>
   <%= list_columns "c-in", "Instance", "Size", "Address", tenant.legacy? ? "Network" : "Runs", "Status", "" %>
-  <ul class="list" aria-label="<%= tenant.label %>'s instances"><% @rows.each do |row| %><%= render "instances/row", row:, images: @images, page:, services: @services %><% end %></ul>
+  <ul class="list rows" aria-label="<%= tenant.label %>'s instances"><% @rows.each do |row| %><%= render "instances/row", row:, images: @images, page:, services: @services %><% end %></ul>
 <% else %>
   <div class="blank low"><strong><%= tenant.legacy? ? "No instances left" : "No instances yet" %></strong></div>
 <% end %>
