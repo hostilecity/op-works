@@ -34,7 +34,7 @@ RSpec.describe "Tenants list", type: :system do
             if (at.width && (at.right > box.right + 1 || at.left < box.left - 1)) wrong.push(`${part.className} is outside its row`)
           }
         }
-        if (getComputedStyle(row).display == "grid") parts.slice(1).forEach((part, i) => {
+        if (getComputedStyle(row).display == "grid" && window.innerWidth > 960) parts.slice(1).forEach((part, i) => {
           const before = Math.max(...[...parts[i].querySelectorAll("strong, small, b, a, .stt, .none")].map(each => each.getBoundingClientRect().right))
           if (before > part.getBoundingClientRect().left + 1) wrong.push(`${parts[i].className} runs into ${part.className}`)
         })

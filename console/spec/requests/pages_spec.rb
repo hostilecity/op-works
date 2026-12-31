@@ -67,7 +67,8 @@ RSpec.describe "Console pages", :signed_in do
   it "shows the Instances actions: Request VM (P2-REQUEST) and Refresh" do
     get "/instances"
 
-    expect(response.body).to include('href="/instances/request"', "Request instance", "Refresh")
+    expect(Nokogiri::HTML(response.body).css(".ax").text.squish).to eq("Refresh Request instance")
+    expect(response.body).to include("href=\"/instances/request\"")
   end
 
   it "sends a strict content security policy with a script nonce" do

@@ -5,6 +5,8 @@
   <div class="who">
     <span><strong><%= tenant_label(tenant) %></strong><small><% if tenant.legacy? %><% if row.networks.any? %><%= row.networks.to_sentence.capitalize %><span class="mono"><%= Tenants.legacy_subnet(row.networks.first) if row.networks.one? %></span><% end %><% else %><%= TenantRail.words(tenant.postures).capitalize %><% unless tenant.several_rails? %><span class="mono"><%= tenant.cidr %></span><% end %><% end %></small></span>
   </div>
+  <%= phone_detail(row.status.kind, row.status.line) %>
+  <%= phone_line (tenant.legacy? ? row.networks.to_sentence.capitalize : TenantRail.words(tenant.postures).capitalize), (tenant.legacy? ? pluralize(row.places.size, "instance") : "#{row.places.size} of #{row.room} instances"), tenant_reserved(row)&.last&.first %>
   <div class="ins"><span class="lab">Instances</span><span class="n"><b><%= row.places.size %></b></span><%= tenant.legacy? ? tag.span : tenant_places(row) %><small><%= tenant_names(row) %></small></div>
   <div class="use"><span class="lab">Reserved</span><% if (reserved = tenant_reserved(row)) %><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %><% else %><span class="none"><%= row.instances.any? ? "Not read yet" : "Nothing yet" %></span><% end %></div>
   <div class="pubs"><span class="lab">Public addresses</span><% if row.addresses.any? %><%= link_to row.addresses.first, "https://#{row.addresses.first}", target: "_blank", rel: "noopener noreferrer" %><% if row.addresses.many? %><small>and <%= row.addresses.size - 1 %> more</small><% end %><% else %><span class="none">None</span><% end %></div>

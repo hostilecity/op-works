@@ -17,7 +17,7 @@ module ListsHelper
     when :off then tag.span(class: "dt", "aria-hidden": "true")
     else icon(STATUS_ICONS.fetch(kind), size: 15)
     end
-    text = safe_join([ mark, tag.span(safe_join([ label, (tag.small(with_local_times(detail)) if detail.present?) ].compact, " ")) ])
+    text = safe_join([ mark, tag.span(safe_join([ tag.span(label), (tag.small(with_local_times(detail)) if detail.present?) ].compact, " ")) ])
     path ? link_to(text, path, class: "stt #{kind}") : tag.span(text, class: "stt #{kind}")
   end
 
@@ -37,6 +37,15 @@ module ListsHelper
 
   # The columns' heads. Read by sight alone, as each row says what its parts are, unless one is a link, which sorts.
   def list_columns(css, *heads) = tag.div(safe_join(heads.map { tag.span(_1) }), class: "cols #{css}", "aria-hidden": ("true" if heads.none?(&:html_safe?)))
+
+  # Tenants' and Instances' second line on a phone (LISTS-PHONE), in place of the columns there: what is given, apart.
+  def phone_line(*parts) = tag.div(safe_join(parts.compact_blank, tag.i("·", "aria-hidden": "true")), class: "ph")
+
+  # What more a row's status says, under its name there; .stt hides its own.
+  def phone_detail(kind, detail) = (tag.div(with_local_times(detail), class: "ph why #{kind}") if detail.present?)
+
+  # A header's button that is shorter on a phone: "Request instance" is Request there.
+  def shorter_on_a_phone(first, rest) = tag.span(safe_join([ first, tag.span(" #{rest}", class: "wide") ]))
 
   # A row's last column: the arrow of one that only opens its page.
   def row_arrow = tag.span(icon(:next, size: 18), class: "chev", "aria-hidden": "true")

@@ -12,7 +12,7 @@ module Fits
       for (const row of document.querySelectorAll(".tl .tn")) {
         const box = row.getBoundingClientRect(), parts = [...row.children].filter((part) => !part.matches(".hit") && seen(part))
         for (const part of parts) for (const inner of [part, ...part.querySelectorAll("*")]) if (seen(inner) && inner.getBoundingClientRect().right > box.right + 1) wrong.push(`${part.className} leaves its row`)
-        if (getComputedStyle(row).display == "grid") parts.slice(1).forEach((part, i) => {
+        if (getComputedStyle(row).display == "grid" && !(row.closest(".rows") && window.innerWidth <= 960)) parts.slice(1).forEach((part, i) => {
           const before = Math.max(...[...parts[i].querySelectorAll("*")].filter(seen).map((each) => each.getBoundingClientRect().right))
           if (before > part.getBoundingClientRect().left + 1) wrong.push(`${parts[i].className} runs into ${part.className}`)
         })

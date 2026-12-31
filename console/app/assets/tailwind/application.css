@@ -564,6 +564,41 @@
     .tl .tn.c-in .use { display: flex; }
   }
 
+  /* Tenants and Instances on a phone (LISTS-PHONE; mockups lists-phone-b-*.html): one box of compact rows, each with its
+     status's colour on its edge and in its words, tinted where something needs a look. */
+  .tl .rows .ph { display: none; }
+  @media (max-width: 960px) {
+    .tl .btn .wide { display: none; }
+    .tl .top.one .only-icon { width: 40px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
+    .tl .list.rows { display: block; background: #fff; border: 1px solid #dde2e8; border-radius: 14px; }
+    .tl .rows .tn { --edge: #9aa5b1; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(62%); gap: 1px 10px; align-items: baseline; min-height: 0; padding: 12px 44px 12px 13px; border: 0 !important; border-left: 5px solid var(--edge) !important; border-radius: 0 !important; }
+    .tl .rows .tn + .tn { border-top: 1px solid #e3e7ec !important; }
+    .tl .rows .tn:first-child { border-top-left-radius: 13px !important; }
+    .tl .rows .tn:first-child { border-top-right-radius: 13px !important; }
+    .tl .rows .tn:last-child { border-bottom-left-radius: 13px !important; }
+    .tl .rows .tn:last-child { border-bottom-right-radius: 13px !important; }
+    .tl .rows .tn:has(.stt.ok) { --edge: #1e8e5a; }
+    .tl .rows .tn:has(.stt.bad) { --edge: #d93025; background: #fef4f3; }
+    .tl .rows .tn:has(.stt.warn) { --edge: #f29900; background: #fef9ee; }
+    .tl .rows .tn:has(.stt.wait) { --edge: #1967d2; background: #f4f8fe; }
+    .tl .rows .tn :is(.who small, .use, .ce, .pubs, .ins .lab, .ins .n, .ins small, .stt small, .stt > :not(span:last-child)) { display: none; }
+    .tl .rows .tn .who { grid-area: 1 / 1; min-height: 0; padding: 0; }
+    .tl .rows .who strong { font-weight: 600; font-size: 16.5px; }
+    .tl .rows .tn .sta { grid-area: 1 / 2; text-align: right; font-size: 14px; }
+    .tl .rows .tn .why { grid-area: 2 / 1 / auto / -1; color: #3c4043; font-size: 13.5px; }
+    .tl .rows .why.bad { color: #c5221f; }
+    .tl .rows .why.warn { color: #8a5a00; }
+    .tl .rows .why.wait { color: #1967d2; }
+    .tl .rows .tn .why { display: block; }
+    .tl .rows .tn .ph:not(.why) { display: flex; flex-wrap: wrap; gap: 0 7px; grid-area: 3 / 1 / auto / -1; color: #5f6368; font-size: 13.5px; }
+    .tl .rows .ph i { font-style: normal; }
+    .tl .rows .tn .ins { display: block; grid-area: 4 / 1 / auto / -1; margin-top: 6px; }
+    .tl .rows .slots i { height: 9px; border-radius: 2px; }
+    .tl .rows .tn .ins:not(:has(.slots)) { display: none; }
+    .tl .rows .tn .mr, .tl .rows .tn.c-tn .chev { top: 8px; right: 8px; }
+    .tl .rows .tn.c-tn .chev { top: 15px; right: 14px; }
+  }
+
   /* An instance's page (NEW-LOOK; mockup instance-page-v3.html): its facts, and its Overview's cards. */
   .tl .top .mr summary { width: 40px; height: 40px; border: 1px solid #d3d9e0; border-radius: 8px; color: #3c4043; }
   .tl .top .mr ul { top: 44px; }
