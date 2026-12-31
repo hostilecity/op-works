@@ -2101,3 +2101,17 @@
   - "Up to 960 px both lists look as the mockup the owner picked, and as before when wider."
   - "Every status is there with its words; the name opens the row's page, the status goes where it is acted on, and an instance keeps its menu."
   - "Nothing scrolls sideways from 320 px."
+
+- key: OVERVIEW-STRIP
+  title: "FR-1.4: what needs the owner is one strip on the Overview"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-1.4]
+  spec: specs/overview-strip.md
+  goal: "The Overview says the most urgent thing in one line, with its link beside it, and the rest a press away."
+  done:
+  - "The strip shows the first of the bell's things in the Overview's order, tinted by its level, and says how many more there are; they open under it without a script."
+  - "With nothing to do the page says that everything is running well, or what wasn't checked, by the same rules as today."
+  - "The built page matches the mockups at 1400 and 390 px, and nothing scrolls sideways from 320 px."
+  blocked_by: []

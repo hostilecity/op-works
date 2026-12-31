@@ -221,6 +221,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.4 Overview and activity
 
 - The overview says first what needs the owner: the console's worker when it hasn't been heard from for 3 minutes (QA-WORKER-DOWN), failures, then approvals, then what can wait, those of the same kind in one row. It counts what the bell counts, and says that everything is running well only when everything was checked lately. A database without a backup is among them. (OVERVIEW-V2, owner, 2026-12-23)
+- The most urgent of them is in one strip under the title, tinted by how bad it is, with its link; the rest open under it. (OVERVIEW-STRIP, owner, 2026-12-31)
 - A new console's overview is its setup steps, in the order to do them, until the first instance runs. (FIRST-RUN, owner, 2026-12-26)
 - Below it are the tenants in the network of their posture with who reaches whom, from the inbound rules on main; what is reserved of the host; and the newest changes. The internet, tunnels and outbound rules to aliases aren't drawn, and backups have no panel. (OVERVIEW-V2, owner, 2026-12-23)
 - Activity lists every change first, with one status each, filterable by tenant, type, instance and status. Every run stays reachable under Checks and backups, with the same filters and its log: runs that belong to no change by default, or every run. Both are grouped by day, and what needs the owner, is under way or didn't finish is one press away, with how many there are. (Owner, 2026-12-21 and 2026-12-24; ACTIVITY-CHANGES, NEW-LOOK)

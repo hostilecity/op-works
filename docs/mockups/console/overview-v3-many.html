@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Overview, five things</title><link href="ubi-request.css" rel="stylesheet"/><link href="overview-v3.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<a class="skip" href="#main">Skip to content</a>
+<div class="flex min-h-screen flex-col">
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" href="#">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<form accept-charset="UTF-8" class="find-any" method="get" role="search">
+<label><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input aria-label="Search the console" autocomplete="off" id="find_q" maxlength="100" name="q" placeholder="Search" type="search"/></label>
+<div class="find-pop" hidden=""></div>
+<div class="sr-only" role="status"></div>
+</form> <div class="ml-auto flex items-center gap-1">
+<a aria-label="Search" class="find-open" href="#"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+<details class="bell">
+<summary aria-label="Needs you: 5 items">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+<span aria-hidden="true" class="bell-badge">5</span>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">5 items</span>
+<a href="#">All activity</a>
+</div>
+<section class="bell-group"><ul>
+<li><a class="bell-item" href="services-v3-postgres.html"><span class="bell-mark"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#d93025"/><path d="M12 7v6M12 16.6v.4" stroke="#fff" stroke-width="2.4"/></svg><span class="sr-only">Failure: </span></span><span class="bell-text"><b>Backup of stats-db failed</b><span>Last good one: yesterday</span></span><span class="bell-go">Look into it</span></a></li>
+<li><a class="bell-item" href="instance-disks.html"><span class="bell-mark"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#d93025"/><path d="M12 7v6M12 16.6v.4" stroke="#fff" stroke-width="2.4"/></svg><span class="sr-only">Failure: </span></span><span class="bell-text"><b>runner-1 is almost out of disk</b><span>2.3 GB left</span></span><span class="bell-go">Grow</span></a></li>
+<li><a class="bell-item" href="change-waiting.html"><span class="bell-mark"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 17V7.5M8 11.2l4-4 4 4" stroke="#fff" stroke-width="2.2"/></svg></span><span class="bell-text"><b>Resize db-1 to 8 GB</b><span>It restarts, about a minute</span></span><span class="bell-go">Review</span></a></li>
+<li><a class="bell-item" href="change-waiting.html"><span class="bell-mark"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 17V7.5M8 11.2l4-4 4 4" stroke="#fff" stroke-width="2.2"/></svg></span><span class="bell-text"><b>Create report-1</b><span>analytics</span></span><span class="bell-go">Review</span></a></li>
+<li><a class="bell-item" href="ubi-support-instances.html"><span class="bell-mark"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 21.8 20H2.2z" fill="#f9ab00" stroke="#f9ab00" stroke-width="2"/><path d="M12 9.5v5M12 17.3v.3" stroke="#202124" stroke-width="2.2"/></svg><span class="sr-only">Warning: </span></span><span class="bell-text"><b>Support for Debian 13 ends in 60 days</b><span>db-1</span></span><span class="bell-go">See it</span></a></li>
+</ul></section>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+Each item goes once it's dealt with.
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor not set up</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a aria-current="page" class="nav-link" href="overview-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="settings-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7" id="main" tabindex="-1">
+<div hidden=""></div>
+<div class="ov">
+<div class="top"><div><h1>Overview</h1></div></div>
+<section class="strip fail rest" id="needs_you" aria-label="Needs you">
+<div class="bar"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#d93025"/><path d="M12 7v6M12 16.6v.4" stroke="#fff" stroke-width="2.4"/></svg><span class="sr-only">Failure: </span><div class="say"><strong>Backup of stats-db failed</strong><span>Last good one: yesterday</span><a href="services-v3-postgres.html">Look into it</a></div></div>
+<details><summary>4 more need you<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2"/></svg></summary>
+<ul>
+<li><a class="row" href="instance-disks.html"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#d93025"/><path d="M12 7v6M12 16.6v.4" stroke="#fff" stroke-width="2.4"/></svg><span class="sr-only">Failure: </span><span><strong>runner-1 is almost out of disk</strong><small>2.3 GB left</small></span><b class="act">Grow</b></a></li>
+<li><a class="row" href="change-waiting.html"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 17V7.5M8 11.2l4-4 4 4" stroke="#fff" stroke-width="2.2"/></svg><span><strong>Resize db-1 to 8 GB</strong><small>It restarts, about a minute</small></span><b class="act">Review</b></a></li>
+<li><a class="row" href="change-waiting.html"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 17V7.5M8 11.2l4-4 4 4" stroke="#fff" stroke-width="2.2"/></svg><span><strong>Create report-1</strong><small>analytics</small></span><b class="act">Review</b></a></li>
+<li><a class="row" href="ubi-support-instances.html"><svg class="sev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 21.8 20H2.2z" fill="#f9ab00" stroke="#f9ab00" stroke-width="2"/><path d="M12 9.5v5M12 17.3v.3" stroke="#202124" stroke-width="2.2"/></svg><span class="sr-only">Warning: </span><span><strong>Support for Debian 13 ends in 60 days</strong><small>db-1</small></span><b class="act">See it</b></a></li>
+</ul>
+</details>
+</section>
+<div class="pair">
+<section aria-labelledby="capacity_heading" class="pn">
+<div class="h"><h2 id="capacity_heading">Capacity</h2><a href="#" aria-label="Capacity details">Details</a></div>
+<ul class="grid grid-cols-1 gap-y-4">
+<li class="flex min-w-0 flex-col gap-1.5"><div class="flex items-baseline justify-between gap-3"><span>vCPU</span><span class="font-medium tabular-nums">58%</span></div><svg role="meter" aria-label="vCPU reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="58" class="block h-2 w-full overflow-visible" width="100%" height="8"><rect class="fill-line-soft" width="100%" height="8" rx="4"/><rect class="fill-primary" width="58%" height="8" rx="4"/><line class="stroke-muted" opacity=".45" x1="80%" x2="80%" y1="-2" y2="10"/></svg><small>56 of 96 vCPU</small></li>
+<li class="flex min-w-0 flex-col gap-1.5"><div class="flex items-baseline justify-between gap-3"><span>Memory</span><span class="font-medium tabular-nums">52%</span></div><svg role="meter" aria-label="Memory reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="52" class="block h-2 w-full overflow-visible" width="100%" height="8"><rect class="fill-line-soft" width="100%" height="8" rx="4"/><rect class="fill-primary" width="52%" height="8" rx="4"/><line class="stroke-muted" opacity=".45" x1="80%" x2="80%" y1="-2" y2="10"/></svg><small>132 of 256 GB</small></li>
+<li class="flex min-w-0 flex-col gap-1.5"><div class="flex items-baseline justify-between gap-3"><span>Disk</span><span class="font-medium tabular-nums">28%</span></div><svg role="meter" aria-label="Disk reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="28" class="block h-2 w-full overflow-visible" width="100%" height="8"><rect class="fill-line-soft" width="100%" height="8" rx="4"/><rect class="fill-primary" width="28%" height="8" rx="4"/><line class="stroke-muted" opacity=".45" x1="80%" x2="80%" y1="-2" y2="10"/></svg><small>1,120 of 4,000 GB</small></li>
+</ul>
+</section>
+<section aria-labelledby="recent_heading" class="pn">
+<div class="h"><h2 id="recent_heading">Activity</h2><a href="activity-v3.html" aria-label="All activity">All</a></div>
+<ol class="ac">
+<li><a href="change-done.html"><span class="k ok" aria-hidden="true"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="1.8"/></svg></span><span><strong>Created web-1</strong><small>shop</small></span><time>12 min ago</time></a></li>
+<li><a href="change-done.html"><span class="k ok" aria-hidden="true"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="1.8"/></svg></span><span><strong>Created db-1</strong><small>shop</small></span><time>26 min ago</time></a></li>
+<li><a href="change-done.html"><span class="k ok" aria-hidden="true"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="1.8"/></svg></span><span><strong>Resized stats-1 to 4 GB</strong><small>analytics</small></span><time>3 h ago</time></a></li>
+<li><a href="change-done.html"><span class="k ok" aria-hidden="true"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="1.8"/></svg></span><span><strong>Renamed queue-1</strong><small>payments</small></span><time>29 Dec</time></a></li>
+<li><a href="change-done.html"><span class="k ok" aria-hidden="true"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="1.8"/></svg></span><span><strong>Created ledger-1</strong><small>payments</small></span><time>28 Dec</time></a></li>
+</ol>
+</section>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>
