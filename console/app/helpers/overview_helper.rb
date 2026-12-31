@@ -1,17 +1,14 @@
-# The Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html). What needs the owner is the bell's (NeedsYouHelper).
+# The Overview (OVERVIEW-V2, OVERVIEW-STRIP, FR-1.4; mockups overview-v3*.html). What needs the owner is the bell's (NeedsYouHelper).
 module OverviewHelper
-  # Eight show, then Show more; a phone's stylesheet shows four of them.
-  SHOWN = 8
-  SHOWN_ON_PHONE = 4
+  WELL = "Everything is running well".freeze
 
-  # [the heading, the line under it or nil]. It says that all is well only when everything was checked, lately, and no
+  # [how things are, or nil while the strip says what needs him; what wasn't checked, or nil]. It says that all is well only when everything was checked, lately, and no
   # check failed. What wasn't checked is said whatever the count.
-  def overview_heading
-    count = needs_you.count
+  def overview_state
     under = overview_unchecked.presence
-    return [ "#{pluralize(count, 'thing')} #{count == 1 ? 'needs' : 'need'} you", under ] if count.positive?
+    return [ nil, under ] unless needs_you.empty?
 
-    [ needs_you_rows.any? && under.nil? ? "Everything is running well" : "Nothing needs you", under ]
+    [ needs_you_rows.any? && under.nil? ? WELL : "Nothing needs you", under ]
   end
 
   # Nothing while the worker is down, which the list says first.
@@ -26,12 +23,20 @@ module OverviewHelper
 
   OVERVIEW_MARKS = { fail: %w[bad alert], wait: %w[wait up], warn: %w[warn alert] }.freeze
 
+  # The strip's marks, filled: the shape under the sign, and the sign.
+  STRIP_MARKS = {
+    fail: '<circle cx="12" cy="12" r="10" fill="#d93025"/><path d="M12 7v6M12 16.6v.4" stroke="#fff" stroke-width="2.4"/>',
+    wait: '<circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 17V7.5M8 11.2l4-4 4 4" stroke="#fff" stroke-width="2.2"/>',
+    warn: '<path d="M12 3.2 21.8 20H2.2z" fill="#f9ab00" stroke="#f9ab00" stroke-width="2"/><path d="M12 9.5v5M12 17.3v.3" stroke="#202124" stroke-width="2.2"/>',
+    ok: '<circle cx="12" cy="12" r="10" fill="#188038"/><path d="M7.5 12.4l3 3 6-6.4" stroke="#fff" stroke-width="2.2"/>'
+  }.transform_values(&:html_safe).freeze
+
   # One thing's [title, the line under it, its link's words], and its mark with its level in words.
   def overview_thing(item) = item.brief || [ item.title, item.detail, item.action ]
 
   def overview_mark(level)
-    css, name = OVERVIEW_MARKS.fetch(level)
-    tag.span(safe_join([ icon(name.to_sym, size: 16), needs_you_level_words(level) ].compact), class: "q #{css}")
+    mark = tag.svg(STRIP_MARKS.fetch(level), class: "sev", width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true")
+    safe_join([ mark, needs_you_level_words(level) ].compact)
   end
 
   # Every tenant with its instances, from those the bell has read already.

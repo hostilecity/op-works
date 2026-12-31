@@ -1,16 +1,18 @@
-<%# Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html): what needs the owner, the room left and the newest
+<%# Overview (OVERVIEW-V2, OVERVIEW-STRIP, FR-1.4; mockups overview-v3*.html): what needs the owner, the room left and the newest
     changes, of every tenant. Read from what the console has recorded when the page loads. %>
 <% content_for :title, "Overview" %>
 <% content_for :own_header, "1" %>
 <%# A live refresh morphs the page in place, keeping the scroll (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from :change_steps %><%= turbo_stream_from :instances %></div>
-<% heading, under = overview_heading %>
+<% state, under = overview_state %>
 <div class="ov">
   <div class="top">
-    <div><h1><%= heading %></h1><% if under %><p id="unchecked"><%= under %></p><% end %></div>
+    <div><h1>Overview</h1>
+      <% if state == OverviewHelper::WELL %><p class="calm" id="overview_state"><%= overview_mark(:ok) %><%= state %></p>
+      <% elsif state || under %><p><% if state %><span id="overview_state"><%= state %><%= "." if under %></span> <% end %><% if under %><span id="unchecked"><%= under %></span><% end %></p><% end %></div>
   </div>
-  <%= render "pages/needs_you", items: needs_you.by_urgency, all: params[:show] == "all" %>
+  <%= render "pages/needs_you", items: needs_you.by_urgency %>
   <div class="pair">
     <section class="pn" aria-labelledby="capacity_heading">
       <div class="h"><h2 id="capacity_heading">Capacity</h2><%= link_to "Details", sizes_path, "aria-label": "Capacity details" %></div>

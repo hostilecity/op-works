@@ -168,7 +168,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
 
   # What stops an instance again after a change that turned it on (Runs::ApplyJob#left_off): nobody pressed anything.
   it "is among what needs the owner when the stop after a change didn't happen, until it is off or asked for again" do
-    things = -> { (get root_path) && page.css("#needs_you a").map { |a| [ a.at_css("strong").text, a.at_css("small").text, a["href"] ] } }
+    things = -> { (get root_path) && needs_you_things(page).map { _1.values_at(0, 1, 3) } }
     failed = power!(outcome: "not_stopped", why: "a backup was still running on it after 2 hours")
     failed.update_columns(parameters: failed.parameters.merge("change_request" => 987), started_by_type: "system", started_by_id: nil, started_by_label: "system")
     item = [ "Couldn't stop web-1", "web-1 was not stopped: a backup was still running on it after 2 hours.", instance_path(web) ]
@@ -186,7 +186,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
   end
 
   it "is among what needs the owner when one stopped from the console didn't start, until it is on or asked for again" do
-    things = -> { (get root_path) && [ page.css("#needs_you a").map { |a| [ a.at_css("strong").text, a.at_css("small").text, a["href"] ] }, page.css(".bell-item").map { _1["href"] } ] }
+    things = -> { (get root_path) && [ needs_you_things(page).map { _1.values_at(0, 1, 3) }, page.css(".bell-item").map { _1["href"] } ] }
     stopped!
     power!(state: "succeeded", outcome: "done", at: 2.hours.ago, done_at: 2.hours.ago.utc.iso8601)
     expect(things.call).to eq([ [], [] ])
@@ -239,7 +239,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
       SizeSample.where(name: "web-1").update_all(taken_at: 9.days.ago)
       get root_path
       dump("overview")
-      expect([ text("h1"), page.at_css(".bell-badge") ]).to eq([ "Everything is running well", nil ])
+      expect([ text("#overview_state"), page.at_css(".bell-badge") ]).to eq([ "Everything is running well", nil ])
       expect(page.at_css("#unchecked")).to be_nil
       web.update!(stopped_at: nil)
       get root_path
@@ -249,7 +249,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     # What each place says of it: the Overview's list and heading, the bell, its own row and its tenant's, its tabs and banner.
     def said
       get root_path
-      overview = [ page.css("#needs_you strong").map(&:text), text("h1"), page.at_css(".bell-badge")&.text ]
+      overview = [ page.css("#needs_you strong").map(&:text), text("#overview_state") || "Something needs him", page.at_css(".bell-badge")&.text ]
       rows = [ instances_path, tenants_path, tenant_path("shop") ].map { get(_1) && page.css(".stt.bad, .stt.warn").map { |status| status.text.squish } }
       show
       [ *overview, *rows, page.css(".tabs a").map { _1.text.squish }.grep(/need/), text("#needs_you_banner strong") ]
@@ -285,7 +285,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
       expect(text("main")).to include("The last size check of web-1 failed.")
       stopped!
       get root_path
-      expect(text("h1")).to eq("Everything is running well")
+      expect(text("#overview_state")).to eq("Everything is running well")
       expect(text("main")).not_to include("of web-1 failed")
       expect(failed.map { _1.reload.state }.uniq).to eq([ "failed" ])
     end
