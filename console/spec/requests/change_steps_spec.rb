@@ -479,7 +479,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(text("#recent_changes, [aria-labelledby=recent_heading]")).to include("Waiting for db-1")
     get root_path
     expect(page.at_css("section[aria-labelledby=recent_heading] .k")["class"]).to eq("k off")
-    expect(page.css("#needs_you strong, .bell-item").map { _1.text.squish }.grep(/data|approv/i)).to eq([])
+    expect(page.css("#needs_you .bar, #needs_you .row, .bell-item").map { _1.text.squish }.grep(/data|approv/i)).to eq([])
     get legacy_tenant_path("fleet", tab: "activity")
     expect(row.call.map(&:second)).to include("Waiting for db-1")
     get tenants_path

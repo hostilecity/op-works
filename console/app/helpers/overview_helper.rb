@@ -35,7 +35,7 @@ module OverviewHelper
   def overview_thing(item) = item.brief || [ item.title, item.detail, item.action ]
 
   def overview_mark(level)
-    mark = tag.svg(STRIP_MARKS.fetch(level), class: "sev", width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true")
+    mark = tag.svg(STRIP_MARKS.fetch(level), class: "sev #{level}", width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true")
     safe_join([ mark, needs_you_level_words(level) ].compact)
   end
 

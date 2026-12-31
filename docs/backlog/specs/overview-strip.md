@@ -7,7 +7,7 @@ The owner found the "1 thing needs you" section helpful but didn't like its look
 ## The strip
 
 - **The title is "Overview".** The bell has the count.
-- **One line:** the most urgent thing, what more there is to say of it, and its link right after the words. Red for a failure, blue for an approval, amber for what can wait; its mark and, for screen readers, its level say it too.
+- **One line:** the most urgent thing, what more there is to say of it, and its link right after the words. Red for a failure, blue for an approval, amber for what can wait; its mark and, for screen readers, its level when it is a failure or a warning, say it too.
 - **"4 more need you"** at its end opens the rest under it, every one, in the same order. With two things it says "1 more needs you", with one it isn't there. It is a `<details>`, so it needs no script, and it is closed when the page loads. There is no "Show more" any more.
 - **On a phone** the link goes under the words, and "4 more need you" under that.
 

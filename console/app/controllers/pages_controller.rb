@@ -3,7 +3,7 @@
 class PagesController < ApplicationController
   RECENT = 5
 
-  # Overview (OVERVIEW-V2, FR-1.4; mockup overview-v2.html), of every tenant: what needs the owner and his network
+  # Overview (OVERVIEW-V2, FR-1.4; mockup overview-v3.html), of every tenant: what needs the owner and his network
   # (OverviewHelper, from what the bell reads), the host's room and the newest changes.
   #
   # A new console's is its setup steps, until the first instance runs (FIRST-RUN; mockup first-run.html).

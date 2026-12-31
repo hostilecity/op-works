@@ -871,14 +871,14 @@
   .ov .ac a:focus-visible { outline: 2px solid #1967d2; outline-offset: -3px; border-radius: 10px; }
   /* What needs the owner: the first thing on a tint, the others in a list that opens under it. */
   .ov .strip { position: relative; margin-bottom: 20px; }
-  .strip .bar { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 7px 16px; border-radius: 10px; }
+  .strip .bar { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; padding: 13px 16px; border-radius: 10px; }
   .strip.rest .bar { padding-right: 190px; }
   .strip.fail :is(.bar, summary) { background: #fce8e6; }
   .strip.warn :is(.bar, summary) { background: #fef3dc; }
   .strip.wait :is(.bar, summary) { background: #e8f0fe; }
   .strip .say { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; }
   .ov .strip .say small { min-width: 0; font-size: inherit; line-height: inherit; color: #3c4043; }
-  .strip .say a { margin-left: 6px; font-weight: 500; color: #174ea6; text-decoration: underline; text-underline-offset: 3px; }
+  .strip .say a { font-weight: 500; color: #174ea6; text-decoration: underline; text-underline-offset: 3px; }
   .strip summary { position: absolute; top: 7px; right: 8px; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: 6px; font-weight: 500; color: #202124; cursor: pointer; list-style: none; white-space: nowrap; }
   .strip summary::-webkit-details-marker { display: none; }
   .strip summary:hover, .strip .row:hover .act { text-decoration: underline; }
@@ -912,7 +912,7 @@
     .ov { padding: 20px 14px 32px; }
     .ov h1 { font-size: 23px; }
     .ov .strip { margin-bottom: 14px; }
-    .strip .bar, .strip.rest .bar { align-items: flex-start; padding: 12px 14px; }
+    .strip .bar, .strip.rest .bar { padding: 12px 14px; }
     .strip .say { flex: 1; flex-direction: column; gap: 2px; }
     .strip .say a { margin: 4px 0 0; padding: 6px 0; }
     .strip.rest .bar { border-radius: 10px 10px 0 0; padding-bottom: 0; }

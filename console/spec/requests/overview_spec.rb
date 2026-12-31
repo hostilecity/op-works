@@ -251,6 +251,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
         [ "db-1 has no backup", "Its database isn't copied anywhere", "Set up", instance_path(db, tab: "postgres", anchor: "backups") ],
         [ "web-1 was changed outside the console", "1 difference", "Look into it", instance_path(web, tab: "overview", anchor: "drift_heading") ]
       ])
+      expect(page.css("#needs_you .sev").map { _1["class"].split.last }).to eq(%w[fail fail fail wait warn warn warn])
       expect(page.css("#needs_you .bar, #needs_you .row").map { _1.at_css(".sr-only")&.text }).to eq([ *[ "Failure: " ] * 3, nil, *[ "Warning: " ] * 3 ])
     end
 

@@ -249,7 +249,7 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     # What each place says of it: the Overview's list and heading, the bell, its own row and its tenant's, its tabs and banner.
     def said
       get root_path
-      overview = [ page.css("#needs_you strong").map(&:text), text("#overview_state") || "Something needs him", page.at_css(".bell-badge")&.text ]
+      overview = [ page.css("#needs_you strong").map(&:text), text("#overview_state") || text("#needs_you .bar strong"), page.at_css(".bell-badge")&.text ]
       rows = [ instances_path, tenants_path, tenant_path("shop") ].map { get(_1) && page.css(".stt.bad, .stt.warn").map { |status| status.text.squish } }
       show
       [ *overview, *rows, page.css(".tabs a").map { _1.text.squish }.grep(/need/), text("#needs_you_banner strong") ]
