@@ -3,6 +3,7 @@
     page: the TenantPage. services: { [tenant, name] => InstanceService }. %>
 <%# locals: (row:, images:, page: nil, services: {}) %>
 <% instance = row.instance %>
+<% ran = services[[ instance.tenant, instance.name ]] %>
 <% badge = maintenance_badge(maintenance_board.status(instance.name)) if maintenance_board.names.include?(instance.name) %>
 <%= render layout: "shared/list_row", locals: { css: "c-in", path: instance_path(instance), label: "Open #{instance.name}", id: dom_id(instance) } do %>
   <div class="who">
@@ -14,9 +15,10 @@
   </div>
   <div class="use"><% if (reserved = instance_reserved(instance)) %><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %><% else %><span class="none">Not read yet</span><% end %></div>
   <%= tag.div instance.ipv4 || tag.span("—", class: "none"), class: "ce mono", title: instance.dns_name %>
-  <div class="ce"><span class="lab"><%= page ? (page.legacy? ? "Network" : "Runs") : "System" %>: </span><%= page ? (page.legacy? ? tenant_vm_network(instance, page) : tenant_instance_services(services[[ instance.tenant, instance.name ]])) : instance_system(instance, images, newer: older_image?(instance)) %></div>
+  <div class="ce"><span class="lab"><%= page ? (page.legacy? ? "Network" : "Runs") : "System" %>: </span><%= page ? (page.legacy? ? tenant_vm_network(instance, page) : tenant_instance_services(ran)) : instance_system(instance, images, newer: older_image?(instance)) %></div>
   <div class="sta"><%= instance_list_status(row) %></div>
-  <% unless page %><%= phone_detail(row.status.kind, row.line) %><%= phone_line tenant_label(instance.tenant), *(instance.size ? [ "#{instance.num_cpus} vCPU", "#{instance.memory_gb} GB", ("#{instance.disk_gb} GB" if instance.disk_gb) ] : []), badge %><% end %>
+  <%= phone_detail(row.status.kind, row.line) %>
+  <%= phone_line (tenant_label(instance.tenant) unless page), *(instance.size ? [ "#{instance.num_cpus} vCPU", "#{instance.memory_gb} GB", ("#{instance.disk_gb} GB" if instance.disk_gb) ] : []), (tenant_instance_fact(instance, page, ran) if page), badge %>
   <%= row_menu(instance.name) do %>
     <% if reboot_offered?(instance) %><li><%= link_to "Reboot", reboot_dialog_path(instance) %></li><% end %>
     <% if instance.power_state == "off" %><% if power_offered?(instance, "on") %><li><%= start_button(instance, form_class: "contents") { "Start" } %></li><% end %>

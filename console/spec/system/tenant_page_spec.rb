@@ -43,6 +43,13 @@ RSpec.describe "Tenant page", type: :system do
     expect(page).to have_css("#request_refused", text: "Full: retire an instance to request another.")
   end
 
+  it "has its instances as Instances has them on a phone, without the tenant's name (LISTS-PHONE)" do
+    visit tenant_path("shop", tab: "vms")
+    expect([ 390, 320 ].map { rows_apart?(_1) }).to eq([ true, true ])
+    expect(page).to have_css(".rows .tn .ph", text: "vCPU").and have_no_css(".rows .ico")
+    expect(all(".rows .tn .ph").map(&:text)).to all(satisfy { !_1.start_with?("shop") })
+  end
+
   it "fits from 320 to 2000 px on every tab" do
     long = overview_tenant!("a-long-name-for-a-tenant", posture: "protected")
     inbound!("shop", "web-1", %w[443 8443 9443 10443], [ "tenant", long.key ], [ "tenant", "identity" ])

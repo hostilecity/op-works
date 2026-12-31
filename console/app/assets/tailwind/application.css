@@ -583,7 +583,7 @@
     .tl .rows .tn:has(.stt.bad) { --edge: #d93025; background: #fef4f3; }
     .tl .rows .tn:has(.stt.warn) { --edge: #f29900; background: #fef9ee; }
     .tl .rows .tn:has(.stt.wait) { --edge: #1967d2; background: #f4f8fe; }
-    .tl .rows .tn :is(.who small, .use, .ce, .pubs, .ins .lab, .ins .n, .ins small, .stt small, .stt > :not(span:last-child)) { display: none; }
+    .tl .rows .tn :is(.ico, .who small, .use, .ce, .pubs, .ins .lab, .ins .n, .ins small, .stt small, .stt > :not(span:last-child)) { display: none; }
     .tl .rows .tn .who { grid-area: 1 / 1; min-height: 0; padding: 0; }
     .tl .rows .who strong { font-weight: 600; font-size: 16.5px; }
     .tl .rows .tn .sta { grid-area: 1 / 2; text-align: right; font-size: 14px; }

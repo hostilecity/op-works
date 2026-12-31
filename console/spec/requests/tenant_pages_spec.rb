@@ -253,6 +253,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get tenant_path("web")
       expect(names.zip(fourth)).to eq([ [ "db", "Docker, PostgreSQL" ], [ "api", "Nothing" ] ])
       expect(page.css(".tn .ce .lab").map(&:text)).to eq([ "Runs: ", "Runs: " ])
+      expect(page.css(".tn .ph:not(.why)").map { _1.text.squish.split("·").last.strip }).to eq([ "Docker, PostgreSQL", "40 GB" ]) # a phone's row (LISTS-PHONE)
     end
 
     it "draws who reaches it and what it reaches from the rules on main, as the Overview does, never one only waiting" do
